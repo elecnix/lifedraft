@@ -37,7 +37,9 @@ def declared_for_year(entries: List[Dict], sim_year: int,
     ``deferred`` lists ``{'role', 'amount', 'claimable_from'}`` for each RRSP
     contribution whose deduction was deferred, ``claimable_from`` being the
     0-based projection year of its ``deduct_from_year`` (the ledger's year
-    convention). An unknown (plan, role) raises ``KeyError`` -- the adapter
+    convention). A scheduled contribution (issue #495) contributes one item
+    per scheduled year, which also carries ``claim_in``, the projection year
+    it must be claimed in exactly. An unknown (plan, role) raises ``KeyError`` -- the adapter
     produces only the five pairs above (DP#32)."""
     amounts = {slot: 0.0 for slot in SLOTS}
     deferred: List[Dict] = []
@@ -45,7 +47,14 @@ def declared_for_year(entries: List[Dict], sim_year: int,
         if e['year'] != sim_year:
             continue
         amounts[_SLOT[(e['plan'], e['role'])]] += e['amount']
-        if e['plan'] == 'rrsp' and e['deduct_from_year'] > e['year']:
+        if 'claims' in e:
+            # Issue #495: a fixed claim per year -- one slice per year, each
+            # claimable in, and claimed exactly in, that one projection year.
+            for c in e['claims']:
+                idx = c['year'] - start_year
+                deferred.append({'role': e['role'], 'amount': c['amount'],
+                                 'claimable_from': idx, 'claim_in': idx})
+        elif e['plan'] == 'rrsp' and e['deduct_from_year'] > e['year']:
             deferred.append({'role': e['role'], 'amount': e['amount'],
                              'claimable_from': e['deduct_from_year'] - start_year})
     return amounts, deferred
@@ -69,3 +78,10 @@ def check_declared_contributions_runnable(entries: List[Dict], start_year: int,
                 f"registered_contributions[{e['id']!r}] is in {e['year']}, "
                 f"outside the projection {start_year}-{last_year}; it would "
                 f"never be booked (issue #488, DP#32).")
+        for c in e.get('claims', ()):
+            if not start_year <= c['year'] <= last_year:
+                raise ValueError(
+                    f"registered_contributions[{e['id']!r}] schedules a claim "
+                    f"in {c['year']}, outside the projection "
+                    f"{start_year}-{last_year}; that slice would never be "
+                    f"claimed (issue #495, DP#32).")
