@@ -212,17 +212,46 @@ def _age_at(birth_date: Optional[str], as_of: str) -> Optional[int]:
     return a.year - b.year - ((a.month, a.day) < (b.month, b.day))
 
 
+def _is_active_employment(inc: Dict, as_of: str) -> bool:
+    """An employment income in effect on ``as_of``: the one activity test
+    shared by the base scalar and its start dates, so the two cannot drift."""
+    if inc["kind"] != "employment":
+        return False
+    if inc["from"] and inc["from"] > as_of:
+        return False
+    if inc["to"] and inc["to"] < as_of:
+        return False
+    return True
+
+
 def _active_employment_income(person: Dict, as_of: str) -> float:
-    total = 0.0
-    for inc in person.get("incomes", []):
-        if inc["kind"] != "employment":
-            continue
-        if inc["from"] and inc["from"] > as_of:
-            continue
-        if inc["to"] and inc["to"] < as_of:
-            continue
-        total += inc["amount"]
-    return total
+    return sum((inc["amount"] for inc in person.get("incomes", [])
+                if _is_active_employment(inc, as_of)), 0.0)
+
+
+def _employment_income_starts(person: Dict, as_of: str) -> List[Dict]:
+    """Issue #492: the start dates of the employment incomes in
+    ``_active_employment_income`` that began during the ``as_of`` calendar
+    year, after January 1 -- ``[{"amount", "from"}]``.
+
+    The base scalar is the annual rate in effect on ``as_of`` and carries no
+    date, and the fold pays it on every day of the year no dated segment
+    covers. Without these dates an income that started in March was paid from
+    January 1 in year 0, while one starting the day after ``as_of`` was
+    prorated by day count (#653). The fold reads each entry as "this part of
+    the base salary is paid only on and after ``from``" (DP#1: keep the date,
+    not a derived figure). The ``amount`` stays the declared annual rate: the
+    fold prorates it once, by day count, so it is never prorated twice.
+
+    An income that started on or before January 1 of the ``as_of`` year is
+    paid for the whole year and yields no entry, so a document without such a
+    start maps exactly as before.
+    """
+    year_start = f"{as_of[:4]}-01-01"
+    return [{"amount": inc["amount"], "from": inc["from"]}
+            for inc in person.get("incomes", [])
+            if _is_active_employment(inc, as_of)
+            and inc["from"] and inc["from"] > year_start]
 
 
 def _future_employment_segments(person: Dict, as_of: str) -> List[Dict]:
@@ -475,6 +504,13 @@ def _map_member(doc: Dict, person_id: str, role: str,
     future_segments = _future_employment_segments(p, as_of)
     if future_segments:
         member["income_segments"] = future_segments
+    # Issue #492: an employment income in the base scalar that started during
+    # the as_of year, after January 1, is paid in year 0 only from its start
+    # date. Absent (every active income started before the year) => key
+    # omitted => no-op.
+    income_starts = _employment_income_starts(p, as_of)
+    if income_starts:
+        member["income_starts"] = income_starts
     if p.get("birth_date"):
         member["birth_year"] = int(p["birth_date"][:4])
     # Note (issue #100): a person admitted as a SIMULATED ADULT member must have
