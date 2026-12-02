@@ -443,3 +443,80 @@ def test_reserve_held_in_an_account_without_nature_still_works(tmp_path):
     assert "nature" not in _account(doc, "p1_tfsa")
     cfg = SimulationConfig.from_dict(_load(doc, tmp_path))
     assert cfg.emergency_reserve_held_in == "tfsa"
+
+
+# ── each tranche of a mixed pot earns its own rate (review on #505) ──────────
+
+def _mixed_pot_doc(*, invested_fields):
+    """$50,000 of cash at 3% beside a $50,000 invested non_reg account."""
+    doc = _example_doc()
+    cash = _account(doc, _CASH_ID)
+    _as_savings(cash, 0.03)
+    cash["balance"]["amount"] = 50_000
+    cash["acb"] = 50_000
+    invested = copy.deepcopy(cash)
+    for key in ("nature", "interest_rate"):
+        invested.pop(key)
+    invested["id"] = "joint_brokerage"
+    invested.update(invested_fields)
+    doc["accounts"].append(invested)
+    return doc
+
+
+def _grow_one_year(cfg, *, pot, atr):
+    """Drive the real ``non_reg_growth`` rule once on ``pot`` dollars, with the
+    cash share ``SimState.initial`` derives from ``cfg``."""
+    from test_issue_291_non_reg_mer_expected_return import _ctx
+    from rule_registry import RULES, YearWorkingState
+
+    ws = YearWorkingState(year=0)
+    ws.new_nonreg_bal = pot
+    ws.non_reg_cash_share = SimState.initial(cfg).non_reg_cash_share
+    ctx = _ctx(cfg, atr=atr)
+    RULES['non_reg_growth'](ws, ctx)
+    return ws, ctx
+
+
+def test_cash_tranche_pays_no_fee_and_gets_no_override_of_the_invested_account(tmp_path):
+    """The invested account declares expected_return 10% and mer 2%. The
+    contract maps both as whole-pot terms: the override's extra return
+    ``50,000 x (0.10 - 0.07)`` and the fee ``50,000 x 0.02`` are each divided
+    by the whole $100,000 pot. So the rule's pot rate, ``atr + shift - mer +
+    s x (cash - atr)``, gives each tranche its own rate:
+
+    - cash:     50,000 x 0.03 x (1 - 0.40)                 =   900
+    - invested: 50,000 x (0.062 + (0.10 - 0.07) - 0.02)   = 3,600
+
+    If the cash dollars also carried the invested account's shift and fee,
+    the cash tranche would earn 50,000 x (0.018 + 0.03 - 0.02) = 1,400 and
+    the pot would grow by 5,000, not 4,500."""
+    doc = _mixed_pot_doc(invested_fields={"expected_return": 0.10, "mer": 0.02})
+    cfg = SimulationConfig.from_dict(_load(doc, tmp_path))
+    # The mapping spreads both declarations over the whole pot, cash included.
+    assert cfg.account_return_overrides["non_reg"] == {
+        "override_balance": 50_000, "weighted_rate_sum": pytest.approx(5_000)}
+    assert cfg.account_mer_drag["non_reg"]["mer_rate"] == pytest.approx(0.01)
+    assert cfg.account_non_reg_cash == {"balance": 50_000, "rate": 0.03,
+                                        "all_cash": False}
+
+    ws, ctx = _grow_one_year(cfg, pot=100_000.0, atr=0.062)
+    assert ws.non_reg_cash_share == 0.5
+    assert ctx.investment_return == 0.07 and ctx.primary_marginal_rate == 0.40
+    cash_tranche = 50_000 * 0.03 * (1 - 0.40)
+    invested_tranche = 50_000 * (0.062 + (0.10 - 0.07) - 0.02)
+    assert ws.new_nonreg_bal == pytest.approx(
+        100_000 + cash_tranche + invested_tranche, rel=1e-12)
+    assert ws.new_nonreg_bal == pytest.approx(104_500, rel=1e-12)
+
+
+def test_all_cash_pot_has_no_fee_and_no_override(tmp_path):
+    """A pot that is all cash carries no MER and no return override (the cash
+    account refuses both), so it grows at exactly its after-tax interest."""
+    doc = _example_doc()
+    _as_savings(_account(doc, _CASH_ID), 0.03)
+    cfg = SimulationConfig.from_dict(_load(doc, tmp_path))
+    assert "non_reg" not in cfg.account_mer_drag
+    assert "non_reg" not in cfg.account_return_overrides
+    ws, _ = _grow_one_year(cfg, pot=100_000.0, atr=0.062)
+    assert ws.non_reg_cash_share == 1.0
+    assert ws.new_nonreg_bal == pytest.approx(100_000 * (1 + 0.03 * 0.60), rel=1e-12)
