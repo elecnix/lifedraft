@@ -376,19 +376,27 @@ class TestSweepRows(unittest.TestCase):
 class TestSelfFundedRunway(unittest.TestCase):
     """Unit coverage of the runway pair the sweep publishes."""
 
-    def test_own_money_alone_lasts_no_longer_than_with_the_benefit(self):
+    @staticmethod
+    def _runways(living_costs):
         from disability_runway import disability_runway
         # 114 months from age 50 ends before the retirement year (age 60).
         doc = _doc(coverage=_coverage(), event=_event(duration_months=114))
+        doc["household_budget"]["annual_living_costs"] = living_costs
         rw = disability_runway(doc)
-        self.assertTrue(rw["engaged"])
-        own = rw["self_funded"]
-        covered = rw["with_coverage"]
-        # Survival is reported as None (the household never ruins); a ruin as
-        # months. Own money alone can only ruin sooner or as soon.
-        if covered["runway_months"] is not None:
-            self.assertIsNotNone(own["runway_months"])
-            self.assertLessEqual(own["runway_months"], covered["runway_months"])
+        assert rw["engaged"]
+        return rw["self_funded"]["runway_months"], rw["with_coverage"]["runway_months"]
+
+    def test_the_benefit_is_what_keeps_the_household_solvent(self):
+        # At this spending, the coverage carries the household through working
+        # life (None: no ruin) while its own money alone runs out.
+        own, covered = self._runways(150_000)
+        self.assertIsNone(covered)
+        self.assertIsNotNone(own)
+
+    def test_own_money_alone_ruins_sooner_than_with_the_benefit(self):
+        own, covered = self._runways(200_000)
+        self.assertIsNotNone(covered)
+        self.assertLess(own, covered)
 
     def test_no_event_is_refused(self):
         from disability_runway import disability_runway
