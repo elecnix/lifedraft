@@ -37,7 +37,7 @@ Usage:
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, NamedTuple, Optional, Tuple
 from copy import deepcopy
 from pathlib import Path
 
@@ -686,6 +686,45 @@ def _income_shock_active_for_year(base_amount: float, segments: Optional[List[Di
     return actual < baseline - 1e-6
 
 
+class MemberYearIncome(NamedTuple):
+    """One member's income figures for one calendar year (issue #492)."""
+    income: float           # taxable: segments + the base on uncovered days
+    earned: float           # the RRSP-room base (ITA s.146(1) kinds only)
+    self_employment: float  # the #978 contribution-stack base
+    shock: bool             # #761: an override pays less than the baseline
+
+
+def _member_year_income(base_amount: float, member: Dict, calendar_year: int,
+                        salary_growth: float, year_index: int) -> MemberYearIncome:
+    """Issue #492: every income figure the folds read for one member and one
+    year, from one place.
+
+    The yearly fold (``simulate_year``) and the monthly fold
+    (``FamilySimulation._run_monthly``) both need the member's taxable and
+    earned income, the self-employment slice and the shock flag. Each of them
+    used to call the four readers itself, so a new input (such as
+    ``income_starts``) had to be threaded through two copies, and a reader
+    missed in one copy left the two folds disagreeing. Both now call this.
+
+    ``member`` is the member's config dict; its ``income_segments`` and
+    ``income_starts`` keys are optional (absent = none declared).
+    """
+    segments = member.get('income_segments')
+    starts = member.get('income_starts')
+    income, earned = _income_components_for_year(
+        base_amount, segments, calendar_year, salary_growth, year_index,
+        base_starts=starts)
+    return MemberYearIncome(
+        income=income,
+        earned=earned,
+        self_employment=_self_employment_income_for_year(
+            base_amount, segments, calendar_year, salary_growth, year_index),
+        shock=_income_shock_active_for_year(
+            base_amount, segments, calendar_year, salary_growth, year_index,
+            base_starts=starts),
+    )
+
+
 def _private_loan_interest_for(
         cfg, sim_year: int, primary_member: dict, spouse_member: dict
 ) -> Tuple[float, float, float, float]:
@@ -1252,10 +1291,9 @@ def _extra_adult_specs(cfg, sim_year: int, salary_growth: float, year: int,
     from tax_calculator import tax_on_income
     specs = []
     for adult in cfg.adults()[2:]:
-        income, earned = _income_components_for_year(
-            adult.get('gross_income', 0.0), adult.get('income_segments'),
-            sim_year, salary_growth, year,
-            base_starts=adult.get('income_starts'))
+        adult_year = _member_year_income(
+            adult.get('gross_income', 0.0), adult, sim_year, salary_growth, year)
+        income, earned = adult_year.income, adult_year.earned
         tax = tax_on_income(income, year_brackets)
         specs.append({
             'id': adult.get('id', adult.get('role')),
@@ -1319,38 +1357,20 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # not just the base salary-grown flat amount) ──
     primary_member = next((m for m in cfg.family_members if m.get('role') == 'primary'), {})
     spouse_member = next((m for m in cfg.family_members if m.get('role') == 'spouse'), {})
-    primary_income, primary_earned_income = _income_components_for_year(
-        ctx.primary_income, primary_member.get('income_segments'),
-        sim_year, salary_growth, year,
-        base_starts=primary_member.get('income_starts'))
-    spouse_income, spouse_earned_income = _income_components_for_year(
-        ctx.spouse_income, spouse_member.get('income_segments'),
-        sim_year, salary_growth, year,
-        base_starts=spouse_member.get('income_starts'))
-    # Issue #978: each member's SELF-EMPLOYMENT income slice for the year --
-    # the base for the mandatory Quebec self-employed contribution stack
-    # (QPP both halves + QPIP self-employed + individual HSF) the working-phase
-    # cash flow charges below. $0 for a member with no `kind == 'self_employment'`
-    # segment (DP#32 absence-safe), so the golden household (employment only) is
-    # a strict no-op.
-    primary_self_emp = _self_employment_income_for_year(
-        ctx.primary_income, primary_member.get('income_segments'),
-        sim_year, salary_growth, year)
-    spouse_self_emp = _self_employment_income_for_year(
-        ctx.spouse_income, spouse_member.get('income_segments'),
-        sim_year, salary_growth, year)
-    # Issue #761: a working-life year whose income is reduced below baseline
-    # by a dated decisions.income[] shock -- compresses the discretionary
-    # portion of living_costs in apply_solvency when a split is declared.
-    income_shock_active = (
-        _income_shock_active_for_year(
-            ctx.primary_income, primary_member.get('income_segments'),
-            sim_year, salary_growth, year,
-            base_starts=primary_member.get('income_starts'))
-        or _income_shock_active_for_year(
-            ctx.spouse_income, spouse_member.get('income_segments'),
-            sim_year, salary_growth, year,
-            base_starts=spouse_member.get('income_starts')))
+    # Issue #978: ``self_employment`` is the base for the mandatory Quebec
+    # self-employed contribution stack the working-phase cash flow charges
+    # below ($0 without a self_employment segment, DP#32 absence-safe).
+    # Issue #761: ``shock`` compresses the discretionary portion of
+    # living_costs in apply_solvency when a split is declared.
+    p_year = _member_year_income(ctx.primary_income, primary_member,
+                                 sim_year, salary_growth, year)
+    s_year = _member_year_income(ctx.spouse_income, spouse_member,
+                                 sim_year, salary_growth, year)
+    primary_income, primary_earned_income = p_year.income, p_year.earned
+    spouse_income, spouse_earned_income = s_year.income, s_year.earned
+    primary_self_emp = p_year.self_employment
+    spouse_self_emp = s_year.self_employment
+    income_shock_active = p_year.shock or s_year.shock
 
     # ── Issue #294 / epic #795 bite 1: retirement transition ──
     # Once a member reaches retirement_age, stop their employment income
@@ -2565,14 +2585,12 @@ class FamilySimulation:
             # lump-sum's own calendar year (start_year) the same way the
             # per-year loop below does -- a job-loss scenario whose window
             # opens at year 0 must apply to the year-0 allocation too.
-            primary_income, primary_earned_income = _income_components_for_year(
-                self._primary_income, primary_member.get('income_segments'),
-                self.start_year, salary_growth, 0,
-                base_starts=primary_member.get('income_starts'))
-            spouse_income, spouse_earned_income = _income_components_for_year(
-                self._spouse_income, spouse_member.get('income_segments'),
-                self.start_year, salary_growth, 0,
-                base_starts=spouse_member.get('income_starts'))
+            p_year = _member_year_income(self._primary_income, primary_member,
+                                         self.start_year, salary_growth, 0)
+            s_year = _member_year_income(self._spouse_income, spouse_member,
+                                         self.start_year, salary_growth, 0)
+            primary_income, primary_earned_income = p_year.income, p_year.earned
+            spouse_income, spouse_earned_income = s_year.income, s_year.earned
             primary_rate = marginal_rate(primary_income, self.brackets)
             spouse_rate = marginal_rate(spouse_income, self.brackets) if spouse_income > 0 else 0
             canada = state.jurisdiction_state.get('canada', {})
@@ -2732,38 +2750,17 @@ class FamilySimulation:
 
             # ── Compute incomes for this year (issue #674: dated
             # income_segments, not just the base salary-grown flat amount) ──
-            primary_income, primary_earned_income = _income_components_for_year(
-                self._primary_income, primary_member.get('income_segments'),
-                sim_year, salary_growth, year,
-                base_starts=primary_member.get('income_starts'))
-            spouse_income, spouse_earned_income = _income_components_for_year(
-                self._spouse_income, spouse_member.get('income_segments'),
-                sim_year, salary_growth, year,
-                base_starts=spouse_member.get('income_starts'))
-            # Issue #978: each member's SELF-EMPLOYMENT income slice for the
-            # year -- the base for the mandatory Quebec self-employed
-            # contribution stack the working-phase cash flow charges below.
-            # $0 for a member with no `kind == 'self_employment'` segment
-            # (DP#32 absence-safe), so the golden household is a no-op.
-            primary_self_emp = _self_employment_income_for_year(
-                self._primary_income, primary_member.get('income_segments'),
-                sim_year, salary_growth, year)
-            spouse_self_emp = _self_employment_income_for_year(
-                self._spouse_income, spouse_member.get('income_segments'),
-                sim_year, salary_growth, year)
-            # Issue #761: a working-life year whose income is reduced below
-            # baseline by a dated decisions.income[] shock -- compresses the
-            # discretionary portion of living_costs in apply_solvency when a
-            # split is declared.
-            income_shock_active = (
-                _income_shock_active_for_year(
-                    self._primary_income, primary_member.get('income_segments'),
-                    sim_year, salary_growth, year,
-                    base_starts=primary_member.get('income_starts'))
-                or _income_shock_active_for_year(
-                    self._spouse_income, spouse_member.get('income_segments'),
-                    sim_year, salary_growth, year,
-                    base_starts=spouse_member.get('income_starts')))
+            # The same per-member figures as the yearly fold (#978
+            # self-employment stack base, #761 shock flag), from one helper.
+            p_year = _member_year_income(self._primary_income, primary_member,
+                                         sim_year, salary_growth, year)
+            s_year = _member_year_income(self._spouse_income, spouse_member,
+                                         sim_year, salary_growth, year)
+            primary_income, primary_earned_income = p_year.income, p_year.earned
+            spouse_income, spouse_earned_income = s_year.income, s_year.earned
+            primary_self_emp = p_year.self_employment
+            spouse_self_emp = s_year.self_employment
+            income_shock_active = p_year.shock or s_year.shock
 
             # ── Issue #294 / epic #795 bite 1: retirement transition ──
             # Once a member reaches retirement_age, stop their employment
