@@ -229,6 +229,18 @@ def _active_employment_income(person: Dict, as_of: str) -> float:
                 if _is_active_employment(inc, as_of)), 0.0)
 
 
+def _active_employment_dates(person: Dict, as_of: str, field: str,
+                             after: str) -> List[Dict]:
+    """``[{"amount", field}]`` for each employment income in
+    ``_active_employment_income`` whose ``field`` date is set and later than
+    ``after`` (ISO dates compare as strings; ``""`` admits any set date). The
+    one reader behind ``income_starts`` (#492) and ``income_stops`` (#517)."""
+    return [{"amount": inc["amount"], field: inc[field]}
+            for inc in person.get("incomes", [])
+            if _is_active_employment(inc, as_of)
+            and inc[field] and inc[field] > after]
+
+
 def _employment_income_starts(person: Dict, as_of: str) -> List[Dict]:
     """Issue #492: the start dates of the employment incomes in
     ``_active_employment_income`` that began during the ``as_of`` calendar
@@ -247,11 +259,23 @@ def _employment_income_starts(person: Dict, as_of: str) -> List[Dict]:
     paid for the whole year and yields no entry, so a document without such a
     start maps exactly as before.
     """
-    year_start = f"{as_of[:4]}-01-01"
-    return [{"amount": inc["amount"], "from": inc["from"]}
-            for inc in person.get("incomes", [])
-            if _is_active_employment(inc, as_of)
-            and inc["from"] and inc["from"] > year_start]
+    return _active_employment_dates(person, as_of, "from", f"{as_of[:4]}-01-01")
+
+
+def _employment_income_stops(person: Dict, as_of: str) -> List[Dict]:
+    """Issue #517: the end dates of the employment incomes in
+    ``_active_employment_income`` that declare one -- ``[{"amount", "to"}]``.
+
+    The mirror of ``_employment_income_starts`` (#492). The base scalar is the
+    annual rate in effect on ``as_of`` and carries no date, so without these
+    entries an income's ``to`` reached no reader after the ``as_of`` year and
+    the salary was paid until the retirement age, whatever end the contract
+    declared. The fold reads each entry as "this part of the base salary is
+    not paid on and after ``to``", in every year (DP#1: keep the date). An
+    active income with no ``to`` yields no entry, so a document without an end
+    date maps exactly as before.
+    """
+    return _active_employment_dates(person, as_of, "to", "")
 
 
 def _ended_employment_incomes(person: Dict, as_of: str) -> List[Dict]:
@@ -539,6 +563,12 @@ def _map_member(doc: Dict, person_id: str, role: str,
     income_ended = _ended_employment_incomes(p, as_of)
     if income_ended:
         member["income_ended"] = income_ended
+    # Issue #517: an employment income in the base scalar that declares an
+    # end date stops being paid on it, in whatever year it falls. Absent (no
+    # active income declares a `to`) => key omitted => no-op.
+    income_stops = _employment_income_stops(p, as_of)
+    if income_stops:
+        member["income_stops"] = income_stops
     if p.get("birth_date"):
         member["birth_year"] = int(p["birth_date"][:4])
     # Note (issue #100): a person admitted as a SIMULATED ADULT member must have

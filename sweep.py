@@ -104,6 +104,19 @@ _SCALAR_ALIASES = {
 }
 
 
+#: Issue #517: ``retirement_age.<person_id>`` sweeps one person's retirement
+#: age. The contract declares it as ``decisions.retirement_age[]`` candidates,
+#: and the adapter reads the first; the axis sets the person's whole
+#: ``candidate_ages`` list to ``[value]`` so the swept age is the one the run
+#: uses, never a candidate beside a stale first one.
+_RETIREMENT_AGE_AXIS = "retirement_age."
+
+
+def _axis_value(axis: str, value: Any) -> Any:
+    """The value written at the axis's path(s) for one swept value."""
+    return [value] if axis.startswith(_RETIREMENT_AGE_AXIS) else value
+
+
 def _expand_axis(doc: Dict, axis: str) -> List[str]:
     """Expand a sweep key into the concrete dotted contract path(s) it sets.
 
@@ -114,6 +127,19 @@ def _expand_axis(doc: Dict, axis: str) -> List[str]:
     is a loud error, not an empty sweep (DP#32)."""
     if axis in _SCALAR_ALIASES:
         return [_SCALAR_ALIASES[axis]]
+    if axis.startswith(_RETIREMENT_AGE_AXIS):
+        person = axis[len(_RETIREMENT_AGE_AXIS):]
+        paths = [f"decisions.retirement_age.{i}.candidate_ages"
+                 for i, cand in enumerate(doc["decisions"]["retirement_age"])
+                 if cand["person"] == person]
+        if len(paths) != 1:
+            raise SweepPathError(
+                f"sweep axis {axis!r} does not resolve: decisions.retirement_age "
+                f"declares {len(paths)} candidacies for person {person!r}, and the "
+                f"axis needs exactly one to pin. Declare that person's "
+                f"retirement_age candidacy first (issue #517, DP#32)."
+            )
+        return paths
     if axis == "mortgage_rate":
         paths = [
             f"liabilities.{i}.rate"
@@ -325,7 +351,7 @@ def _row(doc: Dict, axis: str, path_group: List[str], value: Any,
         # voi._with_value deep-copies, so the base doc is never mutated and each
         # path lands on the copy the previous one returned (DP#9: one shared
         # pointer-set implementation, not a second spelling here).
-        doc_v = voi._with_value(doc_v, _to_pointer(path), value)
+        doc_v = voi._with_value(doc_v, _to_pointer(path), _axis_value(axis, value))
     internal = input_contract.to_internal_config(doc_v)
     results = run_optimization(internal, objective=objective,
                                include_year_by_year=False)  # score-only caller -- skip year_by_year serialization, #1058
@@ -387,6 +413,10 @@ def _candidate_fields(prefix: str, result: Optional[Dict], identity=None) -> Dic
         f"{prefix}_objective_score": (result.get("objective_score", result.get("net_benefit"))
                                       if result is not None else None),
         f"{prefix}_label": result.get("label") if result is not None else None,
+        # Issue #517: the candidate's after-tax estate, so a row answers "what
+        # is left at this value" beside "does it hold". None when absent.
+        f"{prefix}_after_tax_estate": (result["after_tax_estate"]
+                                       if result is not None else None),
         **_summary_fields(prefix, summary, _DRAWDOWN_FIELDS),
         **_summary_fields(prefix, solvency, _SOLVENCY_FIELDS),
     }
@@ -436,6 +466,13 @@ def _prepare_axis(doc: Dict, axis: str, values: List[Any]) -> List[str]:
     path_group = _expand_axis(doc, axis)
     for path in path_group:
         resolve_leaf(doc, path)  # loud failure here if any target is bad
+    if axis.startswith(_RETIREMENT_AGE_AXIS):
+        fractional = [v for v in values if v != int(v)]
+        if fractional:
+            raise SweepPathError(
+                f"sweep axis {axis!r} declares fractional ages {fractional}: a "
+                f"retirement age is a whole number of years (issue #517)."
+            )
     return path_group
 
 
@@ -614,13 +651,56 @@ def format_sweep_table(axis: str, rows: List[Dict[str, Any]],
     return "\n".join(lines)
 
 
+def earliest_solvent(rows: List[Dict[str, Any]], prefix: str) -> Dict[str, Any]:
+    """Issue #517: the smallest swept value from which every larger swept
+    value is solvent for ``prefix`` (``plan`` or ``winner``), and that row's
+    after-tax estate.
+
+    Asked of a retirement-age axis it is the earliest age at which the plan
+    holds. A solvent value below a ruined one is not the answer: the plan does
+    not hold from there on. ``value`` None with ``engaged`` True means the
+    largest swept value is ruined. ``engaged`` False means at least one row's
+    solvency was not checked, so no value can be read (DP#32)."""
+    ordered = sorted(rows, key=lambda r: r["value"])
+    if not all(r[f"{prefix}_solvency_engaged"] for r in ordered):
+        return {"engaged": False, "value": None, "after_tax_estate": None}
+    frontier = None
+    for row in reversed(ordered):
+        if row[f"{prefix}_ruined"]:
+            break
+        frontier = row
+    if frontier is None:
+        return {"engaged": True, "value": None, "after_tax_estate": None}
+    return {"engaged": True, "value": frontier["value"],
+            "after_tax_estate": frontier[f"{prefix}_after_tax_estate"]}
+
+
+def format_frontier(axis: str, rows: List[Dict[str, Any]]) -> str:
+    """One line per family: the earliest solvent value and its estate."""
+    lines = []
+    for prefix in ("plan", "winner"):
+        f = earliest_solvent(rows, prefix)
+        if not f["engaged"]:
+            text = "solvency not checked on every row"
+        elif f["value"] is None:
+            text = "ruined at the largest swept value"
+        else:
+            text = (f"earliest solvent {f['value']:g}, after-tax estate "
+                    f"${f['after_tax_estate']:,.0f}")
+        lines.append(f"  {prefix}: {text}")
+    return f"{axis}:\n" + "\n".join(lines)
+
+
 def format_all(report: Dict[str, List[Dict[str, Any]]],
                objective_name: str = "max_net_benefit") -> str:
     if not report:
         return "No sweeps declared under sensitivity.sweeps."
-    return "\n\n".join(
-        format_sweep_table(axis, rows, objective_name) for axis, rows in report.items()
-    )
+    blocks = [format_sweep_table(axis, rows, objective_name)
+              for axis, rows in report.items()]
+    # Issue #517: a retirement-age axis answers "how early can I stop".
+    blocks += [format_frontier(axis, rows) for axis, rows in report.items()
+               if axis.startswith(_RETIREMENT_AGE_AXIS)]
+    return "\n\n".join(blocks)
 
 
 def _main() -> None:
