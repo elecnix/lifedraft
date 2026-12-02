@@ -21,6 +21,7 @@ round numbers, role-based names (DP#4/DP#15).
 """
 from __future__ import annotations
 
+import copy
 import os
 import sys
 
@@ -33,6 +34,8 @@ import sweep
 from decumulation import summarize_drawdown_shortfall
 from liquidation_waterfall import solvency_of, summarize_solvency
 from trajectory_invariants import run_invariant
+from simulation_config import SimulationConfig
+from simulation_state import SimState
 from year_result import YearResult
 
 from test_golden_trajectory_581 import (
@@ -88,7 +91,17 @@ def test_a_projection_ruined_in_its_final_year_reports_the_drawdown_shortfall(
     the report. Both summaries must then agree that the money ran out, and on
     how much spending went unmet (nothing but spending is owed in these
     retirement years: the mortgage is long paid off)."""
-    full = _run_golden(_overspending_household(spend, with_cash=with_cash))
+    cfg = _overspending_household(spend, with_cash=with_cash)
+    if with_cash:
+        # The variant must engage #498, not run the invested case a second
+        # time under another name: the engine reads a cash share from it, and
+        # the cash, compounding at its own rate, moves the projection.
+        assert SimState.initial(SimulationConfig.from_dict(
+            copy.deepcopy(cfg))).non_reg_cash_share > 0.0
+        invested = _run_golden(_overspending_household(spend))
+        assert [r.total_assets for r in _run_golden(copy.deepcopy(cfg))] != \
+            [r.total_assets for r in invested]
+    full = _run_golden(cfg)
     first_ruin = next((r.year for r in full if r.ruined), None)
     assert first_ruin is not None, (
         f"spend {spend} no longer ruins the household; re-examine the fixture")
