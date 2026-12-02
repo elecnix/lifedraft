@@ -686,6 +686,31 @@ def _income_shock_active_for_year(base_amount: float, segments: Optional[List[Di
     return actual < baseline - 1e-6
 
 
+def _ended_employment_income_for_year(ended: Optional[List[Dict]],
+                                      calendar_year: int) -> float:
+    """Issue #514: the year's pay from the member's ``income_ended`` -- the
+    employment incomes that ended before ``as_of`` in the ``as_of`` year.
+
+    Each entry is an annual rate over ``[from, to)``; it is paid by day count
+    on the days that window shares with ``calendar_year``. These incomes are
+    not part of the base scalar, so the sum is added to the base and the
+    segments rather than blended with them. No growth applies: the rate is
+    the one declared for that window. Pure function (DP#3).
+    """
+    from datetime import date
+
+    year_start = date(calendar_year, 1, 1)
+    year_end = date(calendar_year + 1, 1, 1)
+    days_in_year = (year_end - year_start).days
+    total = 0.0
+    for inc in (ended or []):
+        start = max(date.fromisoformat(inc["from"]), year_start)
+        end = min(date.fromisoformat(inc["to"]), year_end)
+        if end > start:
+            total += inc["amount"] * (end - start).days / days_in_year
+    return total
+
+
 class MemberYearIncome(NamedTuple):
     """One member's income figures for one calendar year (issue #492)."""
     income: float           # taxable: segments + the base on uncovered days
@@ -706,14 +731,21 @@ def _member_year_income(base_amount: float, member: Dict, calendar_year: int,
     ``income_starts``) had to be threaded through two copies, and a reader
     missed in one copy left the two folds disagreeing. Both now call this.
 
-    ``member`` is the member's config dict; its ``income_segments`` and
-    ``income_starts`` keys are optional (absent = none declared).
+    ``member`` is the member's config dict; its ``income_segments``,
+    ``income_starts`` and ``income_ended`` keys are optional (absent = none
+    declared).
     """
     segments = member.get('income_segments')
     starts = member.get('income_starts')
     income, earned = _income_components_for_year(
         base_amount, segments, calendar_year, salary_growth, year_index,
         base_starts=starts)
+    # Issue #514: employment that ended earlier in the as_of year is paid on
+    # its own days, on top of the base; it is employment, so it is earned.
+    ended = _ended_employment_income_for_year(
+        member.get('income_ended'), calendar_year)
+    income += ended
+    earned += ended
     return MemberYearIncome(
         income=income,
         earned=earned,
