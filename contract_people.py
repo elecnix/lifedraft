@@ -254,6 +254,28 @@ def _employment_income_starts(person: Dict, as_of: str) -> List[Dict]:
             and inc["from"] and inc["from"] > year_start]
 
 
+def _ended_employment_incomes(person: Dict, as_of: str) -> List[Dict]:
+    """Issue #514: the employment incomes that ended during the ``as_of``
+    calendar year, before ``as_of`` -- ``[{"amount", "from", "to"}]``.
+
+    ``_is_active_employment`` reads such an income as inactive, so it is not in
+    the base scalar, and it did not start after ``as_of``, so it is not a
+    future segment either. Yet year 0 is the whole ``as_of`` calendar year, and
+    the job paid a salary on its days in it. Without this list the income
+    vanished from year 0, silently (the "date window that skips" trap).
+
+    Each entry keeps the declared annual rate and its ``[from, to)`` window
+    (DP#1); the fold pays it by day count on the days the window shares with
+    the year, in addition to the base. An income whose ``to`` is on or before
+    January 1 of the ``as_of`` year has no day in it and yields no entry.
+    """
+    year_start = f"{as_of[:4]}-01-01"
+    return [{"amount": inc["amount"], "from": inc["from"], "to": inc["to"]}
+            for inc in person.get("incomes", [])
+            if inc["kind"] == "employment"
+            and inc["to"] and year_start < inc["to"] < as_of]
+
+
 def _future_employment_segments(person: Dict, as_of: str) -> List[Dict]:
     """Issue #653: the employment incomes whose ``from`` starts strictly AFTER
     ``as_of`` -- returned as dated ``income_segments`` for the engine.
@@ -511,6 +533,12 @@ def _map_member(doc: Dict, person_id: str, role: str,
     income_starts = _employment_income_starts(p, as_of)
     if income_starts:
         member["income_starts"] = income_starts
+    # Issue #514: an employment income that ended earlier in the as_of year is
+    # paid for its days in year 0, outside the base scalar. Absent (no such
+    # income) => key omitted => no-op.
+    income_ended = _ended_employment_incomes(p, as_of)
+    if income_ended:
+        member["income_ended"] = income_ended
     if p.get("birth_date"):
         member["birth_year"] = int(p["birth_date"][:4])
     # Note (issue #100): a person admitted as a SIMULATED ADULT member must have
