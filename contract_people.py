@@ -783,11 +783,15 @@ def _map_member(doc: Dict, person_id: str, role: str,
         if cand["person"] == person_id and cand["candidate_ages"]:
             member["retirement_age"] = cand["candidate_ages"][0]
     # Issue #516: the fold stops a retired member's income, benefits included,
-    # so a disability that reaches retirement would lose them silently.
+    # so a disability that reaches retirement would lose them silently. Check
+    # against the EARLIEST age declared for the person, as the horizon gate and
+    # the CPP estimate do: any declared candidate may be the one a run uses.
+    declared_ages = [age for cand in doc["decisions"]["retirement_age"]
+                     if cand["person"] == person_id
+                     for age in cand["candidate_ages"]]
     refuse_past_retirement(
         person_id, disability, int(p["birth_date"][:4]) if disability else None,
-        member["retirement_age"] if "retirement_age" in member
-        else _DEFAULT_RETIREMENT_AGE)
+        min(declared_ages) if declared_ages else _DEFAULT_RETIREMENT_AGE)
 
     # Issue #764 (simple case): carry this taxed member's eligible tuition
     # per year so simulation can apply their OWN federal tuition credit.

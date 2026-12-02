@@ -204,6 +204,15 @@ class TestLoudRefusals(unittest.TestCase):
             duration_months=108, partial_return={"salary_fraction": 0.5, "months": 12})),
             "retires them")
 
+    def test_the_earliest_declared_retirement_age_bounds_the_event(self):
+        # 108 months from age 50 ends at 59; a later first candidate does not
+        # hide the earlier one a run may use.
+        doc = _doc(coverage=_coverage(), event=_event(duration_months=108))
+        doc["decisions"]["retirement_age"] = [
+            c for c in doc["decisions"]["retirement_age"] if c["person"] != "p1"
+        ] + [{"person": "p1", "candidate_ages": [65, 58]}]
+        self._refused(doc, "age 58")
+
     def test_out_of_range_values_a_sweep_can_write(self):
         # A sweep row re-maps its document through to_internal_config, which
         # validates the schema, so a swept zero-month event cannot vanish.
