@@ -357,6 +357,9 @@ class YearWorkingState:
     # 0.0 for a household with no taken product (DP#32). Read by
     # apply_deposit_product_growth, which grows it at its rate_schedule.
     opening_deposit_product_balance: float = 0.0
+    # Issue #498: SimState.non_reg_cash_share, a fixed composition the fold
+    # carries unchanged. 0.0 for a household with no cash account (DP#13).
+    non_reg_cash_share: float = 0.0
     # Issue #689: the revolving credit facility's DRAWN balance (universal,
     # SimState top-level, same reasoning as opening_heloc_balance -- this is
     # a distinct facility from the mortgage-paired HELOC, never merged with
@@ -1115,6 +1118,7 @@ class YearWorkingState:
         # issue #936: carry the deposit-product balance into the fold (grown by
         # apply_deposit_product_growth). 0.0 for a household with no taken product.
         ws.opening_deposit_product_balance = state.deposit_product_balance
+        ws.non_reg_cash_share = state.non_reg_cash_share
         ws.opening_credit_facility_balance = state.credit_facility_balance
         # issue #763: carry each consumer loan's opening balance into the
         # fold (parallel to ctx.config.consumer_loans by index).

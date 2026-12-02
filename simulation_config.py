@@ -709,6 +709,16 @@ class SimulationConfig:
     #   mer_drag[kind] = {'mer_rate': float}  # balance-weighted avg MER
     account_mer_drag: Dict = field(default_factory=dict)
 
+    # Issue #498: the non_reg accounts that declare nature 'cash'. Empty when
+    # none does -- the pot grows at the portfolio rate as before (DP#13).
+    #   non_reg_cash = {'balance': float,  # summed opening cash balance
+    #                   'rate': float,     # balance-weighted gross interest
+    #                   'all_cash': bool,  # every non_reg account is cash
+    #                   'reserve_host_balance': float}  # only when the
+    #                   # emergency reserve is held in a cash account
+    # SimState.initial turns it into the cash share of the pot.
+    account_non_reg_cash: Dict = field(default_factory=dict)
+
     # Issue #142: per-account s.20(1)(e) management fees, pot-keyed. Defaults
     # to empty -- a household that declares no `management_fee` pays no fee
     # and books no deduction (today's behaviour; keeps the golden invariant

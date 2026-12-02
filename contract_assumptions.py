@@ -418,6 +418,17 @@ def map_emergency_reserve(doc: Dict, spouse_id: Optional[str]) -> Dict[str, Any]
                     f"account that does not exist. Declared account ids: "
                     f"{sorted(a['id'] for a in doc.get('accounts', []))}."
                 )
+            # Issue #498: a reserve is cash. An account declared to hold
+            # invested securities cannot host it; an account with no declared
+            # nature still can, as before (DP#13).
+            if hosts[0].get("nature") == "invested":
+                raise ContractAdaptationError(
+                    f"assumptions.emergency_reserve.held_in = {held_in_id!r}, "
+                    f"but that account declares nature 'invested'. The reserve "
+                    f"is money held out of the market at emergency_reserve.rate "
+                    f"(#688); it cannot sit in an account declared to hold "
+                    f"securities (#498, DP#32). Point held_in at a cash account."
+                )
             held_in_kind = hosts[0]["kind"]
             # #643: the engine holds ONE pot per kind, and the primary's TFSA
             # and the spouse's are separate pots. Attribute a TFSA reserve to

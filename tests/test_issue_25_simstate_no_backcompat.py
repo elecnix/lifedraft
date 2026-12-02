@@ -152,6 +152,11 @@ class TestNoCanadaFieldsAtSimStateTopLevel(unittest.TestCase):
             # fact that means the same thing in every jurisdiction; the
             # interest-tax character is applied at the growth rule, not here.
             'deposit_product_balance',
+            # Issue #498: the share of the non_reg pot held in cash accounts.
+            # Universal: a savings account earning interest means the same thing
+            # in every jurisdiction; the interest-tax character is applied at
+            # the growth rule, not here.
+            'non_reg_cash_share',
             # Issue #967: the outstanding balances of mid-horizon mortgages
             # originated by properties' `purchase.financing`, parallel to
             # SimulationConfig.properties. Universal, same reasoning as

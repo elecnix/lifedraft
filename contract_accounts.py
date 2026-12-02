@@ -53,6 +53,108 @@ def _resolve_product_rules(product):
     return _resolve(product)
 
 
+def _map_non_reg_cash(doc: Dict) -> Dict[str, Any]:
+    """Issue #498: the cash share of the non_reg pot, from the accounts that
+    declare ``nature: "cash"``.
+
+    Returns ``{}`` when no account declares the cash nature, so the config is
+    unchanged and the pot grows at the portfolio rate as before (DP#13).
+    Otherwise ``{'balance', 'rate', 'all_cash'}``, plus ``reserve_host_balance``
+    when ``assumptions.emergency_reserve.held_in`` names one of the cash
+    accounts:
+
+    - ``balance``: the summed opening balance of the cash accounts. The engine
+      keeps ONE non_reg pot (#643), so ``SimState.initial`` turns this into the
+      cash share of that pot, after the reserve carve.
+    - ``rate``: their balance-weighted gross interest rate. When every cash
+      account opens at $0 there is no balance to weight by, so their rates
+      must agree; two different rates are refused (DP#32).
+    - ``all_cash``: every non_reg account is cash, so an empty pot is still
+      cash when money arrives in it.
+    - ``reserve_host_balance``: the balance of the cash account that holds the
+      reserve. The reserve is carved from that account alone (it keeps its own
+      ``emergency_reserve.rate``), never from the invested accounts the engine
+      pools with it.
+
+    Every incoherent declaration is refused here, at the mapping boundary
+    (DP#32): an ``interest_rate`` on an account that is not cash, a cash
+    account without an ``interest_rate``, the cash nature on any kind but
+    non_reg (the only pot whose growth rule reads it), and a cash account that
+    also declares fund ``holdings``, an ``expected_return`` or a ``mer`` (each
+    of those prices a portfolio, and would be counted on top of the interest).
+    A negative rate is refused earlier, by the schema's ``minimum``.
+    """
+    cash_balance = 0.0
+    weighted_rate_sum = 0.0
+    rates: List[float] = []
+    cash_ids: Dict[str, float] = {}
+    all_cash = True
+    for acc in doc.get("accounts", []):
+        acc_id = acc["id"]
+        is_cash = acc.get("nature") == "cash"
+        if "interest_rate" in acc and not is_cash:
+            raise ContractAdaptationError(
+                f"Account {acc_id!r} declares interest_rate but its nature is "
+                f"{acc.get('nature')!r}, not 'cash'. Only a cash account earns "
+                f"a declared interest rate; any other account grows at the "
+                f"return model's rate, so the rate would be ignored (#498, "
+                f"DP#32). Declare nature: 'cash' or remove interest_rate.")
+        if acc["kind"] == "non_reg" and not is_cash:
+            all_cash = False
+        if not is_cash:
+            continue
+        if acc["kind"] != "non_reg":
+            raise ContractAdaptationError(
+                f"Account {acc_id!r} (kind={acc['kind']}) declares nature "
+                f"'cash', but only a non_reg account can be cash: the engine "
+                f"grows the other kinds as invested pots and would ignore the "
+                f"cash nature (#498, DP#32).")
+        if "interest_rate" not in acc:
+            raise ContractAdaptationError(
+                f"Account {acc_id!r} declares nature 'cash' without an "
+                f"interest_rate. A cash account grows at its own rate and "
+                f"there is no honest rate to assume; declare it (0 is a valid "
+                f"answer for an account that pays nothing) (#498, DP#32).")
+        if acc["holdings"]:
+            raise ContractAdaptationError(
+                f"Account {acc_id!r} declares nature 'cash' and also holdings "
+                f"{[h['product'] for h in acc['holdings']]}. A cash account "
+                f"holds deposits, not funds; its holdings would price it as a "
+                f"portfolio on top of its interest (#498, DP#32).")
+        for field in ("expected_return", "mer"):
+            if acc.get(field) is not None:
+                raise ContractAdaptationError(
+                    f"Account {acc_id!r} declares nature 'cash' and also "
+                    f"{field}. A cash account earns its interest_rate; "
+                    f"{field} prices a portfolio and would be counted on top "
+                    f"of it (#498, DP#32).")
+        amount = acc["balance"]["amount"]
+        rate = acc["interest_rate"]
+        cash_balance += amount
+        weighted_rate_sum += amount * rate
+        rates.append(rate)
+        cash_ids[acc_id] = amount
+    if not cash_ids:
+        return {}
+    if len(set(rates)) == 1:
+        blended_rate = rates[0]
+    elif cash_balance > 0:
+        blended_rate = weighted_rate_sum / cash_balance
+    else:
+        raise ContractAdaptationError(
+            f"Cash accounts {sorted(cash_ids)} all open at $0 and declare "
+            f"different interest_rate values {sorted(set(rates))}. With no "
+            f"balance to weight them by, the rate the money arriving in the "
+            f"pot earns is unknowable (#498, DP#32). Declare one rate, or the "
+            f"opening balances.")
+    out: Dict[str, Any] = {"balance": cash_balance, "rate": blended_rate,
+                           "all_cash": all_cash}
+    reserve_cfg = doc["assumptions"].get("emergency_reserve")
+    if reserve_cfg and reserve_cfg.get("held_in") in cash_ids:
+        out["reserve_host_balance"] = cash_ids[reserve_cfg["held_in"]]
+    return out
+
+
 def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
     """Issue #823/#691: collect per-account `expected_return`, `locked_until`
     and `mer` overrides into pot-keyed structures the growth and solvency rules
