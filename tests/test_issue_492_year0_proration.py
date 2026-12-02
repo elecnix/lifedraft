@@ -240,5 +240,123 @@ class TestIncomeStartsHelper(unittest.TestCase):
             [{"amount": 30_000, "from": "2026-05-01"}])
 
 
+
+# ─── The income-shock detector (#761) reads the same start dates ──────────
+
+from simulation import _income_shock_active_for_year
+
+
+def _shock_config(*, income_from, segment, time_step="yearly"):
+    """A fabricated household whose 150,000 job started on ``income_from``
+    in 2026, with one dated override segment and a 25% discretionary split,
+    so a detected shock shows as ``solvency_discretionary_compressed``."""
+    return SimulationConfig(
+        projection_years=2, house_value=800_000, mortgage_balance=300_000,
+        mortgage_rate=0.05, amortization_years=25, margin_available=0,
+        savings_rate=0.0, living_costs=54_000, discretionary_fraction=0.25,
+        start_year=2026, time_step=time_step,
+        family_members=[
+            {"role": "primary", "birth_year": 1985, "gross_income": 150_000,
+             "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
+             "income_starts": [{"amount": 150_000, "from": income_from}],
+             "income_segments": [segment]},
+        ],
+    )
+
+
+def _fold_income(segments, starts, year=2026, index=0):
+    return _income_components_for_year(
+        150_000, segments, year, 0.0, index, base_starts=starts)[0]
+
+
+class TestShockDetectorUsesTheStartDate(unittest.TestCase):
+    """#761 defines a shock as an override that pays LESS than the
+    no-override baseline. For an income that started this year that baseline
+    is the prorated salary the fold pays without segments, so the detector
+    must read ``income_starts`` on both sides of its comparison."""
+
+    STARTS_JUL = [{"amount": 150_000, "from": "2026-07-01"}]
+    EI_BEFORE_START = {"kind": "ei", "amount": 20_000,
+                       "from": "2026-01-01", "to": "2026-04-01"}
+
+    def test_ei_paid_before_the_job_started_is_not_a_shock(self):
+        # Without the start date the detector compared 20,000 x 90/365 +
+        # 150,000 x 275/365 with a full 150,000 and called it a shock. The
+        # fold pays 150,000 x 184/365 without the segment and more with it,
+        # so the override ADDS income: no shock.
+        self.assertGreater(_fold_income([self.EI_BEFORE_START], self.STARTS_JUL),
+                           _fold_income(None, self.STARTS_JUL))
+        self.assertFalse(_income_shock_active_for_year(
+            150_000, [self.EI_BEFORE_START], 2026, 0.0, 0,
+            base_starts=self.STARTS_JUL))
+
+    def test_ei_after_the_start_is_still_a_shock(self):
+        ei_after = {"kind": "ei", "amount": 20_000,
+                    "from": "2026-09-01", "to": "2027-01-01"}
+        self.assertTrue(_income_shock_active_for_year(
+            150_000, [ei_after], 2026, 0.0, 0, base_starts=self.STARTS_JUL))
+
+    def test_review_case_raise_before_the_start_is_not_a_shock(self):
+        # The case raised in review: a 100,000 job from 2026-12-01 and a
+        # 100,000 override over January-June. Without the segment the fold
+        # pays 100,000 x 31/365 (8,493); with it, 100,000 x (181 + 31)/365.
+        # The override raises the year's income, so it is not a shock.
+        starts = [{"amount": 100_000, "from": "2026-12-01"}]
+        raise_ = {"kind": "employment", "amount": 100_000,
+                  "from": "2026-01-01", "to": "2026-07-01"}
+        without = _income_components_for_year(
+            100_000, None, 2026, 0.0, 0, base_starts=starts)[0]
+        with_ = _income_components_for_year(
+            100_000, [raise_], 2026, 0.0, 0, base_starts=starts)[0]
+        self.assertAlmostEqual(without, 100_000 * 31 / 365)
+        self.assertAlmostEqual(with_, 100_000 * (181 + 31) / 365)
+        self.assertFalse(_income_shock_active_for_year(
+            100_000, [raise_], 2026, 0.0, 0, base_starts=starts))
+
+    def test_detector_agrees_with_the_fold(self):
+        # The detector and the fold must never disagree: a shock is exactly
+        # "the fold pays less with the segments than without them".
+        cases = [
+            ("2026-07-01", self.EI_BEFORE_START),
+            ("2026-07-01", {"kind": "ei", "amount": 20_000,
+                            "from": "2026-09-01", "to": "2027-01-01"}),
+            ("2026-03-01", {"kind": "employment", "amount": 200_000,
+                            "from": "2026-06-01", "to": None}),
+            ("2026-03-01", {"kind": "ei", "amount": 20_000,
+                            "from": "2026-01-01", "to": "2026-06-01"}),
+        ]
+        for income_from, seg in cases:
+            with self.subTest(income_from=income_from, seg=seg):
+                starts = [{"amount": 150_000, "from": income_from}]
+                self.assertEqual(
+                    _income_shock_active_for_year(
+                        150_000, [seg], 2026, 0.0, 0, base_starts=starts),
+                    _fold_income([seg], starts) < _fold_income(None, starts) - 1e-6)
+
+
+class TestEngineThreadsStartsToTheShockDetector(unittest.TestCase):
+    """Both folds (yearly and monthly) hand ``income_starts`` to the
+    detector, so the compression follows the prorated baseline."""
+
+    def test_no_compression_for_ei_before_the_start(self):
+        for time_step in ("yearly", "monthly"):
+            with self.subTest(time_step=time_step):
+                cfg = _shock_config(
+                    income_from="2026-07-01", time_step=time_step,
+                    segment={"kind": "ei", "amount": 20_000,
+                             "from": "2026-01-01", "to": "2026-04-01"})
+                results = _run(cfg)
+                self.assertEqual(results[0].solvency_discretionary_compressed, 0.0)
+
+    def test_compression_for_ei_after_the_start(self):
+        cfg = _shock_config(
+            income_from="2026-03-01",
+            segment={"kind": "ei", "amount": 20_000,
+                     "from": "2026-09-01", "to": "2027-01-01"})
+        results = _run(cfg)
+        self.assertAlmostEqual(results[0].solvency_discretionary_compressed,
+                               54_000 * 0.25)
+
+
 if __name__ == "__main__":
     unittest.main()

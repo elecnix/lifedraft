@@ -641,7 +641,8 @@ def _self_employed_contribution_stack(
 
 def _income_shock_active_for_year(base_amount: float, segments: Optional[List[Dict]],
                                   calendar_year: int, salary_growth: float,
-                                  year_index: int) -> bool:
+                                  year_index: int,
+                                  base_starts: Optional[List[Dict]] = None) -> bool:
     """Issue #761: True when a dated ``income_segments`` override ACTIVE this
     calendar year reduces this member's income BELOW the no-override baseline
     -- i.e. a job-loss / salary-cut shock, the scenario ``decisions.income[]``
@@ -661,13 +662,28 @@ def _income_shock_active_for_year(base_amount: float, segments: Optional[List[Di
     False -- discretionary compression never fires without a dated shock, so a
     contract that declares a split but runs a no-shock scenario reproduces
     today's numbers byte-for-byte (the DP#32/no-op property #761 requires).
+
+    Issue #492: ``base_starts`` (the member's ``income_starts``) reaches BOTH
+    sides of the comparison. The no-override baseline is what the fold pays
+    without segments, so for an income that started this year it is the
+    prorated salary, not the full annual rate; the actual figure is what the
+    fold pays with the segments. Passing it to one side only would compare a
+    prorated figure with an unprorated one: every part-year starter with any
+    override would read as a shock, even a raise. Without starts the baseline
+    is ``base_amount * (1 + salary_growth) ** year_index``, as before.
     """
     if not segments:
         return False
-    baseline_full_year = base_amount * (1 + salary_growth) ** year_index
+    if base_starts:
+        baseline, _ = _income_components_for_year(
+            base_amount, None, calendar_year, salary_growth, year_index,
+            base_starts=base_starts)
+    else:
+        baseline = base_amount * (1 + salary_growth) ** year_index
     actual, _ = _income_components_for_year(
-        base_amount, segments, calendar_year, salary_growth, year_index)
-    return actual < baseline_full_year - 1e-6
+        base_amount, segments, calendar_year, salary_growth, year_index,
+        base_starts=base_starts)
+    return actual < baseline - 1e-6
 
 
 def _private_loan_interest_for(
@@ -1329,10 +1345,12 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     income_shock_active = (
         _income_shock_active_for_year(
             ctx.primary_income, primary_member.get('income_segments'),
-            sim_year, salary_growth, year)
+            sim_year, salary_growth, year,
+            base_starts=primary_member.get('income_starts'))
         or _income_shock_active_for_year(
             ctx.spouse_income, spouse_member.get('income_segments'),
-            sim_year, salary_growth, year))
+            sim_year, salary_growth, year,
+            base_starts=spouse_member.get('income_starts')))
 
     # ── Issue #294 / epic #795 bite 1: retirement transition ──
     # Once a member reaches retirement_age, stop their employment income
@@ -2740,10 +2758,12 @@ class FamilySimulation:
             income_shock_active = (
                 _income_shock_active_for_year(
                     self._primary_income, primary_member.get('income_segments'),
-                    sim_year, salary_growth, year)
+                    sim_year, salary_growth, year,
+                    base_starts=primary_member.get('income_starts'))
                 or _income_shock_active_for_year(
                     self._spouse_income, spouse_member.get('income_segments'),
-                    sim_year, salary_growth, year))
+                    sim_year, salary_growth, year,
+                    base_starts=spouse_member.get('income_starts')))
 
             # ── Issue #294 / epic #795 bite 1: retirement transition ──
             # Once a member reaches retirement_age, stop their employment
