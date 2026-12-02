@@ -137,6 +137,8 @@ def disability_segments(doc: Dict, person_id: str) -> List[Dict[str, Any]]:
             f"{as_of.isoformat()}. A disability already under way is a current "
             f"fact: declare it as the person's incomes (issue #516)."
         )
+    # duration_months >= 1 and the partial return's bounds are the schema's,
+    # which to_internal_config checks on every call, swept values included.
     end = add_months(start, event["duration_months"])
     jobs = _active_employment(person, start)
     if not jobs:
@@ -179,9 +181,16 @@ def disability_segments(doc: Dict, person_id: str) -> List[Dict[str, Any]]:
 
     partial = event["partial_return"]
     if partial is not None:
+        returning_to = _active_employment(person, end)
+        if not returning_to:
+            raise ContractAdaptationError(
+                f"decisions.disability.partial_return starts on {end.isoformat()}, "
+                f"when {person_id!r} has no employment income in effect: there is "
+                f"no salary to return to a fraction of (issue #516)."
+            )
         back = add_months(end, partial["months"])
         salary = sum(_grown(inc["amount"], growth, as_of, end.year)
-                     for inc in _active_employment(person, end))
+                     for inc in returning_to)
         segments.append({"kind": "employment",
                          "amount": partial["salary_fraction"] * salary,
                          "from": end.isoformat(), "to": back.isoformat(),

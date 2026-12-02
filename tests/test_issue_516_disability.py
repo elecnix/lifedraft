@@ -204,6 +204,27 @@ class TestLoudRefusals(unittest.TestCase):
             duration_months=108, partial_return={"salary_fraction": 0.5, "months": 12})),
             "retires them")
 
+    def test_out_of_range_values_a_sweep_can_write(self):
+        # A sweep row re-maps its document through to_internal_config, which
+        # validates the schema, so a swept zero-month event cannot vanish.
+        from contract_errors import ContractValidationError
+        for event, needle in (
+                (_event(duration_months=0), "duration_months"),
+                (_event(partial_return={"salary_fraction": 0.5, "months": 0}), "partial_return"),
+                (_event(partial_return={"salary_fraction": 0.0, "months": 6}), "partial_return"),
+                (_event(partial_return={"salary_fraction": 1.0, "months": 6}), "partial_return")):
+            doc = _doc(coverage=_coverage(), event=_event())
+            doc["decisions"]["disability"] = event
+            with self.subTest(event=event):
+                with self.assertRaises(ContractValidationError):
+                    _internal(doc)
+
+    def test_a_partial_return_with_no_job_to_return_to(self):
+        doc = _doc(coverage=_coverage(), event=_event(
+            partial_return={"salary_fraction": 0.5, "months": 6}))
+        doc["people"][0]["incomes"][0]["to"] = "2031-01-01"
+        self._refused(doc, "no salary to return to")
+
     def test_an_income_scenario_on_the_same_person(self):
         doc = _doc(coverage=_coverage(), event=_event())
         doc["decisions"]["income"] = [{"id": "cut", "label": "cut", "overrides": [
