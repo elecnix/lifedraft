@@ -306,12 +306,16 @@ def _row_stub(value, **over):
         "plan_objective_score": 1_000_000.0, "plan_label": None,
         "plan_engaged": True, "plan_exhausted": False,
         "plan_first_shortfall_year": None, "plan_shortfall_years": 0,
+        "plan_solvency_engaged": True, "plan_ruined": False,
+        "plan_first_ruin_year": None,
         "winner_present": True,
         "winner_strategy": "winner-x", "winner_drawdown_order_id": "configured",
         "winner_draw_fraction": 0.0,
         "winner_objective_score": 1_000_000.0, "winner_label": None,
         "winner_engaged": True, "winner_exhausted": False,
         "winner_first_shortfall_year": None, "winner_shortfall_years": 0,
+        "winner_solvency_engaged": True, "winner_ruined": False,
+        "winner_first_ruin_year": None,
     }
     row.update(over)
     return row

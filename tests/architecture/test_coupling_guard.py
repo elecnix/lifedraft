@@ -153,13 +153,15 @@ def test_ws_field_inventory(inventory: _Inventory):
     total_fields = len(inventory.fields)
     multi_module_writers = sum(1 for f in inventory.fields.values() if len(f.writer_files) > 1)
 
-    # 264: the total ws.<field> surface touched by all rules (#286 added
+    # 266: the total ws.<field> surface touched by all rules (#286 added
     #      ws.rrsp_deduction_carried_forward, written by rrsp_deduction;
     #      #488 added ws.rrsp_deduction_base, written by rrsp_deduction;
-    #      #498 added ws.non_reg_cash_share, read by non_reg_growth).
+    #      #498 added ws.non_reg_cash_share, read by non_reg_growth;
+    #      #491 added ws.rrif_slice_netted and ws.rrif_slice_unfunded,
+    #      written by rrif_minimum).
     #  26: fields written by >1 source module (module-level multi-writers).
-    assert total_fields == 264, (
-        f"expected 264 ws fields, got {total_fields} -- the scanner missed "
+    assert total_fields == 266, (
+        f"expected 266 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )

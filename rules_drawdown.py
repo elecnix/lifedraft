@@ -337,16 +337,51 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if ws.drawdown_net_target > 0:
         _gap = ws.drawdown_net_target - ws.drawdown_net_delivered
         if _gap > 1.0:
-            _remaining = (
-                ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal
-                + ws.new_rrsp_bal + ws.new_spousal_rrsp_bal + ws.new_spouse_rrsp_bal
-                + ws.new_nonreg_bal + ws.new_lif_balance + ws.new_lira_balance
-                + ws.new_fhsa_bal
-            )
-            if _remaining <= 1.0:
+            if _drawable_balance(ws) <= 1.0:
                 ws.drawdown_shortfall = _gap
 
     return plan.total_withdrawn > 0
+
+def _drawable_balance(ws: YearWorkingState) -> float:
+    """Every balance the retirement drawdown can draw from, as it stands now.
+    One spelling (DP#9) of the "accounts exhausted" test that both
+    ``apply_retirement_drawdown`` and ``apply_rrif_minimum`` apply before they
+    record a decumulation shortfall (#707, #491)."""
+    return (ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal
+            + ws.new_rrsp_bal + ws.new_spousal_rrsp_bal + ws.new_spouse_rrsp_bal
+            + ws.new_nonreg_bal + ws.new_lif_balance + ws.new_lira_balance
+            + ws.new_fhsa_bal)
+
+
+def _settle_rrif_spending_slice(ws: YearWorkingState) -> None:
+    """Issue #491: record the part of the netted forced-RRIF slice that never
+    reached spending.
+
+    ``apply_retirement_income`` (#1001) priced the forced minimum's after-tax
+    proceeds off the OPENING balance and subtracted them from
+    ``drawdown_net_target``, so the discretionary drawdown was sized to the
+    REST of the spending need. The netted amount is
+    ``min(forced_rrif_after_tax, drawdown_net_target_pre_rrif)``. Whatever of
+    it ``apply_rrif_minimum`` could not deliver to spending
+    (``rrif_after_tax_to_spending``) is spending the household asked for and
+    did not get: ``rrif_slice_unfunded``.
+
+    When every drawable account is empty, that gap is a decumulation
+    shortfall exactly like the drawdown's own ``target - delivered`` gap
+    (#707), and it is added to ``drawdown_shortfall``. Before this, the
+    drawdown compared delivered against the already-netted target, recorded
+    nothing, and a year that ran out of money on the missing slice was
+    ``ruined`` in the solvency summary but not ``exhausted`` in the drawdown
+    summary. When a balance remains, the gap stays on ``rrif_slice_unfunded``
+    only: the drawdown did not run out, and the solvency waterfall funds it
+    from what is left (#679)."""
+    netted = min(ws.forced_rrif_after_tax, ws.drawdown_net_target_pre_rrif)
+    unfunded = max(0.0, netted - ws.rrif_after_tax_to_spending)
+    ws.rrif_slice_netted = netted
+    ws.rrif_slice_unfunded = unfunded
+    if unfunded > 1.0 and _drawable_balance(ws) <= 1.0:
+        ws.drawdown_shortfall += unfunded
+
 
 @rule('rrif_minimum')
 def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
@@ -355,18 +390,34 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     took. Depends on ``retirement_drawdown`` (spend_draw_*) and every
     growth rule (the forced excess is reinvested into the grown non-reg
     balance) -- runs last because it needs both.
+
+    Issue #491: when ``apply_retirement_income`` netted the minimum's
+    after-tax proceeds out of the drawdown target (#1001,
+    ``forced_rrif_after_tax > 0``), the discretionary draw was sized to the
+    spending need LESS that slice. Its RRSP withdrawals then fund the rest of
+    the need, not the minimum, so they are not credited against it: the
+    whole minimum is forced (up to the balance left), and its after-tax slice
+    reaches spending as the netting assumed. Crediting the discretionary draw
+    against the minimum in that case dropped the netted slice: the household
+    received ``target - slice`` and the solvency waterfall force-sold assets
+    for the rest, at the flat marginal rate.
     """
+    # The discretionary RRSP draw counts toward the minimum only when the
+    # target was NOT netted by it (no RRIF slice was assumed to arrive).
+    target_netted = ws.forced_rrif_after_tax > 0.0
+    credit_primary = 0.0 if target_netted else ws.spend_draw_primary_rrsp
+    credit_spouse = 0.0 if target_netted else ws.spend_draw_spouse_rrsp
     forced_primary = 0.0
     forced_spouse = 0.0
     if ws.rrif_min_rate_primary > 0 and ws.new_rrsp_bal > 0:
         min_primary = ws.opening_rrsp_balance * ws.rrif_min_rate_primary
-        forced = max(0.0, min_primary - ws.spend_draw_primary_rrsp)
+        forced = max(0.0, min_primary - credit_primary)
         forced = min(forced, ws.new_rrsp_bal)
         ws.new_rrsp_bal -= forced
         forced_primary += forced
     if ws.rrif_min_rate_spouse > 0:
         min_spouse = (ws.opening_spouse_rrsp_balance + ws.opening_spousal_rrsp_balance) * ws.rrif_min_rate_spouse
-        forced = max(0.0, min_spouse - ws.spend_draw_spouse_rrsp)
+        forced = max(0.0, min_spouse - credit_spouse)
         take_spouse = min(forced, ws.new_spouse_rrsp_bal)
         ws.new_spouse_rrsp_bal -= take_spouse
         take_spousal = min(forced - take_spouse, ws.new_spousal_rrsp_bal)
@@ -376,6 +427,7 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     forced_rrif_total = forced_primary + forced_spouse
     ws.forced_rrif_total = forced_rrif_total
     if forced_rrif_total <= 0:
+        _settle_rrif_spending_slice(ws)
         return False
 
     ws.drawdown_total += forced_rrif_total
@@ -427,4 +479,5 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.new_nonreg_acb += reinvest
     if oas_clawback > 0:
         ws.oas_income -= oas_clawback
+    _settle_rrif_spending_slice(ws)
     return True

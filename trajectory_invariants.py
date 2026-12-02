@@ -711,7 +711,11 @@ def check_drawdown_shortfall_surfaced(results, ctx):
         if target <= tol:
             continue
         delivered = getattr(r, 'drawdown_net_delivered', 0.0)
-        gap = target - delivered
+        # Issue #491: the target was netted by the forced-RRIF slice (#1001);
+        # the part of that slice that never reached spending is spending the
+        # household did not get, exactly like target - delivered.
+        unfunded_slice = getattr(r, 'rrif_slice_unfunded', 0.0)
+        gap = target - delivered + unfunded_slice
         if gap <= tol:
             continue
         if getattr(r, 'drawdown_shortfall', 0.0) > tol:
@@ -724,7 +728,8 @@ def check_drawdown_shortfall_surfaced(results, ctx):
                     start_year + i,
                     f'drawdown_shortfall {getattr(r, "drawdown_shortfall", 0.0):.2f} '
                     f'does not match the actual gap {gap:.2f} (target {target:.2f} - '
-                    f'delivered {delivered:.2f})',
+                    f'delivered {delivered:.2f} + unfunded RRIF slice '
+                    f'{unfunded_slice:.2f})',
                     getattr(r, 'drawdown_shortfall', 0.0)))
             continue
         # Field is 0 despite delivered < target. That is only acceptable if

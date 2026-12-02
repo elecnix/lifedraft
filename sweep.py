@@ -45,6 +45,14 @@ Three properties this module exists to guarantee:
     identity (``strategy`` / ``drawdown_order_id`` / ``draw_fraction``), so a
     reader can see when adjacent rows stopped describing the same plan.
 
+  Each family carries BOTH verdicts the optimizer attaches to a ranked row
+  (issue #499): the drawdown's (``<prefix>_exhausted`` and its shortfall years,
+  from ``drawdown_shortfall``) and the solvency identity's
+  (``<prefix>_solvency_engaged``, ``<prefix>_ruined``,
+  ``<prefix>_first_ruin_year``, from ``solvency``). They answer different
+  questions -- see ``decumulation.summarize_drawdown_shortfall`` (#491) -- and
+  ``ruined`` is the one that brackets a sustainable level on any axis.
+
   A plan candidate missing from a value's ranking is reported as
   ``plan_present = False`` -- an explicit absence, never a silently substituted
   winner (DP#32) -- and the table prints it as such rather than as a zero.
@@ -66,6 +74,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import input_contract
 import voi
 from decumulation import summarize_drawdown_shortfall, shortfall_of
+from liquidation_waterfall import solvency_of, summarize_solvency
 from objective import ObjectiveFunction
 from optimize import run_optimization
 import contract_schema
@@ -321,16 +330,20 @@ def _row(doc: Dict, axis: str, path_group: List[str], value: Any,
 
 
 def _candidate_fields(prefix: str, result: Optional[Dict], identity=None) -> Dict[str, Any]:
-    """One candidate's identity, objective and drawdown facts, keyed under
+    """One candidate's identity, objective, drawdown and solvency facts, keyed under
     ``prefix`` (``plan``/``winner``) so no field can be read as the other's
     (issue #386: the whole defect was two families of facts sharing no name).
 
     ``identity`` overrides the identity read off ``result``: the PLAN passes the
     frozen anchor's identity, so the plan stays NAMED even at a value whose
     ranking did not contain it (``plan_present`` is then False). An absent
-    candidate gets all-None identity/objective and the un-engaged summary -- the
+    candidate gets all-None identity/objective and the un-engaged summaries -- the
     "not checked" values, never a zero standing in for one that was not there
-    (DP#32)."""
+    (DP#32).
+
+    The solvency facts (#499) come from the SAME result dict as the drawdown
+    facts, by the same explicit absence test, so a row can never pair one
+    candidate's ``exhausted`` with another's ``ruined``."""
     if identity is None and result is not None:
         identity = _candidate_identity(result)
     strategy, order_id, draw_fraction = (identity if identity is not None
@@ -343,6 +356,9 @@ def _candidate_fields(prefix: str, result: Optional[Dict], identity=None) -> Dic
         summary = shortfall_of(result)
         if summary is None:
             summary = summarize_drawdown_shortfall([])
+    solvency = solvency_of(result)
+    if solvency is None:
+        solvency = summarize_solvency([])
     return {
         f"{prefix}_strategy": strategy,
         f"{prefix}_drawdown_order_id": order_id,
@@ -351,6 +367,7 @@ def _candidate_fields(prefix: str, result: Optional[Dict], identity=None) -> Dic
                                       if result is not None else None),
         f"{prefix}_label": result.get("label") if result is not None else None,
         **_shortfall_fields(prefix, summary),
+        **_solvency_fields(prefix, solvency),
     }
 
 
@@ -360,6 +377,18 @@ def _shortfall_fields(prefix: str, summary: Dict) -> Dict[str, Any]:
         f"{prefix}_exhausted": summary.get("exhausted", False),
         f"{prefix}_first_shortfall_year": summary.get("first_shortfall_year"),
         f"{prefix}_shortfall_years": summary.get("shortfall_years", 0),
+    }
+
+
+def _solvency_fields(prefix: str, solvency: Dict[str, Any]) -> Dict[str, Any]:
+    """Issue #499: the solvency identity's verdict, beside the drawdown's.
+    ``<prefix>_solvency_engaged`` False means the identity never ran (no budget,
+    no declared obligation), so ``<prefix>_ruined`` False is then "not checked",
+    not "solvent" (DP#32) -- the table prints it as such."""
+    return {
+        f"{prefix}_solvency_engaged": solvency.get("engaged", False),
+        f"{prefix}_ruined": solvency.get("ruined", False),
+        f"{prefix}_first_ruin_year": solvency.get("first_ruin_year"),
     }
 
 
@@ -443,14 +472,25 @@ def _value_cell(row: Dict[str, Any]) -> str:
     return str(val)
 
 
-def _candidate_cells(row: Dict[str, Any], prefix: str) -> Tuple[str, str, str, str]:
-    """The ``(objective, first year, shortfall years, exhausted)`` cells for ONE
-    candidate block. Each kind of absence renders as itself: a candidate the
-    sweep never ranked (``<prefix>_present`` False), an un-engaged drawdown
-    (the module never ran), and a drawdown that never exhausted all read
-    differently -- none of them is a zero (DP#32)."""
+def _ruined_cell(row: Dict[str, Any], prefix: str) -> str:
+    """Issue #499: the solvency verdict cell. A ruined candidate names its first
+    ruin year; an identity that never ran reads as unchecked, never as "no"."""
+    if not row.get(f"{prefix}_solvency_engaged"):
+        return "n/a (unchecked)"
+    if row.get(f"{prefix}_ruined"):
+        year = row.get(f"{prefix}_first_ruin_year")
+        return f"YES (yr {year})" if year is not None else "YES"
+    return "no"
+
+
+def _candidate_cells(row: Dict[str, Any], prefix: str) -> Tuple[str, str, str, str, str]:
+    """The ``(objective, first year, shortfall years, exhausted, ruined)`` cells
+    for ONE candidate block. Each kind of absence renders as itself: a candidate
+    the sweep never ranked (``<prefix>_present`` False), an un-engaged drawdown
+    (the module never ran), an unchecked solvency identity, and a drawdown that
+    never exhausted all read differently -- none of them is a zero (DP#32)."""
     if not row.get(f"{prefix}_present"):
-        return "n/a", "n/a (absent)", "n/a", "n/a"
+        return "n/a", "n/a (absent)", "n/a", "n/a", "n/a"
     score = row.get(f"{prefix}_objective_score")
     score_txt = f"{score:,.0f}" if isinstance(score, (int, float)) else "n/a"
     year = row.get(f"{prefix}_first_shortfall_year")
@@ -462,7 +502,7 @@ def _candidate_cells(row: Dict[str, Any], prefix: str) -> Tuple[str, str, str, s
         year_txt = str(year)
     years_txt = str(row.get(f"{prefix}_shortfall_years", 0))
     exhausted_txt = "YES" if row.get(f"{prefix}_exhausted") else "no"
-    return score_txt, year_txt, years_txt, exhausted_txt
+    return score_txt, year_txt, years_txt, exhausted_txt, _ruined_cell(row, prefix)
 
 
 def format_sweep_table(axis: str, rows: List[Dict[str, Any]],
@@ -521,24 +561,27 @@ def format_sweep_table(axis: str, rows: List[Dict[str, Any]],
         lines.append("  (a value that did not rank the plan was NOT checked on it; each such")
         lines.append("   row's plan cells read n/a (absent) and its winner is that value's)")
     lines.append(f"  {'value':>16} | {'objective':>15} | {'first yr':>13} | "
-                 f"{'shortfall yrs':>13} | exhausted")
-    lines.append(f"  {'-' * 16}-+-{'-' * 15}-+-{'-' * 13}-+-{'-' * 13}-+----------")
+                 f"{'shortfall yrs':>13} | exhausted | ruined")
+    lines.append(f"  {'-' * 16}-+-{'-' * 15}-+-{'-' * 13}-+-{'-' * 13}-+-----------+"
+                 f"----------------")
     for r in rows:
-        score, year, years, exhausted = _candidate_cells(r, "plan")
+        score, year, years, exhausted, ruined = _candidate_cells(r, "plan")
         lines.append(f"  {_value_cell(r):>16} | {score:>15} | {year:>13} | "
-                     f"{years:>13} | {exhausted}")
+                     f"{years:>13} | {exhausted:>9} | {ruined}")
     lines += [
         "",
         "WINNER - the objective's argmax at EACH value (#707). Adjacent values may select",
         "different winners, so this is the optimizer's answer, NOT a frontier.",
-        f"  {'value':>16} | {'objective':>15} | {'first yr':>13} | exhausted | winner strategy",
-        f"  {'-' * 16}-+-{'-' * 15}-+-{'-' * 13}-+-----------+----------------",
+        f"  {'value':>16} | {'objective':>15} | {'first yr':>13} | exhausted | "
+        f"{'ruined':>15} | winner strategy",
+        f"  {'-' * 16}-+-{'-' * 15}-+-{'-' * 13}-+-----------+-{'-' * 15}-+----------------",
     ]
     for r in rows:
-        score, year, _years, exhausted = _candidate_cells(r, "winner")
+        score, year, _years, exhausted, ruined = _candidate_cells(r, "winner")
         winner = r.get("winner_strategy")
         lines.append(f"  {_value_cell(r):>16} | {score:>15} | {year:>13} | "
-                     f"{exhausted:>9} | {winner if winner is not None else 'n/a'}")
+                     f"{exhausted:>9} | {ruined:>15} | "
+                     f"{winner if winner is not None else 'n/a'}")
     return "\n".join(lines)
 
 

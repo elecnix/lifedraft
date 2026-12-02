@@ -770,6 +770,12 @@ class YearWorkingState:
     forced_rrif_after_tax: float = 0.0
     drawdown_net_target_pre_rrif: float = 0.0
     rrif_after_tax_to_spending: float = 0.0
+    # Issue #491: the forced-RRIF slice netted out of the drawdown target
+    # (min(forced_rrif_after_tax, drawdown_net_target_pre_rrif)), and the part
+    # of it apply_rrif_minimum did NOT deliver to spending. Set in
+    # rules_drawdown._settle_rrif_spending_slice; threaded onto YearResult.
+    rrif_slice_netted: float = 0.0
+    rrif_slice_unfunded: float = 0.0
     # Issue #825: per-spouse taxable draw the discretionary drawdown recognized
     # this year (set in apply_retirement_drawdown), so the forced RRIF minimum
     # re-brackets its own forced slice on top of it — 0.0 when no discretionary

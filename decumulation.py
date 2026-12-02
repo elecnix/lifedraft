@@ -53,6 +53,37 @@ def summarize_drawdown_shortfall(results: Sequence) -> Dict:
     codebase exists to prevent (DP#32), so the flag is returned first and the
     caller must branch on it -- exactly as ``summarize_solvency`` does for the
     cash-flow identity.
+
+    **What ``exhausted`` and ``total_unmet`` count (issue #491).** Every year of
+    ``results`` is folded the same way, the final projected year included:
+    there is no horizon boundary in this fold. A year counts when its
+    ``drawdown_shortfall`` is positive, that is when the retirement SPENDING
+    TARGET went unfunded AND every drawable account was empty. The unfunded
+    spending is ``(drawdown_net_target - drawdown_net_delivered)`` plus
+    ``rrif_slice_unfunded``, the part of the forced-RRIF slice netted out of the
+    target that never reached spending (#1001); before #491 that second term
+    was missing, so a year that ran out on it read ``exhausted: false``.
+
+    These fields are NOT the solvency summary's ``ruined`` /
+    ``uncovered_shortfall`` (``liquidation_waterfall.summarize_solvency``), and
+    a trajectory may set one without the other, by design:
+
+    * ``ruined`` without ``exhausted``: the spending target was met, and an
+      outflow that is NOT retirement spending -- debt service, contributions, a
+      property purchase or carrying cost, a dated expense segment, management
+      fees -- could not be covered once the waterfall ran dry. The drawdown
+      did not run short; the household's other obligations did.
+    * ``exhausted`` without ``ruined``: the drawable accounts ran dry, but the
+      waterfall covered the gap from a source the drawdown does not draw (the
+      emergency reserve or a declared credit facility); or the solvency
+      identity never ran (``solvency.engaged`` false: no budget and no declared
+      obligation), so nothing was there to mark the year ruined.
+
+    In a year that is both, ``total_unmet`` counts the spending gap only and
+    ``uncovered_shortfall`` counts every uncovered outflow, so the second is at
+    least the first when nothing but spending was owed. A reader locating a
+    sustainable spending level reads ``ruined``; ``exhausted`` answers the
+    narrower question "did the drawdown itself run out?".
     """
     if not results:
         return {

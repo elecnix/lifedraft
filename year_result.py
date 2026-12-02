@@ -372,6 +372,17 @@ class YearResult:
     # fact rather than something only observable by re-deriving target -
     # delivered from two other fields.
     drawdown_shortfall: float = 0.0
+    # Issue #491: the forced-RRIF after-tax slice netted out of
+    # ``drawdown_net_target`` (#1001): spending the drawdown was told the
+    # forced minimum would fund. 0.0 in a year with no netting.
+    rrif_slice_netted: float = 0.0
+    # Issue #491: the part of ``rrif_slice_netted`` that never reached spending. The
+    # drawdown is sized to ``target - slice``, so when the slice falls short
+    # the household is short by this much even though delivered == target.
+    # When every drawable account is empty it is ALSO counted in
+    # ``drawdown_shortfall``, so ``drawdown_shortfall`` is
+    # ``(target - delivered) + rrif_slice_unfunded`` in an exhausted year.
+    rrif_slice_unfunded: float = 0.0
     retirement_income: float = 0.0    # CPP + OAS + pension + drawdown (total)
     employment_income: float = 0.0    # Family employment income (post-retirement stop)
     # Issue #758: True when any member is past retirement_age this year (the

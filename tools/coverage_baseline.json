@@ -89,7 +89,7 @@
     "input_contract.py": 0,
     "jurisdiction.py": 0,
     "jurisdiction_providers.py": 0,
-    "liquidation_waterfall.py": 3,
+    "liquidation_waterfall.py": 2,
     "loop.py": 85,
     "make_retirement_input.py": 10,
     "member_config.py": 0,
@@ -144,7 +144,7 @@
     "sweep.py": 1,
     "tax_calculator.py": 6,
     "tax_data.py": 19,
-    "trajectory_invariants.py": 16,
+    "trajectory_invariants.py": 15,
     "transaction_costs.py": 0,
     "voi.py": 32,
     "year_result.py": 0
