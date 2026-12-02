@@ -60,9 +60,9 @@ LINE_RATE = 0.047
 ALL_LINE_SHARE = SURPLUS / CHARGE
 
 NO_CASH_OUT = {"id": "no_cash_out", "label": "No refinance", "cash_out": 0,
-               "ltv": EXISTING_MORTGAGE / HOUSE_VALUE, "amortization_years": 25}
+               "amortization_years": 25}
 CASH_OUT_80 = {"id": "cash_out_80", "label": "Register the charge to 80% LTV",
-               "cash_out": SURPLUS, "ltv": 0.80, "amortization_years": 25}
+               "cash_out": SURPLUS, "amortization_years": 25}
 
 ADVANCE = {"id": "advance", "label": "Surplus as a mortgage advance",
            "revolving_share": 0.0}
@@ -371,7 +371,7 @@ class TestExplorationRanksTheProduct:
         This is the "computed, then discarded" probe #848 described but left
         for a follow-up: it asserts the OUTPUT moves, not merely that the key
         is read."""
-        other = dict(CASH_OUT_80, cash_out=SURPLUS / 2, ltv=0.50)
+        other = dict(CASH_OUT_80, cash_out=SURPLUS / 2)
         moved = optimize.explore('mortgage_structure',
             _cfg(refinance_options=(NO_CASH_OUT, other)))
 

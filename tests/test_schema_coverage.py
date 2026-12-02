@@ -428,12 +428,9 @@ DEAD_ALLOWLIST = {
         "consumer (optimize.py's discover_rate_anchors) synthesizes its own anchor key by slugifying "
         "the name, so a stated id has nowhere to land. Harmless, but genuinely unread -- said "
         "plainly rather than cited to a line that does not read it."),
-    "decisions.mortgage.refinance_options[].ltv": ("#601", "the contract states the target LTV "
-        "explicitly, but scenario_discovery._convert_refinance_scenarios DERIVES ltv from cash_out "
-        "and house_value instead (`ltv = (mortgage_balance + cash_out) / house_value`) -- so a "
-        "stated ltv that disagrees with its own cash_out would be silently ignored. Two spellings "
-        "of one fact (#595); the derived one wins. Left as-is rather than pick a winner in a PR "
-        "already this size."),
+    # decisions.mortgage.refinance_options[].ltv was listed here (#601/#595: a stated LTV the
+    # engine ignored in favour of the one it derives from cash_out). Issue #497 deleted the leaf
+    # from the schema: cash_out is the only quantity a refinance option declares.
     "decisions.mortgage.structure_options[].revolving_rate_type": ("#654", "mapped alongside "
         "revolving_rate to property.heloc_rate_type for round-trip completeness (DP#24), same as "
         "liabilities[kind=heloc].rate_type above -- but HELOCPath.get_heloc_rate returns fixed_rate "
