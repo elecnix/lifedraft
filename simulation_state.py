@@ -2900,6 +2900,8 @@ def simulate_year_pure(
         drawdown_net_target=ws.drawdown_net_target,
         drawdown_net_delivered=ws.drawdown_net_delivered,
         drawdown_shortfall=ws.drawdown_shortfall,
+        rrif_slice_netted=ws.rrif_slice_netted,
+        rrif_slice_unfunded=ws.rrif_slice_unfunded,
         retirement_income=retirement_income,
         employment_income=employment_income,
         # Issue #758: retirement-phase flag, for the runway metric to scope

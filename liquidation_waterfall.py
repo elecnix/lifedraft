@@ -249,6 +249,18 @@ def run_waterfall(shortfall: float, sources: Sequence[LiquidationSource]) -> Wat
 
 # ── Trajectory-level solvency summary (issue #679, reporting layer) ──────────
 
+def solvency_of(r):
+    """The ``solvency`` summary on a scenario result dict, or None when the
+    row carries none (an older or synthetic row). The counterpart of
+    ``decumulation.shortfall_of`` (#499). Explicit absence test, not
+    ``.get(k) or {}`` (DP#32: a present-but-empty dict is a value, not an
+    absence to overwrite)."""
+    if not isinstance(r, dict):
+        return None
+    solvency = r.get('solvency')
+    return solvency if solvency is not None else None
+
+
 def summarize_solvency(results: Sequence) -> Dict:
     """Fold a whole trajectory's ``YearResult`` list into the facts a
     household actually asked for when it declared a job-loss scenario.
@@ -284,6 +296,25 @@ def summarize_solvency(results: Sequence) -> Dict:
     that prints "0 shortfall years" for an un-engaged run would be reporting
     the most dangerous falsehood this codebase exists to prevent (DP#32), so
     the flag is returned first and the caller must branch on it.
+
+    **What ``ruined`` and ``uncovered_shortfall`` count (issue #491).** Every
+    year of ``results`` is folded the same way, the final projected year
+    included: there is no horizon boundary in this fold. ``ruined`` is true
+    when any year's cash-flow identity left a shortfall the whole liquidation
+    waterfall could not cover; ``uncovered_shortfall`` sums, over every year,
+    ``solvency_shortfall - solvency_covered``. The shortfall is against EVERY
+    must-pay outflow of the year -- the retirement spending target (or the
+    working-phase budget), debt service, contributions, purchases, carrying
+    costs, dated expense segments, management fees -- not against retirement
+    spending alone.
+
+    So these fields are NOT the drawdown summary's ``exhausted`` /
+    ``total_unmet`` (``decumulation.summarize_drawdown_shortfall``), which count
+    only unfunded retirement SPENDING once every drawable account is empty. A
+    year ruined by a non-spending outflow while the spending target was met is
+    ``ruined`` and not ``exhausted``, by design; see that function's docstring
+    for the converse. Ruin is the signal for "can the household pay for this
+    plan?", and the one a sweep row publishes as ``<prefix>_ruined`` (#499).
     """
     if not results:
         return {

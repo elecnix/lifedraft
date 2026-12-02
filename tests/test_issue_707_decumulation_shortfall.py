@@ -93,12 +93,17 @@ class TestDetection(unittest.TestCase):
         rs = _bankrupt_results()
         shortfall_years = [r for r in rs if r.drawdown_shortfall > 0]
         self.assertGreater(len(shortfall_years), 0)
+        # Issue #491: the target is netted by the forced-RRIF slice (#1001),
+        # so the unmet spending in an exhausted year is the drawdown's own gap
+        # PLUS the part of that slice that never arrived.
         for r in shortfall_years:
             self.assertAlmostEqual(
                 r.drawdown_shortfall,
-                r.drawdown_net_target - r.drawdown_net_delivered,
+                r.drawdown_net_target - r.drawdown_net_delivered
+                + r.rrif_slice_unfunded,
                 places=2,
-                msg="drawdown_shortfall must equal target - delivered when set")
+                msg="drawdown_shortfall must equal target - delivered + the "
+                    "unfunded RRIF slice when set")
 
     def test_no_shortfall_in_the_well_funded_golden_run(self):
         # The unmodified golden household (70k target) does NOT exhaust -- the
