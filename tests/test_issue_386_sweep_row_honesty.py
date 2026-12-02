@@ -123,6 +123,7 @@ def _candidate(strategy, order_id, score, first_year, shortfall_years):
         "label": None,
         "objective_score": score,
         "net_benefit": score,
+        "after_tax_estate": score,  # issue #517: every real result carries it
         "drawdown_shortfall": {
             "engaged": True,
             "exhausted": first_year is not None,

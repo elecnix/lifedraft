@@ -203,7 +203,7 @@ def _ranked(strategy, order_id, score, *, exhausted, ruined, first_ruin_year,
     BOTH verdicts, set independently so a mix-up between them shows."""
     return {
         "strategy": strategy, "drawdown_order_id": order_id, "draw_fraction": 0.0,
-        "label": None, "objective_score": score, "net_benefit": score,
+        "label": None, "objective_score": score, "net_benefit": score, "after_tax_estate": score,
         "drawdown_shortfall": {
             "engaged": True, "exhausted": exhausted,
             "first_shortfall_year": 20 if exhausted else None,

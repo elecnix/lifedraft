@@ -175,6 +175,7 @@ def test_first_shortfall_year_is_read_off_the_optimizer_winner(monkeypatch):
         "label": "bankrupt-but-top",
         "objective_score": 123.0,
         "net_benefit": 123.0,
+        "after_tax_estate": 123.0,
         "drawdown_shortfall": {
             "engaged": True, "exhausted": True,
             "first_shortfall_year": 19, "first_shortfall_gap": 4000.0,
@@ -205,7 +206,7 @@ def test_run_sweeps_covers_every_declared_axis(monkeypatch):
         "savings_rate": [0.2],
     }
     monkeypatch.setattr(sweep, "run_optimization",
-                        lambda *a, **k: [{"objective_score": 1.0, "net_benefit": 1.0, "label": "x"}])
+                        lambda *a, **k: [{"objective_score": 1.0, "net_benefit": 1.0, "after_tax_estate": 1.0, "label": "x"}])
     report = sweep.run_sweeps(doc)
     assert set(report) == {"assumptions.retirement.spending_target", "savings_rate"}
 
@@ -431,7 +432,7 @@ def test_cli_prints_a_table_for_a_declared_sweep(monkeypatch, capsys):
     monkeypatch.setattr(sweep.contract_schema, "load_contract_json", lambda p: doc)
     monkeypatch.setattr(sweep.contract_schema, "validate_contract", lambda d: None)
     monkeypatch.setattr(sweep, "run_optimization",
-                        lambda *a, **k: [{"objective_score": 42.0, "net_benefit": 42.0, "label": "x"}])
+                        lambda *a, **k: [{"objective_score": 42.0, "net_benefit": 42.0, "after_tax_estate": 42.0, "label": "x"}])
     sweep._main()
     out = capsys.readouterr().out
     assert "assumptions.retirement.spending_target" in out

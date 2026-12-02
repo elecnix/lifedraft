@@ -420,6 +420,7 @@ def _income_components_for_year(base_amount: float, segments: Optional[List[Dict
                                  calendar_year: int, salary_growth: float,
                                  year_index: int,
                                  base_starts: Optional[List[Dict]] = None,
+                                 base_stops: Optional[List[Dict]] = None,
                                  ) -> Tuple[float, float]:
     """Issue #674 (Gap 1 + Gap 2): ``(total_income, earned_income)`` for ONE
     family member for ONE calendar year.
@@ -465,6 +466,12 @@ def _income_components_for_year(base_amount: float, segments: Optional[List[Dict
     in its first year. A start in an earlier year has no effect. The parts
     are slices of the base, so together they may not exceed it; a larger sum
     would pay a negative salary and raises ``ValueError`` instead.
+
+    Issue #517: ``base_stops`` is the member's ``income_stops`` -- the parts of
+    ``base_amount`` (``{'amount', 'to'}``) that end on ``to``. Each part is not
+    paid on the uncovered days on and after its ``to``, in any year, so a
+    declared end of employment stops the salary instead of being ignored after
+    the ``as_of`` year. The same ``ValueError`` guards their sum.
     """
     from datetime import date
     # DP#25: the ITA s.146(1) earned-income classification is Canadian tax law;
@@ -527,6 +534,13 @@ def _income_components_for_year(base_amount: float, segments: Optional[List[Dict
             f"income_starts sum to {sum(a for _, a in starts)}, more than the "
             f"base income {base_amount} they are parts of (issue #492)."
         )
+    stops = [(date.fromisoformat(stop["to"]), stop["amount"])
+             for stop in (base_stops or [])]
+    if sum(amount for _, amount in stops) > base_amount:
+        raise ValueError(
+            f"income_stops sum to {sum(a for _, a in stops)}, more than the "
+            f"base income {base_amount} they are parts of (issue #517)."
+        )
 
     remaining_days = days_in_year - covered_days
     if remaining_days > 0:
@@ -539,6 +553,13 @@ def _income_components_for_year(base_amount: float, segments: Optional[List[Dict
             before = (cut - year_start).days - sum(
                 (min(end, cut) - begin).days for begin, end in covered if begin < cut)
             base_this_year -= amount * growth * before / days_in_year
+        for stop_to, amount in stops:
+            # Uncovered days of this year on and after the part ended: it is
+            # not paid on them.
+            cut = min(max(stop_to, year_start), year_end)
+            after = (year_end - cut).days - sum(
+                (end - max(begin, cut)).days for begin, end in covered if end > cut)
+            base_this_year -= amount * growth * after / days_in_year
         total_income += base_this_year
         earned_income += base_this_year  # base income is employment
 
@@ -642,7 +663,8 @@ def _self_employed_contribution_stack(
 def _income_shock_active_for_year(base_amount: float, segments: Optional[List[Dict]],
                                   calendar_year: int, salary_growth: float,
                                   year_index: int,
-                                  base_starts: Optional[List[Dict]] = None) -> bool:
+                                  base_starts: Optional[List[Dict]] = None,
+                                  base_stops: Optional[List[Dict]] = None) -> bool:
     """Issue #761: True when a dated ``income_segments`` override ACTIVE this
     calendar year reduces this member's income BELOW the no-override baseline
     -- i.e. a job-loss / salary-cut shock, the scenario ``decisions.income[]``
@@ -674,15 +696,17 @@ def _income_shock_active_for_year(base_amount: float, segments: Optional[List[Di
     """
     if not segments:
         return False
-    if base_starts:
+    # Issue #517: ``base_stops`` reaches both sides for the same reason: a
+    # declared end of employment is the baseline, not a shock.
+    if base_starts or base_stops:
         baseline, _ = _income_components_for_year(
             base_amount, None, calendar_year, salary_growth, year_index,
-            base_starts=base_starts)
+            base_starts=base_starts, base_stops=base_stops)
     else:
         baseline = base_amount * (1 + salary_growth) ** year_index
     actual, _ = _income_components_for_year(
         base_amount, segments, calendar_year, salary_growth, year_index,
-        base_starts=base_starts)
+        base_starts=base_starts, base_stops=base_stops)
     return actual < baseline - 1e-6
 
 
@@ -732,14 +756,15 @@ def _member_year_income(base_amount: float, member: Dict, calendar_year: int,
     missed in one copy left the two folds disagreeing. Both now call this.
 
     ``member`` is the member's config dict; its ``income_segments``,
-    ``income_starts`` and ``income_ended`` keys are optional (absent = none
+    ``income_starts``, ``income_stops`` and ``income_ended`` keys are optional (absent = none
     declared).
     """
     segments = member.get('income_segments')
     starts = member.get('income_starts')
+    stops = member.get('income_stops')  # issue #517
     income, earned = _income_components_for_year(
         base_amount, segments, calendar_year, salary_growth, year_index,
-        base_starts=starts)
+        base_starts=starts, base_stops=stops)
     # Issue #514: employment that ended earlier in the as_of year is paid on
     # its own days, on top of the base; it is employment, so it is earned.
     ended = _ended_employment_income_for_year(
@@ -753,7 +778,7 @@ def _member_year_income(base_amount: float, member: Dict, calendar_year: int,
             base_amount, segments, calendar_year, salary_growth, year_index),
         shock=_income_shock_active_for_year(
             base_amount, segments, calendar_year, salary_growth, year_index,
-            base_starts=starts),
+            base_starts=starts, base_stops=stops),
     )
 
 
