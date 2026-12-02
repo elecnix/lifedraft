@@ -28,7 +28,9 @@ Internal entry shape::
     {'id', 'year' (calendar), 'plan' ('rrsp'|'tfsa'),
      'role' ('primary'|'spousal'|'spouse'), 'amount',
      'deduct_from_year' (calendar; == year when claimed in the contribution
-     year; None for a tfsa)}
+     year; the first scheduled year for a schedule; None for a tfsa),
+     'claims' (only for deduction_timing=scheduled, issue #495:
+     [{'year' (calendar), 'amount'}...] in year order, summing to amount)}
 """
 
 from __future__ import annotations
@@ -101,12 +103,59 @@ def map_registered_contributions(doc: Dict, primary_id: str,
                 f"{where} is dated {date}, after the horizon's last year "
                 f"{horizon_end}; it would never happen in the run (DP#32).")
 
-        out.append({
+        mapped = {
             'id': cid, 'year': year, 'plan': plan, 'role': role,
             'amount': float(entry['amount']),
             'deduct_from_year': _deduct_from_year(where, plan, entry, year),
-        })
+        }
+        if entry.get('deduction_timing') == 'scheduled':
+            mapped['claims'] = _scheduled_claims(where, entry, year, horizon_end)
+            mapped['deduct_from_year'] = mapped['claims'][0]['year']
+        out.append(mapped)
     return out
+
+
+def _scheduled_claims(where: str, entry: Dict, year: int,
+                      horizon_end: Optional[int]) -> List[Dict[str, Any]]:
+    """Issue #495: the household's fixed claim per tax year, in year order.
+
+    Every refusal is one a household could otherwise mistake for a booked
+    schedule: an amount not fully assigned (or over-assigned) is refused,
+    never topped up or trimmed; a year claimed twice is refused, never
+    summed; a year before the contribution, or after the horizon, is
+    refused because it could never be claimed in the run (DP#32)."""
+    if 'deduction_schedule' not in entry:
+        raise ContractAdaptationError(
+            f"{where}: deduction_timing=scheduled requires deduction_schedule, "
+            f"the amount claimed in each tax year (#495, DP#32).")
+    claims: List[Dict[str, Any]] = []
+    seen: set = set()
+    for slice_ in entry['deduction_schedule']:
+        y = int(slice_['year'])
+        if y in seen:
+            raise ContractAdaptationError(
+                f"{where}: deduction_schedule lists {y} more than once; the "
+                f"slices are refused rather than summed (#495, DP#32).")
+        seen.add(y)
+        if y < year:
+            raise ContractAdaptationError(
+                f"{where}: deduction_schedule claims in {y}, before the "
+                f"contribution year {year}; a deduction cannot precede its "
+                f"contribution (#495, DP#32).")
+        if horizon_end is not None and y > horizon_end:
+            raise ContractAdaptationError(
+                f"{where}: deduction_schedule claims in {y}, after the horizon's "
+                f"last year {horizon_end}; that slice would never be claimed in "
+                f"the run (#495, DP#32).")
+        claims.append({'year': y, 'amount': float(slice_['amount'])})
+    total = sum(c['amount'] for c in claims)
+    if abs(total - float(entry['amount'])) > 0.005:
+        raise ContractAdaptationError(
+            f"{where}: deduction_schedule amounts sum to {total:,.2f}, but the "
+            f"contribution is {float(entry['amount']):,.2f}. The slices must sum "
+            f"to the contribution; a difference is refused, never topped up or "
+            f"trimmed (#495, DP#32).")
+    return sorted(claims, key=lambda c: c['year'])
 
 
 def _contributor_role(where: str, kind: str, owner: Any, contributor: str,
@@ -148,6 +197,17 @@ def _deduct_from_year(where: str, plan: str, entry: Dict, year: int) -> Optional
             f"{where}: an RRSP contribution must declare deduction_timing "
             f"(contribution_year or deferred); when to claim the deduction is "
             f"the household's election and is not defaulted (DP#32).")
+    if timing != 'scheduled' and 'deduction_schedule' in entry:
+        raise ContractAdaptationError(
+            f"{where}: deduction_schedule is only meaningful with "
+            f"deduction_timing=scheduled (#495, DP#32).")
+    if timing == 'scheduled':
+        if 'deduct_from' in entry:
+            raise ContractAdaptationError(
+                f"{where}: deduct_from is only meaningful with "
+                f"deduction_timing=deferred; a schedule names its own years "
+                f"(#495, DP#32).")
+        return year
     if timing == 'contribution_year':
         if 'deduct_from' in entry:
             raise ContractAdaptationError(

@@ -365,6 +365,12 @@ class TestAdapterDefences:
         ({'deduction_timing': 'deferred'}, 'requires deduct_from'),
         ({'deduction_timing': 'later', 'deduct_from': '2030-01-01'},
          'neither contribution_year nor deferred'),
+        ({'deduction_schedule': [{'year': 2027, 'amount': 1}]},
+         'only meaningful with deduction_timing=scheduled'),
+        ({'deduction_timing': 'scheduled', 'deduct_from': '2030-01-01',
+          'deduction_schedule': [{'year': 2027, 'amount': 1}]},
+         'names its own years'),
+        ({'deduction_timing': 'scheduled'}, 'requires deduction_schedule'),
     ])
     def test_refusals(self, over, match):
         from contract_contributions import map_registered_contributions
@@ -453,3 +459,109 @@ class TestScheduleFloorFollowsTheRunsStrategy:
                                       renewal_rates=[0.05]),
             include_year_by_year=False)
         assert row['deduction_schedule']['primary']['floor'] == floor
+
+
+# ── Issue #495: an exact claim per year (deduction_timing: scheduled) ──────
+
+def _scheduled(*claims, **over):
+    return _contrib(amount=30000, deduction_timing='scheduled',
+                    deduction_schedule=[{'year': y, 'amount': a} for y, a in claims],
+                    **over)
+
+
+def _claimed(result, entry_year):
+    return sum(c['amount'] for c in result.deduction_claims if c['year'] == entry_year)
+
+
+class TestScheduledClaims:
+    """A declared RRSP contribution whose household fixed the amount claimed
+    in each year. The engine claims exactly each slice in its year, whatever
+    its own deduction policy, and no other year or policy path may take it."""
+
+    def test_adapter_maps_the_schedule(self):
+        legacy = _map(_doc(_scheduled((2027, 10000), (2029, 20000))))
+        (e,) = legacy['registered_contributions']
+        assert e['deduct_from_year'] == 2027
+        assert e['claims'] == [{'year': 2027, 'amount': 10000.0},
+                               {'year': 2029, 'amount': 20000.0}]
+        cfg = SimulationConfig.from_dict(legacy)
+        assert SimulationConfig.from_dict(cfg.to_dict()).registered_contributions == \
+            cfg.registered_contributions
+
+    @pytest.mark.parametrize('claims, match', [
+        (((2027, 10000), (2029, 10000)), 'sum to'),
+        (((2027, 10000), (2029, 30000)), 'sum to'),
+        (((2026, 10000), (2029, 20000)), 'before the contribution'),
+        (((2029, 10000), (2029, 20000)), 'more than once'),
+        (((2027, 10000), (2090, 20000)), 'after the horizon'),
+    ])
+    def test_adapter_refusals(self, claims, match):
+        with pytest.raises(ContractAdaptationError, match=match):
+            _map(_doc(_scheduled(*claims)))
+
+    def test_schedule_requires_scheduled_timing_and_vice_versa(self):
+        with pytest.raises(ContractValidationError):
+            _map(_doc(_contrib(deduction_timing='scheduled')))
+        with pytest.raises(ContractValidationError):
+            _map(_doc(_contrib(deduction_schedule=[{'year': 2027, 'amount': 10000}])))
+
+    def test_tfsa_refuses_a_schedule(self):
+        c = _contrib(account='p1_tfsa', amount=5000, deduction_timing='scheduled',
+                     deduction_schedule=[{'year': 2027, 'amount': 5000}])
+        with pytest.raises(ContractAdaptationError, match='not deductible'):
+            _map(_doc(c))
+
+    def test_engine_claims_each_slice_exactly_in_its_year(self, baseline):
+        """2027: 10,000 claimed; 2028: nothing, although the deduct-now policy
+        would claim everything still undeducted; 2029: the other 20,000."""
+        _, r = _run(_doc(_scheduled((2027, 10000), (2029, 20000))))
+        assert _claimed(r[1], 1) == pytest.approx(_claimed(baseline[1], 1) + 10000)
+        assert _claimed(r[2], 1) == pytest.approx(_claimed(baseline[2], 1))
+        assert _claimed(r[3], 1) == pytest.approx(_claimed(baseline[3], 1) + 20000)
+        assert r[2].rrsp_deduction_carried_forward == pytest.approx(
+            baseline[2].rrsp_deduction_carried_forward)
+
+    def test_spouse_own_contribution_follows_its_schedule(self, baseline):
+        _, r = _run(_doc(_scheduled((2028, 30000), contributor='p2',
+                                    account='p2_rrsp')))
+        # The declared 30,000 reserves the spouse's 2027 room first, so the
+        # savings flow books (and claims) less that year; none of the 30,000
+        # itself is claimed in 2027.
+        crowded = baseline[1].contributions['spouse_rrsp'] - (
+            r[1].contributions['spouse_rrsp'] - 30000)
+        assert _claimed(r[1], 1) == pytest.approx(_claimed(baseline[1], 1) - crowded)
+        assert _claimed(r[2], 1) == pytest.approx(_claimed(baseline[2], 1) + 30000)
+
+    def test_as_declared_row_prices_the_schedule(self):
+        cfg, r = _run(_doc(_scheduled((2027, 10000), (2029, 20000))))
+        s = summarize_deduction_schedule(cfg, r, False)['primary']
+        assert [(c['year'], c['amount']) for c in s['as_declared']['claims']] == \
+            [(2027, 10000.0), (2029, 20000.0)]
+        assert s['best']['tax_saved'] >= s['as_declared']['tax_saved'] - 1e-6
+        text = '\n'.join(render_deduction_schedule({"primary": s}))
+        assert 'deduction scheduled: 2027 $10,000; 2029 $20,000' in text
+
+    def test_runnable_check_refuses_a_claim_past_the_projection(self):
+        entries = [{'id': 'x', 'year': 2027, 'plan': 'rrsp', 'role': 'primary',
+                    'amount': 2.0, 'deduct_from_year': 2027,
+                    'claims': [{'year': 2027, 'amount': 1.0},
+                               {'year': 2040, 'amount': 1.0}]}]
+        with pytest.raises(ValueError, match='outside the projection'):
+            check_declared_contributions_runnable(entries, 2026, 5, 'annual')
+
+
+def test_ledger_claims_a_scheduled_slice_whole_and_only_in_its_year():
+    led = RRSPListLedger()
+    led.add_contribution(year=0, amount=20000, role='primary', claimable_from=2,
+                         claim_in=2)
+    led.add_contribution(year=0, amount=5000, role='primary')
+    # The policy path never takes a scheduled slice, in or out of its year.
+    p = led.claim_useful_deductions(2, 1e6, BR, ('primary', 'spousal'))
+    assert p['amount'] == pytest.approx(5000)
+    assert led.claim_scheduled(1, 1e6, BR, ('primary', 'spousal'))['amount'] == 0
+    # In its year it is claimed whole, even past what still saves tax.
+    s = led.claim_scheduled(2, 5000, BR, ('primary', 'spousal'))
+    assert s['amount'] == pytest.approx(20000)
+    from tax_calculator import deduction_value
+    assert s['savings'] == pytest.approx(deduction_value(5000, 20000, BR))
+    assert led.undeducted_total() == pytest.approx(0)

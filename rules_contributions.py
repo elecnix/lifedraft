@@ -117,7 +117,8 @@ def apply_rrsp_ledger(ws: YearWorkingState, ctx: RuleContext) -> bool:
             if slice_ > 0:
                 new_ledger.add_contribution(year=ws.year, amount=slice_,
                                             role=role,
-                                            claimable_from=d['claimable_from'])
+                                            claimable_from=d['claimable_from'],
+                                            claim_in=d.get('claim_in'))
                 ordinary -= slice_
         if ordinary > 0:
             new_ledger.add_contribution(year=ws.year, amount=ordinary, role=role)
@@ -141,6 +142,13 @@ def _has_undeducted(ledger, year: int, roles: tuple) -> bool:
     entry whose deduction was deferred past ``year`` does not count."""
     from rrsp_ledger import _is_claimable
     return any(_is_claimable(e, year, roles) for e in ledger)
+
+
+def _has_scheduled(ledger, year: int, roles: tuple) -> bool:
+    """Issue #495: whether ``roles`` hold an undeducted slice scheduled to be
+    claimed in ``year``."""
+    return any(not e['deducted'] and e['role'] in roles
+               and e.get('claim_in') == year for e in ledger)
 
 
 def _deduction_base(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
@@ -210,6 +218,21 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     primary_roles = ('primary', 'spousal')
     spouse_roles = ('spouse',)
 
+    # Issue #495: slices whose amount the household fixed for this year are
+    # claimed first, whole, whatever the policy below; the policy's own
+    # claims are then valued against the income those slices left.
+    for roles, role in ((spouse_roles, 'spouse'), (primary_roles, 'primary')):
+        if not _has_scheduled(ws.new_ledger, ws.year, roles):
+            continue
+        sched = ws.new_ledger.claim_scheduled(
+            year=ws.year, income=_deduction_base(ws, ctx, role),
+            brackets=brackets, roles=roles)
+        if role == 'spouse':
+            spouse_deduction_savings += sched['savings']
+        else:
+            rrsp_deduction_savings += sched['savings']
+        deduction_claims += sched['claims']
+
     # The spouse's OWN contributions are never staggered (deduct_later is the
     # primary's election): they are claimed now, capped at what still reduces
     # the spouse's tax, on both paths.
@@ -217,7 +240,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
         s = ws.new_ledger.claim_useful_deductions(
             year=ws.year, income=_deduction_base(ws, ctx, 'spouse'),
             brackets=brackets, roles=spouse_roles)
-        spouse_deduction_savings = s['savings']
+        spouse_deduction_savings += s['savings']
         deduction_claims += s['claims']
         carried_forward += s['carried_forward']
 
@@ -227,7 +250,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
             p = ws.new_ledger.claim_useful_deductions(
                 year=ws.year, income=primary_income_this_year,
                 brackets=brackets, roles=primary_roles)
-            rrsp_deduction_savings = p['savings']
+            rrsp_deduction_savings += p['savings']
             deduction_claims = p['claims'] + deduction_claims
             carried_forward += p['carried_forward']
         else:
@@ -241,7 +264,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 brackets=brackets,
                 bracket_target=ctx.config.deduct_later_bracket_target,
             )
-            rrsp_deduction_savings = claim['savings']
+            rrsp_deduction_savings += claim['savings']
             deduction_claims = claim['claims'] + deduction_claims
             if claim['amount'] > 0:
                 deduct_later_staggered_total += claim['savings']

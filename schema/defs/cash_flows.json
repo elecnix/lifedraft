@@ -63,13 +63,21 @@
         "account": { "$ref": "#/$defs/account_id", "description": "The declared account the contribution goes into. Its kind decides the treatment: rrsp and spousal_rrsp are deductible, tfsa is not." },
         "date": { "$ref": "#/$defs/date", "description": "The date the contribution is made (DP#1). Must be on or after as_of -- a contribution already made is in the account's balance, and its undeducted part is people[].room.rrsp.undeducted_contributions -- and within the horizon." },
         "amount": { "$ref": "#/$defs/money", "description": "The contributed amount, in dollars. It is booked against the contributor's room for that year ahead of the savings flow; an RRSP amount above room is refused and reported, never silently booked." },
-        "deduction_timing": { "type": "string", "enum": ["contribution_year", "deferred"], "description": "Required for an rrsp or spousal_rrsp contribution and refused for a tfsa (no deduction exists). contribution_year: the deduction is claimed from the contribution's tax year on, under the household's deduction policy. deferred: the deduction is deliberately not claimed until the tax year of deduct_from; it is carried until then (ITA s.146(5), Schedule 7), never lost." },
-        "deduct_from": { "$ref": "#/$defs/date", "description": "Required exactly when deduction_timing is deferred: the first tax year (this date's calendar year) in which the deduction may be claimed. Must be in a later calendar year than the contribution." }
+        "deduction_timing": { "type": "string", "enum": ["contribution_year", "deferred", "scheduled"], "description": "Required for an rrsp or spousal_rrsp contribution and refused for a tfsa (no deduction exists). contribution_year: the deduction is claimed from the contribution's tax year on, under the household's deduction policy. deferred: the deduction is deliberately not claimed until the tax year of deduct_from; it is carried until then (ITA s.146(5), Schedule 7), never lost. scheduled: the household fixed the amount claimed in each tax year (deduction_schedule); the engine claims exactly each slice in its year, whatever its own deduction policy (issue #495)." },
+        "deduct_from": { "$ref": "#/$defs/date", "description": "Required exactly when deduction_timing is deferred: the first tax year (this date's calendar year) in which the deduction may be claimed. Must be in a later calendar year than the contribution." },
+        "deduction_schedule": { "type": "array", "minItems": 1, "description": "Required exactly when deduction_timing is scheduled: the amount of this contribution's deduction claimed in each tax year. The amounts must sum to amount; each year is the contribution's calendar year or later, within the horizon, and listed once. A schedule that leaves part unassigned or over-assigns is refused, never topped up or trimmed (issue #495, DP#32).",
+          "items": { "type": "object", "additionalProperties": false, "required": ["year", "amount"],
+            "properties": {
+              "year": { "type": "integer", "description": "The tax year this slice is claimed in." },
+              "amount": { "$ref": "#/$defs/money", "description": "The amount claimed that year, in dollars." } } } }
       },
       "allOf": [
         { "if": { "properties": { "deduction_timing": { "const": "deferred" } }, "required": ["deduction_timing"] },
           "then": { "required": ["deduct_from"] },
-          "else": { "not": { "required": ["deduct_from"] } } }
+          "else": { "not": { "required": ["deduct_from"] } } },
+        { "if": { "properties": { "deduction_timing": { "const": "scheduled" } }, "required": ["deduction_timing"] },
+          "then": { "required": ["deduction_schedule"] },
+          "else": { "not": { "required": ["deduction_schedule"] } } }
       ]
     },
 

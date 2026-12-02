@@ -59,6 +59,10 @@ def _is_claimable(entry: dict, year: int, roles: tuple) -> bool:
     as soon as it exists, exactly as before."""
     if entry['deducted'] or entry['role'] not in roles:
         return False
+    # Issue #495: a scheduled slice is claimed only by claim_scheduled, in
+    # its own year; no policy path may take it, early or late.
+    if 'claim_in' in entry:
+        return False
     return 'claimable_from' not in entry or entry['claimable_from'] <= year
 
 
@@ -98,7 +102,7 @@ class RRSPListLedger:
         )
 
     def add_contribution(self, year: int, amount: float, role: str = 'primary',
-                         claimable_from: int = None):
+                         claimable_from: int = None, claim_in: int = None):
         """Add a contribution entry.
 
         Issue #488: ``claimable_from`` is the first projection year in which
@@ -107,6 +111,10 @@ class RRSPListLedger:
         deferred``). Until then the entry is undeducted and carried forward
         but no claim path may take it. ``None`` -- every modelled savings-flow
         contribution -- adds no key, so those entries are unchanged.
+
+        Issue #495: ``claim_in`` is the one projection year a SCHEDULED slice
+        is claimed in, whole, by :meth:`claim_scheduled`; the policy paths
+        never take it. ``None`` adds no key.
         """
         entry = {
             'year': year, 'amount': amount, 'role': role,
@@ -115,6 +123,8 @@ class RRSPListLedger:
         }
         if claimable_from is not None:
             entry['claimable_from'] = claimable_from
+        if claim_in is not None:
+            entry['claim_in'] = claim_in
         self._entries.append(entry)
 
     def clone(self) -> 'RRSPListLedger':
@@ -216,6 +226,42 @@ class RRSPListLedger:
         return {'savings': total_savings, 'amount': amount_claimed,
                 'claims': claims,
                 'carried_forward': self._claimable_for(year, roles)}
+
+    def claim_scheduled(self, year: int, income: float, brackets: list,
+                        roles: tuple) -> dict:
+        """Issue #495: claim every undeducted slice of ``roles`` scheduled for
+        ``year``, each WHOLE -- the household fixed the amount, so neither the
+        useful-deduction cap nor the bracket target applies. Each slice is
+        valued at the bracket-fill rate of the income it removes, after what
+        was already claimed this year; a slice larger than the income still
+        saves only the tax that income bore.
+
+        Returns ``savings``, ``amount`` and ``claims`` (per-slice year,
+        amount, rate), the shape the policy paths return.
+        """
+        from tax_calculator import deduction_value
+
+        running_income = income - self._claimed_in_year(year, roles)
+        total_savings = 0.0
+        amount_claimed = 0.0
+        claims = []
+        for entry in self._entries:
+            if (entry['deducted'] or entry['role'] not in roles
+                    or entry.get('claim_in') != year):
+                continue
+            amount = entry['amount']
+            slice_savings = deduction_value(running_income, amount, brackets)
+            slice_rate = slice_savings / amount if amount else 0.0
+            running_income -= amount
+            total_savings += slice_savings
+            amount_claimed += amount
+            claims.append({'year': entry['year'], 'amount': amount,
+                           'rate': slice_rate})
+            entry['deducted'] = True
+            entry['deduction_year'] = year
+            entry['deduction_marginal_rate'] = slice_rate
+        return {'savings': total_savings, 'amount': amount_claimed,
+                'claims': claims}
 
     def claim_useful_deductions(self, year: int, income: float, brackets: list,
                                 roles: tuple) -> dict:

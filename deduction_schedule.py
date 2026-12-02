@@ -193,9 +193,16 @@ def summarize_deduction_schedule(config, results,
         opening = member.get('rrsp_undeducted_contributions')
         pool = [{'amount': c['amount'], 'available_from': c['year'] - start}
                 for c in mine]
+        # Issue #495: a scheduled contribution's claims are fixed by the
+        # household; every other declared contribution is claimed as soon as
+        # its election allows, on the income those fixed claims leave.
         declared_pool = [{'amount': c['amount'],
                           'available_from': c['deduct_from_year'] - start}
-                         for c in mine]
+                         for c in mine if 'claims' not in c]
+        fixed = [0.0] * len(results)
+        for c in mine:
+            for claim in c.get('claims', ()):
+                fixed[claim['year'] - start] += claim['amount']
         if opening:
             pool.append({'amount': opening, 'available_from': 0})
             declared_pool.append({'amount': opening, 'available_from': 0})
@@ -208,7 +215,7 @@ def summarize_deduction_schedule(config, results,
         path = path_by_role[role]
         best = best_deduction_schedule(pool, path, target)
         asap = claim_as_available(pool, path, target)
-        as_declared = claim_as_available(declared_pool, path, target)
+        as_declared = _as_declared(declared_pool, fixed, path, target)
         as_declared['unclaimed'] += beyond
         declared_total = sum(c['amount'] for c in mine)
         savings_flow = sum(r.contributions[slot]
@@ -216,7 +223,8 @@ def summarize_deduction_schedule(config, results,
         out[role] = {
             'contributions': [{'id': c['id'], 'year': c['year'],
                                'amount': c['amount'],
-                               'deduct_from_year': c['deduct_from_year']}
+                               'deduct_from_year': c['deduct_from_year'],
+                               **({'claims': c['claims']} if 'claims' in c else {})}
                               for c in mine],
             'opening_undeducted': opening if opening else 0.0,
             'floor': ('deduct_later_bracket_target' if target > 0
@@ -230,6 +238,30 @@ def summarize_deduction_schedule(config, results,
             'savings_flow_rrsp': max(0.0, savings_flow),
         }
     return out
+
+
+def _as_declared(pool: List[Dict], fixed: List[float], path: List[Dict],
+                 bracket_target: float) -> Dict:
+    """The schedule as the household declared it (issue #495): the fixed
+    per-year claims of scheduled contributions, valued first against each
+    year's income, plus every other pooled amount claimed as soon as
+    available on the income left. Same return shape as
+    :func:`best_deduction_schedule`."""
+    left = [dict(y, income=y['income'] - f) for y, f in zip(path, fixed)]
+    rest = claim_as_available(pool, left, bracket_target)
+    rest_by_index = {c['index']: c for c in rest['claims']}
+    claims = []
+    for i, f in enumerate(fixed):
+        r = rest_by_index.get(i)
+        amount = f + (r['amount'] if r else 0.0)
+        if amount <= _EPS:
+            continue
+        saved = (deduction_value(path[i]['income'], f, path[i]['brackets'])
+                 + (r['tax_saved'] if r else 0.0))
+        claims.append({'index': i, 'amount': amount, 'tax_saved': saved})
+    return {'claims': claims, 'tax_saved': sum(c['tax_saved'] for c in claims),
+            'claimed': sum(c['amount'] for c in claims),
+            'unclaimed': rest['unclaimed']}
 
 
 def _with_years(schedule: Dict, start: int) -> Dict:
@@ -249,9 +281,13 @@ def render_deduction_schedule(summary: Optional[Dict]) -> List[str]:
     for role, s in summary.items():
         lines.append(f"  {role}:")
         for c in s['contributions']:
-            when = ('claimed from the contribution year'
-                    if c['deduct_from_year'] == c['year']
-                    else f"deduction deferred to {c['deduct_from_year']}")
+            if 'claims' in c:
+                when = 'deduction scheduled: ' + '; '.join(
+                    f"{k['year']} ${k['amount']:,.0f}" for k in c['claims'])
+            elif c['deduct_from_year'] == c['year']:
+                when = 'claimed from the contribution year'
+            else:
+                when = f"deduction deferred to {c['deduct_from_year']}"
             lines.append(f"    contribution {c['id']}: ${c['amount']:,.0f} in "
                          f"{c['year']} ({when})")
         if s['opening_undeducted']:
