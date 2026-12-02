@@ -48,13 +48,25 @@ from test_issue_386_sweep_row_honesty import (
 
 # ── #491: the terminal-year divergence, on a synthetic household ────────────
 
-def _overspending_household(spend: int, horizon_age: int | None = None) -> dict:
+def _overspending_household(spend: int, horizon_age: int | None = None,
+                            with_cash: bool = False) -> dict:
     """The golden couple with a declared working budget (so the solvency
     identity runs) and a retirement spending target high enough to run the
-    money out in the RRIF years. Spends are fabricated round numbers."""
+    money out in the RRIF years. Spends are fabricated round numbers.
+
+    ``with_cash`` gives the couple a non-registered pot part of which is held
+    in cash (#498). The cash share sits inside the same pot the drawdown draws
+    and the "accounts exhausted" test counts, so it must not change the #491
+    agreement: the pot, cash included, has to be empty before an unfunded RRIF
+    slice is a drawdown shortfall."""
     cfg = golden_household_config()
     cfg['retirement']['spending_target'] = spend
     cfg['household_budget'] = {'living_costs': 60_000}
+    if with_cash:
+        cfg['portfolio']['accounts']['non_reg'].update(balance=100_000,
+                                                       cost_basis=100_000)
+        cfg['accounts']['non_reg_cash'] = {'balance': 40_000, 'rate': 0.03,
+                                           'all_cash': False}
     if horizon_age is not None:
         cfg['assumptions']['horizon_age'] = horizon_age
     return cfg
@@ -67,21 +79,24 @@ def _overspending_household(spend: int, horizon_age: int | None = None) -> dict:
 _SPENDS = (230_000, 240_000, 250_000)
 
 
+@pytest.mark.parametrize('with_cash', (False, True), ids=('invested', 'cash_share'))
 @pytest.mark.parametrize('spend', _SPENDS)
-def test_a_projection_ruined_in_its_final_year_reports_the_drawdown_shortfall(spend):
+def test_a_projection_ruined_in_its_final_year_reports_the_drawdown_shortfall(
+        spend, with_cash):
     """Run once to find the first ruined year, then re-run with the HORIZON
     ending on that year, so the ruin lands in the terminal year exactly as in
     the report. Both summaries must then agree that the money ran out, and on
     how much spending went unmet (nothing but spending is owed in these
     retirement years: the mortgage is long paid off)."""
-    full = _run_golden(_overspending_household(spend))
+    full = _run_golden(_overspending_household(spend, with_cash=with_cash))
     first_ruin = next((r.year for r in full if r.ruined), None)
     assert first_ruin is not None, (
         f"spend {spend} no longer ruins the household; re-examine the fixture")
 
     # Relative year N (1-indexed) is calendar START_YEAR + N - 1.
     terminal_age = START_YEAR + first_ruin - 1 - PRIMARY_BIRTH
-    truncated = _run_golden(_overspending_household(spend, horizon_age=terminal_age))
+    truncated = _run_golden(_overspending_household(
+        spend, horizon_age=terminal_age, with_cash=with_cash))
     assert truncated[-1].year == first_ruin
     assert truncated[-1].ruined, "the ruin must land in the terminal year"
 
