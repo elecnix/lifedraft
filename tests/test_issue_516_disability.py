@@ -195,6 +195,15 @@ class TestLoudRefusals(unittest.TestCase):
     def test_a_person_who_is_not_an_adult_member(self):
         self._refused(_doc(coverage=_coverage(), event=_event(person="ca")), "ca")
 
+    def test_a_disability_reaching_the_retirement_year(self):
+        # Retirement at 60 (the example's first candidate) starts 2040-01-01;
+        # the fold would stop the benefit there without a word.
+        self._refused(_doc(coverage=_coverage(), event=_event(duration_months=120)),
+                      "retires them")
+        self._refused(_doc(coverage=_coverage(), event=_event(
+            duration_months=108, partial_return={"salary_fraction": 0.5, "months": 12})),
+            "retires them")
+
     def test_an_income_scenario_on_the_same_person(self):
         doc = _doc(coverage=_coverage(), event=_event())
         doc["decisions"]["income"] = [{"id": "cut", "label": "cut", "overrides": [
@@ -298,6 +307,29 @@ class TestTheFoldPaysTheSegments(unittest.TestCase):
         self.assertLess(bare[-1].total_assets, covered[-1].total_assets)
 
 
+
+class TestTheBenefitIsNotIncomeForTheResp(unittest.TestCase):
+    """A tax-free benefit is not in net income, so the CESG/QESI family-income
+    test must not see it; it still funds savings and after-tax income."""
+
+    def test_cesg_reads_the_income_without_the_tax_free_benefit(self):
+        from unittest import mock
+        from countries.canada.resp_rules import RESPCalculator
+        seen = {}
+        real = RESPCalculator.calculate_cesg
+
+        def spy(self, contribution, child, year, family_income, *a, **k):
+            seen[year] = family_income
+            return real(self, contribution, child, year, family_income, *a, **k)
+
+        with mock.patch.object(RESPCalculator, "calculate_cesg", spy):
+            results = _run(_doc(coverage=_coverage(taxable=False, premium_payer="employee"),
+                                event=_event()))
+        # 2030: the disability starts in March, the benefit is paid from July.
+        r2030 = results[4]  # results[0] is 2026, the as_of year
+        self.assertIn(2030, seen, "no CESG call in 2030: the test would prove nothing")
+        self.assertAlmostEqual(seen[2030], r2030.primary_income + r2030.spouse_income)
+
 class TestSweepRows(unittest.TestCase):
     """A sweep over the event's start age and duration reports the usual
     consequences plus how long the household's own money lasts with no salary
@@ -325,7 +357,8 @@ class TestSelfFundedRunway(unittest.TestCase):
 
     def test_own_money_alone_lasts_no_longer_than_with_the_benefit(self):
         from disability_runway import disability_runway
-        doc = _doc(coverage=_coverage(), event=_event(duration_months=120))
+        # 114 months from age 50 ends before the retirement year (age 60).
+        doc = _doc(coverage=_coverage(), event=_event(duration_months=114))
         rw = disability_runway(doc)
         self.assertTrue(rw["engaged"])
         own = rw["self_funded"]

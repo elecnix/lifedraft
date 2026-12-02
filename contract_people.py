@@ -26,7 +26,9 @@ import logging
 from datetime import date as _date
 from typing import Any, Dict, List, Optional
 
-from contract_disability import disability_segments, merge_segments
+from contract_disability import (
+    disability_segments, merge_segments, refuse_past_retirement,
+)
 from contract_errors import ContractAdaptationError, ContractValidationError
 
 logger = logging.getLogger(__name__)
@@ -552,8 +554,8 @@ def _map_member(doc: Dict, person_id: str, role: str,
     # Issue #516: a declared disability of this person joins the same dated
     # schedule (waiting period, benefit, partial return); an overlap with a
     # future job is refused. No event => [] => the key stays as it was.
-    segments = merge_segments(person_id, future_segments,
-                              disability_segments(doc, person_id))
+    disability = disability_segments(doc, person_id)
+    segments = merge_segments(person_id, future_segments, disability)
     if segments:
         member["income_segments"] = segments
     # Issue #492: an employment income in the base scalar that started during
@@ -780,6 +782,12 @@ def _map_member(doc: Dict, person_id: str, role: str,
     for cand in doc["decisions"]["retirement_age"]:  # both schema-required
         if cand["person"] == person_id and cand["candidate_ages"]:
             member["retirement_age"] = cand["candidate_ages"][0]
+    # Issue #516: the fold stops a retired member's income, benefits included,
+    # so a disability that reaches retirement would lose them silently.
+    refuse_past_retirement(
+        person_id, disability, int(p["birth_date"][:4]) if disability else None,
+        member["retirement_age"] if "retirement_age" in member
+        else _DEFAULT_RETIREMENT_AGE)
 
     # Issue #764 (simple case): carry this taxed member's eligible tuition
     # per year so simulation can apply their OWN federal tuition credit.

@@ -726,17 +726,25 @@ def _ended_employment_income_for_year(ended: Optional[List[Dict]],
     segments rather than blended with them. No growth applies: the rate is
     the one declared for that window. Pure function (DP#3).
     """
+    return _paid_by_day_count(ended or [], calendar_year)
+
+
+def _paid_by_day_count(entries: List[Dict], calendar_year: int) -> float:
+    """Each entry's annual ``amount`` over ``[from, to)`` (``to`` None =
+    open-ended), paid by day count on the days it shares with
+    ``calendar_year``. Pure function (DP#3)."""
     from datetime import date
 
     year_start = date(calendar_year, 1, 1)
     year_end = date(calendar_year + 1, 1, 1)
     days_in_year = (year_end - year_start).days
     total = 0.0
-    for inc in (ended or []):
-        start = max(date.fromisoformat(inc["from"]), year_start)
-        end = min(date.fromisoformat(inc["to"]), year_end)
+    for entry in entries:
+        start = max(date.fromisoformat(entry["from"]), year_start)
+        end = (min(date.fromisoformat(entry["to"]), year_end)
+               if entry["to"] else year_end)
         if end > start:
-            total += inc["amount"] * (end - start).days / days_in_year
+            total += entry["amount"] * (end - start).days / days_in_year
     return total
 
 
@@ -750,21 +758,9 @@ def _tax_free_income_for_year(segments: Optional[List[Dict]],
     counts none of their amount as taxable income; this is the amount, which
     the folds add to after-tax income. Pure function (DP#3).
     """
-    from datetime import date
-
-    year_start = date(calendar_year, 1, 1)
-    year_end = date(calendar_year + 1, 1, 1)
-    days_in_year = (year_end - year_start).days
-    total = 0.0
-    for seg in (segments or []):
-        if seg.get("taxable") is not False:
-            continue
-        start = max(date.fromisoformat(seg["from"]), year_start)
-        end = (min(date.fromisoformat(seg["to"]), year_end)
-               if seg.get("to") else year_end)
-        if end > start:
-            total += seg["amount"] * (end - start).days / days_in_year
-    return total
+    return _paid_by_day_count(
+        [seg for seg in (segments or []) if seg.get("taxable") is False],
+        calendar_year)
 
 
 class MemberYearIncome(NamedTuple):
@@ -1503,12 +1499,14 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         spouse_self_emp = 0.0
         spouse_tax_free = 0.0
 
-    total_income = primary_income + spouse_income + primary_tax_free + spouse_tax_free
+    total_income = primary_income + spouse_income
     for ch in cfg.children:
         if ch.get('gross_income', 0) > 0:
             total_income += ch['gross_income'] * (1 + salary_growth) ** year
 
-    annual_savings = total_income * cfg.savings_rate
+    # Issue #516: a tax-free benefit is money to save from, but it is not
+    # income: total_income is also the CESG/QESI family-income test below.
+    annual_savings = (total_income + primary_tax_free + spouse_tax_free) * cfg.savings_rate
 
     # DP#18: apply CashFlow events
     for cf in cfg.cash_flows:
@@ -2895,13 +2893,14 @@ class FamilySimulation:
                 spouse_self_emp = 0.0
                 spouse_tax_free = 0.0
 
-            total_income = (primary_income + spouse_income
-                            + primary_tax_free + spouse_tax_free)
+            total_income = primary_income + spouse_income
             for ch in cfg.children:
                 if ch.get('gross_income', 0) > 0:
                     total_income += ch['gross_income'] * (1 + salary_growth) ** year
 
-            annual_savings = total_income * cfg.savings_rate
+            # Issue #516: saved from, but kept out of the CESG/QESI income test.
+            annual_savings = ((total_income + primary_tax_free + spouse_tax_free)
+                              * cfg.savings_rate)
             
             # DP#18: apply CashFlow events
             for cf in cfg.cash_flows:

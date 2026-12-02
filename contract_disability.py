@@ -189,6 +189,29 @@ def disability_segments(doc: Dict, person_id: str) -> List[Dict[str, Any]]:
     return segments
 
 
+def refuse_past_retirement(person_id: str, segments: List[Dict],
+                           birth_year: Optional[int], retirement_age: int) -> None:
+    """Refuse disability segments that reach the person's retirement.
+
+    The fold treats a member as retired for the whole calendar year in which
+    they reach ``retirement_age`` and stops all of their income from then on,
+    benefits included. A benefit or partial return reaching that year would
+    therefore be dropped without a word (DP#32). A plan that pays to the
+    retirement age is the usual case, so the event must end before it."""
+    if not segments:
+        return
+    retires = date(birth_year + retirement_age, 1, 1)
+    last = max(date.fromisoformat(s["to"]) for s in segments)
+    if last > retires:
+        raise ContractAdaptationError(
+            f"decisions.disability for {person_id!r} runs to {last.isoformat()}, "
+            f"past {retires.isoformat()}, when the engine retires them (age "
+            f"{retirement_age}) and stops all their income, benefits included. "
+            f"Shorten the event or its partial return, or move the retirement "
+            f"age (issue #516)."
+        )
+
+
 def merge_segments(person_id: str, existing: List[Dict], added: List[Dict]) -> List[Dict]:
     """The person's segments with the disability's added; an overlap is
     refused, because the fold could pay only one of the two."""
