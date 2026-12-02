@@ -298,7 +298,28 @@ def _row(doc: Dict, axis: str, path_group: List[str], value: Any,
     would report -- but it is an ARGMAX, and an argmax need not vary
     monotonically in the swept value (issue #386). So the frozen plan's facts
     (``plan_*``, found by ``anchor`` identity, not by rank) are published
-    alongside the winner's, each under a name that says which it is."""
+    alongside the winner's, each under a name that says which it is.
+
+    Each family carries two verdicts that answer different questions (#491,
+    #499), and a row may set one without the other:
+
+    * ``<prefix>_exhausted`` / ``<prefix>_first_shortfall_year`` /
+      ``<prefix>_shortfall_years``: did the retirement SPENDING target go
+      unfunded once every drawable account was empty (including the forced-RRIF
+      slice netted out of the target that never arrived)?
+    * ``<prefix>_ruined`` / ``<prefix>_first_ruin_year``: did any year leave a
+      must-pay outflow -- spending, debt service, contributions, purchases,
+      carrying costs, dated expenses, fees -- that the whole liquidation
+      waterfall could not cover? Read it only with
+      ``<prefix>_solvency_engaged`` True; False means it was not checked.
+
+    A year ruined by a non-spending outflow while spending was met is
+    ``ruined`` and not ``exhausted``; a gap covered by the emergency reserve or
+    a credit facility is ``exhausted`` and not ``ruined``. Both folds count the
+    final projected year like every other. To bracket a sustainable level on
+    any axis, read ``ruined``. The full semantics sit on
+    ``decumulation.summarize_drawdown_shortfall`` and
+    ``liquidation_waterfall.summarize_solvency``."""
     doc_v = doc
     for path in path_group:
         # voi._with_value deep-copies, so the base doc is never mutated and each
@@ -366,30 +387,38 @@ def _candidate_fields(prefix: str, result: Optional[Dict], identity=None) -> Dic
         f"{prefix}_objective_score": (result.get("objective_score", result.get("net_benefit"))
                                       if result is not None else None),
         f"{prefix}_label": result.get("label") if result is not None else None,
-        **_shortfall_fields(prefix, summary),
-        **_solvency_fields(prefix, solvency),
+        **_summary_fields(prefix, summary, _DRAWDOWN_FIELDS),
+        **_summary_fields(prefix, solvency, _SOLVENCY_FIELDS),
     }
 
 
-def _shortfall_fields(prefix: str, summary: Dict) -> Dict[str, Any]:
-    return {
-        f"{prefix}_engaged": summary.get("engaged", False),
-        f"{prefix}_exhausted": summary.get("exhausted", False),
-        f"{prefix}_first_shortfall_year": summary.get("first_shortfall_year"),
-        f"{prefix}_shortfall_years": summary.get("shortfall_years", 0),
-    }
+# ``(row suffix, summary key, value when the summary lacks the key)`` for each
+# fact a row publishes from one summary. The drawdown summary
+# (``decumulation.summarize_drawdown_shortfall``) and the solvency summary
+# (``liquidation_waterfall.summarize_solvency``) both name their engagement flag
+# ``engaged``, so the solvency one is published as ``solvency_engaged``.
+# ``<prefix>_solvency_engaged`` False means the identity never ran (no budget,
+# no declared obligation): ``<prefix>_ruined`` False is then "not checked", not
+# "solvent" (DP#32), and the table prints it as such (#499).
+_DRAWDOWN_FIELDS = (
+    ("engaged", "engaged", False),
+    ("exhausted", "exhausted", False),
+    ("first_shortfall_year", "first_shortfall_year", None),
+    ("shortfall_years", "shortfall_years", 0),
+)
+_SOLVENCY_FIELDS = (
+    ("solvency_engaged", "engaged", False),
+    ("ruined", "ruined", False),
+    ("first_ruin_year", "first_ruin_year", None),
+)
 
 
-def _solvency_fields(prefix: str, solvency: Dict[str, Any]) -> Dict[str, Any]:
-    """Issue #499: the solvency identity's verdict, beside the drawdown's.
-    ``<prefix>_solvency_engaged`` False means the identity never ran (no budget,
-    no declared obligation), so ``<prefix>_ruined`` False is then "not checked",
-    not "solvent" (DP#32) -- the table prints it as such."""
-    return {
-        f"{prefix}_solvency_engaged": solvency.get("engaged", False),
-        f"{prefix}_ruined": solvency.get("ruined", False),
-        f"{prefix}_first_ruin_year": solvency.get("first_ruin_year"),
-    }
+def _summary_fields(prefix: str, summary: Dict[str, Any],
+                    fields: Tuple[Tuple[str, str, Any], ...]) -> Dict[str, Any]:
+    """One summary's facts, keyed ``<prefix>_<suffix>`` (DP#9: one spelling of
+    the summary-to-row mapping for both verdicts)."""
+    return {f"{prefix}_{suffix}": summary.get(key, absent)
+            for suffix, key, absent in fields}
 
 
 def _prepare_axis(doc: Dict, axis: str, values: List[Any]) -> List[str]:
