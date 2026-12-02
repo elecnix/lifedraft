@@ -26,6 +26,7 @@ import logging
 from datetime import date as _date
 from typing import Any, Dict, List, Optional
 
+from contract_disability import disability_segments, merge_segments
 from contract_errors import ContractAdaptationError, ContractValidationError
 
 logger = logging.getLogger(__name__)
@@ -548,8 +549,13 @@ def _map_member(doc: Dict, person_id: str, role: str,
     # engine turns it on in the right calendar year instead of reading the
     # salary as $0 forever. Absent (no future income) => key omitted => no-op.
     future_segments = _future_employment_segments(p, as_of)
-    if future_segments:
-        member["income_segments"] = future_segments
+    # Issue #516: a declared disability of this person joins the same dated
+    # schedule (waiting period, benefit, partial return); an overlap with a
+    # future job is refused. No event => [] => the key stays as it was.
+    segments = merge_segments(person_id, future_segments,
+                              disability_segments(doc, person_id))
+    if segments:
+        member["income_segments"] = segments
     # Issue #492: an employment income in the base scalar that started during
     # the as_of year, after January 1, is paid in year 0 only from its start
     # date. Absent (every active income started before the year) => key

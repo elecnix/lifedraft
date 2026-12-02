@@ -270,6 +270,9 @@ SIMULATE_DECISIONS = {
     "mortgage": "empty_options",
     "objective": "absent",
     "superficial_loss": "absent",
+    # Issue #516: a declared disability becomes dated income segments in the
+    # adapter, so a single run projects it.
+    "disability": "consumed",
 }
 # Every property of schema/defs/decisions.json $defs.mortgage_decisions (a
 # test enforces the equality).

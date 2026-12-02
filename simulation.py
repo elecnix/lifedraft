@@ -494,6 +494,11 @@ def _income_components_for_year(base_amount: float, segments: Optional[List[Dict
         # self_employment), so the helper returns their gross amount unchanged.
         net_amount = (_self_employment_net_amount(seg)
                       if seg.get("kind") == "self_employment" else seg["amount"])
+        # Issue #516: a tax-free disability benefit covers its days (the base
+        # salary is not paid on them) but is not taxable income; it is paid
+        # through _tax_free_income_for_year instead.
+        if seg.get("taxable") is False:
+            net_amount = 0.0
         parsed.append((seg_from, seg_to, seg["kind"], net_amount))
     parsed.sort(key=lambda s: s[0])
 
@@ -735,12 +740,40 @@ def _ended_employment_income_for_year(ended: Optional[List[Dict]],
     return total
 
 
+def _tax_free_income_for_year(segments: Optional[List[Dict]],
+                              calendar_year: int) -> float:
+    """Issue #516: the year's pay from segments declared ``taxable: False``
+    (a disability benefit whose premium the employee paid, ITA s.6(1)(f)),
+    by day count over the days each shares with ``calendar_year``.
+
+    ``_income_components_for_year`` lets these segments cover their days and
+    counts none of their amount as taxable income; this is the amount, which
+    the folds add to after-tax income. Pure function (DP#3).
+    """
+    from datetime import date
+
+    year_start = date(calendar_year, 1, 1)
+    year_end = date(calendar_year + 1, 1, 1)
+    days_in_year = (year_end - year_start).days
+    total = 0.0
+    for seg in (segments or []):
+        if seg.get("taxable") is not False:
+            continue
+        start = max(date.fromisoformat(seg["from"]), year_start)
+        end = (min(date.fromisoformat(seg["to"]), year_end)
+               if seg.get("to") else year_end)
+        if end > start:
+            total += seg["amount"] * (end - start).days / days_in_year
+    return total
+
+
 class MemberYearIncome(NamedTuple):
     """One member's income figures for one calendar year (issue #492)."""
     income: float           # taxable: segments + the base on uncovered days
     earned: float           # the RRSP-room base (ITA s.146(1) kinds only)
     self_employment: float  # the #978 contribution-stack base
     shock: bool             # #761: an override pays less than the baseline
+    tax_free: float         # #516: tax-free benefits, added after tax
 
 
 def _member_year_income(base_amount: float, member: Dict, calendar_year: int,
@@ -779,6 +812,7 @@ def _member_year_income(base_amount: float, member: Dict, calendar_year: int,
         shock=_income_shock_active_for_year(
             base_amount, segments, calendar_year, salary_growth, year_index,
             base_starts=starts, base_stops=stops),
+        tax_free=_tax_free_income_for_year(segments, calendar_year),
     )
 
 
@@ -1428,6 +1462,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     primary_self_emp = p_year.self_employment
     spouse_self_emp = s_year.self_employment
     income_shock_active = p_year.shock or s_year.shock
+    # Issue #516: tax-free benefits, paid after tax (0.0 without one).
+    primary_tax_free, spouse_tax_free = p_year.tax_free, s_year.tax_free
 
     # ── Issue #294 / epic #795 bite 1: retirement transition ──
     # Once a member reaches retirement_age, stop their employment income
@@ -1460,12 +1496,14 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         # Issue #978: the stack is on WORKING self-employment income -- a
         # retired member earns no self-employment salary, so charge no stack.
         primary_self_emp = 0.0
+        primary_tax_free = 0.0
     if s_retired:
         spouse_income = 0.0
         spouse_earned_income = 0.0
         spouse_self_emp = 0.0
+        spouse_tax_free = 0.0
 
-    total_income = primary_income + spouse_income
+    total_income = primary_income + spouse_income + primary_tax_free + spouse_tax_free
     for ch in cfg.children:
         if ch.get('gross_income', 0) > 0:
             total_income += ch['gross_income'] * (1 + salary_growth) ** year
@@ -1601,9 +1639,9 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         spouse_self_emp, cfg.province, sim_year)
     _after_tax_by_role = {
         'primary': primary_income + (_p_rent_op - _p_rent_ded) - primary_tax_before
-        - primary_contrib_stack,
+        - primary_contrib_stack + primary_tax_free,
         'spouse': spouse_income + (_s_rent_op - _s_rent_ded) - spouse_tax_before
-        - spouse_contrib_stack,
+        - spouse_contrib_stack + spouse_tax_free,
     }
     # Issue #899 (part a): the household solvency figure is the PRIMARY couple's
     # after-tax income only. An additional accumulating adult is a separate
@@ -2818,6 +2856,8 @@ class FamilySimulation:
             primary_self_emp = p_year.self_employment
             spouse_self_emp = s_year.self_employment
             income_shock_active = p_year.shock or s_year.shock
+            # Issue #516: tax-free benefits, paid after tax (see the yearly fold).
+            primary_tax_free, spouse_tax_free = p_year.tax_free, s_year.tax_free
 
             # ── Issue #294 / epic #795 bite 1: retirement transition ──
             # Once a member reaches retirement_age, stop their employment
@@ -2848,12 +2888,15 @@ class FamilySimulation:
                 # Issue #978: the stack is on WORKING self-employment income --
                 # a retired member earns no self-employment salary.
                 primary_self_emp = 0.0
+                primary_tax_free = 0.0
             if s_retired:
                 spouse_income = 0.0
                 spouse_earned_income = 0.0
                 spouse_self_emp = 0.0
+                spouse_tax_free = 0.0
 
-            total_income = primary_income + spouse_income
+            total_income = (primary_income + spouse_income
+                            + primary_tax_free + spouse_tax_free)
             for ch in cfg.children:
                 if ch.get('gross_income', 0) > 0:
                     total_income += ch['gross_income'] * (1 + salary_growth) ** year
@@ -2957,9 +3000,9 @@ class FamilySimulation:
                 spouse_self_emp, cfg.province, sim_year)
             _after_tax_by_role = {
                 'primary': primary_income + (_p_rent_op - _p_rent_ded) - primary_tax_before
-                - primary_contrib_stack,
+                - primary_contrib_stack + primary_tax_free,
                 'spouse': spouse_income + (_s_rent_op - _s_rent_ded) - spouse_tax_before
-                - spouse_contrib_stack,
+                - spouse_contrib_stack + spouse_tax_free,
             }
             # Issue #899 (part a): household solvency is the PRIMARY couple's
             # after-tax income only (see the annual path for the full rationale);

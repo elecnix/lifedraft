@@ -96,6 +96,7 @@ from contract_people import (
 )
 from contract_principal import map_property_config
 from contract_property import _find_property, _map_owned_properties
+from contract_disability import validate_disability_event
 from contract_schema import load_contract_json, validate_contract
 from contract_contributions import map_registered_contributions
 from contract_transfers import (
@@ -125,6 +126,8 @@ def to_internal_config(doc: Dict) -> Dict:
     deep)."""
     validate_contract(doc)
     primary_id, spouse_id = _find_primary_and_spouse(doc)
+    # Issue #516: refuse a disability event the engine cannot carry, first.
+    validate_disability_event(doc, primary_id, spouse_id)
     people = _people_by_id(doc)
     couple = {primary_id, spouse_id} - {None}
     horizon_end = _horizon_end_year(doc, primary_id)

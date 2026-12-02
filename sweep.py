@@ -71,6 +71,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+import disability_runway
 import input_contract
 import voi
 from decumulation import summarize_drawdown_shortfall, shortfall_of
@@ -373,6 +374,10 @@ def _row(doc: Dict, axis: str, path_group: List[str], value: Any,
         **_candidate_fields("plan", plan, identity=anchor),
         "winner_present": winner is not None,
         **_candidate_fields("winner", winner),
+        # Issue #516: with a declared disability, how long the household's own
+        # money lasts (no salary, no benefit) next to the runway with its
+        # coverage, both from the event's start. {} without an event.
+        **disability_runway.sweep_row_fields(doc_v),
     }
 
 

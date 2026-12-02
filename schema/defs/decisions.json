@@ -278,8 +278,36 @@
         "estate_elections": { "type": "array", "items": { "$ref": "#/$defs/estate_election_candidate" } },
         "deposit_products": { "type": "array", "items": { "$ref": "#/$defs/deposit_product" }, "description": "OPTIONAL (issue #936): bank deposit products (a plain HISA, a term/GIC, a promotional teaser -- one generic mechanism) the optimizer ranks take-vs-leave as pure contract data. Absent/empty = no product swept -- a strict no-op, the golden trajectory is byte-identical (DP#32)." },
         "borrow_to_invest": { "type": "array", "items": { "$ref": "#/$defs/borrow_to_invest_option" }, "description": "OPTIONAL (issue #1036): one-shot borrow-to-invest candidates (draw $X against a declared HELOC at year 0, invest the proceeds in non-reg, deduct the interest under ITA s.20(1)(c)). The optimizer sweeps the declared amount ladder plus the implicit no-draw baseline and ranks under the household's objective, mirroring decisions.mortgage.structure_options[]. Absent/empty = no borrow-to-invest sweep -- a strict no-op, the golden trajectory is byte-identical (DP#32). Independent of any mortgage / readvanceable facility: a mortgage-free household with a HELOC can express leverage this way. The unwind trigger is the #1017 decumulation lever, not modelled in this slice." },
-        "superficial_loss": { "$ref": "#/$defs/superficial_loss" }
+        "superficial_loss": { "$ref": "#/$defs/superficial_loss" },
+        "disability": {
+          "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/disability_event" }],
+          "description": "OPTIONAL (issue #516): a long-term disability to project. Absent or null = none, a strict no-op. When declared, every run of this contract projects it: sweep its start_age or duration_months under sensitivity.sweeps to see the consequences."
+        }
       }
+    },
+
+    "disability_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["person", "start_age", "duration_months", "partial_return"],
+      "properties": {
+        "person": { "$ref": "#/$defs/person_id", "description": "The disabled person: the primary or the spouse." },
+        "start_age": { "type": "integer", "minimum": 0, "description": "The age at which the disability starts. The start date is the person's birthday at that age (February 28 for a February 29 birthday in a common year), and must fall on or after as_of." },
+        "duration_months": { "type": "integer", "minimum": 1, "description": "How long the person cannot work at all, in months from the start date. Salary stops over that window; the person's disability_coverage pays after its waiting period." },
+        "partial_return": {
+          "anyOf": [{ "type": "null" }, {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["salary_fraction", "months"],
+            "properties": {
+              "salary_fraction": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "The share of the full salary earned over the partial return." },
+              "months": { "type": "integer", "minimum": 1, "description": "How long the partial return lasts before the full salary resumes." }
+            }
+          }],
+          "description": "null = the person returns at the full salary when the disability ends. Otherwise the person works at a reduced salary for these months first."
+        }
+      },
+      "description": "Issue #516: a hypothetical long-term disability of one adult."
     },
 
     "superficial_loss": {

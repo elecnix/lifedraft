@@ -79,11 +79,29 @@
           ],
           "description": "The single surviving spelling of an employer's matched-retirement-account contribution (#595E collapsed employer_benefits.members[].rrsp_match_pct, family.members[].employer_rrsp_match_pct, and employer_match_pct into this one path, attached to the income it is a term of). Jurisdiction-agnostic: 'into_account' just needs to resolve to an account id, whatever kind that account is in the active jurisdiction."
         },
+        "disability_coverage": {
+          "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/disability_coverage" }],
+          "description": "Issue #516: the long-term disability coverage that comes with this employment income (a group plan). null = this job has no disability coverage, explicitly. Absent = not declared: a contract that declares a decisions.disability event for this person is refused until every employment income of that person active at the event's start states its coverage or null (DP#32: a missing coverage is never read as none)."
+        },
         "employment": {
           "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/employment_contract" }],
           "description": "Issue #767: employment-contract terms that constrain re-employment AFTER this income ends (a job-loss recovery income_override cannot start before the contract/law allows). Present only when kind=employment; null/absent means no contract terms are declared (modelled, not guessed — DP#32). A non_compete with a scope but no months is a PARTIAL declaration and is rejected at load (the schema requires all three of months/scope/geography when non_compete is present), never silently defaulted."
         }
       }
+    },
+
+    "disability_coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["waiting_period_days", "monthly_cap", "replacement_rate", "taxable", "premium_payer"],
+      "properties": {
+        "waiting_period_days": { "type": "integer", "minimum": 0, "description": "Days from the start of the disability before the first benefit is paid (the elimination period). The household lives on its own money over these days." },
+        "monthly_cap": { "$ref": "#/$defs/money", "description": "The plan's maximum monthly benefit, in dollars. The benefit paid is the lower of replacement_rate times the salary at the start of the disability and 12 times this cap, per year." },
+        "replacement_rate": { "type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "The share of the salary at the start of the disability that the plan replaces, before the cap." },
+        "taxable": { "type": "boolean", "description": "Whether the benefit is taxable income. Under ITA s.6(1)(f) a wage-loss replacement benefit is taxable when the employer pays any part of the premium and tax-free when the employee pays all of it, so this must agree with premium_payer; a contradiction is refused." },
+        "premium_payer": { "type": "string", "enum": ["employer", "employee"], "description": "Who pays the plan's premium. employer: the benefit is taxable. employee: the employee pays the whole premium and the benefit is tax-free. A shared premium is not modelled: its benefit is taxable net of the employee's own contributions, which the engine does not track." }
+      },
+      "description": "Issue #516: a long-term disability plan attached to one employment income."
     },
 
     "employment_contract": {
