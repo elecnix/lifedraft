@@ -447,9 +447,9 @@ class DisbursementSegregationTest(unittest.TestCase):
     def test_fires_when_a_cash_out_refinance_option_exists(self):
         contract = base_contract()
         contract["decisions"]["mortgage"]["refinance_options"] = [
-            {"id": "no_refi", "label": "No refinance", "cash_out": 0, "ltv": 0.0},
+            {"id": "no_refi", "label": "No refinance", "cash_out": 0},
             {"id": "refi_50k", "label": "Refinance, cash out $50k",
-             "cash_out": 50000, "ltv": 0.55},
+             "cash_out": 50000},
         ]
         actions = na.disbursement_segregation_actions(contract)
         self.assertEqual(len(actions), 1)
@@ -461,7 +461,7 @@ class DisbursementSegregationTest(unittest.TestCase):
     def test_does_not_fire_when_no_cash_out_option_exists(self):
         contract = base_contract()
         contract["decisions"]["mortgage"]["refinance_options"] = [
-            {"id": "no_refi", "label": "No refinance", "cash_out": 0, "ltv": 0.0},
+            {"id": "no_refi", "label": "No refinance", "cash_out": 0},
         ]
         self.assertEqual(na.disbursement_segregation_actions(contract), [])
 
@@ -472,7 +472,7 @@ class DisbursementSegregationTest(unittest.TestCase):
         # non-registered use qualifies), and traceability.
         contract = base_contract()
         contract["decisions"]["mortgage"]["refinance_options"] = [
-            {"id": "refi", "label": "Refinance", "cash_out": 50000, "ltv": 0.5},
+            {"id": "refi", "label": "Refinance", "cash_out": 50000},
         ]
         why = na.disbursement_segregation_actions(contract)[0].why
         self.assertIn("18(11)", why)
@@ -485,7 +485,7 @@ class DisbursementSegregationTest(unittest.TestCase):
         # it still sorts ahead of every dated action.
         contract = base_contract()
         contract["decisions"]["mortgage"]["refinance_options"] = [
-            {"id": "refi", "label": "Refinance", "cash_out": 50000, "ltv": 0.5},
+            {"id": "refi", "label": "Refinance", "cash_out": 50000},
         ]
         dated = na.Action(what="something dated", deadline=date(2026, 8, 1),
                            value=1.0, value_note=None, irreversible=False,
@@ -689,7 +689,7 @@ class DeriveActionsTest(unittest.TestCase):
         ]
         contract["accounts"] = [_account("p1_rrsp", "p1", "rrsp")]
         contract["decisions"]["mortgage"]["refinance_options"] = [
-            {"id": "refi", "label": "Refinance", "cash_out": 50000, "ltv": 0.5},
+            {"id": "refi", "label": "Refinance", "cash_out": 50000},
         ]
         winner = [na.action_from_winning_decision(
             contract, "contribution_strategy", "balanced", value=10_000.0,

@@ -180,7 +180,7 @@ This is the floor. Save it as `ex1.json`:
     ],
     "mortgage": {
       "refinance_options": [
-        { "id": "no_refi", "label": "No refinance", "cash_out": 0, "ltv": 0.0, "amortization_years": 25 }
+        { "id": "no_refi", "label": "No refinance", "cash_out": 0, "amortization_years": 25 }
       ],
       "renewal_options": [
         { "id": "5yr_fixed", "label": "5-year fixed", "rate": 0.045, "type": "fixed", "term_years": 5 }
@@ -371,7 +371,7 @@ from Example 1 still present (mortgage, property, `assumptions.resp`,
     ],
     "income": [ { "id": "stay", "label": "Stay", "overrides": [] } ],
     "mortgage": {
-      "refinance_options": [ { "id": "no_refi", "label": "No refinance", "cash_out": 0, "ltv": 0.0, "amortization_years": 25 } ],
+      "refinance_options": [ { "id": "no_refi", "label": "No refinance", "cash_out": 0, "amortization_years": 25 } ],
       "renewal_options": [ { "id": "5yr_fixed", "label": "5-year fixed", "rate": 0.045, "type": "fixed", "term_years": 5 } ]
     },
     "resp_action": [ { "id": "keep", "label": "Keep RESP", "cash_out": false } ],
@@ -533,7 +533,7 @@ Copy-paste it whole; it runs as-is.
     ],
     "income": [ { "id": "stay", "label": "Stay", "overrides": [] } ],
     "mortgage": {
-      "refinance_options": [ { "id": "no_refi", "label": "No refinance", "cash_out": 0, "ltv": 0.0, "amortization_years": 25 } ],
+      "refinance_options": [ { "id": "no_refi", "label": "No refinance", "cash_out": 0, "amortization_years": 25 } ],
       "renewal_options": [
         { "id": "5yr_fixed", "label": "5-year fixed", "rate": 0.045, "type": "fixed", "term_years": 5 },
         { "id": "3yr_fixed", "label": "3-year fixed", "rate": 0.042, "type": "fixed", "term_years": 3 }
@@ -722,8 +722,8 @@ Copy-paste it whole; it runs as-is.
     "income": [ { "id": "stay", "label": "Stay", "overrides": [] } ],
     "mortgage": {
       "refinance_options": [
-        { "id": "no_refi", "label": "No refinance", "cash_out": 0, "ltv": 0.0, "amortization_years": 25 },
-        { "id": "refi_50k", "label": "Refinance, cash out $50k", "cash_out": 50000, "ltv": 0.55, "amortization_years": 25, "advance_split": { "deductible_non_reg": 25000 } }
+        { "id": "no_refi", "label": "No refinance", "cash_out": 0, "amortization_years": 25 },
+        { "id": "refi_50k", "label": "Refinance, cash out $50k", "cash_out": 50000, "amortization_years": 25, "advance_split": { "deductible_non_reg": 25000 } }
       ],
       "renewal_options": [
         { "id": "5yr_fixed", "label": "5-year fixed", "rate": 0.045, "type": "fixed", "term_years": 5 },

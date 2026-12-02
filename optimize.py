@@ -617,7 +617,7 @@ def declared_refinance_candidates(cfg: Dict) -> List[Dict]:
     candidates, routed through ``discover_anchors`` -- so every surface that
     scores a declared option (the LTV exploration's #853 union AND the #845
     structure cross) agrees on what that option MEANS (its derived ``ltv`` from
-    ``cash_out``; the adapter drops the declared ``.ltv``).
+    ``cash_out``; a contract option declares no ``ltv`` of its own, #497).
 
     Returns the declared options ONLY -- no auto-discovered ladder. Issue #853's
     union (declared options ANNOTATE the swept curve) is a property of the LTV

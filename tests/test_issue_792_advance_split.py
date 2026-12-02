@@ -390,7 +390,6 @@ def test_contract_advance_split_provably_changes_the_invested_non_reg_lump():
     # split (fabricated, DP#15).
     doc = _example_doc_with_first_refinance_declaring_split(250_000.0)
     doc["decisions"]["mortgage"]["refinance_options"][0]["cash_out"] = 150_000
-    doc["decisions"]["mortgage"]["refinance_options"][0]["ltv"] = 0.75
     doc["decisions"]["mortgage"]["refinance_options"][0]["amortization_years"] = 25
     contract_schema.validate_contract(doc)
     legacy = ic.to_internal_config(doc)
@@ -420,7 +419,6 @@ def test_contract_advance_split_provably_changes_the_invested_non_reg_lump():
     # / lag) difference.
     doc_none = minimal_example()
     doc_none["decisions"]["mortgage"]["refinance_options"][0]["cash_out"] = 150_000
-    doc_none["decisions"]["mortgage"]["refinance_options"][0]["ltv"] = 0.75
     doc_none["decisions"]["mortgage"]["refinance_options"][0]["amortization_years"] = 25
     legacy_none = ic.to_internal_config(doc_none)
     assert "refinance_advance_deductible_non_reg" not in legacy_none["property"]

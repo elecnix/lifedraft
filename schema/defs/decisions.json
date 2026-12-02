@@ -84,12 +84,12 @@
     "refinance_option": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "label", "cash_out", "ltv", "amortization_years"],
+      "required": ["id", "label", "cash_out", "amortization_years"],
       "properties": {
         "id": { "type": "string" },
         "label": { "type": "string" },
-        "cash_out": { "$ref": "#/$defs/money" },
-        "ltv": { "$ref": "#/$defs/percent0to1" },
+        "cash_out": { "$ref": "#/$defs/money",
+          "description": "Issue #497: the advance this option takes against the property. It is the ONLY quantity a refinance option declares: the option's loan-to-value is derived from it and the balance sheet, (secured mortgage balance + cash_out) / principal residence value, so it cannot disagree with the liabilities and properties the document declares. A per-option ltv field used to be accepted here and never read." },
         "amortization_years": { "type": "number", "exclusiveMinimum": 0,
           "description": "Issue #655: a cash-out refinance is a NEW LOAN re-amortized over its own term -- not the incumbent mortgage's remaining amortization. Required so the engine never has to silently inherit the incumbent's schedule (DP#32)." },
         "advance_split": {
