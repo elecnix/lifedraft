@@ -77,7 +77,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from contract_accounts import _map_account_overrides, map_account_pots
+from contract_accounts import _map_account_overrides, _map_non_reg_cash, map_account_pots
 from contract_assumptions import (
     apply_rate_path_reconciliation, apply_spending_reconciliation,
     map_assumptions, map_emergency_reserve, map_household_budget,
@@ -204,6 +204,12 @@ def to_internal_config(doc: Dict) -> Dict:
     # non-registered slice into the s.20(1)(c) deduction. Empty when no
     # account declares a `management_fee` (golden: fee-free).
     accounts_cfg["management_fee_rate"] = account_overrides["management_fee_rate"]
+    # Issue #498: the cash share of the non_reg pot. Written only when an
+    # account declares nature 'cash', so a document without one maps to the
+    # same config as before (DP#13).
+    non_reg_cash = _map_non_reg_cash(doc)
+    if non_reg_cash:
+        accounts_cfg["non_reg_cash"] = non_reg_cash
     # Issue #136: the mixed-pot-zero limitation -- when a kind has BOTH a
     # $0-opening MER-flagged account and a non-MER account, the flagged
     # accounts' fee is unmodeled for the whole run (mer_rate = 0.0). Recorded

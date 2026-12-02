@@ -779,6 +779,39 @@ def _host_account_balance(held_in: str, canada_state: dict, non_reg_balance: flo
     return entries[index][bal_field] if index < len(entries) else 0.0
 
 
+def _non_reg_cash_share(cash: dict, reserve_opening: float,
+                        non_reg_after_carve: float) -> float:
+    """Issue #498: the share of the opening non_reg pot held in cash accounts.
+
+    ``cash`` is ``SimulationConfig.account_non_reg_cash``: empty when no account
+    declares nature 'cash', which gives a share of exactly 0.0 (DP#13). A
+    reserve held in a cash account (``reserve_host_balance`` present) was
+    carved from that cash, so it leaves the cash balance as well as the pot; a
+    reserve held anywhere else does not touch the cash. An empty pot that is
+    all cash stays cash when money arrives in it; an empty mixed pot has no
+    cash to weigh.
+
+    A cash balance larger than the pot it belongs to cannot come from a
+    contract (the pot is the sum of the same accounts), so it is refused
+    rather than turned into a share above 1 (DP#32). The cent of slack only
+    absorbs float summation order.
+    """
+    if not cash:
+        return 0.0
+    cash_after_carve = cash['balance']
+    if 'reserve_host_balance' in cash:
+        cash_after_carve -= reserve_opening
+    if cash_after_carve > non_reg_after_carve + 0.01:
+        raise ValueError(
+            f"SimulationConfig.account_non_reg_cash declares ${cash_after_carve:,.2f} "
+            f"of cash in the non_reg pot, but the pot opens at "
+            f"${non_reg_after_carve:,.2f}. The cash accounts are part of that "
+            f"pot, so this config was not built from one contract (#498, DP#32).")
+    if non_reg_after_carve > 0:
+        return min(1.0, cash_after_carve / non_reg_after_carve)
+    return 1.0 if cash['all_cash'] else 0.0
+
+
 def _carve_from_canada(held_in: str, canada_state: dict, amount: float) -> None:
     """Subtract the reserve sleeve from its Canada-side host account, in
     place on the freshly-built ``canada_state`` dict (never on a shared
@@ -901,6 +934,15 @@ class SimState:
     # at the rate its rate_schedule prescribes, on the portion up to any
     # rate_eligible_cap, net of interest tax.
     deposit_product_balance: float = 0.0
+
+    # Issue #498: the share of non_reg_balance held in cash accounts (those
+    # declaring nature 'cash'), fixed at the opening split after the reserve
+    # carve and carried unchanged by the fold: money that later enters or
+    # leaves the pot keeps the declared mix, the same fixed-composition model
+    # DP#27 applies to the invested part. apply_non_reg_growth grows this share
+    # at the cash accounts' after-tax interest rate. 0.0 for a household with
+    # no cash account, so the pot grows exactly as before (DP#13).
+    non_reg_cash_share: float = 0.0
 
     # Issue #689: the revolving credit facility's DRAWN balance -- a
     # facility DISTINCT from heloc_balance above (see SimulationConfig.
@@ -1402,6 +1444,12 @@ class SimState:
             # (a typo, an unsupported kind) still fails loudly, inside
             # _host_account_balance -- that is an unanswerable question.
             available = _host_account_balance(held_in, canada_state, non_reg_opening_balance)
+            # Issue #498: a reserve held in a cash account is carved from that
+            # account alone. The engine pools it with the household's invested
+            # non_reg accounts, but the reserve cannot borrow from them.
+            if 'reserve_host_balance' in config.account_non_reg_cash:
+                available = min(available,
+                                 config.account_non_reg_cash['reserve_host_balance'])
             # A household cannot hold more cash in an account than that
             # account contains. Falling short of the declared target is a
             # real, reportable fact ("you are N months short"), not an error.
@@ -1428,6 +1476,9 @@ class SimState:
                         non_reg_after_carve / non_reg_opening_balance)
             else:
                 _carve_from_canada(held_in, canada_state, reserve_opening)
+
+        non_reg_cash_share = _non_reg_cash_share(
+            config.account_non_reg_cash, reserve_opening, non_reg_after_carve)
 
         # Issue #936: carve the TAKEN deposit product's fund_amount out of its
         # funding_source (money-conserving, capability #5). Absent product
@@ -1485,6 +1536,7 @@ class SimState:
             non_reg_acb=non_reg_acb_after_carve,
             emergency_reserve_balance=reserve_opening,
             deposit_product_balance=deposit_product_opening,
+            non_reg_cash_share=non_reg_cash_share,
             # issue #763: seed each consumer loan's opening balance from the
             # contract's declared balance (a fact), parallel to
             # config.consumer_loans by index. The fold amortizes it from here.
@@ -2662,6 +2714,8 @@ def simulate_year_pure(
         # by apply_deposit_product_growth at its rate_schedule, net of interest
         # tax. 0.0 for a household with no taken product (DP#32).
         deposit_product_balance=ws.new_deposit_product_balance,
+        # Issue #498: a fixed composition, carried unchanged (see SimState).
+        non_reg_cash_share=ws.non_reg_cash_share,
         credit_facility_balance=ws.new_credit_facility_balance,
         # issue #763: carry each consumer loan's end-of-year balance
         # forward into the next fold step (amortized by apply_consumer_loans).

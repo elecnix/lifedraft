@@ -219,6 +219,32 @@ def apply_non_reg_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     mer_rate = _pot_mer_rate(ctx, 'non_reg')
     if mer_rate is not None:
         pot_rate -= mer_rate
+    # Issue #498: the cash share ``s`` of the pot earns its declared interest,
+    # taxed in full each year at the marginal rate the DP#27 path uses,
+    # instead of the portfolio's after-tax rate.
+    #
+    # The override and fee terms above are already spread over the WHOLE pot,
+    # cash included: the shift is ``override_balance x (er - ir) / pot``
+    # (``_pot_gross_rate``) and ``mer_rate`` is ``sum(balance x mer)`` over the
+    # opening total of every non_reg account (``_map_account_overrides``). A
+    # cash account declares neither (refused at the contract), so those terms
+    # are exactly the invested accounts' own extra return and fee, per pot
+    # dollar. The cash dollars therefore swap only ``taxable_rate`` for their
+    # own rate, and each tranche earns its own:
+    #
+    #   pot x rate = (1 - s) x pot x taxable_rate + override gain - fee
+    #                + s x pot x cash_after_tax_rate
+    #
+    # Rewriting it as ``(1 - s) x invested_rate + s x cash_rate`` is the same
+    # number, but it divides both terms by ``1 - s``, which is 0 for an all-cash
+    # pot. No cash account -> share 0.0 -> exactly ``+ 0.0`` (golden no-op,
+    # DP#13).
+    cash_share = ws.non_reg_cash_share
+    cash_after_tax_rate = 0.0
+    if cash_share:
+        cash_after_tax_rate = (ctx.config.account_non_reg_cash['rate']
+                               * (1 - ctx.primary_marginal_rate))
+        pot_rate += cash_share * (cash_after_tax_rate - taxable_rate)
     pre = ws.new_nonreg_bal
     ws.new_nonreg_bal *= (1 + pot_rate)
     # ACB does NOT grow with returns (DP#19: cost basis is not return) --
@@ -228,9 +254,12 @@ def apply_non_reg_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # securities are acquired with it). Accrete the after-tax distribution
     # retained this year; the deferred (capital-gains yield / return-of-
     # capital) components are not cash received and never accrete here.
+    # Issue #498: only the invested share distributes; the cash share's
+    # after-tax interest is likewise retained in the account, so it is new cost.
     dist_rate = ctx.non_reg_after_tax_distribution_rate
     if dist_rate is not None:
-        ws.new_nonreg_acb += pre * dist_rate
+        ws.new_nonreg_acb += pre * (1 - cash_share) * dist_rate
+    ws.new_nonreg_acb += pre * cash_share * cash_after_tax_rate
     return pre > 0 and pot_rate != 0
 
 @rule('emergency_reserve_growth')
