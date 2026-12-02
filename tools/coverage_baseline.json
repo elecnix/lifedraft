@@ -134,7 +134,7 @@
     "simulation_config.py": 0,
     "simulation_deps.py": 0,
     "simulation_rules.py": 0,
-    "simulation_state.py": 4,
+    "simulation_state.py": 0,
     "strategy.py": 7,
     "stress_scenarios.py": 2,
     "superficial_loss.py": 0,
