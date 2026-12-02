@@ -229,6 +229,18 @@ def _active_employment_income(person: Dict, as_of: str) -> float:
                 if _is_active_employment(inc, as_of)), 0.0)
 
 
+def _active_employment_dates(person: Dict, as_of: str, field: str,
+                             after: str) -> List[Dict]:
+    """``[{"amount", field}]`` for each employment income in
+    ``_active_employment_income`` whose ``field`` date is set and later than
+    ``after`` (ISO dates compare as strings; ``""`` admits any set date). The
+    one reader behind ``income_starts`` (#492) and ``income_stops`` (#517)."""
+    return [{"amount": inc["amount"], field: inc[field]}
+            for inc in person.get("incomes", [])
+            if _is_active_employment(inc, as_of)
+            and inc[field] and inc[field] > after]
+
+
 def _employment_income_starts(person: Dict, as_of: str) -> List[Dict]:
     """Issue #492: the start dates of the employment incomes in
     ``_active_employment_income`` that began during the ``as_of`` calendar
@@ -247,11 +259,7 @@ def _employment_income_starts(person: Dict, as_of: str) -> List[Dict]:
     paid for the whole year and yields no entry, so a document without such a
     start maps exactly as before.
     """
-    year_start = f"{as_of[:4]}-01-01"
-    return [{"amount": inc["amount"], "from": inc["from"]}
-            for inc in person.get("incomes", [])
-            if _is_active_employment(inc, as_of)
-            and inc["from"] and inc["from"] > year_start]
+    return _active_employment_dates(person, as_of, "from", f"{as_of[:4]}-01-01")
 
 
 def _employment_income_stops(person: Dict, as_of: str) -> List[Dict]:
@@ -267,9 +275,7 @@ def _employment_income_stops(person: Dict, as_of: str) -> List[Dict]:
     active income with no ``to`` yields no entry, so a document without an end
     date maps exactly as before.
     """
-    return [{"amount": inc["amount"], "to": inc["to"]}
-            for inc in person.get("incomes", [])
-            if _is_active_employment(inc, as_of) and inc["to"]]
+    return _active_employment_dates(person, as_of, "to", "")
 
 
 def _ended_employment_incomes(person: Dict, as_of: str) -> List[Dict]:
