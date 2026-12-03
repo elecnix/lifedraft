@@ -1371,6 +1371,18 @@ def test_simulate_consumed_decisions_reach_engine(tmp_path, monkeypatch):
     assert len(shorter["year_by_year"]) == len(base["year_by_year"]) - 5
     assert shorter["run"]["projection_years"] == base["run"]["projection_years"] - 5
 
+    def disabled(doc):  # issue #516: no coverage, so a year of salary is lost
+        p1 = next(p for p in doc["people"] if p["id"] == "p1")
+        for inc in p1["incomes"]:
+            if inc["kind"] == "employment":
+                inc["disability_coverage"] = None
+        born, as_of = int(p1["birth_date"][:4]), int(doc["as_of"][:4])
+        doc["decisions"]["disability"] = {"person": "p1", "start_age": as_of - born + 2,
+                                          "duration_months": 12, "partial_return": None}
+    (tmp_path / "d").mkdir()
+    out = _simulate(_sim_input_copy(tmp_path / "d", disabled))
+    assert out["year_by_year"][-1]["total_assets"] < base["year_by_year"][-1]["total_assets"]
+
 
 @pytest.mark.parametrize("shape", [
     "contribution_strategy", "income", "resp_action", "estate_elections",

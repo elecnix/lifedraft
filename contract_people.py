@@ -26,6 +26,9 @@ import logging
 from datetime import date as _date
 from typing import Any, Dict, List, Optional
 
+from contract_disability import (
+    disability_segments, merge_segments, refuse_past_retirement,
+)
 from contract_errors import ContractAdaptationError, ContractValidationError
 
 logger = logging.getLogger(__name__)
@@ -548,8 +551,13 @@ def _map_member(doc: Dict, person_id: str, role: str,
     # engine turns it on in the right calendar year instead of reading the
     # salary as $0 forever. Absent (no future income) => key omitted => no-op.
     future_segments = _future_employment_segments(p, as_of)
-    if future_segments:
-        member["income_segments"] = future_segments
+    # Issue #516: a declared disability of this person joins the same dated
+    # schedule (waiting period, benefit, partial return); an overlap with a
+    # future job is refused. No event => [] => the key stays as it was.
+    disability = disability_segments(doc, person_id)
+    segments = merge_segments(person_id, future_segments, disability)
+    if segments:
+        member["income_segments"] = segments
     # Issue #492: an employment income in the base scalar that started during
     # the as_of year, after January 1, is paid in year 0 only from its start
     # date. Absent (every active income started before the year) => key
@@ -774,6 +782,16 @@ def _map_member(doc: Dict, person_id: str, role: str,
     for cand in doc["decisions"]["retirement_age"]:  # both schema-required
         if cand["person"] == person_id and cand["candidate_ages"]:
             member["retirement_age"] = cand["candidate_ages"][0]
+    # Issue #516: the fold stops a retired member's income, benefits included,
+    # so a disability that reaches retirement would lose them silently. Check
+    # against the EARLIEST age declared for the person, as the horizon gate and
+    # the CPP estimate do: any declared candidate may be the one a run uses.
+    declared_ages = [age for cand in doc["decisions"]["retirement_age"]
+                     if cand["person"] == person_id
+                     for age in cand["candidate_ages"]]
+    refuse_past_retirement(
+        person_id, disability, int(p["birth_date"][:4]) if disability else None,
+        min(declared_ages) if declared_ages else _DEFAULT_RETIREMENT_AGE)
 
     # Issue #764 (simple case): carry this taxed member's eligible tuition
     # per year so simulation can apply their OWN federal tuition credit.
