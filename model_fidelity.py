@@ -654,6 +654,88 @@ register(Approximation(
 ))
 
 
+def _resp_child_label(child: dict) -> str:
+    """A beneficiary's label, for naming it in a caveat (never a person name)."""
+    label = child.get('name', child.get('id'))
+    return label if label else 'a beneficiary'
+
+
+def _resp_children_predating_projection(ctx: FidelityContext) -> list:
+    """(label, birth_year_or_None) for children born before the projection.
+
+    Issue #534. A child whose birth year precedes ``start_year`` has grant
+    room (and possibly grants already received) that this model never saw.
+    ``birth_year`` is None when the config does not date the child -- that is
+    unknown, not absent, so the caveat still fires (DP#32: fail open).
+    """
+    cfg = ctx.cfg if ctx.cfg is not None else {}
+    family = cfg.get('family', {})
+    children = family.get('children', cfg.get('children', []))
+    if isinstance(children, dict):
+        children = list(children.values())
+    assumptions = cfg.get('assumptions', {})
+    start = assumptions.get('start_year', cfg.get('start_year'))
+    if not children:
+        return []
+    if not start:
+        return [(_resp_child_label(ch), None) for ch in children]
+    out = []
+    for ch in children:
+        birth = ch.get('birth_year')
+        if birth is None and ch.get('age') is not None:
+            birth = start - ch.get('age')
+        if birth is None or birth < start:
+            out.append((_resp_child_label(ch), birth))
+    return out
+
+
+def _resp_room_accrual_partial(ctx: FidelityContext) -> bool:
+    return bool(_resp_children_predating_projection(ctx))
+
+
+def _describe_resp_room_accrual(ctx: FidelityContext) -> list:
+    findings = []
+    for label, birth in _resp_children_predating_projection(ctx):
+        if birth is None:
+            findings.append(
+                f"{label}: birth year unknown, so grant room accrued before the "
+                f"projection start is not modelled")
+        else:
+            findings.append(
+                f"{label}: born {birth}, so grant room accrued before the "
+                f"projection start is not modelled")
+    return findings
+
+
+register(Approximation(
+    id='resp_grant_room_accrues_only_inside_the_projection',
+    summary=("A beneficiary who predates the projection starts with NO modelled "
+             "CESG room history: room is accrued from the projection start (or "
+             "birth, if later) and grants received are counted only from modelled "
+             "years, so accumulated room from before the horizon -- and the grants "
+             "already paid -- are invisible. The contribution ceiling and the "
+             "per-beneficiary split (issue #534) are computed from the room this "
+             "model can see, so a family with pre-horizon room can fund less "
+             "catch-up here than it really can; and a lifetime cap that should "
+             "already be partly used reads as untouched"),
+    biased_figure=('RESP grant entitlement (CESG) credited inside the projection, and '
+                    'the RESP contribution ceiling derived from it'),
+    direction=Direction.UNDERSTATES,
+    detail=("resp_rules.grant_room_accrued counts years from the later of the child's "
+             "birth, 2007, and RESPChild.room_accrual_start_year -- which "
+             "FamilySimulation and the optimizer set to config.start_year. That is "
+             "deliberate (DP#32: never invent room from absent data): seeding the "
+             "declared per-beneficiary grant history, and reading the 16-17 "
+             "contribution test off it, is issue #295 and needs a contract field "
+             "that does not exist yet (accounts[].resp carries per-ACCOUNT totals, "
+             "not per-beneficiary). Until #295 lands, a pre-existing RESP shows the "
+             "base match only, never a fabricated catch-up."),
+    issue='#534',
+    applies=_resp_room_accrual_partial,
+    findings=_describe_resp_room_accrual,
+))
+
+
 def _dollar_basis_unlabeled(ctx: FidelityContext) -> bool:
     assumptions = ctx.cfg.get('assumptions', {}) or {}
     return 'dollar_basis' not in assumptions

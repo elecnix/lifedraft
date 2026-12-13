@@ -174,6 +174,31 @@ class RESPCalculatorProtocol(Protocol):
         """
         ...
 
+    # Issue #534: grant room, the catch-up ceiling and the per-beneficiary
+    # split are jurisdiction rules, so the fold asks the injected calculator
+    # for them instead of importing a country package (DP#25).
+
+    def resp_contribution_capacity(self, child: RESPChildProtocol,
+                                    year: int) -> Dict[str, float]:
+        """Dollars this beneficiary can contribute this year and still earn a
+        grant, plus the room that will expire unused.
+        """
+        ...
+
+    def resp_household_ceiling(self, children: List[RESPChildProtocol],
+                                year: int) -> float:
+        """Total dollars the household may allocate to its RESPs this year."""
+        ...
+
+    def resp_split_weight(self, child: RESPChildProtocol, year: int) -> float:
+        """This beneficiary's weight when the household RESP pot is split."""
+        ...
+
+    def resp_contribution_split(self, total: float,
+                                 weights: List[float]) -> List[float]:
+        """Split a household RESP allocation across beneficiaries."""
+        ...
+
 
 # ── Rate Model Protocol ─────────────────────────────────────────────────────
 
@@ -296,7 +321,8 @@ class JurisdictionAdapter(Protocol):
     
     def create_resp_child(self, name: str, birth_year: int,
                           is_quebec_resident: bool = True,
-                          resp_balance: float = 0) -> RESPChildProtocol:
+                          resp_balance: float = 0,
+                          room_accrual_start_year: int = None) -> RESPChildProtocol:
         """Create an RESP child record."""
         ...
     

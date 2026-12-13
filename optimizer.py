@@ -459,6 +459,8 @@ class Optimizer:
                 province=ch.get('province', config.province),
                 resp_balance=(config.resp_current_balance / len(config.children)
                               if config.children else 0),
+                # Issue #534: same accrual window as FamilySimulation.
+                room_accrual_start_year=config.start_year,
             ))
 
         return SimulationContext(

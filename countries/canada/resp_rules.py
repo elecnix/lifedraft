@@ -72,6 +72,15 @@ CLB_THRESHOLDS: Dict[int, Dict[int, float]] = {
 CESG_ANNUAL_ROOM_CHANGE_YEAR = 2007
 CESG_CONTRIBUTION_MAX_CHANGE_YEAR = 2005
 
+# ── CESG room and the catch-up ceiling (issue #534) ──────────────────────
+# Grant room accrues at $500 a beneficiary-year; unused room lets one year pay
+# up to $1,000 of basic CESG (i.e. on up to $5,000 of contributions), and the
+# room expires at the end of the year the beneficiary turns 17. These are
+# CESG Act figures, so they live here and not in the allocation layer.
+CESG_GRANT_ROOM_START_YEAR = 2007   # $500/yr of room began accruing in 2007
+CESG_CATCHUP_ANNUAL_MAX = 1000.0    # basic CESG payable in one year with room
+CESG_ELIGIBILITY_END_AGE = 17       # Canada Education Savings Act
+
 
 def _nearest_year(data: dict, year: int) -> int:
     """Find the nearest available year in a year-keyed dict."""
@@ -201,6 +210,14 @@ class RESPChild:
 
     unused_cesg_room: list = field(default_factory=list)
 
+    # Issue #534: the first calendar year whose grant room this model can SEE
+    # accrue. A projection that starts mid-childhood passes its start year, so
+    # room is counted from then on and no room is invented for years the model
+    # did not observe (seeding the pre-projection history is #295). None means
+    # the caller knows the whole history -- correct for a child born inside the
+    # projection, and for a direct caller that has the beneficiary's record.
+    room_accrual_start_year: Optional[int] = None
+
     def is_quebec_resident_in(self, year: int = None) -> bool:
         """DP#28: Quebec residency is computed from province, not a static boolean.
         
@@ -251,6 +268,162 @@ class RESPChild:
         years_with_100 = sum(1 for yr, amt in self.contribution_years
                            if yr <= self.birth_year + 15 and amt >= 100)
         return years_with_100 >= 4
+
+
+# ── CESG room, contribution capacity and the per-beneficiary split (#534) ──
+# Before #534 the allocation layer sized an RESP contribution against the
+# BASE match ($2,500/child) and the fold paid at most $500 of grant a year,
+# so $5,000 of contribution could never be expressed -- and the accumulated
+# room a family actually has (ESDC pays $1,000/yr once room exists) was
+# unreachable. These functions answer "how many dollars can this beneficiary
+# still earn a grant on, this year" from the rule (room, annual cap, lifetime
+# cap, contribution limit), so no caller has to carry a constant.
+
+
+def grant_room_accrued(child: 'RESPChild', year: int) -> float:
+    """Basic CESG room accrued through ``year``, capped at the lifetime max.
+
+    Room accrues at the year's annual amount for each calendar year from the
+    later of the child's birth, 2007, and ``child.room_accrual_start_year``
+    (the first year this model can see) through the year the child turns 17.
+    A projection that starts mid-childhood therefore counts only the years it
+    models: it never invents room for a history it does not know (#295 seeds
+    the declared history; that is a separate change).
+    """
+    first = max(child.birth_year, CESG_GRANT_ROOM_START_YEAR)
+    if child.room_accrual_start_year is not None:
+        first = max(first, int(child.room_accrual_start_year))
+    last = min(year, child.birth_year + CESG_ELIGIBILITY_END_AGE)
+    if last < first:
+        return 0.0
+    accrued = sum(get_cesg_annual_room(y) for y in range(first, last + 1))
+    return min(float(accrued), RESPCalculator.CESG_LIFETIME_MAX)
+
+
+def grant_room_available(child: 'RESPChild', year: int) -> float:
+    """Unused CESG room at ``year``: accrued room minus grants received.
+
+    ``total_cesg_received`` counts basic plus additional CESG, while the
+    lifetime maximum is the basic-grant maximum, so this is conservative in
+    the only direction that matters: it can understate room, never overstate
+    it (a grant is never promised out of room the beneficiary does not have).
+    """
+    return max(0.0, grant_room_accrued(child, year) - child.total_cesg_received)
+
+
+def resp_eligible_years_remaining(child: 'RESPChild', year: int) -> int:
+    """Calendar years from ``year`` through the year the child turns 17."""
+    last = child.birth_year + CESG_ELIGIBILITY_END_AGE
+    return max(0, last - year + 1)
+
+
+def resp_contribution_capacity(calc: 'RESPCalculator', child: 'RESPChild',
+                               year: int) -> Dict:
+    """How much this beneficiary can contribute this year and still earn CESG.
+
+    The dollars come from the rule, not from a constant:
+
+    - with unused room, the year pays up to ``CESG_CATCHUP_ANNUAL_MAX`` of
+      basic CESG, earned on the base match plus one base match of catch-up
+      ($2,500 + $2,500 = $5,000 of contribution);
+    - without room, it pays the base match only ($2,500);
+    - both are then limited by the room actually available, the lifetime
+      CESG remaining, and the $50,000 lifetime contribution limit.
+
+    ``unreachable_room`` is the part of the available room that the remaining
+    eligible years cannot pay at the catch-up rate -- grant room that will
+    expire unused. It is reported, never silently dropped: a family with
+    $2,700 of room and two years left can capture $2,000 of it and must be
+    told that $700 is out of reach rather than be promised it.
+
+    DP#3: pure. DP#20: every figure is looked up by year, never hardcoded.
+    """
+    base = get_cesg_contribution_max(year)
+    lifetime_remaining = max(0.0, calc.CESG_LIFETIME_MAX - child.total_cesg_received)
+    room = grant_room_available(child, year)
+    years_left = resp_eligible_years_remaining(child, year)
+    eligible = bool(child.cesg_eligible(year)) and (
+        year - child.birth_year < 16 or bool(child.cesg_16_17_eligible(year)))
+
+    if eligible and lifetime_remaining > 0:
+        if room > 0:
+            grant_cap = min(CESG_CATCHUP_ANNUAL_MAX, room, lifetime_remaining)
+            dollars_cap = base * 2.0          # base match + one base match
+        else:
+            grant_cap = min(base * calc.CESG_BASIC_RATE, lifetime_remaining)
+            dollars_cap = base
+        capacity = min(
+            dollars_cap,
+            grant_cap / calc.CESG_BASIC_RATE,
+            max(0.0, calc.RESP_LIFETIME_CONTRIBUTION_LIMIT - child.total_contributions),
+        )
+    else:
+        grant_cap = 0.0
+        capacity = 0.0
+
+    cap_per_year = min(CESG_CATCHUP_ANNUAL_MAX, lifetime_remaining)
+    unreachable = max(0.0, room - years_left * cap_per_year) if room > 0 else 0.0
+
+    return {
+        'eligible': eligible,
+        'room_available': round(room, 2),
+        'lifetime_remaining': round(lifetime_remaining, 2),
+        'annual_grant_cap': round(grant_cap, 2),
+        'contribution_capacity': round(capacity, 2),
+        'years_remaining': years_left,
+        'unreachable_room': round(unreachable, 2),
+    }
+
+
+def resp_household_ceiling(calc: 'RESPCalculator', children: List['RESPChild'],
+                          year: int) -> float:
+    """Total dollars the household may allocate to its RESPs this year.
+
+    The SUM of the grant-earning capacities, so it is 0 when no beneficiary is
+    still in the grant window -- the historical behaviour, preserved: a plan
+    whose beneficiaries have all aged out stops receiving new money. (A
+    household that wants to keep funding an older beneficiary's sheltered
+    savings asks for it with ``resp_pct``; that is #295 item 6's per-child
+    routing, not an invented allowance here.)
+    """
+    return sum(resp_contribution_capacity(calc, c, year)['contribution_capacity']
+               for c in children)
+
+
+def resp_split_weight(calc: 'RESPCalculator', child: 'RESPChild',
+                      year: int) -> float:
+    """This beneficiary's weight when the household pot is split.
+
+    The grant-earning capacity, floored at the base match, so a beneficiary
+    past the grant window keeps the share the historical even split gave it
+    (its money grows sheltered for a later study period) -- but it earns no
+    grant, and the weight never raises the household CEILING above (an
+    ineligible beneficiary cannot pull more money into the plan).
+    """
+    base = get_cesg_contribution_max(year)
+    return max(base, resp_contribution_capacity(calc, child, year)['contribution_capacity'])
+
+
+def resp_contribution_split(total: float, capacities: List[float]) -> List[float]:
+    """Split a household RESP allocation across its beneficiaries by capacity.
+
+    Proportional to each beneficiary's split weight (``resp_split_weight``), so
+    the child whose grant window is still open receives the larger share
+    instead of exactly half (the even split #295 item 6 records). When the household asks for
+    more than the capacities allow, each beneficiary is filled to its capacity
+    and the unsubsidised excess is split evenly. Equal capacities therefore
+    reproduce the historical even split exactly.
+    """
+    n = len(capacities)
+    if n == 0:
+        return []
+    total_cap = sum(capacities)
+    if total_cap <= 0:
+        return [total / n] * n
+    if total <= total_cap:
+        return [total * c / total_cap for c in capacities]
+    excess = total - total_cap
+    return [c + excess / n for c in capacities]
 
 
 @dataclass
@@ -620,6 +793,26 @@ class RESPCalculator:
     def cesg_contribution_max(self, year: int) -> float:
         """Delegate to module-level get_cesg_contribution_max (DP#25 bridge)."""
         return get_cesg_contribution_max(year)
+
+    # Issue #534: the calculator is the jurisdiction seam the simulation fold
+    # already receives, so the RESP capacity rules reach it through these
+    # methods -- core modules never import countries.canada (DP#25).
+
+    def resp_contribution_capacity(self, child: 'RESPChild', year: int) -> Dict:
+        """See module-level ``resp_contribution_capacity``."""
+        return resp_contribution_capacity(self, child, year)
+
+    def resp_household_ceiling(self, children: List['RESPChild'], year: int) -> float:
+        """See module-level ``resp_household_ceiling``."""
+        return resp_household_ceiling(self, children, year)
+
+    def resp_split_weight(self, child: 'RESPChild', year: int) -> float:
+        """See module-level ``resp_split_weight``."""
+        return resp_split_weight(self, child, year)
+
+    def resp_contribution_split(self, total: float, weights: List[float]) -> List[float]:
+        """See module-level ``resp_contribution_split``."""
+        return resp_contribution_split(total, weights)
 
 
 # ── RESP wind-down (issue #578) ──────────────────────────────────────────
