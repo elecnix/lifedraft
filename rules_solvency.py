@@ -557,6 +557,14 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # no tuition (the golden path) -- a strict no-op.
                      + ws.tuition_credit_applied_primary
                      + ws.tuition_credit_applied_spouse
+                     # Issue #525: the `credits` rule's per-member reduction of
+                     # the declared credits (medical, donations, solidarity).
+                     # A non-refundable credit raises after-tax income; a
+                     # refundable one is cash the household receives -- both
+                     # are `available` here. 0.0 for a household that declares
+                     # no credits block (the golden path, DP#32).
+                     + ws.credits_applied_primary
+                     + ws.credits_applied_spouse
                      # Issue #1083: the s.20(1)(c) deduction's statutory saving
                      # on the primary's prologue-taxed rental/loan slice -- the
                      # tax the prologue already embedded in
@@ -613,7 +621,11 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # epic #795 bite 3: the tuition_credit rule's per-member
                      # tax reduction (0.0 for a no-tuition household).
                      + ws.tuition_credit_applied_primary
-                     + ws.tuition_credit_applied_spouse)
+                     + ws.tuition_credit_applied_spouse
+                     # Issue #525: the credits rule's reduction (0.0 for a
+                     # household that declares no credits block).
+                     + ws.credits_applied_primary
+                     + ws.credits_applied_spouse)
     required = debt_service + spending_outflow + contributions
 
     # epic #795 bite 3: ctx.after_tax_income is the PRE-credit after-tax
@@ -627,6 +639,11 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ctx.after_tax_income
         + ws.tuition_credit_applied_primary
         + ws.tuition_credit_applied_spouse
+        # Issue #525: report the POST-credit figure for the declared credits
+        # too (the `credits` rule runs between tuition_credit and solvency).
+        # 0.0 for a no-credits household (the golden path, DP#32).
+        + ws.credits_applied_primary
+        + ws.credits_applied_spouse
         # Issue #1083: the s.20(1)(c) nondrawdown routing's saving is a tax
         # reduction on income already inside ``ctx.after_tax_income`` -- report
         # the POST-saving figure, exactly as the tuition credits above report
