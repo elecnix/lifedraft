@@ -184,15 +184,27 @@ def summarize_deduction_schedule(config, results,
     It decides the floor, as it decides the engine's claim: the bracket target
     only for a deduct-later run, the lowest taxed income otherwise.
 
-    ``None`` when the household declared no RRSP one-off contribution --
-    absence is absence (DP#32). Raises ``KeyError`` when contributions are
-    declared but the run did not record its income path (a caller that did not
-    fold the engine's annual step), never schedules against a zero income.
+    ``None`` when the household declared no RRSP one-off contribution and no
+    claim schedule on its opening position -- absence is absence (DP#32).
+    Raises ``KeyError`` when contributions are declared but the run did not
+    record its income path (a caller that did not fold the engine's annual
+    step), never schedules against a zero income.
+
+    Issue #531: when the opening position declares its own ``deduction_schedule``
+    the household has FIXED that split, so it is not money the solver may move:
+    it leaves the ``best``/``claim_as_available`` pool, joins the fixed claims
+    ``as_declared`` values, and is reported as ``opening_declared_claims``. The
+    optimizer's ``best`` then answers the narrower question -- what to do with
+    the OTHER declared contributions -- and every surface that prints it says
+    the opening split was the household's.
     """
     declared = [c for c in config.registered_contributions if c['plan'] == 'rrsp']
-    if not declared:
-        return None
     start = config.start_year
+    n = len(results)
+    if not declared and not any(
+            config.member_by_role(role, {}).get('rrsp_undeducted_claims')
+            for role in _ROLES):
+        return None
     path_by_role = {
         role: [{'income': r.rrsp_deduction_base[role],
                 'brackets': r.rrsp_deduction_base['brackets']} for r in results]
@@ -200,11 +212,15 @@ def summarize_deduction_schedule(config, results,
     target = config.deduct_later_bracket_target if deduct_later else 0.0
     out: Dict[str, Dict] = {}
     for role, ledger_roles in _ROLES.items():
-        mine = [c for c in declared if c['role'] in ledger_roles]
-        if not mine:
-            continue
         member = config.member_by_role(role, {})
+        mine = [c for c in declared if c['role'] in ledger_roles]
         opening = member.get('rrsp_undeducted_contributions')
+        # DP#32: 'absent' is the default (no schedule declared), so the
+        # key is read with a default rather than an `or` that would also
+        # swallow a present-but-empty declaration.
+        opening_claims = member.get('rrsp_undeducted_claims', ())
+        if not mine and not opening_claims:
+            continue
         pool = [{'amount': c['amount'], 'available_from': c['year'] - start}
                 for c in mine]
         # Issue #495: a scheduled contribution's claims are fixed by the
@@ -213,30 +229,41 @@ def summarize_deduction_schedule(config, results,
         declared_pool = [{'amount': c['amount'],
                           'available_from': c['deduct_from_year'] - start}
                          for c in mine if 'claims' not in c]
-        fixed = [0.0] * len(results)
+        fixed = [0.0] * n
         for c in mine:
             for claim in c.get('claims', ()):
-                fixed[claim['year'] - start] += claim['amount']
+                fixed[_claim_index(role, claim['year'], start, n)] += (
+                    claim['amount'])
+        # Issue #531: the household's own split of the opening position is a
+        # fixed election too, so it joins ``fixed`` and leaves the pools.
         opening_position = None
         if opening:
             opening_position = _opening_position(
                 role, opening, member.get('rrsp_undeducted_contributed_on'),
                 member.get('rrsp_undeducted_first_deduction_year'),
-                start, len(results))
-            pool.append({'amount': opening,
-                         'available_from': opening_position['available_from']})
-            declared_pool.append({'amount': opening,
-                                  'available_from':
-                                      opening_position['available_from']})
+                start, n)
+            if not opening_claims:
+                pool.append({'amount': opening,
+                             'available_from':
+                                 opening_position['available_from']})
+                declared_pool.append({'amount': opening,
+                                      'available_from':
+                                          opening_position['available_from']})
+        for claim in opening_claims:
+            fixed[_claim_index(role, claim['year'], start, n)] += claim['amount']
         # A deduct_from beyond the projection is carried past the horizon by
         # the household's own election: clip it out of the as-declared pool
         # and report it as unclaimed there.
-        n = len(results)
         beyond = sum(p['amount'] for p in declared_pool if p['available_from'] >= n)
         declared_pool = [p for p in declared_pool if p['available_from'] < n]
         path = path_by_role[role]
-        best = best_deduction_schedule(pool, path, target)
-        asap = claim_as_available(pool, path, target)
+        # Issue #531: with every claim fixed by the household, there is nothing
+        # for the solver to schedule, and a "best" of $0 beside a fixed
+        # schedule reads as a loss the household cannot avoid. Say instead that
+        # nothing is free to move.
+        free = bool(pool)
+        best = best_deduction_schedule(pool, path, target) if free else None
+        asap = claim_as_available(pool, path, target) if free else None
         as_declared = _as_declared(declared_pool, fixed, path, target)
         as_declared['unclaimed'] += beyond
         declared_total = sum(c['amount'] for c in mine)
@@ -258,17 +285,42 @@ def summarize_deduction_schedule(config, results,
                                              if opening_position else None),
             'opening_date_assumed': (opening_position['date_assumed']
                                      if opening_position else None),
+            # Issue #531: the split the household fixed for the opening
+            # position, or None when the solver is free to choose it.
+            'opening_declared_claims': ([{'year': c['year'],
+                                          'amount': c['amount']}
+                                         for c in opening_claims]
+                                        if opening_claims else None),
             'floor': ('deduct_later_bracket_target' if target > 0
                       else 'lowest_taxed_income'),
             'bracket_target': target,
-            'best': _with_years(best, start),
-            'claim_as_available': _with_years(asap, start),
+            'best': _with_years(best, start) if free else None,
+            'claim_as_available': _with_years(asap, start) if free else None,
             'as_declared': _with_years(as_declared, start),
-            'gain_vs_claim_as_available': best['tax_saved'] - asap['tax_saved'],
-            'gain_vs_as_declared': best['tax_saved'] - as_declared['tax_saved'],
+            'gain_vs_claim_as_available': ((best['tax_saved'] - asap['tax_saved'])
+                                           if free else None),
+            'gain_vs_as_declared': ((best['tax_saved'] - as_declared['tax_saved'])
+                                    if free else None),
             'savings_flow_rrsp': max(0.0, savings_flow),
         }
     return out
+
+
+def _claim_index(role: str, year: int, start: int, years: int) -> int:
+    """The 0-based projection index a declared claim year stands for.
+
+    Raises ``ValueError`` when the year falls outside the projection: the
+    engine refuses such a claim when it seeds the ledger (#531), and a caller
+    that asks the schedule for the same year without folding the engine must
+    not get an ``IndexError`` (or, worse, a silent wrap) instead (DP#32).
+    """
+    index = year - start
+    if not 0 <= index < years:
+        raise ValueError(
+            f"the {role} deduction schedule claims in {year}, outside the "
+            f"projection {start}-{start + years - 1}; that slice would never "
+            f"be claimed (issue #531, DP#32).")
+    return index
 
 
 def _opening_position(role: str, amount: float, contributed_on: Optional[str],
@@ -352,7 +404,8 @@ def render_deduction_schedule(summary: Optional[Dict]) -> List[str]:
     is nothing to schedule."""
     if not summary:
         return []
-    lines = ["BEST RRSP DEDUCTION SCHEDULE (declared contributions, issue #488)"]
+    lines = ["BEST RRSP DEDUCTION SCHEDULE (declared contributions and "
+             "opening position, issues #488/#531)"]
     for role, s in summary.items():
         lines.append(f"  {role}:")
         for c in s['contributions']:
@@ -379,22 +432,37 @@ def render_deduction_schedule(summary: Optional[Dict]) -> List[str]:
                 lines.append(
                     f"{opening} (contributed {s['opening_contributed_on']}; "
                     f"first deductible in {s['opening_first_deduction_year']})")
+            if s['opening_declared_claims']:
+                # Issue #531: the household fixed this split, so the best
+                # schedule below is about the OTHER contributions only.
+                lines.append(
+                    "      deduction split declared by the household: "
+                    + '; '.join(f"{c['year']} ${c['amount']:,.0f}"
+                                for c in s['opening_declared_claims'])
+                    + " (claimed exactly there; the best schedule below "
+                      "covers the remaining declared contributions)")
         floor = (f"${s['bracket_target']:,.0f} (deduct_later_bracket_target)"
                  if s['floor'] == 'deduct_later_bracket_target'
                  else "the lowest taxed income")
         lines.append(f"    floor: never deduct below {floor}")
         best = s['best']
-        lines.append("    best schedule:")
-        for c in best['claims']:
-            lines.append(f"      {c['year']}: deduct ${c['amount']:,.0f} "
-                         f"-> saves ${c['tax_saved']:,.0f}")
-        if best['unclaimed'] > _EPS:
-            lines.append(f"      still carried at the horizon: "
-                         f"${best['unclaimed']:,.0f}")
-        lines.append(f"    tax saved: best ${best['tax_saved']:,.0f}; "
-                     f"as declared ${s['as_declared']['tax_saved']:,.0f}; "
-                     f"claiming as soon as available "
-                     f"${s['claim_as_available']['tax_saved']:,.0f}")
+        if best is None:
+            lines.append("    no contribution is free to schedule: every "
+                         "claim is the household's own election")
+            lines.append(f"    tax saved as declared: "
+                         f"${s['as_declared']['tax_saved']:,.0f}")
+        else:
+            lines.append("    best schedule:")
+            for c in best['claims']:
+                lines.append(f"      {c['year']}: deduct ${c['amount']:,.0f} "
+                             f"-> saves ${c['tax_saved']:,.0f}")
+            if best['unclaimed'] > _EPS:
+                lines.append(f"      still carried at the horizon: "
+                             f"${best['unclaimed']:,.0f}")
+            lines.append(f"    tax saved: best ${best['tax_saved']:,.0f}; "
+                         f"as declared ${s['as_declared']['tax_saved']:,.0f}; "
+                         f"claiming as soon as available "
+                         f"${s['claim_as_available']['tax_saved']:,.0f}")
         if s['savings_flow_rrsp'] > _EPS:
             lines.append(f"    note: the modelled savings flow also contributes "
                          f"${s['savings_flow_rrsp']:,.0f} to this contributor's "

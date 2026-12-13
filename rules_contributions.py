@@ -293,8 +293,11 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     # Issue #488: record the income path the best-deduction-schedule report
     # is solved against -- only when the household declared a one-off
-    # contribution, so every other run is unchanged.
-    if ctx.config.registered_contributions:
+    # contribution, so every other run is unchanged. Issue #531: a household
+    # that declared a claim schedule on its opening undeducted position needs
+    # the same path, because that schedule is reported (and compared) too.
+    if ctx.config.registered_contributions or _declares_opening_schedule(
+            ctx.config):
         ws.rrsp_deduction_base = {
             'primary': _deduction_base(ws, ctx, 'primary'),
             'spouse': _deduction_base(ws, ctx, 'spouse'),
@@ -302,6 +305,16 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
         }
 
     return (rrsp_deduction_savings + spouse_deduction_savings) > 0
+
+
+def _declares_opening_schedule(config) -> bool:
+    """Whether any adult fixed the split of an opening undeducted RRSP
+    position (issue #531), i.e. the schedule report has something to solve."""
+    for role in ('primary', 'spouse'):
+        member = config.member_by_role(role, {})
+        if member.get('rrsp_undeducted_claims'):
+            return True
+    return False
 
 @rule('fhsa')
 def apply_fhsa(ws: YearWorkingState, ctx: RuleContext) -> bool:

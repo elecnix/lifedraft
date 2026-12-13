@@ -1701,9 +1701,9 @@ def _undeducted_seed_year(config: SimulationConfig, member: dict) -> int:
     return _date.fromisoformat(contributed_on).year - config.start_year
 
 
-def _undeducted_seed_entry(config: SimulationConfig, member: dict,
-                           amount: float, role: str) -> dict:
-    """One seeded ledger entry for a declared undeducted position (DP#3).
+def _undeducted_seed_entries(config: SimulationConfig, member: dict,
+                             amount: float, role: str) -> list:
+    """The seeded ledger entries for one declared undeducted position (DP#3).
 
     Issue #522: a DATED contribution that is first deductible after the
     projection's first year carries ``claimable_from``, so no policy path can
@@ -1713,18 +1713,63 @@ def _undeducted_seed_entry(config: SimulationConfig, member: dict,
     engine must not depend on an invariant enforced three modules away (a
     hand-built or rewound config would otherwise claim money before it
     arrived).
+
+    Issue #531: when the household declared ``deduction_schedule``, the position
+    becomes one entry PER declared slice, each carrying ``claim_in`` -- the one
+    projection year ``claim_scheduled`` claims it whole in, exactly as a
+    scheduled ``registered_contributions[]`` slice is claimed (#495). No policy
+    path may then take that slice early or late (``_is_claimable`` refuses an
+    entry carrying ``claim_in``). The sum is re-checked HERE, and a slice
+    outside the projection is refused, because the engine must not depend on the
+    adapter having validated what it is asked to fold (DP#32).
+
+    Without a schedule the single entry is the #286/#522 shape, unchanged.
     """
-    entry = {
-        'year': _undeducted_seed_year(config, member), 'amount': amount,
+    base = {
+        'year': _undeducted_seed_year(config, member),
         'role': role, 'deducted': False, 'deduction_year': None,
         'deduction_marginal_rate': None,
     }
+    claims = member.get('rrsp_undeducted_claims')
+    if claims:
+        total = sum(c['amount'] for c in claims)
+        if abs(total - amount) > 0.005:
+            raise ValueError(
+                f"the {role} opening undeducted RRSP position of ${amount:,.2f} "
+                f"declares a deduction_schedule summing to ${total:,.2f}; the "
+                f"slices must account for the whole position, and a difference "
+                f"is refused rather than topped up or trimmed (issue #531, "
+                f"DP#32).")
+        last_year = config.start_year + config.projection_years - 1
+        entries = []
+        for c in claims:
+            claim_in = c['year'] - config.start_year
+            # ``claim_in`` must be an INTEGER projection index: claim_scheduled
+            # matches it against an integer year, so a fractional one would
+            # never match, and the slice would sit unclaimed forever without a
+            # word -- the silent no-op DP#32 forbids.
+            if not isinstance(claim_in, int):
+                raise ValueError(
+                    f"the {role} opening undeducted RRSP position schedules a "
+                    f"claim in {c['year']!r}, which is not an integer year; "
+                    f"claim_scheduled matches integer projection years, so "
+                    f"that slice would never be claimed (issue #531, DP#32).")
+            if not 0 <= claim_in < config.projection_years:
+                raise ValueError(
+                    f"the {role} opening undeducted RRSP position schedules a "
+                    f"claim in {c['year']}, outside the projection "
+                    f"{config.start_year}-{last_year}; that slice would never "
+                    f"be claimed (issue #531, DP#32).")
+            entries.append({**base, 'amount': c['amount'],
+                            'claim_in': claim_in})
+        return entries
+    entry = {**base, 'amount': amount}
     first_year = member.get('rrsp_undeducted_first_deduction_year')
     if first_year is not None:
         claimable_from = first_year - config.start_year
         if claimable_from > 0:
             entry['claimable_from'] = claimable_from
-    return entry
+    return [entry]
 
 
 def _seed_undeducted_rrsp_ledger(config: SimulationConfig) -> list:
@@ -1752,7 +1797,8 @@ def _seed_undeducted_rrsp_ledger(config: SimulationConfig) -> list:
                 f"({amount}); undeducted contributions are a non-negative "
                 f"amount (issue #286).")
         if amount > 0:
-            ledger.append(_undeducted_seed_entry(config, member, amount, role))
+            ledger.extend(_undeducted_seed_entries(
+                config, member, amount, role))
     for extra in config.adults():
         if (extra.get('role') not in ('primary', 'spouse')
                 and 'rrsp_undeducted_contributions' in extra):
