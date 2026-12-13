@@ -65,6 +65,26 @@ def _resp_match_max(state: 'FamilyState') -> float:
     return _cesg_contribution_match_max()
 
 
+def _resp_allocation_ceiling(state: 'FamilyState') -> float:
+    """Largest RESP contribution the rules allow this year (issue #534).
+
+    ``FamilyState.resp_contribution_capacity`` is the sum of each beneficiary's
+    allocation capacity, computed by the jurisdiction from CESG *room*: base
+    match ($2,500), or $5,000 once unused room exists, so a stated share can
+    fund the catch-up. Before #534 the ceiling was the base match alone, which
+    made every ``resp_pct`` above saturation produce the same dollars.
+
+    None means the caller supplied no capacity (a bare ``StrategyEngine`` unit
+    test, or a strategy-discovery snapshot). Only then does the historical
+    base-match ceiling apply -- DP#13: a default is a fallback for ABSENT
+    input, never a way to coerce a supplied one (0.0 is a real capacity).
+    """
+    if state.resp_contribution_capacity is not None:
+        return state.resp_contribution_capacity
+    return min(state.resp_annual_match_cap,
+               _resp_match_max(state)) * state.resp_eligible_children
+
+
 # =============================================================================
 # Strategy Types
 # =============================================================================
@@ -327,6 +347,11 @@ class FamilyState:
     # (get_cesg_contribution_max). 0 means "use the Canada package value" — the
     # literal is not hardcoded here, see _cesg_contribution_match_max().
     resp_contribution_match_max: float = 0.0
+    # Issue #534: total dollars the beneficiaries may be allocated this year,
+    # computed from CESG room by the jurisdiction (base match, or base + one
+    # match of catch-up when unused room exists; floored per beneficiary at
+    # the base match). None = not supplied -> the legacy base-match ceiling.
+    resp_contribution_capacity: Optional[float] = None
     
     # Family totals
     annual_savings: float = 0.0   # DP#13: personal data — set from input
@@ -385,12 +410,11 @@ class StrategyEngine:
         remaining = savings
         
         # Step 1: RESP (only for eligible children)
-        resp_amount = min(
-            s.resp_pct * savings,
-            s.resp_pct * state.annual_savings,  # Cap at strategy %
-            state.resp_annual_match_cap * state.resp_eligible_children,
-            _resp_match_max(state) * state.resp_eligible_children,  # CESG-matched contribution per child
-        )
+        # Issue #534: capped by the rule's capacity (CESG room + annual grant
+        # cap + lifetime limit), not by a constant that ignores room. The old
+        # min() also listed `s.resp_pct * savings` and
+        # `s.resp_pct * state.annual_savings` -- the same expression twice.
+        resp_amount = min(s.resp_pct * savings, _resp_allocation_ceiling(state))
         resp_amount = max(0, min(resp_amount, remaining))
         result.resp = resp_amount
         remaining -= resp_amount
@@ -675,8 +699,10 @@ class StrategyEngine:
         result.spouse_tfsa = a_tfsa
         remaining -= a_tfsa
         
-        # Step 6: RESP (just enough for matching)
-        resp_match = _resp_match_max(state) * state.resp_eligible_children  # CESG-matched contribution per child
+        # Step 6: RESP (just enough for matching, or for the catch-up)
+        # Issue #534: the ceiling is the rule's capacity, so a lump sum can
+        # fund the $5,000 that captures a year's accumulated room.
+        resp_match = _resp_allocation_ceiling(state)
         resp_amount = min(resp_match, remaining)
         result.resp = resp_amount
         remaining -= resp_amount

@@ -114,11 +114,18 @@ class CanadaAdapter:
     
     def create_resp_child(self, name: str, birth_year: int,
                           province: str = 'quebec',
-                          resp_balance: float = 0):
+                          resp_balance: float = 0,
+                          room_accrual_start_year: int = None):
         """Create a Canadian RESP child record.
         
         DP#16: Province is derived from config, not a boolean flag.
         When province='quebec' is present, QESI eligibility is auto-determined.
+
+        ``room_accrual_start_year`` (issue #534) is the first year whose CESG
+        room this projection can see accrue. A caller that starts the model
+        mid-childhood passes its start year, so the catch-up sizing counts
+        only room the model actually observed go unused -- it never invents
+        room for a history it does not know (#295 seeds that history).
         """
         return RESPChild(
             name=name,
@@ -126,6 +133,7 @@ class CanadaAdapter:
             province=province,
             is_quebec_resident=(province.lower() in ('quebec', 'qc')),
             resp_balance=resp_balance,
+            room_accrual_start_year=room_accrual_start_year,
         )
     
     # ── HELOC tracing ──

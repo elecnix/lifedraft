@@ -445,6 +445,10 @@ class TestCaveatVocabularyIsCoveredOrAllowlisted(unittest.TestCase):
 # (delete or change the anchored code) and this test goes red until the
 # registry entry is removed too.
 _CODE_ANCHORS = {
+    # Issue #534: the caveat says grant room accrues only inside the
+    # projection, which is what this function implements.
+    'resp_grant_room_accrues_only_inside_the_projection': (
+        'countries/canada/resp_rules.py', 'def grant_room_accrued('),
     'terminal_wealth_is_pretax': (
         'objective.py', 'def _terminal_wealth('),
     # Issue #170: the refused-contribution caveat is anchored to the clamp

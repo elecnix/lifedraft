@@ -1727,6 +1727,21 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         _p_tfsa_room -= declared['primary_tfsa']
         _s_tfsa_room -= declared['spouse_tfsa']
 
+    # ── Issue #534: RESP capacity from the rule, before the allocation ──
+    # Per beneficiary: what this year can still earn a grant on -- the base
+    # match, or the base match plus one match of catch-up when unused CESG
+    # room exists (resp_rules.resp_contribution_capacity). The sum is the
+    # ceiling the strategy engine sees, and the same figures split the
+    # household allocation below, so the child whose window is still open
+    # receives the share that can actually earn the grant.
+    _resp_ceiling = None
+    _resp_split_weights = []
+    if ctx.resp_children:
+        _resp_ceiling = ctx.resp_calc.resp_household_ceiling(ctx.resp_children, sim_year)
+        _resp_split_weights = [
+            ctx.resp_calc.resp_split_weight(c, sim_year) for c in ctx.resp_children
+        ]
+
     # ── Build FamilyState for strategy engine ──
     family_state = FamilyState(
         primary_income=primary_income,
@@ -1744,6 +1759,10 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         fhsa_lifetime_remaining=adult_fhsa_total_lifetime_remaining(_canada) if ctx.has_fhsa else 0,
         resp_eligible_children=sum(1 for c in ctx.resp_children if c.cesg_eligible(sim_year)),
         resp_annual_match_cap=ctx.resp_calc.cesg_contribution_max(sim_year),  # #1046: was 0, zeroed the min-term
+        # Issue #534: the ceiling comes from CESG ROOM, so a stated share can
+        # fund the catch-up instead of stopping at the base match. None (no
+        # children) leaves the legacy ceiling, which allocates nothing either.
+        resp_contribution_capacity=_resp_ceiling,
         annual_savings=adult_annual_savings,
         bracket_gap=primary_rate - spouse_rate,
     )
@@ -1902,12 +1921,17 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # ── Compute RESP CESG/QESI grants (pre-computed, passed as data) ──
     resp_data = []
     if ctx.resp_children:
-        for ch in ctx.resp_children:
-            ch_contrib = alloc.resp / max(1, len(ctx.resp_children))
+        # Issue #534: split by capacity (proportional), so the closed-window
+        # beneficiary no longer takes half of every dollar, and pay the grant
+        # with the CATCH-UP calculation so accumulated room is actually used.
+        resp_shares = ctx.resp_calc.resp_contribution_split(alloc.resp, _resp_split_weights)
+        for ch, ch_contrib in zip(ctx.resp_children, resp_shares):
             rd = {'contribution': ch_contrib, 'cesg': 0.0, 'qesi': 0.0}
             if ch.cesg_eligible(sim_year):
-                cesg_result = ctx.resp_calc.calculate_cesg(
-                    ch_contrib, ch, sim_year, total_income)
+                capacity = ctx.resp_calc.resp_contribution_capacity(ch, sim_year)
+                cesg_result = ctx.resp_calc.calculate_cesg_with_catchup(
+                    ch_contrib, ch, sim_year, total_income,
+                    unused_room=capacity['room_available'])
                 qesi_result = ctx.resp_calc.calculate_qesi(
                     ch_contrib, ch, sim_year, total_income)
                 rd['cesg'] = cesg_result['total_cesg']
@@ -2470,6 +2494,11 @@ class FamilySimulation:
                     birth_year=child_birth_year,
                     province=ch.get('province', self.config.province),  # DP#8/#16: from config, not hardcoded
                     resp_balance=self.config.resp_current_balance / len(self.config.children) if self.config.children else 0,
+                    # Issue #534: this model can only see grant room accrue
+                    # from the years it models. A child who predates the
+                    # projection therefore starts at the base match, never at
+                    # an invented catch-up (pre-projection room is #295).
+                    room_accrual_start_year=self.config.start_year,
                 )
                 children.append(child)
             self._lazy_resp_children = children
@@ -3074,6 +3103,18 @@ class FamilySimulation:
                 fhsa_alloc = fhsa_engine.allocate(fhsa_state)
                 fhsa_contrib = fhsa_alloc.fhsa
 
+            # Issue #534: the RESP ceiling is an ANNUAL figure, so each
+            # month may consume one twelfth of it. Applied whole (as the old
+            # base-match cap was) a monthly run could allocate twelve times
+            # the annual capacity.
+            _resp_split_weights = [
+                self.resp_calc.resp_split_weight(ch, sim_year)
+                for ch in self.resp_children
+            ]
+            _month_resp_ceiling = (
+                self.resp_calc.resp_household_ceiling(self.resp_children, sim_year) / 12.0
+                if self.resp_children else None)
+
             # Monthly savings after deducting annual FHSA contribution
             monthly_savings = (adult_annual_savings - fhsa_contrib) / 12
             
@@ -3099,6 +3140,9 @@ class FamilySimulation:
                     fhsa_lifetime_remaining=0,
                     resp_eligible_children=sum(1 for c in self.resp_children if c.cesg_eligible(sim_year)),
                     resp_annual_match_cap=self.resp_calc.cesg_contribution_max(sim_year),  # #1046
+                    # Issue #534: one twelfth of each beneficiary's annual
+                    # capacity, so twelve months cannot exceed the year.
+                    resp_contribution_capacity=_month_resp_ceiling,
                     annual_savings=monthly_savings,
                     bracket_gap=primary_rate - spouse_rate,
                 )
@@ -3137,12 +3181,18 @@ class FamilySimulation:
             # ── Compute RESP CESG/QESI grants ──
             resp_data = []
             if self.resp_children:
-                for ch in self.resp_children:
-                    ch_contrib = accum['resp'] / max(1, len(self.resp_children))
+                # Issue #534: same split and catch-up calculation as the
+                # yearly prologue (DP#9: one rule, two time steps).
+                resp_shares = self.resp_calc.resp_contribution_split(
+                    accum['resp'], _resp_split_weights)
+                for ch, ch_contrib in zip(self.resp_children, resp_shares):
                     rd = {'contribution': ch_contrib, 'cesg': 0.0, 'qesi': 0.0}
                     if ch.cesg_eligible(sim_year):
-                        cesg_result = self.resp_calc.calculate_cesg(
-                            ch_contrib, ch, sim_year, total_income)
+                        capacity = self.resp_calc.resp_contribution_capacity(
+                            ch, sim_year)
+                        cesg_result = self.resp_calc.calculate_cesg_with_catchup(
+                            ch_contrib, ch, sim_year, total_income,
+                            unused_room=capacity['room_available'])
                         qesi_result = self.resp_calc.calculate_qesi(
                             ch_contrib, ch, sim_year, total_income)
                         rd['cesg'] = cesg_result['total_cesg']

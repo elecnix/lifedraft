@@ -346,13 +346,18 @@ class TestTheBenefitIsNotIncomeForTheResp(unittest.TestCase):
         from unittest import mock
         from countries.canada.resp_rules import RESPCalculator
         seen = {}
-        real = RESPCalculator.calculate_cesg
+        # Issue #534: the fold now calls the catch-up variant (unused room is
+        # paid instead of dropped), so the spy has to sit on the entry point
+        # the engine actually uses. The claim under test is unchanged: the
+        # family income handed to the CESG test must not include the
+        # tax-free benefit.
+        real = RESPCalculator.calculate_cesg_with_catchup
 
         def spy(self, contribution, child, year, family_income, *a, **k):
             seen[year] = family_income
             return real(self, contribution, child, year, family_income, *a, **k)
 
-        with mock.patch.object(RESPCalculator, "calculate_cesg", spy):
+        with mock.patch.object(RESPCalculator, "calculate_cesg_with_catchup", spy):
             results = _run(_doc(coverage=_coverage(taxable=False, premium_payer="employee"),
                                 event=_event()))
         # 2030: the disability starts in March, the benefit is paid from July.
