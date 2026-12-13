@@ -66,9 +66,39 @@ which does the same set-leaf/re-map/score dance to price value-of-information;
 the difference is the axis set (an author's declared ``sensitivity.sweeps`` here
 vs. every uncertain leaf there) and the reported facts (objective + shortfall
 year here vs. the objective spread there).
+
+**Grids (issue #526) are the two-axis sibling of a sweep.** A sweep varies ONE
+path and holds every other value at what the contract declares -- the right
+default, and also why a genuinely two-dimensional question could not be asked
+from the document: *"if I stop working at age x and spend y a year, what is
+left?"* is two axes, and two one-axis sweeps give the answer along each axis
+and say nothing about the interaction, which is the whole question (the
+frontier moves with the spending level). ``sensitivity.grids`` declares the
+axes and their values, and :func:`run_grids` crosses them into one row per
+CELL:
+
+* **each row names the cell it came from** (``cell``: the axis values that
+  produced it). A row that did not say which of the nine it was could not tell
+  a reader where the plan breaks.
+* **each row carries the SAME fact fields a sweep row carries** -- the same
+  ``plan_*``/``winner_*`` families, the same objective/after-tax-estate/
+  solvency/exhaustion spellings -- so a reader compares the two outputs without
+  relearning the vocabulary.
+* **the product of the declared values is bounded** by :data:`MAX_GRID_CELLS`:
+  nine cells are a table, nine hundred are an accident. The refusal names both
+  the requested cell count and the limit.
+
+A grid's axis is a sweep axis: it resolves through the SAME
+:func:`_expand_axis`/:func:`_prepare_axis` resolver (DP#9 -- no second
+spelling of "which leaf does this name mean"), so ``retirement_age.p1`` and the
+three legacy short-names work on either. Two axes that expand to the SAME leaf
+are refused: the second assignment would silently overwrite the first, which is
+precisely a cell whose declared value never reached the run (DP#32).
 """
 from __future__ import annotations
 
+import math
+from itertools import product
 from typing import Any, Dict, List, Optional, Tuple
 
 import disability_runway
@@ -87,6 +117,29 @@ class SweepPathError(ValueError):
     Raised loudly, naming the offending path, rather than letting a mistyped or
     inapplicable path silently collapse a sweep into a single-point run (DP#32).
     """
+
+
+class GridError(ValueError):
+    """A declared ``sensitivity.grids`` entry is malformed or over the cell bound.
+
+    Deliberately NOT a :class:`SweepPathError`: an axis that does not resolve is
+    a path problem and keeps that class (a grid axis goes through the same
+    resolver as a sweep axis), while a declaration with two axes and one value
+    list -- or one asking for 900 cells -- is a problem with the GRID itself.
+    Both are loud, which is the property that matters (DP#32).
+    """
+
+
+#: The product bound on one declared grid (issue #526). Every cell is a full
+#: optimizer pass, so the cost of a declaration is linear in the product of its
+#: axis lengths and nothing about the document limits it: a careless declaration
+#: of ten values on each of two axes is 100 runs, and three axes of ten is 1000.
+#: 81 is a 9x9 table -- wider than any question this format answers by hand --
+#: and a refusal past it names both the requested count and this number, so the
+#: author can see how far over they are instead of guessing. Deliberately a
+#: NUMBER, not a heuristic: a bound nobody can read off the constant is not a
+#: guarantee.
+MAX_GRID_CELLS = 81
 
 
 # ── Legacy-axis sugar (DP#9) ────────────────────────────────────────────────
@@ -347,8 +400,23 @@ def _row(doc: Dict, axis: str, path_group: List[str], value: Any,
     any axis, read ``ruined``. The full semantics sit on
     ``decumulation.summarize_drawdown_shortfall`` and
     ``liquidation_waterfall.summarize_solvency``."""
+    doc_v, results = _run_doc(doc, [(axis, path, value) for path in path_group],
+                              objective)
+    return {"axis": axis, "value": value, **_facts(doc_v, results, anchor)}
+
+
+def _run_doc(doc: Dict, assignments: List[Tuple[str, str, Any]],
+             objective: Optional[ObjectiveFunction]) -> Tuple[Dict, List[Dict]]:
+    """Apply ``(axis, path, value)`` assignments to a COPY of ``doc``, re-map it,
+    and return ``(mapped document, the optimizer's ranking)``.
+
+    The ONE place a swept point becomes a run: a sweep row passes one axis and
+    one value, a grid row (issue #526) passes every axis of its cell, and both
+    land here, so a grid cell is priced by exactly the code path a sweep value
+    is -- which is what makes the two outputs comparable rather than merely
+    similarly shaped (DP#9)."""
     doc_v = doc
-    for path in path_group:
+    for axis, path, value in assignments:
         # voi._with_value deep-copies, so the base doc is never mutated and each
         # path lands on the copy the previous one returned (DP#9: one shared
         # pointer-set implementation, not a second spelling here).
@@ -356,17 +424,25 @@ def _row(doc: Dict, axis: str, path_group: List[str], value: Any,
     internal = input_contract.to_internal_config(doc_v)
     results = run_optimization(internal, objective=objective,
                                include_year_by_year=False)  # score-only caller -- skip year_by_year serialization, #1058
+    return doc_v, results
+
+
+def _facts(doc_v: Dict, results: List[Dict], anchor) -> Dict[str, Any]:
+    """The fact fields ONE run contributes to a row -- shared verbatim by a sweep
+    row and a grid row (issue #526), so the two outputs cannot drift apart into
+    different vocabularies for the same facts.
+
+    Both families, each keyed by the candidate it describes (issue #386): the
+    frozen plan, found by IDENTITY and never by rank, and the value's winner.
+    The plan is looked up by identity so a candidate absent from this run's
+    ranking leaves the plan ABSENT (DP#32) instead of falling back to the
+    winner; ``anchor is None`` means the contract's own declared run ranked no
+    named candidate to freeze."""
     winner = results[0] if results else None
-    # The plan is looked up by IDENTITY, never by rank: a candidate absent from
-    # this value's ranking leaves the plan ABSENT (DP#32), it does not fall back
-    # to the winner. `anchor is None` means the contract's own declared run
-    # ranked no named candidate to freeze.
     plan = None
     if anchor is not None:
         plan = next((r for r in results if _candidate_identity(r) == anchor), None)
     return {
-        "axis": axis,
-        "value": value,
         # `plan_present` says whether the frozen candidate was RANKED here; the
         # plan's identity below is the anchor's either way, so a row whose plan
         # is absent still NAMES the plan it could not find.
@@ -531,16 +607,181 @@ def run_sweeps(doc: Dict,
             for axis, path_group in prepared.items()}
 
 
+
+# ── The grid (issue #526): two axes crossed, one row per cell ───────────────
+
+
+def _declared_grids(doc: Dict) -> List[Dict[str, Any]]:
+    """Every grid declared under ``sensitivity.grids``, in declaration order.
+
+    An absent ``sensitivity``, an absent ``grids`` key and an explicitly empty
+    list all mean "no grid declared" -- a no-op, not an error (DP#13), the same
+    explicit-absence test :func:`run_sweeps` makes for ``sweeps``."""
+    sensitivity = doc.get("sensitivity")
+    if sensitivity is None:
+        return []
+    grids = sensitivity.get("grids")
+    if grids is None:
+        return []
+    if not isinstance(grids, list):
+        raise GridError(
+            f"sensitivity.grids must be a list of grid declarations, got "
+            f"{type(grids).__name__} (issue #526)."
+        )
+    return grids
+
+
+def _prepare_grid(doc: Dict, grid: Dict[str, Any], index: int) -> Dict[str, Any]:
+    """Validate one declaration and expand it into ``{axes, groups, cells}``.
+
+    Every refusal here happens BEFORE any simulation runs, and every message
+    names the declaration by index and the axes it declares, so a careless or
+    mistyped grid costs no optimizer pass and no guessing (DP#32):
+
+    * at least two axes -- one axis IS a sweep, and spelling it as a grid would
+      be a second way to ask one question (DP#9);
+    * no axis twice -- the second assignment of a repeated axis would overwrite
+      the first, silently ignoring the value the author declared for it;
+    * exactly one value list per axis, each non-empty; the axis itself is
+      validated by :func:`_prepare_axis`, the SAME resolver a sweep uses;
+    * two axes may not resolve to the SAME contract leaf (``investment_return``
+      and ``assumptions.return_model.rate`` are one leaf under two names): the
+      later assignment would win and the earlier axis's value would never reach
+      the run -- a cell that quietly is not the cell the author declared;
+    * the product of the axis lengths may not exceed :data:`MAX_GRID_CELLS`.
+
+    The cells are the CARTESIAN product in declaration order (``product``), so
+    row order is predictable: the last axis varies fastest, exactly as the
+    declaration reads."""
+    axes = grid.get("axes")
+    values = grid.get("values")
+    label = f"sensitivity.grids[{index}]"
+    if not isinstance(axes, list) or len(axes) < 2:
+        raise GridError(
+            f"{label} must declare at least two axes -- one axis is a sweep, so "
+            f"declare it under sensitivity.sweeps instead (issue #526)."
+        )
+    if any(not isinstance(axis, str) or not axis for axis in axes):
+        raise GridError(
+            f"{label} declares an axis that is not a non-empty string: {axes!r} "
+            f"(issue #526)."
+        )
+    repeated = sorted({axis for axis in axes if axes.count(axis) > 1})
+    if repeated:
+        raise GridError(
+            f"{label} declares the axis {repeated[0]!r} more than once. A grid "
+            f"crosses DISTINCT axes; a repeated one would overwrite the value "
+            f"declared for it (DP#32, issue #526)."
+        )
+    if not isinstance(values, list) or len(values) != len(axes):
+        declared = (f"{len(values)} value lists" if isinstance(values, list)
+                    else "no value lists")
+        raise GridError(
+            f"{label} declares {len(axes)} axes {axes!r} but {declared} -- each "
+            f"axis needs exactly one list of values to cross (issue #526)."
+        )
+    for axis, axis_values in zip(axes, values, strict=True):
+        if not isinstance(axis_values, list):
+            raise GridError(
+                f"{label}: the values for axis {axis!r} must be a list, got "
+                f"{type(axis_values).__name__} -- every axis crossed needs a "
+                f"list of the values to cross it at (issue #526)."
+            )
+    # `_prepare_axis` refuses an empty value list and an unresolvable axis, both
+    # naming the axis; the grid adds only the shape and bound checks above.
+    groups = [_prepare_axis(doc, axis, axis_values)
+              for axis, axis_values in zip(axes, values, strict=True)]
+
+    owner: Dict[str, str] = {}
+    for axis, group in zip(axes, groups, strict=True):
+        for path in group:
+            if path in owner:
+                raise GridError(
+                    f"{label} crosses the axes {owner[path]!r} and {axis!r}, but "
+                    f"both resolve to the contract leaf {path!r}. One of them "
+                    f"would silently overwrite the other, so the cell would not "
+                    f"be the one declared -- sweep the leaf ONCE, under one name "
+                    f"(DP#9/DP#32, issue #526)."
+                )
+            owner[path] = axis
+
+    cells = math.prod(len(axis_values) for axis_values in values)
+    if cells > MAX_GRID_CELLS:
+        raise GridError(
+            f"{label} asks for {cells} cells "
+            f"({' x '.join(str(len(v)) for v in values)} values across the axes "
+            f"{axes!r}) but a grid is limited to {MAX_GRID_CELLS} cells "
+            f"(issue #526). Every cell is a full optimizer pass: trim the axes "
+            f"or split the question into two smaller grids."
+        )
+    return {"axes": list(axes), "groups": groups,
+            "cells": list(product(*values))}
+
+
+def _grid_row(doc: Dict, grid: Dict[str, Any], cell: Tuple[Any, ...],
+              objective: Optional[ObjectiveFunction], anchor) -> Dict[str, Any]:
+    """One CELL of a grid: every axis set to that cell's value, one run, and the
+    facts :func:`_facts` reads off it -- the same fields a sweep row carries.
+
+    ``cell`` names the axis values that produced the row (issue #526's whole
+    readability requirement): without it a reader cannot tell which of the nine
+    rows is where the plan breaks. It is a ``{axis: value}`` map rather than a
+    positional tuple so a row stays self-describing once the axes are gone --
+    printed, logged, or pasted into a report."""
+    assignments = [(axis, path, value)
+                   for axis, paths, value in zip(grid["axes"], grid["groups"], cell,
+                                                  strict=True)
+                   for path in paths]
+    doc_v, results = _run_doc(doc, assignments, objective)
+    return {"cell": dict(zip(grid["axes"], cell, strict=True)),
+            **_facts(doc_v, results, anchor)}
+
+
+def run_grids(doc: Dict,
+              objective: Optional[ObjectiveFunction] = None) -> List[Dict[str, Any]]:
+    """Cross every grid declared under ``sensitivity.grids`` (DP#3, pure).
+
+    Returns one entry per declared grid -- ``{"axes": [axis, ...], "rows":
+    [cell row, ...]}`` -- in declaration order, and ``[]`` when no grid is
+    declared (a household that declared none is a no-op, not an error, DP#13).
+    The cell order is the cartesian product of the declared values, so it is
+    stable and reads the way the declaration does.
+
+    Every declaration is validated BEFORE any simulation runs -- a typo in the
+    second axis, a repeated axis, two axes on the same leaf, or a declaration
+    over the cell bound costs no optimizer pass (DP#32). The frozen plan's
+    identity is then resolved ONCE for the whole report, exactly as
+    :func:`run_sweeps` does: it depends on the contract and the objective, never
+    on the axis or the value, so the #386 anchor pass is paid once rather than
+    once per grid or per cell."""
+    declared = _declared_grids(doc)
+    if not declared:
+        return []
+    prepared = [_prepare_grid(doc, grid, index)
+                for index, grid in enumerate(declared)]
+    anchor = _anchor_identity(doc, objective)
+    return [{"axes": grid["axes"],
+             "rows": [_grid_row(doc, grid, cell, objective, anchor)
+                      for cell in grid["cells"]]}
+            for grid in prepared]
+
+
 # ── Readable output (acceptance criterion 4) ────────────────────────────────
 
 
+def _num_cell(value: Any) -> str:
+    """One declared value as a cell: dollar-scale figures read as grouped
+    integers, sub-100 values are rates/fractions and keep their decimals.
+
+    Shared by a sweep row's value and a grid row's axis values (issue #526), so
+    the same number cannot print two ways in the two tables."""
+    if isinstance(value, (int, float)):
+        return f"{value:,.0f}" if abs(value) >= 100 else f"{value:g}"
+    return str(value)
+
+
 def _value_cell(row: Dict[str, Any]) -> str:
-    val = row.get("value")
-    if isinstance(val, (int, float)):
-        # Dollar-scale figures read as grouped integers; sub-100 values are
-        # rates/fractions and keep their decimals.
-        return f"{val:,.0f}" if abs(val) >= 100 else f"{val:g}"
-    return str(val)
+    return _num_cell(row.get("value"))
 
 
 def _ruined_cell(row: Dict[str, Any], prefix: str) -> str:
@@ -576,6 +817,44 @@ def _candidate_cells(row: Dict[str, Any], prefix: str) -> Tuple[str, str, str, s
     return score_txt, year_txt, years_txt, exhausted_txt, _ruined_cell(row, prefix)
 
 
+def _plan_candidate_line(rows: List[Dict[str, Any]], noun: str) -> List[str]:
+    """The PLAN block's header line(s): the frozen candidate's name, plus how many
+    rows actually ranked it (issue #386).
+
+    The plan's NAME is carried on every row (``identity=anchor``), so the header
+    can name the frozen candidate even when some -- or every -- swept value never
+    ranked it. That is deliberate, and it is why the header states the COVERAGE:
+    a named candidate with no measurements beside its name would otherwise read
+    as a plan that was measured.
+
+    The name comes from the rows' AGREEMENT, not from ``rows[0]``: every row of
+    one sweep (or one grid, issue #526) takes its identity from one anchor, so
+    this is constant by construction -- but a caller that concatenated two
+    sweeps (or hand-built rows) must not see one row's candidate crowned as "the
+    decision FROZEN" beside a count describing another (DP#32).
+
+    ``noun`` names what a row is -- "swept values" for a sweep table, "cells" for
+    a grid -- so the coverage count reads in the table it appears in."""
+    ranked = sum(1 for r in rows if r.get("plan_present"))
+    unmeasured = len(rows) - ranked
+    status = ("measured" if unmeasured == 0
+              else "ABSENT" if ranked == 0
+              else "PARTIAL-ABSENT")
+    coverage = f"[plan {status}: ranked {ranked} of {len(rows)} {noun}]"
+    identities = {(r.get("plan_strategy"), r.get("plan_drawdown_order_id"),
+                   r.get("plan_draw_fraction")) for r in rows}
+    identity = identities.pop() if len(identities) == 1 else None
+    if identity is None or identity[0] is None:
+        reason = ("these rows name DIFFERENT frozen candidates" if identities
+                  else "no named candidate was ranked on the contract as declared")
+        return [f"  plan candidate: n/a - {reason}"]
+    strategy, order_id, draw_fraction = identity
+    fraction_txt = (f"{draw_fraction:.0%}"
+                    if isinstance(draw_fraction, (int, float)) else str(draw_fraction))
+    return [f"  plan candidate: {strategy} / drawdown {order_id} / "
+            f"draw {fraction_txt}   {coverage}"]
+
+
 def format_sweep_table(axis: str, rows: List[Dict[str, Any]],
                        objective_name: str = "max_net_benefit") -> str:
     """A single sweep axis as a readable curve (issue #386).
@@ -598,37 +877,8 @@ def format_sweep_table(axis: str, rows: List[Dict[str, Any]],
         "the contract AS DECLARED, held constant across the sweep. The swept axis alone",
         "moves these facts, so this block is the frontier.",
     ]
-    # The plan's NAME is carried on every row (``identity=anchor``), so the header
-    # can name the frozen candidate even when some -- or every -- swept value
-    # never ranked it. That is deliberate, and it is why the header states the
-    # COVERAGE: a named candidate with no measurements beside its name would
-    # otherwise read as a plan that was measured.
-    #
-    # The name comes from the rows' AGREEMENT, not from ``rows[0]``: every row of
-    # an axis takes its identity from one anchor, so this is constant by
-    # construction -- but a caller that concatenated two sweeps (or hand-built
-    # rows) must not see one row's candidate crowned as "the decision FROZEN"
-    # beside a count describing another (DP#32).
-    ranked = sum(1 for r in rows if r.get("plan_present"))
-    unmeasured = len(rows) - ranked
-    status = ("measured" if unmeasured == 0
-              else "ABSENT" if ranked == 0
-              else "PARTIAL-ABSENT")
-    coverage = f"[plan {status}: ranked {ranked} of {len(rows)} swept values]"
-    identities = {(r.get("plan_strategy"), r.get("plan_drawdown_order_id"),
-                   r.get("plan_draw_fraction")) for r in rows}
-    identity = identities.pop() if len(identities) == 1 else None
-    if identity is None or identity[0] is None:
-        reason = ("these rows name DIFFERENT frozen candidates" if identities
-                  else "no named candidate was ranked on the contract as declared")
-        lines.append(f"  plan candidate: n/a - {reason}")
-    else:
-        strategy, order_id, draw_fraction = identity
-        fraction_txt = (f"{draw_fraction:.0%}"
-                        if isinstance(draw_fraction, (int, float)) else str(draw_fraction))
-        lines.append(f"  plan candidate: {strategy} / drawdown {order_id} / "
-                     f"draw {fraction_txt}   {coverage}")
-    if unmeasured:
+    lines += _plan_candidate_line(rows, "swept values")
+    if any(not r.get("plan_present") for r in rows):
         lines.append("  (a value that did not rank the plan was NOT checked on it; each such")
         lines.append("   row's plan cells read n/a (absent) and its winner is that value's)")
     lines.append(f"  {'value':>16} | {'objective':>15} | {'first yr':>13} | "
@@ -653,6 +903,75 @@ def format_sweep_table(axis: str, rows: List[Dict[str, Any]],
         lines.append(f"  {_value_cell(r):>16} | {score:>15} | {year:>13} | "
                      f"{exhausted:>9} | {ruined:>15} | "
                      f"{winner if winner is not None else 'n/a'}")
+    return "\n".join(lines)
+
+
+def _pipe_table(headers: List[str], cells: List[List[str]]) -> List[str]:
+    """A right-aligned pipe table: header, separator, one line per row.
+
+    Widths are MEASURED from the header and the cells rather than fixed, because
+    a grid's leading columns are contract paths (issue #526): a fixed width would
+    clip or pad an axis name of unknown length, and a clipped axis name is the
+    one thing the table exists to say."""
+    widths = [max([len(headers[i])] + [len(cell[i]) for cell in cells])
+              for i in range(len(headers))]
+
+    def line(parts: List[str]) -> str:
+        return "  " + " | ".join(part.rjust(width)
+                                 for part, width in zip(parts, widths, strict=True))
+
+    return ([line(headers), "  " + "-+-".join("-" * w for w in widths)]
+            + [line(cell) for cell in cells])
+
+
+def format_grid(entry: Dict[str, Any],
+               objective_name: str = "max_net_benefit") -> str:
+    """One declared grid as a readable table (issue #526).
+
+    The SAME two blocks a sweep table prints -- PLAN (the decision frozen on the
+    contract as declared, the frontier) and WINNER (each cell's argmax) -- with
+    the same fact columns, so a reader compares the two outputs without
+    relearning the vocabulary. The difference is the leading columns: one per
+    declared axis, carrying the cell's value, so every row says WHICH cell it
+    came from. Without that, none of the nine rows says which one is where the
+    plan breaks, which is the only question a grid answers.
+
+    ``entry`` is one element of :func:`run_grids`' return value."""
+    axes: List[str] = entry["axes"]
+    rows: List[Dict[str, Any]] = entry["rows"]
+    lines = [
+        f"Grid: {' x '.join(axes)}   (objective: {objective_name})",
+        "",
+        "PLAN - the decision FROZEN (DP#5): the candidate the optimizer ranks FIRST on",
+        "the contract AS DECLARED, held constant across every cell. Each row names the",
+        "cell it came from, so the cell where the plan breaks is readable off the table.",
+    ]
+    lines += _plan_candidate_line(rows, "cells")
+    if any(not r.get("plan_present") for r in rows):
+        lines.append("  (a cell that did not rank the plan was NOT checked on it; each such")
+        lines.append("   row's plan cells read n/a (absent) and its winner is that cell's)")
+    lines += _pipe_table(
+        axes + ["objective", "first yr", "shortfall yrs", "exhausted", "ruined"],
+        [[_num_cell(r["cell"][axis]) for axis in axes]
+         + list(_candidate_cells(r, "plan"))
+         for r in rows],
+    )
+    lines += [
+        "",
+        "WINNER - the objective's argmax in EACH cell (#707). Adjacent cells may select",
+        "different winners, so this is the optimizer's answer, NOT a frontier.",
+    ]
+    winner_cells = []
+    for r in rows:
+        score, year, _years, exhausted, ruined = _candidate_cells(r, "winner")
+        winner = r.get("winner_strategy")
+        winner_cells.append(
+            [_num_cell(r["cell"][axis]) for axis in axes]
+            + [score, year, exhausted, ruined, winner if winner is not None else "n/a"])
+    lines += _pipe_table(
+        axes + ["objective", "first yr", "exhausted", "ruined", "winner strategy"],
+        winner_cells,
+    )
     return "\n".join(lines)
 
 
@@ -697,14 +1016,21 @@ def format_frontier(axis: str, rows: List[Dict[str, Any]]) -> str:
 
 
 def format_all(report: Dict[str, List[Dict[str, Any]]],
-               objective_name: str = "max_net_benefit") -> str:
-    if not report:
-        return "No sweeps declared under sensitivity.sweeps."
+               objective_name: str = "max_net_benefit",
+               grids: Optional[List[Dict[str, Any]]] = None) -> str:
+    """Every declared sensitivity output: one block per sweep axis, one frontier
+    line per retirement-age axis (#517), then one table per declared grid
+    (issue #526). ``grids`` is :func:`run_grids`' return value."""
+    if grids is None:
+        grids = []
     blocks = [format_sweep_table(axis, rows, objective_name)
               for axis, rows in report.items()]
     # Issue #517: a retirement-age axis answers "how early can I stop".
     blocks += [format_frontier(axis, rows) for axis, rows in report.items()
                if axis.startswith(_RETIREMENT_AGE_AXIS)]
+    blocks += [format_grid(entry, objective_name) for entry in grids]
+    if not blocks:
+        return "No sweeps declared under sensitivity.sweeps."
     return "\n\n".join(blocks)
 
 
@@ -727,7 +1053,8 @@ def _main() -> None:
     from optimize import ObjectiveSelectionError, resolve_objective
 
     parser = argparse.ArgumentParser(
-        description="Run the sensitivity.sweeps declared in a contract (#771).")
+        description="Run the sensitivity.sweeps and sensitivity.grids declared "
+                    "in a contract (#771, #526).")
     parser.add_argument("--input", default="input.json",
                         help="Path to the contract document.")
     parser.add_argument(
@@ -751,7 +1078,8 @@ def _main() -> None:
         print(f"Error: {exc}")
         return
     report = run_sweeps(doc, objective=objective)
-    print(format_all(report, objective_name=objective.name))
+    grids = run_grids(doc, objective=objective)
+    print(format_all(report, objective_name=objective.name, grids=grids))
 
 
 if __name__ == "__main__":

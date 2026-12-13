@@ -1217,6 +1217,12 @@ def _sweep(doc: dict, shape: str) -> None:
         doc["sensitivity"]["sweeps"] = {"investment_return": [0.05]}
     elif shape == "sensitivity.presets":
         doc["sensitivity"]["presets"] = seed["sensitivity"]["presets"]
+    elif shape == "sensitivity.grids":
+        doc["sensitivity"]["grids"] = [{
+            "axes": ["assumptions.savings_rate",
+                     "assumptions.retirement.spending_target"],
+            "values": [[0.1, 0.2], [80000]],
+        }]
     elif shape == "sensitivity.unknown":
         doc["sensitivity"]["zz"] = {}
     elif shape == "unknown_decisions_key":
@@ -1242,8 +1248,9 @@ _SWEEP_SHAPES = {
     "mortgage.unknown": "decisions.mortgage.zz_options is not classified",
     "objective": "decisions.objective is declared, but a single run does not consume it",
     "superficial_loss": "decisions.superficial_loss is declared",
-    "sensitivity.sweeps": "sensitivity.sweeps must be {}",
-    "sensitivity.presets": "sensitivity.presets must be {}",
+    "sensitivity.sweeps": "sensitivity.sweeps must be empty",
+    "sensitivity.presets": "sensitivity.presets must be empty",
+    "sensitivity.grids": "sensitivity.grids must be empty",
     "sensitivity.unknown": "sensitivity.zz is not classified",
     "unknown_decisions_key": "decisions.zz_new_decision is not classified",
     "funding_options": "/properties/0/funding_options is an optimizer-ranked alternative",
@@ -1252,6 +1259,15 @@ _SWEEP_SHAPES = {
 
 def test_simulate_input_problems_accepts_the_single_point_example():
     assert ex.simulate_input_problems(_single_point_doc()) == []
+
+
+def test_simulate_input_problems_accepts_an_empty_grids_block():
+    """``grids`` is an ARRAY (issue #526), unlike the two object-shaped blocks
+    beside it: a test that compares a sensitivity block to ``{}`` would accuse a
+    correctly empty ``"grids": []`` of declaring a sweep a single run collapses."""
+    doc = _single_point_doc()
+    doc["sensitivity"]["grids"] = []
+    assert ex.simulate_input_problems(doc) == []
 
 
 @pytest.mark.parametrize("shape", sorted(_SWEEP_SHAPES))
@@ -1299,7 +1315,11 @@ def test_seed_sweep_is_refused_in_simulate_mode(tmp_path):
 
 
 def _schema_defs() -> dict:
-    return json.loads((REPO_ROOT / "schema" / "defs" / "decisions.json").read_text())["$defs"]
+    """The universal `$defs`, composed from the `x-schema-parts` fragments --
+    the sensitivity block lives in `defs/sensitivity.json` since #526, so reading
+    `defs/decisions.json` alone would find no `sensitivity` def at all."""
+    import contract_schema
+    return contract_schema.load_universal_schema()["$defs"]
 
 
 def test_simulate_decisions_classification_covers_schema():

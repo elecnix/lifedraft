@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lifedraft.local/schema/defs/decisions.json",
-  "title": "lifedraft input contract — universal $defs: the decisions and sensitivity blocks",
-  "$comment": "Fragment of the universal input contract, merged into schema/input_schema.json by input_contract.load_universal_schema() -- see that function and compose_schema() for the exact, total merge rule. This file is a FRAGMENT, not a standalone schema: its \"#/$defs/...\" references resolve only in the composed document. QUESTIONS: the candidate sets the optimizer ranks (horizon, retirement ages, contribution strategy, income scenarios, mortgage/refinance/renewal/tranche structures, RESP actions, estate elections, deposit products) and the sensitivity presets/sweeps layered across every one of those comparisons. Both are 'what are we deciding between', kept together and apart from the facts.",
+  "title": "lifedraft input contract — universal $defs: the decisions block",
+  "$comment": "Fragment of the universal input contract, merged into schema/input_schema.json by input_contract.load_universal_schema() -- see that function and compose_schema() for the exact, total merge rule. This file is a FRAGMENT, not a standalone schema: its \"#/$defs/...\" references resolve only in the composed document. QUESTIONS: the candidate sets the optimizer ranks (horizon, retirement ages, contribution strategy, income scenarios, mortgage/refinance/renewal/tranche structures, RESP actions, estate elections, deposit products). The sensitivity block the optimizer layers ACROSS every one of those comparisons (presets, sweeps, grids) lives in defs/sensitivity.json, split out by #526.",
 
   "$defs": {
 
@@ -327,36 +327,6 @@
         }
       },
       "description": "OPTIONAL (issue #141): the household's declaration of non-identical substitute securities for superficial-loss evaluation. ABSENT the whole block, the conservative default holds -- any repurchase in the window is treated as identical and the loss is denied/deferred into repurchase ACB (s.53(1)(f)). Present-but-partial (substitute_pairs missing) is refused loudly (DP#32)."
-    },
-
-    "sensitivity_preset": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["investment_return", "salary_growth", "inflation", "label"],
-      "properties": {
-        "investment_return": { "$ref": "#/$defs/rate" },
-        "salary_growth": { "$ref": "#/$defs/rate" },
-        "inflation": { "$ref": "#/$defs/rate" },
-        "label": { "type": "string" }
-      }
-    },
-
-    "sensitivity": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["presets", "sweeps"],
-      "properties": {
-        "presets": {
-          "type": "object",
-          "additionalProperties": { "$ref": "#/$defs/sensitivity_preset" },
-          "description": "Selected via --overlay <name>. ONE canonical block — collapses sensitivity_overlay_presets (the only one that was ever applied) with the dead savings.rates_for_sensitivity / return_model.rates_for_sensitivity duplicates (#595I)."
-        },
-        "sweeps": {
-          "type": "object",
-          "additionalProperties": { "type": "array", "items": { "type": "number" }, "minItems": 1 },
-          "description": "Issue #771: a GENERAL map from a contract path -> a list of values the optimizer sweeps that path across, reporting the objective and the first decumulation-shortfall year (#707/#770) for each value (consumed by sweep.py). A key is either a DOTTED path (`assumptions.retirement.spending_target`) or an RFC-6901 JSON Pointer (`/assumptions/retirement/spending_target`) that MUST resolve to an existing contract leaf -- a path that does not resolve fails loudly, naming the bad path (DP#32: a mistyped path must never silently produce a single-point run that looks like a sweep). The three legacy axes -- `investment_return`, `mortgage_rate`, `savings_rate` -- keep working as SUGAR over the same resolver (DP#9: no separate hardcoded sweep path), each an alias for the canonical contract path(s) it always meant (assumptions.return_model.rate, every liabilities[kind=mortgage].rate, assumptions.savings_rate). Replaces sensitivity_overlays.{renewal_rates,savings_rate,investment_return,mortgage_rates} vs sensitivity_overlay_presets' overlapping, four-way-duplicated meaning (#595I)."
-        }
-      }
     }
 
   }

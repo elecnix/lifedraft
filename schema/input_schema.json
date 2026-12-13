@@ -13,7 +13,8 @@
     "defs/cash_flows.json",
     "defs/estate.json",
     "defs/assumptions.json",
-    "defs/decisions.json"
+    "defs/decisions.json",
+    "defs/sensitivity.json"
   ],
   "type": "object",
   "additionalProperties": false,
