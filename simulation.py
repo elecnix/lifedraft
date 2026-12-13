@@ -1486,35 +1486,38 @@ def _extra_adult_specs(cfg, sim_year: int, salary_growth: float, year: int, *,
     return specs
 
 
-def _adult_income_maps(primary_income, spouse_income, p_loans, s_loans,
-                       extra_specs):
-    """Issue #899 (part a): the ``income_by_role`` / ``loan_by_role`` maps the
-    per-adult tax loop (:func:`_income_tax_by_adult`) consumes, extended with
-    the additional accumulating adults' income (no private-loan interest is
-    modelled for an extra adult, so their loan entry is a hard zero). For a
-    two-adult household ``extra_specs`` is empty, so these are exactly the
-    former primary/spouse-only maps -- byte-identical."""
-    income_by_role = {'primary': primary_income, 'spouse': spouse_income}
+def _adult_maps(primary_income, spouse_income, p_loans, s_loans,
+                primary_self_emp, spouse_self_emp, extra_specs):
+    """The four per-role maps the per-adult tax loop consumes, for every adult.
+
+    Returns ``(income_by_role, loan_by_role, employment_by_role,
+    self_employment_by_role)``:
+
+    * ``income`` / ``loan`` -- issue #899 (part a): the adult's taxable income
+      before the (income, deduction) adjustment, and that adjustment itself. No
+      private-loan interest is modelled for an extra adult, so their loan entry
+      is a hard zero. For a two-adult household ``extra_specs`` is empty, so
+      these are exactly the former primary/spouse-only maps --
+      byte-identical.
+    * ``employment`` / ``self_employment`` -- issue #530: the slices of that
+      SAME income the engine's tax calculator needs so the Canada Employment
+      Amount and the Quebec payroll bases are computed on the real figures. The
+      self-employment slice is what ``_self_employment_income_for_year``
+      already extracts (a ``kind == 'self_employment'`` segment's net business
+      income, day-blended); the base salary-grown income is EMPLOYMENT income,
+      so the employment slice is the remainder. Both are hard-zero for a member
+      with neither (#899's extra adults never retire, so their slice needs no
+      retirement zeroing here).
+
+    One function, one loop over ``extra_specs``: the four maps must stay
+    aligned by role, and computing them in one place is what keeps them so
+    (DP#9 -- a second spelling is how one map silently loses a role).
+    """
+    income_by_role = {
+        'primary': primary_income,
+        'spouse': spouse_income,
+    }
     loan_by_role = {'primary': p_loans, 'spouse': s_loans}
-    for s in extra_specs:
-        income_by_role[s['role']] = s['income']
-        loan_by_role[s['role']] = (0.0, 0.0)
-    return income_by_role, loan_by_role
-
-
-def _adult_employment_maps(primary_income, spouse_income, primary_self_emp,
-                           spouse_self_emp, extra_specs):
-    """Issue #530: the EMPLOYMENT and SELF-EMPLOYMENT slices of each adult's
-    taxable income, which :func:`_income_tax_by_adult` hands to the engine's tax
-    calculator so the Canada Employment Amount and the Quebec payroll bases are
-    computed on the real figures.
-
-    The self-employment slice is what ``_self_employment_income_for_year``
-    already extracts (a ``kind == 'self_employment'`` segment's net business
-    income, day-blended); the base salary-grown income is EMPLOYMENT income, so
-    the employment slice is the remainder. Both are hard-zero for a member with
-    neither (#899's extra adults never retire, so their slice needs no
-    retirement zeroing here)."""
     employment_by_role = {
         'primary': max(0.0, primary_income - primary_self_emp),
         'spouse': max(0.0, spouse_income - spouse_self_emp),
@@ -1524,9 +1527,13 @@ def _adult_employment_maps(primary_income, spouse_income, primary_self_emp,
         'spouse': spouse_self_emp,
     }
     for s in extra_specs:
-        employment_by_role[s['role']] = s['employment_income']
-        self_employment_by_role[s['role']] = s['self_employment_income']
-    return employment_by_role, self_employment_by_role
+        role = s['role']
+        income_by_role[role] = s['income']
+        loan_by_role[role] = (0.0, 0.0)
+        employment_by_role[role] = s['employment_income']
+        self_employment_by_role[role] = s['self_employment_income']
+    return (income_by_role, loan_by_role,
+            employment_by_role, self_employment_by_role)
 
 
 def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult, 'object']:
@@ -1694,17 +1701,15 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # added, deduction + CCA subtracted) but -- unlike the interest -- it is NOT
     # subtracted from after-tax cash below (see _after_tax_by_role): depreciation
     # lowers the tax bill without consuming cash.
-    _income_by_role, _loan_by_role = _adult_income_maps(
+    # Issue #530: the employment/self-employment slices join the income/loan
+    # maps here, so the engine's tax calculator computes the credits and the
+    # payroll bases on the REAL figures (see the per-adult loop below).
+    (_income_by_role, _loan_by_role, _employment_by_role,
+     _self_employment_by_role) = _adult_maps(
         primary_income, spouse_income,
         (_p_loan_inc + _p_rent_op, _p_loan_ded + _p_rent_ded + _p_rent_cca),
         (_s_loan_inc + _s_rent_op, _s_loan_ded + _s_rent_ded + _s_rent_cca),
-        _extra_specs)
-    # Issue #530: the employment/self-employment slices of each adult's taxable
-    # income, so the engine's tax calculator computes the credits and the
-    # payroll bases on the REAL figures (see the per-adult loop).
-    _employment_by_role, _self_employment_by_role = _adult_employment_maps(
-        primary_income, spouse_income, primary_self_emp, spouse_self_emp,
-        _extra_specs)
+        primary_self_emp, spouse_self_emp, _extra_specs)
     _adult_tax = _income_tax_by_adult(
         cfg, _income_by_role, _loan_by_role, year_brackets,
         employment_by_role=_employment_by_role,
@@ -2913,13 +2918,11 @@ class FamilySimulation:
             _l_extra_specs = _extra_adult_specs(
                 cfg, self.start_year, salary_growth, 0,
                 tax_year=self.start_year, provider=self.tax_provider)
-            _l_income_by_role, _l_loan_by_role = _adult_income_maps(
+            (_l_income_by_role, _l_loan_by_role, _l_employment_by_role,
+             _l_self_employment_by_role) = _adult_maps(
                 primary_income, spouse_income,
                 (_lp_loan_inc + _lp_rent_op, _lp_loan_ded + _lp_rent_ded + _lp_rent_cca),
                 (_ls_loan_inc + _ls_rent_op, _ls_loan_ded + _ls_rent_ded + _ls_rent_cca),
-                _l_extra_specs)
-            _l_employment_by_role, _l_self_employment_by_role = _adult_employment_maps(
-                primary_income, spouse_income,
                 lump_p_self_emp, lump_s_self_emp, _l_extra_specs)
             lump_taxable = _income_tax_by_adult(
                 cfg, _l_income_by_role, _l_loan_by_role, lump_brackets,
@@ -3142,16 +3145,14 @@ class FamilySimulation:
                                        frozen_brackets=self.frozen_brackets,
                                        start_year=self.start_year),
                 provider=self.tax_provider)
-            _income_by_role, _loan_by_role = _adult_income_maps(
+            # Issue #530: the employment/self-employment slices join the
+            # income/loan maps (see simulate_year's identical block).
+            (_income_by_role, _loan_by_role, _employment_by_role,
+             _self_employment_by_role) = _adult_maps(
                 primary_income, spouse_income,
                 (_p_loan_inc + _p_rent_op, _p_loan_ded + _p_rent_ded + _p_rent_cca),
                 (_s_loan_inc + _s_rent_op, _s_loan_ded + _s_rent_ded + _s_rent_cca),
-                _extra_specs)
-            # Issue #530: the employment/self-employment slices of each adult's
-            # taxable income (see simulate_year's identical block).
-            _employment_by_role, _self_employment_by_role = _adult_employment_maps(
-                primary_income, spouse_income, primary_self_emp, spouse_self_emp,
-                _extra_specs)
+                primary_self_emp, spouse_self_emp, _extra_specs)
             _adult_tax = _income_tax_by_adult(
                 cfg, _income_by_role, _loan_by_role, year_brackets,
                 employment_by_role=_employment_by_role,
