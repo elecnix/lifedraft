@@ -934,6 +934,18 @@ class YearWorkingState:
     new_spouse_tuition_carryforward: float = 0.0
     new_child_tuition_carryforwards: list = field(default_factory=list)
 
+    # ── credits rule (issue #525, DP#26) ──
+    # The tax reduction each member's DECLARED credits produced this year
+    # (medical expenses + donations through the engine's non-refundable credit
+    # rules, floored at the tax tuition left; the Quebec solidarity credit as
+    # the declared refundable amount, unfloored). apply_solvency adds these to
+    # `available` -- a non-refundable credit raises after-tax income, and a
+    # refundable one is cash the household actually receives. Both stay 0.0
+    # for a household that declares no `credits` block (the golden path), so
+    # this is a strict no-op there (DP#32).
+    credits_applied_primary: float = 0.0
+    credits_applied_spouse: float = 0.0
+
     # ── capital_loss rule (issue #140, DP#26) ──
     # The year's net capital position settled against the carry-forward pool
     # by the registered `capital_loss` rule (after `solvency`, which realizes

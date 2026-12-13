@@ -878,7 +878,97 @@ def _map_member(doc: Dict, person_id: str, role: str,
         transfer_to = _tuition_transfer_to(p)
         member.update({"tuition_transfer_to": transfer_to} if transfer_to else {})
 
+    # Issue #525: carry this taxed member's declared credits per year so the
+    # registered `credits` rule can price them against the engine's own rules.
+    # Only a member the projection actually taxes (primary/spouse) is wired:
+    # a credits block on a child or an additional adult is refused in
+    # map_members/_map_child rather than silently changing nothing.
+    credits_by_year = _credits_by_year(p, person_id)
+    if credits_by_year:
+        member["credits_by_year"] = credits_by_year
+
     return member
+
+
+# Issue #525: the credits a real return carries. `medical_expenses` and
+# `donations` are declared GROSS (the engine applies its own threshold and rate
+# structure through `tax_calc.medical_expense_credit` /
+# `charitable_donation_credit` and Quebec's two counterparts -- no barème is
+# written here). `solidarity` is declared as the CREDIT amount itself: it is a
+# refundable credit Revenu Québec computes, so a return carries no gross behind
+# it. `union_dues` / `professional_dues` are refused when non-null: they are an
+# employment DEDUCTION (ITA s.8(1)(i)) and the per-adult tax path has no
+# employee-deduction input, so a declared amount would move no tax at all --
+# the silent-no-op shape issue #525 exists to end.
+_CREDIT_AMOUNT_KEYS = ("medical_expenses", "donations", "solidarity")
+_CREDIT_REFUSED_KEYS = ("union_dues", "professional_dues")
+_CREDIT_KNOWN_KEYS = frozenset({"year"}) | frozenset(_CREDIT_AMOUNT_KEYS) \
+    | frozenset(_CREDIT_REFUSED_KEYS)
+
+
+def _credits_by_year(p: Dict, person_id: str) -> Dict[int, Dict[str, float]]:
+    """Issue #525: collapse a person's `credits[]` entries into
+    ``{calendar_year: {credit_key: amount}}`` -- the shape the registered
+    `credits` rule reads (one spelling, exactly like `_tuition_by_year`).
+
+    Returns ``{}`` when the person declares no credits at all (the golden
+    path and every pre-#525 document), so the rule is a strict no-op there.
+
+    Refuses loudly (DP#32) rather than silently dropping anything:
+      - a duplicate entry for the same calendar year -- the year's credit is
+        ONE number, and summing two entries would invent a fact;
+      - a non-null `union_dues` / `professional_dues` -- an employment
+        deduction with no rule the engine can apply here;
+      - any key the schema did not declare (defensive: a direct unit-test
+        caller that bypasses ``validate_contract`` must still refuse, not
+        fall through).
+    """
+    entries = p.get("credits")
+    if not entries:
+        return {}
+    out: Dict[int, Dict[str, float]] = {}
+    for entry in entries:
+        unknown = set(entry) - _CREDIT_KNOWN_KEYS
+        if unknown:
+            raise ContractAdaptationError(
+                f"person {person_id!r} declares credits key(s) {sorted(unknown)}, "
+                f"which this mapper does not know. The engine can only price "
+                f"medical_expenses, donations and solidarity; anything else "
+                f"would be silently dropped (issue #525, DP#32)."
+            )
+        year = int(entry["year"])
+        if year in out:
+            raise ContractAdaptationError(
+                f"person {person_id!r} declares two credits entries for {year}. "
+                f"A year's credits are ONE number of each kind; summing two "
+                f"entries would invent a fact, and picking one would silently "
+                f"drop the other (issue #525, DP#32). Declare one entry per year."
+            )
+        for key in _CREDIT_REFUSED_KEYS:
+            amount = entry.get(key)
+            if amount is None:
+                continue
+            raise ContractAdaptationError(
+                f"person {person_id!r} declares credits.{key} = {amount:,.2f} for "
+                f"{year}, and the engine has no rule for it (issue #525, DP#32). "
+                f"Union and professional dues are an EMPLOYMENT DEDUCTION (ITA "
+                f"s.8(1)(i), line 22900), not a credit, and the per-adult tax "
+                f"path has no employee-deduction input -- applying the amount "
+                f"would move no tax, which is exactly the 'declared but "
+                f"invisible' defect this field exists to end. Declare null "
+                f"instead; a self-employed professional's dues are already "
+                f"deductible through incomes[kind=self_employment].expenses_annual "
+                f"(issue #980)."
+            )
+        bucket: Dict[str, float] = {}
+        for key in _CREDIT_AMOUNT_KEYS:
+            amount = entry.get(key)
+            if amount is None:
+                continue
+            bucket[key] = float(amount)
+        if bucket:  # an entry whose amounts are all null declares nothing
+            out[year] = bucket
+    return out
 
 
 def _tuition_transfer_to(p: Dict) -> Optional[str]:
@@ -947,6 +1037,20 @@ def _map_child(doc: Dict, person_id: str,
         child["tuition_by_year"] = child_tuition
         transfer_to = _tuition_transfer_to(p)
         child.update({"tuition_transfer_to": transfer_to} if transfer_to else {})
+    # Issue #525: a child is not taxed as an individual (#701), so a credits
+    # block on one has no tax to reduce -- it would be a declaration that
+    # changes nothing. The real mechanism is the SUPPORTING parent claiming
+    # the expense on their own return, so the block belongs there. Refuse
+    # loudly rather than drop it (DP#32).
+    if p.get("credits"):
+        raise ContractAdaptationError(
+            f"Person {person_id!r} is modelled as a dependent child and declares "
+            f"a credits block. A child is not taxed as an individual, so these "
+            f"credits would reduce no tax (issue #525, DP#32). Declare the "
+            f"family's eligible medical expenses / donations on the SUPPORTING "
+            f"parent's own credits block -- that is where a real return claims "
+            f"them."
+        )
     return child
 
 
@@ -1082,6 +1186,20 @@ def map_members(doc: Dict, primary_id: str, spouse_id: Optional[str],
                 f"The engine keeps an RRSP deduction ledger only for the "
                 f"primary and the spouse, so this fact would be silently "
                 f"dropped (issue #286, DP#32)."
+            )
+        # Issue #525: the `credits` rule reaches the primary and the spouse
+        # only (the two per-adult tax slots the prologue passes to it). An
+        # additional adult IS taxed, but outside that rule's reach -- a
+        # declared credit there would change no tax, the exact silent no-op
+        # the issue forbids. Refuse rather than drop (DP#32).
+        if extra.get("credits_by_year"):
+            raise ContractAdaptationError(
+                f"Person {xid!r} is modelled as an additional accumulating "
+                f"adult and declares a credits block. The registered `credits` "
+                f"rule applies declared credits to the primary's and the "
+                f"spouse's tax only; an additional adult's tax is computed "
+                f"outside its reach, so these credits would change no tax "
+                f"(issue #525, DP#32). Refusing rather than dropping them."
             )
         members.append(extra)
     return members
