@@ -22,9 +22,13 @@ What this file pins:
 
 DP#11: the rule is unit-tested directly; the composition is tested by driving
 ``FamilySimulation.run()``. DP#15: fabricated round numbers, role-based names.
-"""
 
-import logging
+NOTE: this module must NOT call ``logging.disable(...)``. It did in an earlier
+revision to silence the year-threshold warnings, and because the setting is
+process-global it muted WARNING logs for every test that ran afterwards in the
+same pytest worker -- CI failed on five ``assertLogs`` tests (HELOC rate,
+private loans, CPP source, non-reg fallback) that had nothing to do with RESP.
+"""
 
 import pytest
 
@@ -43,8 +47,6 @@ from model_fidelity import active_approximations
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from strategy import AllocationStrategy, StrategyType
-
-logging.disable(logging.WARNING)
 
 START_YEAR = 2026
 
