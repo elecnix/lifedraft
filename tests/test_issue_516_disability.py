@@ -403,7 +403,14 @@ class TestSelfFundedRunway(unittest.TestCase):
     def test_the_benefit_is_what_keeps_the_household_solvent(self):
         # At this spending, the coverage carries the household through working
         # life (None: no ruin) while its own money alone runs out.
-        own, covered = self._runways(150_000)
+        #
+        # Issue #530 (the projection charges the engine's own income tax, not
+        # the brackets alone) lowered every year's tax by the non-refundable
+        # credits, so the household's own money lasts longer: at 150,000 it no
+        # longer runs out inside the 114-month window (measured: own = None).
+        # 160,000 is the neighbouring point that restores the property (own =
+        # 88.2 months, coverage = None).
+        own, covered = self._runways(160_000)
         self.assertIsNone(covered)
         self.assertIsNotNone(own)
 
