@@ -26,6 +26,7 @@ import logging
 from datetime import date as _date
 from typing import Any, Dict, List, Optional
 
+from contract_claim_schedule import validate_claim_slices
 from contract_disability import (
     disability_segments, merge_segments, refuse_past_retirement,
 )
@@ -224,6 +225,11 @@ def _rrsp_undeducted_position(person_id: str, declared: Any,
         when the date is declared. Derived here, once: the engine needs it for
         the ledger gate and the schedule for the pool, and two derivations of
         one statutory rule would drift.
+      * ``rrsp_undeducted_claims`` -- issue #531, only when the household
+        declared ``deduction_schedule``: ``[{'year', 'amount'}...]`` in year
+        order. The engine seeds one scheduled ledger slice per item, so each
+        is claimed exactly in its year; the schedule report treats them as a
+        fixed election rather than as money the solver may move.
 
     Refuses, loudly (DP#32):
       * a date after the document's ``as_of`` -- an undeducted contribution is
@@ -231,17 +237,30 @@ def _rrsp_undeducted_position(person_id: str, declared: Any,
         is a different fact and belongs in ``registered_contributions[]``;
       * an unparseable date -- the schema's ``format: date`` is not enforced by
         the validator the boundary runs, so a value like ``"26/08/2026"``
-        would otherwise be read as a year or as nothing at all.
+        would otherwise be read as a year or as nothing at all;
+      * a ``deduction_schedule`` whose slices do not sum to ``amount``, list a
+        year twice, name a non-positive amount, or claim before the earliest
+        legal year -- never topped up, trimmed or reordered into something the
+        household did not declare (#531).
     """
     if isinstance(declared, dict):
         amount = declared["amount"]
         contributed_on = declared["contributed_on"]
+        schedule = declared.get("deduction_schedule")
     else:
         amount = declared
         contributed_on = None
+        schedule = None
 
     mapped: Dict[str, Any] = {"rrsp_undeducted_contributions": amount}
     if contributed_on is None:
+        if schedule is not None:
+            raise ContractAdaptationError(
+                f"Person {person_id!r} declares room.rrsp.undeducted_contributions "
+                f"with a deduction_schedule but no contributed_on. The date is "
+                f"what decides the earliest year a claim may land in, so a "
+                f"schedule without it would have to assume one (issue #531, "
+                f"DP#32).")
         return mapped
 
     from countries.canada.rrsp_deduction import first_deduction_year
@@ -267,6 +286,17 @@ def _rrsp_undeducted_position(person_id: str, declared: Any,
     mapped["rrsp_undeducted_contributed_on"] = contributed_on
     mapped["rrsp_undeducted_first_deduction_year"] = (
         first_deduction_year(contributed_on))
+    if schedule is not None:
+        # Issue #531: the same validator the future contribution's schedule uses
+        # (#495) -- one contract shape, one spelling (DP#9). The earliest year
+        # is the one the contribution's DATE allows, not its own calendar year.
+        mapped["rrsp_undeducted_claims"] = validate_claim_slices(
+            f"Person {person_id!r}: room.rrsp.undeducted_contributions"
+            f".deduction_schedule",
+            schedule, amount,
+            earliest_year=mapped["rrsp_undeducted_first_deduction_year"],
+            earliest_label='the earliest legal claim year',
+            require_positive=True, total_label='the position')
     return mapped
 
 

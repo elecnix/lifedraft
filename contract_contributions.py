@@ -37,6 +37,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from contract_claim_schedule import validate_claim_slices
 from contract_errors import ContractAdaptationError
 
 #: The account kinds a one-off contribution may target, and its plan.
@@ -119,43 +120,17 @@ def _scheduled_claims(where: str, entry: Dict, year: int,
                       horizon_end: Optional[int]) -> List[Dict[str, Any]]:
     """Issue #495: the household's fixed claim per tax year, in year order.
 
-    Every refusal is one a household could otherwise mistake for a booked
-    schedule: an amount not fully assigned (or over-assigned) is refused,
-    never topped up or trimmed; a year claimed twice is refused, never
-    summed; a year before the contribution, or after the horizon, is
-    refused because it could never be claimed in the run (DP#32)."""
+    The slices are validated by ``contract_claim_schedule.validate_claim_slices``
+    -- the same validator the opening undeducted position uses (#531), because
+    both declarations carry the same ``deduction_schedule`` shape (DP#9)."""
     if 'deduction_schedule' not in entry:
         raise ContractAdaptationError(
             f"{where}: deduction_timing=scheduled requires deduction_schedule, "
             f"the amount claimed in each tax year (#495, DP#32).")
-    claims: List[Dict[str, Any]] = []
-    seen: set = set()
-    for slice_ in entry['deduction_schedule']:
-        y = int(slice_['year'])
-        if y in seen:
-            raise ContractAdaptationError(
-                f"{where}: deduction_schedule lists {y} more than once; the "
-                f"slices are refused rather than summed (#495, DP#32).")
-        seen.add(y)
-        if y < year:
-            raise ContractAdaptationError(
-                f"{where}: deduction_schedule claims in {y}, before the "
-                f"contribution year {year}; a deduction cannot precede its "
-                f"contribution (#495, DP#32).")
-        if horizon_end is not None and y > horizon_end:
-            raise ContractAdaptationError(
-                f"{where}: deduction_schedule claims in {y}, after the horizon's "
-                f"last year {horizon_end}; that slice would never be claimed in "
-                f"the run (#495, DP#32).")
-        claims.append({'year': y, 'amount': float(slice_['amount'])})
-    total = sum(c['amount'] for c in claims)
-    if abs(total - float(entry['amount'])) > 0.005:
-        raise ContractAdaptationError(
-            f"{where}: deduction_schedule amounts sum to {total:,.2f}, but the "
-            f"contribution is {float(entry['amount']):,.2f}. The slices must sum "
-            f"to the contribution; a difference is refused, never topped up or "
-            f"trimmed (#495, DP#32).")
-    return sorted(claims, key=lambda c: c['year'])
+    return validate_claim_slices(
+        where, entry['deduction_schedule'], float(entry['amount']),
+        earliest_year=year, earliest_label='the contribution year',
+        horizon_end=horizon_end, total_label='the contribution')
 
 
 def _contributor_role(where: str, kind: str, owner: Any, contributor: str,
