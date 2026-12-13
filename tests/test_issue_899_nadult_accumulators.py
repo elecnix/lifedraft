@@ -132,13 +132,17 @@ class AccumulatorAdultAdmittedTest(unittest.TestCase):
         from simulation import _income_tax_by_adult
         from tax_data import default_tax_provider
         cfg = SimulationConfig.from_dict(ic.to_internal_config(self.doc))
-        brackets = default_tax_provider().get_combined_brackets(
+        provider = default_tax_provider()
+        brackets = provider.get_combined_brackets(
             cfg.start_year, cfg.province)
+        incomes = {"primary": 118000, "spouse": 90000, "ac": 60000}
         tax = _income_tax_by_adult(
-            cfg,
-            {"primary": 118000, "spouse": 90000, "ac": 60000},
+            cfg, incomes,
             {"primary": (0.0, 0.0), "spouse": (0.0, 0.0), "ac": (0.0, 0.0)},
-            brackets)
+            brackets,
+            employment_by_role=dict(incomes),
+            self_employment_by_role={r: 0.0 for r in incomes},
+            tax_year=cfg.start_year, provider=provider)
         # ac is taxed on their OWN $60k (no joint filing), at a lower marginal
         # rate than the $118k primary -- a real, separate return.
         self.assertGreater(tax["ac"]["tax_before"], 0)

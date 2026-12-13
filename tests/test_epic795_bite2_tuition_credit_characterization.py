@@ -21,8 +21,13 @@ changes, then stabilizes once no more tuition is declared. ``total_assets`` is
 figures, not the balance sheet.
 
 The baseline below was captured on origin/main (d9a6283, which includes bite 1)
-by running this exact fabricated household. Round numbers, role-based names
-(DP#4/DP#15) -- no real data.
+by running this exact fabricated household, and RE-CAPTURED after issue #530
+(the projection now charges ``compute_total_tax``'s regular income tax instead
+of the combined brackets alone). #530 moved every year's ``after_tax_income``
+by the SAME $5,028.303 -- the two adults' non-refundable credits (personal
+amounts plus the Canada Employment Amount) -- so the year-to-year SHAPE this
+test guards (which is the tuition credit's own effect) is unchanged; only the
+level moved. Round numbers, role-based names (DP#4/DP#15) -- no real data.
 
 Run: uv run pytest tests/test_epic795_bite2_tuition_credit_characterization.py -q
 """
@@ -78,24 +83,24 @@ def _run_tuition(time_step):
     return sim.run()
 TUITION_CHARACTERIZATION_BASELINE = {
     'yearly': [
-        (1, 120000.0, 45000.0, 117928.91440000001, 165000.0, 0.0),
-        (2, 120000.0, 45000.0, 119028.91440000001, 165000.0, 0.0),
-        (3, 120000.0, 45000.0, 118808.91440000001, 165000.0, 0.0),
-        (4, 120000.0, 45000.0, 116608.91440000001, 165000.0, 0.0),
-        (5, 120000.0, 45000.0, 115288.91440000001, 165000.0, 0.0),
-        (6, 120000.0, 45000.0, 115288.91440000001, 165000.0, 0.0),
-        (7, 120000.0, 45000.0, 115288.91440000001, 165000.0, 0.0),
-        (8, 120000.0, 45000.0, 115288.91440000001, 165000.0, 0.0),
+        (1, 120000.0, 45000.0, 122957.21745, 165000.0, 0.0),
+        (2, 120000.0, 45000.0, 124057.21745, 165000.0, 0.0),
+        (3, 120000.0, 45000.0, 123837.21745, 165000.0, 0.0),
+        (4, 120000.0, 45000.0, 121637.21745, 165000.0, 0.0),
+        (5, 120000.0, 45000.0, 120317.21745, 165000.0, 0.0),
+        (6, 120000.0, 45000.0, 120317.21745, 165000.0, 0.0),
+        (7, 120000.0, 45000.0, 120317.21745, 165000.0, 0.0),
+        (8, 120000.0, 45000.0, 120317.21745, 165000.0, 0.0),
     ],
     'monthly': [
-        (1, 120000.0, 45000.0, 117928.91440000001, 165000.0, 0.0),
-        (2, 120000.0, 45000.0, 119028.91440000001, 165000.0, 0.0),
-        (3, 120000.0, 45000.0, 118808.91440000001, 165000.0, 0.0),
-        (4, 120000.0, 45000.0, 116608.91440000001, 165000.0, 0.0),
-        (5, 120000.0, 45000.0, 115288.91440000001, 165000.0, 0.0),
-        (6, 120000.0, 45000.0, 115288.91440000001, 165000.0, 0.0),
-        (7, 120000.0, 45000.0, 115288.91440000001, 165000.0, 0.0),
-        (8, 120000.0, 45000.0, 115288.91440000001, 165000.0, 0.0),
+        (1, 120000.0, 45000.0, 122957.21745, 165000.0, 0.0),
+        (2, 120000.0, 45000.0, 124057.21745, 165000.0, 0.0),
+        (3, 120000.0, 45000.0, 123837.21745, 165000.0, 0.0),
+        (4, 120000.0, 45000.0, 121637.21745, 165000.0, 0.0),
+        (5, 120000.0, 45000.0, 120317.21745, 165000.0, 0.0),
+        (6, 120000.0, 45000.0, 120317.21745, 165000.0, 0.0),
+        (7, 120000.0, 45000.0, 120317.21745, 165000.0, 0.0),
+        (8, 120000.0, 45000.0, 120317.21745, 165000.0, 0.0),
     ],
 }
 
@@ -105,10 +110,14 @@ _FIELDS = ('year', 'primary_income', 'spouse_income', 'after_tax_income',
 
 
 @pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
-def test_tuition_household_trajectory_matches_origin_main(time_step):
-    """Both time-step folds reproduce the origin/main trajectory for a
-    household that declares tuition -- the per-member credit's effect on
-    after_tax_income, every year."""
+def test_tuition_household_trajectory_matches_the_characterization_baseline(time_step):
+    """Both time-step folds reproduce the captured trajectory for a household
+    that declares tuition -- the per-member credit's effect on
+    after_tax_income, every year.
+
+    The baseline was captured on origin/main and re-captured after #530 moved
+    the LEVEL of every year's tax (see the module docstring); what this pins is
+    the tuition credit's year-to-year SHAPE, which #530 leaves untouched."""
     results = _run_tuition(time_step)
     baseline = TUITION_CHARACTERIZATION_BASELINE[time_step]
     assert len(results) == len(baseline), (
@@ -121,8 +130,9 @@ def test_tuition_household_trajectory_matches_origin_main(time_step):
             if isinstance(exp, float):
                 assert got == pytest.approx(exp), (
                     f"{time_step} year {res.year} {_FIELDS[i]}: got {got!r}, "
-                    f"expected {exp!r} (origin/main baseline moved -- the "
-                    f"tuition-credit extraction changed a number)")
+                    f"expected {exp!r} (the characterization baseline moved: "
+                    f"the tuition-credit extraction, or the level of tax it "
+                    f"is subtracted from, changed a number)")
             else:
                 assert got == exp, (
                     f"{time_step} year {res.year} {_FIELDS[i]}: got {got!r}, "
