@@ -184,9 +184,10 @@ def apply_credits(ws: YearWorkingState, ctx: RuleContext) -> bool:
     Returns True when any declared credit actually reduced a member's tax.
     """
     config = ctx.config
-    members = config.family_members
-    primary = next((m for m in members if m.get("role") == "primary"), {})
-    spouse = next((m for m in members if m.get("role") == "spouse"), {})
+    # DP#9: the role->member lookup is ``SimulationConfig``'s own seam, not a
+    # fourth hand-rolled scan across the rule modules.
+    primary = config.member_by_role("primary", {})
+    spouse = config.member_by_role("spouse", {})
 
     year = ctx.calendar_year
     province = config.province
