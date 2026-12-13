@@ -65,8 +65,28 @@
             "question": "What is this person's actual unused contribution room?"
           } },
         "as_of": { "$ref": "#/$defs/date" },
-        "undeducted_contributions": { "$ref": "#/$defs/money",
-          "description": "Issue #286: RRSP contributions this person has already MADE but not yet DEDUCTED (ITA s.146(5); Schedule 7 carry-forward) as of this grant's as_of. Seeds the per-contribution deduction ledger, so the engine claims them in later years like any other carried-forward contribution. Absent = none declared (disclosed as a model-fidelity caveat, never read as $0); an explicit 0 is a checked fact.",
+        "undeducted_contributions": {
+          "anyOf": [
+            { "$ref": "#/$defs/money" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["amount", "contributed_on"],
+              "properties": {
+                "amount": { "$ref": "#/$defs/money",
+                  "$comment": "Issue #522: the SAME uncertainty question as the bare-number form below, declared here too because VOI resolves an annotation at the LEAF it walks: an object-shaped declaration's uncertainty lives on its amount, and without this copy the household that states the date -- the better-informed one -- would drop out of the 'go look up your unused contributions' ranking.",
+                  "x-uncertainty": {
+                    "resolvability": "document",
+                    "plausible_range": [0, 100000],
+                    "resolved_by": "Notice of Assessment > RRSP deduction limit statement > unused RRSP contributions available to deduct",
+                    "question": "What unused RRSP contributions has this person already made but not yet deducted?"
+                  } },
+                "contributed_on": { "$ref": "#/$defs/date",
+                  "description": "Issue #522: the day the contribution was made (DP#1: the date, never only its year). It decides the EARLIEST tax year the deduction may be claimed in: ITA s.146(5) lets a contribution made in the first 60 days of a year be deducted against the year before, and permits nothing earlier. Must be on or before the document's as_of -- the money is already in the account's balance; a contribution not yet made belongs in registered_contributions[], which is booked in its own year." }
+              }
+            }
+          ],
+          "description": "Issue #286: RRSP contributions this person has already MADE but not yet DEDUCTED (ITA s.146(5); Schedule 7 carry-forward) as of this grant's as_of. Seeds the per-contribution deduction ledger, so the engine claims them in later years like any other carried-forward contribution. Two shapes (issue #522): a bare amount, whose DATE IS UNKNOWN -- the deduction schedule then assumes the earliest year it can and SAYS so on its output; or an object carrying `amount` and `contributed_on`, which pins the date and therefore the earliest year the claim may land in. Absent = none declared (disclosed as a model-fidelity caveat, never read as $0); an explicit 0 is a checked fact.",
           "x-uncertainty": {
             "resolvability": "document",
             "plausible_range": [0, 100000],
@@ -74,7 +94,7 @@
             "question": "What unused RRSP contributions has this person already made but not yet deducted?"
           } }
       },
-      "$comment": "The RRSP grant is the shared room shape plus the one RRSP-only fact (#286): contributions already made but not yet deducted. A separate def keeps the leaf kind-scoped -- a tfsa/fhsa/resp grant carrying it fails validation (additionalProperties:false)."
+      "$comment": "The RRSP grant is the shared room shape plus the one RRSP-only fact (#286): contributions already made but not yet deducted. A separate def keeps the leaf kind-scoped -- a tfsa/fhsa/resp grant carrying it fails validation (additionalProperties:false). #522 makes that fact either a bare amount (date unknown) or {amount, contributed_on} (date known); both are the same fact, and the date is what decides the earliest deductible year."
     },
 
     "rrsp_room_grant": {

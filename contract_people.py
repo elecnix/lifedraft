@@ -207,6 +207,69 @@ def _horizon_end_year(doc: Dict, primary_id: str) -> Optional[int]:
     return int(primary["birth_date"][:4]) + horizon["until_age"]
 
 
+def _rrsp_undeducted_position(person_id: str, declared: Any,
+                              as_of: str) -> Dict[str, Any]:
+    """The member keys for one person's unused RRSP contributions (#286/#522).
+
+    ``declared`` is the contract's two shapes: a bare amount (the NOA figure,
+    with NO date -- the schedule must then assume the earliest year it can and
+    say so), or ``{"amount", "contributed_on"}``, which pins the date and
+    therefore the earliest year a claim may land in.
+
+    Keys emitted:
+      * ``rrsp_undeducted_contributions`` -- the amount, always.
+      * ``rrsp_undeducted_contributed_on`` -- the date, only when declared.
+      * ``rrsp_undeducted_first_deduction_year`` -- the calendar year of the
+        earliest legal claim (``rrsp_deduction.first_deduction_year``), only
+        when the date is declared. Derived here, once: the engine needs it for
+        the ledger gate and the schedule for the pool, and two derivations of
+        one statutory rule would drift.
+
+    Refuses, loudly (DP#32):
+      * a date after the document's ``as_of`` -- an undeducted contribution is
+        money ALREADY in the account's balance, so a contribution not yet made
+        is a different fact and belongs in ``registered_contributions[]``;
+      * an unparseable date -- the schema's ``format: date`` is not enforced by
+        the validator the boundary runs, so a value like ``"26/08/2026"``
+        would otherwise be read as a year or as nothing at all.
+    """
+    if isinstance(declared, dict):
+        amount = declared["amount"]
+        contributed_on = declared["contributed_on"]
+    else:
+        amount = declared
+        contributed_on = None
+
+    mapped: Dict[str, Any] = {"rrsp_undeducted_contributions": amount}
+    if contributed_on is None:
+        return mapped
+
+    from countries.canada.rrsp_deduction import first_deduction_year
+    try:
+        made = _date.fromisoformat(contributed_on)
+    except (TypeError, ValueError) as exc:
+        raise ContractAdaptationError(
+            f"Person {person_id!r} declares room.rrsp.undeducted_contributions "
+            f"with contributed_on={contributed_on!r}, which is not a "
+            f"YYYY-MM-DD date. The date decides the earliest tax year the "
+            f"deduction can be claimed in, so it must be a real day rather "
+            f"than a value the engine would have to interpret (issue #522)."
+        ) from exc
+    if made > _date.fromisoformat(as_of):
+        raise ContractAdaptationError(
+            f"Person {person_id!r} declares room.rrsp.undeducted_contributions "
+            f"contributed on {contributed_on}, after the document's as_of "
+            f"({as_of}). An undeducted contribution is money ALREADY in the "
+            f"account's balance, so it cannot arrive after the balance sheet's "
+            f"date; declare it in registered_contributions[] instead, which "
+            f"books a contribution in its own (future) year (issue #522).")
+
+    mapped["rrsp_undeducted_contributed_on"] = contributed_on
+    mapped["rrsp_undeducted_first_deduction_year"] = (
+        first_deduction_year(contributed_on))
+    return mapped
+
+
 def _age_at(birth_date: Optional[str], as_of: str) -> Optional[int]:
     if not birth_date:
         return None
@@ -598,9 +661,16 @@ def _map_member(doc: Dict, person_id: str, role: str,
     # stays absence (no key; the model_fidelity caveat names it), and a
     # declared 0 is kept as the checked fact it is (DP#32). SimState.initial
     # seeds the deduction ledger from it.
+    #
+    # Issue #522: the declaration may also carry WHEN the money arrived. The
+    # date -- not the account and not the grant's own as_of -- decides the
+    # earliest tax year the deduction can be claimed in, so the adapter derives
+    # that year here (one jurisdiction rule, one place) and the engine and the
+    # schedule both read the derived value rather than re-deriving it.
     rrsp_grant = room.get("rrsp")
     if rrsp_grant is not None and "undeducted_contributions" in rrsp_grant:
-        member["rrsp_undeducted_contributions"] = rrsp_grant["undeducted_contributions"]
+        member.update(_rrsp_undeducted_position(
+            person_id, rrsp_grant["undeducted_contributions"], as_of))
 
     # #647: every rrsp/tfsa/spousal_rrsp/fhsa account this person owns --
     # computed once, for everyone, by _map_registered_balances (which

@@ -32,6 +32,7 @@ import dataclasses
 import logging
 import math
 from dataclasses import dataclass, field, replace
+from datetime import date as _date
 from typing import Dict, List, Optional, Tuple
 from copy import deepcopy
 
@@ -1672,7 +1673,58 @@ def margin_draw_for_lump_sum(lump_sum: float, margin_available: float) -> float:
 # Issue #286: a seeded ledger entry predates the projection -- its
 # contribution year is -1 (the 0-based projection year before year 0), so it
 # is claimed first (FIFO) and never mistaken for a year-0 contribution.
+#
+# Issue #522: -1 is now only the convention for a contribution whose DATE IS
+# UNKNOWN. A dated declaration gets the projection index of the year the money
+# actually arrived (``_undeducted_seed_year``), because the ledger's ``year``
+# is reported on every claim and telling a reader that an August contribution
+# was made "the year before the projection started" is the false statement
+# #522 was filed for.
 UNDEDUCTED_SEED_YEAR = -1
+
+
+def _undeducted_seed_year(config: SimulationConfig, member: dict) -> int:
+    """The ledger's contribution-year label for one seeded opening position.
+
+    Dated: the projection index of the calendar year the contribution was made
+    in (negative when it predates the projection -- truthful, and still claimed
+    first because the seed sits at the head of the ledger). Undated: the #286
+    ``UNDEDUCTED_SEED_YEAR`` convention, unchanged.
+
+    The date is parsed rather than sliced, so a hand-built config carrying
+    something that is not a date fails HERE, loudly -- never becomes an
+    arbitrary integer that a report would then print (DP#32).
+    """
+    contributed_on = member.get('rrsp_undeducted_contributed_on')
+    if contributed_on is None:
+        return UNDEDUCTED_SEED_YEAR
+    return _date.fromisoformat(contributed_on).year - config.start_year
+
+
+def _undeducted_seed_entry(config: SimulationConfig, member: dict,
+                           amount: float, role: str) -> dict:
+    """One seeded ledger entry for a declared undeducted position (DP#3).
+
+    Issue #522: a DATED contribution that is first deductible after the
+    projection's first year carries ``claimable_from``, so no policy path can
+    claim it in a year before its own date. The adapter guarantees the date is
+    on or before ``as_of``, and the projection starts at the ``as_of`` year, so
+    this gate is inert for every contract-loaded run; it is here because the
+    engine must not depend on an invariant enforced three modules away (a
+    hand-built or rewound config would otherwise claim money before it
+    arrived).
+    """
+    entry = {
+        'year': _undeducted_seed_year(config, member), 'amount': amount,
+        'role': role, 'deducted': False, 'deduction_year': None,
+        'deduction_marginal_rate': None,
+    }
+    first_year = member.get('rrsp_undeducted_first_deduction_year')
+    if first_year is not None:
+        claimable_from = first_year - config.start_year
+        if claimable_from > 0:
+            entry['claimable_from'] = claimable_from
+    return entry
 
 
 def _seed_undeducted_rrsp_ledger(config: SimulationConfig) -> list:
@@ -1700,11 +1752,7 @@ def _seed_undeducted_rrsp_ledger(config: SimulationConfig) -> list:
                 f"({amount}); undeducted contributions are a non-negative "
                 f"amount (issue #286).")
         if amount > 0:
-            ledger.append({
-                'year': UNDEDUCTED_SEED_YEAR, 'amount': amount, 'role': role,
-                'deducted': False, 'deduction_year': None,
-                'deduction_marginal_rate': None,
-            })
+            ledger.append(_undeducted_seed_entry(config, member, amount, role))
     for extra in config.adults():
         if (extra.get('role') not in ('primary', 'spouse')
                 and 'rrsp_undeducted_contributions' in extra):

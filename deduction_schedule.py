@@ -33,6 +33,20 @@ a lever of ``decisions.contribution_strategy[]`` (null when ``deduct_later``
 is false); the adapter lands the one declared value on a config-wide key, so
 that key alone does not say whether this run uses it.
 
+When the money is claimable (issue #522)
+----------------------------------------
+A contribution cannot be claimed before the tax year it was made in -- except
+in the first 60 days of a year, which belong to the year before (ITA s.146(5)).
+That rule is a property of the contribution's DATE, and
+``countries.canada.rrsp_deduction`` computes the earliest legal year from it;
+this module reads the year the adapter derived, so the rule has one home. The
+opening ``people[].room.rrsp.undeducted_contributions`` position obeys it in
+``_opening_position``: a dated position enters the pool from its own earliest
+year, and an UNDATED one (a bare amount, the shape #286 introduced) enters from
+the projection's first year -- an assumption, so every surface that prints the
+schedule says so and names the field that would settle it (DP#32: a figure
+obtained by silent assumption is the defect, not a detail).
+
 What it does not do -- said on every surface that prints it
 -----------------------------------------------------------
 * It maximises the NOMINAL (undiscounted) tax saved. A dollar of tax saved in
@@ -203,9 +217,17 @@ def summarize_deduction_schedule(config, results,
         for c in mine:
             for claim in c.get('claims', ()):
                 fixed[claim['year'] - start] += claim['amount']
+        opening_position = None
         if opening:
-            pool.append({'amount': opening, 'available_from': 0})
-            declared_pool.append({'amount': opening, 'available_from': 0})
+            opening_position = _opening_position(
+                role, opening, member.get('rrsp_undeducted_contributed_on'),
+                member.get('rrsp_undeducted_first_deduction_year'),
+                start, len(results))
+            pool.append({'amount': opening,
+                         'available_from': opening_position['available_from']})
+            declared_pool.append({'amount': opening,
+                                  'available_from':
+                                      opening_position['available_from']})
         # A deduct_from beyond the projection is carried past the horizon by
         # the household's own election: clip it out of the as-declared pool
         # and report it as unclaimed there.
@@ -227,6 +249,15 @@ def summarize_deduction_schedule(config, results,
                                **({'claims': c['claims']} if 'claims' in c else {})}
                               for c in mine],
             'opening_undeducted': opening if opening else 0.0,
+            # Issue #522: WHICH year the opening position may first absorb a
+            # deduction, and whether the engine had to assume it. Every surface
+            # that prints the schedule prints both (render_deduction_schedule).
+            'opening_contributed_on': (opening_position['contributed_on']
+                                       if opening_position else None),
+            'opening_first_deduction_year': (opening_position['first_year']
+                                             if opening_position else None),
+            'opening_date_assumed': (opening_position['date_assumed']
+                                     if opening_position else None),
             'floor': ('deduct_later_bracket_target' if target > 0
                       else 'lowest_taxed_income'),
             'bracket_target': target,
@@ -238,6 +269,50 @@ def summarize_deduction_schedule(config, results,
             'savings_flow_rrsp': max(0.0, savings_flow),
         }
     return out
+
+
+def _opening_position(role: str, amount: float, contributed_on: Optional[str],
+                      first_deduction_year: Optional[int], start: int,
+                      years: int) -> Dict:
+    """The opening undeducted position as the scheduler may claim it (#522).
+
+    Returns ``available_from`` (the pool index the solver may first claim from),
+    ``first_year`` (the calendar year that index stands for), ``contributed_on``
+    and ``date_assumed``.
+
+    Dated: the position is available from the year the adapter derived as its
+    first legal claim year (``rrsp_undeducted_first_deduction_year``), clamped
+    up to the projection's first year -- a contribution made BEFORE the
+    projection may still be claimed in it, because the carry-forward runs
+    forwards. A first legal year after the projection's last year is refused:
+    the schedule would silently drop the money (DP#32), or, worse, claim it in
+    a year its own date forbids.
+
+    Undated: the projection's first year, which is an ASSUMPTION -- the caller
+    carries ``date_assumed`` onto the output, and the renderer states it.
+    """
+    if contributed_on is None:
+        return {'available_from': 0, 'first_year': start,
+                'contributed_on': None, 'date_assumed': True}
+    if first_deduction_year is None:
+        raise ValueError(
+            f"the {role} opening undeducted RRSP position carries "
+            f"contributed_on={contributed_on!r} but no "
+            f"rrsp_undeducted_first_deduction_year, so the earliest year it may "
+            f"be claimed in is unknown. The adapter derives it from the date "
+            f"(issue #522); a config built by hand must too, rather than let "
+            f"the schedule claim the money earlier than its own date allows.")
+    index = first_deduction_year - start
+    if index >= years:
+        raise ValueError(
+            f"the {role} opening undeducted RRSP position of ${amount:,.2f} was "
+            f"contributed on {contributed_on} and is first deductible in "
+            f"{first_deduction_year}, after the projection's last year "
+            f"({start + years - 1}). Claiming it earlier would contradict its "
+            f"date, and the schedule would otherwise report it as carried "
+            f"forever without saying so (issue #522, DP#32).")
+    return {'available_from': max(0, index), 'first_year': first_deduction_year,
+            'contributed_on': contributed_on, 'date_assumed': False}
 
 
 def _as_declared(pool: List[Dict], fixed: List[float], path: List[Dict],
@@ -291,8 +366,19 @@ def render_deduction_schedule(summary: Optional[Dict]) -> List[str]:
             lines.append(f"    contribution {c['id']}: ${c['amount']:,.0f} in "
                          f"{c['year']} ({when})")
         if s['opening_undeducted']:
-            lines.append(f"    opening undeducted position: "
-                         f"${s['opening_undeducted']:,.0f}")
+            opening = (f"    opening undeducted position: "
+                       f"${s['opening_undeducted']:,.0f}")
+            if s['opening_date_assumed']:
+                lines.append(
+                    f"{opening} (no contributed_on declared: ASSUMED first "
+                    f"deductible in {s['opening_first_deduction_year']}, the "
+                    f"projection's first year -- declare "
+                    f"room.rrsp.undeducted_contributions.contributed_on to fix "
+                    f"which year absorbs it; issue #522)")
+            else:
+                lines.append(
+                    f"{opening} (contributed {s['opening_contributed_on']}; "
+                    f"first deductible in {s['opening_first_deduction_year']})")
         floor = (f"${s['bracket_target']:,.0f} (deduct_later_bracket_target)"
                  if s['floor'] == 'deduct_later_bracket_target'
                  else "the lowest taxed income")
