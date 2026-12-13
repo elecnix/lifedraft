@@ -548,6 +548,18 @@ def _prepare_axis(doc: Dict, axis: str, values: List[Any]) -> List[str]:
     for path in path_group:
         resolve_leaf(doc, path)  # loud failure here if any target is bad
     if axis.startswith(_RETIREMENT_AGE_AXIS):
+        # A retirement age is a whole number of years (issue #517), and a swept
+        # item may be ANY JSON value (issue #532) -- so a structured arm here is
+        # refused BY NAME rather than crashing on ``int()``, which raised a bare
+        # ``TypeError`` naming nothing a household could act on (DP#32).
+        non_numeric = [v for v in values
+                       if isinstance(v, bool) or not isinstance(v, (int, float))]
+        if non_numeric:
+            raise SweepPathError(
+                f"sweep axis {axis!r} declares non-numeric ages {non_numeric}: a "
+                f"retirement age is a whole number of years, not a structured "
+                f"value (issue #517, #532)."
+            )
         fractional = [v for v in values if v != int(v)]
         if fractional:
             raise SweepPathError(
