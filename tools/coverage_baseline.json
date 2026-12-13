@@ -16,8 +16,10 @@
     "config_serde.py": 0,
     "contract_accounts.py": 0,
     "contract_assumptions.py": 4,
+    "contract_claim_schedule.py": 0,
     "contract_contributions.py": 0,
     "contract_decisions.py": 1,
+    "contract_disability.py": 0,
     "contract_errors.py": 0,
     "contract_estate.py": 9,
     "contract_liabilities.py": 0,
@@ -73,6 +75,7 @@
     "countries/canada/resp_rules.py": 24,
     "countries/canada/retirement.py": 15,
     "countries/canada/retirement_transition.py": 2,
+    "countries/canada/rrsp_deduction.py": 0,
     "countries/canada/self_employed_contributions.py": 0,
     "countries/canada/short_term_rental.py": 0,
     "countries/canada/sim_state.py": 2,
@@ -85,6 +88,7 @@
     "deduction_schedule.py": 0,
     "deployment_lag.py": 0,
     "deployment_schedule.py": 0,
+    "disability_runway.py": 0,
     "dp_optimizer.py": 15,
     "input_contract.py": 0,
     "jurisdiction.py": 0,
@@ -115,6 +119,7 @@
     "rules_amt.py": 0,
     "rules_capital_loss.py": 0,
     "rules_contributions.py": 0,
+    "rules_credits.py": 0,
     "rules_debt.py": 0,
     "rules_disposition.py": 0,
     "rules_drawdown.py": 0,
@@ -146,7 +151,7 @@
     "tax_data.py": 19,
     "trajectory_invariants.py": 15,
     "transaction_costs.py": 0,
-    "voi.py": 32,
+    "voi.py": 31,
     "year_result.py": 0
   }
 }
