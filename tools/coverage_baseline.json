@@ -15,7 +15,7 @@
     "config_access.py": 10,
     "config_serde.py": 0,
     "contract_accounts.py": 0,
-    "contract_assumptions.py": 4,
+    "contract_assumptions.py": 2,
     "contract_claim_schedule.py": 0,
     "contract_contributions.py": 0,
     "contract_decisions.py": 1,
