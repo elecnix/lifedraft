@@ -316,7 +316,12 @@ class TestScheduleReport:
             MarkdownReport, _print_deduction_schedule_report,
             _deduction_schedule_lines)
         cfg, r = _run(_doc(_contrib()))
-        row = {'label': 'toy', 'net_benefit': 1.0,
+        # Issue #483: the Markdown renderer reads the same engine row keys as
+        # its siblings, so the fixture carries them.
+        row = {'label': 'toy', 'strategy': 'toy', 'net_benefit': 1.0,
+               'cash_out': 0.0, 'ltv': 0.0, 'future_value': 0.0,
+               'total_debt': 0.0, 'readvanceable_mortgage': False,
+               'deduct_later': False,
                'deduction_schedule': summarize_deduction_schedule(cfg, r, False)}
         lines = _deduction_schedule_lines([row])
         assert lines[1] == '  (#1 scenario: toy)'
