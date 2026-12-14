@@ -264,12 +264,17 @@ def _report_result_dicts():
          'total_debt': 0, 'ltv': 0.0, 'objective_name': 'max_net_benefit',
          'drawdown_shortfall': ok, 'exhausted': False, 'deduct_later': False,
          'strategy': 'a', 'cash_out': 0, 'primary_income': None,
-         'spouse_income': None, 'mortgage_rate': 0.05, 'use_readvanceable': False},
+         'spouse_income': None, 'mortgage_rate': 0.05,
+         # Issue #483/#789: a RESULT row carries readvanceable_mortgage;
+         # use_readvanceable is the OVERLAY's spelling and never survives onto
+         # a result row, so the old key here was silently unread.
+         'readvanceable_mortgage': False},
         {'label': 'Bankrupt plan', 'net_benefit': 1_200_000, 'future_value': 1_200_000,
          'total_debt': 0, 'ltv': 0.0, 'objective_name': 'max_net_benefit',
          'drawdown_shortfall': short, 'exhausted': True, 'deduct_later': False,
          'strategy': 'b', 'cash_out': 0, 'primary_income': None,
-         'spouse_income': None, 'mortgage_rate': 0.05, 'use_readvanceable': False},
+         'spouse_income': None, 'mortgage_rate': 0.05,
+         'readvanceable_mortgage': False},
     ]
 
 

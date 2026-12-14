@@ -271,23 +271,23 @@
     {
       "best_level": "Fill Registered Room",
       "dl_label": "Yes (Stagger Years)",
-      "max_refi": 0,
+      "max_refi": 0.0,
       "min_refi": 9562648.33217029,
-      "no_refi": 0,
+      "no_refi": 0.0,
       "sm_label": "Yes (Readvanceable)"
     },
     {
       "best_level": "Fill Registered Room",
       "dl_label": "No",
-      "max_refi": 0,
+      "max_refi": 0.0,
       "min_refi": 6036206.355555008,
-      "no_refi": 0,
+      "no_refi": 0.0,
       "sm_label": "No"
     }
   ],
   "projection": {
-    "full_report_bytes": 13715509,
-    "full_report_digest": "sha256:822c21443f546eeb1b8369bf17a8763a42d6a2845579409543c424fb8fbef234",
+    "full_report_bytes": 13715531,
+    "full_report_digest": "sha256:add715804a4c2c1eef61f2bd2c59e5323928b5588ee7adda7b7d90d908ffef41",
     "function": "tools/examples.py::project_report",
     "key_year_columns": [
       "year",
@@ -1122,19 +1122,19 @@
   ],
   "situation": {
     "cash_out_80": 180000.0,
-    "house_value": 650000,
+    "house_value": 650000.0,
     "investment_return": 0.07,
     "ltv_current": 0.5230769230769231,
-    "margin_available": 150000,
+    "margin_available": 150000.0,
     "min_cashout": 0,
     "min_ltv": 0.5230769230769231,
-    "mortgage_balance": 340000,
+    "mortgage_balance": 340000.0,
     "primary_income": 118000.0,
-    "resp_balance": 46000,
-    "rrsp_room": 73000,
+    "resp_balance": 46000.0,
+    "rrsp_room": 73000.0,
     "spouse_income": 96000.0,
-    "tfsa_room": 44000,
-    "total_registered_room": 117000
+    "tfsa_room": 44000.0,
+    "total_registered_room": 117000.0
   },
   "title": "Strategy Optimizer Results",
   "total_scenarios": 24,
