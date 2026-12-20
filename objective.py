@@ -228,7 +228,8 @@ def _net_benefit_estate(results: List[YearResult], cfg: Dict):
             "YearResult carrying only the total cannot be split, and pricing it "
             "at $0 would be the silent tax-free RRSP of issue #290 (DP#32).")
     registered_gross = per_owner_rrsp + final.lif_balance + final.lira_balance
-    needs_estate = registered_gross > 0.0 or final.sm_investment_balance > 0.0
+    needs_estate = (registered_gross > 0.0 or final.sm_investment_balance > 0.0
+                    or final.resp_balance > 0.0)
     if not needs_estate:
         return None
     if final.non_reg_acb is None:
@@ -347,11 +348,6 @@ def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
     retirement_income = cpp_annual_for_cg + oas_annual_for_cg + pension_income_for_cg + lif_withdrawal_for_cg
     cg_tax = nonreg_gains * cg_inclusion * marginal_rate(retirement_income + nonreg_gains * cg_inclusion, brackets)
 
-    # RESP withdrawal tax
-    resp_eap_portion = cfg.get('assumptions', {}).get('resp_eap_taxable_portion', 0.60)
-    resp_eap_rate = cfg.get('assumptions', {}).get('resp_eap_tax_rate', 0.15)
-    resp_tax = final.resp_balance * resp_eap_portion * resp_eap_rate
-
     # DP#16/issue #231: LSIF tax credit computation. Total for both members,
     # including the below-threshold spouse's typically-eligible credits; the
     # entitlement is decided by the lsif_credit module from the income data in
@@ -381,9 +377,13 @@ def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
     if _estate is None:
         registered_tax = 0.0
         sm_deemed_tax = 0.0
+        resp_tax = 0.0
     else:
         registered_tax = _estate.registered_tax
         sm_deemed_tax = _estate.sm_investment_tax
+        # #489: the RESP EAP tax is priced inside compute_estate, so the
+        # after-tax estate and this objective share ONE spelling (DP#9).
+        resp_tax = _estate.resp_tax
 
     return (final.total_assets - final.total_debt
             + total_rrsp_savings + total_sm_savings + total_traced_savings
@@ -843,7 +843,18 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
         registered_spouse=final.spouse_rrsp + final.spousal_rrsp,
         plan=plan,
     )
+    resp_args = {}
+    if final.resp_balance > 0.0:
+        # Rates come from the objective cfg (objective_cfg always supplies
+        # them from SimulationConfig); an absent key refuses in compute_estate.
+        _a = cfg.get('assumptions', {})
+        resp_args = {
+            'resp_balance': final.resp_balance,
+            'resp_eap_taxable_portion': _a.get('resp_eap_taxable_portion'),
+            'resp_eap_tax_rate': _a.get('resp_eap_tax_rate'),
+        }
     return {
+        **resp_args,
         'members': members,
         'tfsa': final.total_tfsa,
         'non_reg_fmv': final.non_reg_balance,

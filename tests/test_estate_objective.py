@@ -18,6 +18,8 @@ from objective import (
     MAX_AFTER_TAX_ESTATE, MAX_TERMINAL_WEALTH, MAX_NET_BENEFIT,
     compute_after_tax_estate, get_objective,
 )
+import objective
+from simulation import SimulationConfig
 from year_result import YearResult
 from trajectory_invariants import assert_invariant
 
@@ -129,6 +131,8 @@ def test_estate_never_exceeds_pretax_balance_sheet_on_golden_scenario():
         'start_year': START_YEAR,
         'house_value': cfg['property']['house_value'],
         'tax_province': cfg['tax']['province'],
+        'assumptions': objective.objective_cfg(
+            SimulationConfig.from_dict(cfg))['assumptions'],
     }
     assert_invariant('estate_value_never_exceeds_pretax_balance_sheet', results, ctx)
 

@@ -273,6 +273,12 @@ class EstateResult:
     sm_investment_gross: float = 0.0     # SM portfolio FMV (separate sleeve)
     sm_investment_tax: float = 0.0       # capital-gains tax on its accrued gain
     debts: float = 0.0                   # non-mortgage debt outstanding
+    # Issue #489: the terminal RESP balance. It is not a deemed disposition of
+    # the deceased's property; it is paid out as EAP, whose taxable portion is
+    # the student's income, so the household's value of it is the balance net
+    # of ``taxable portion x rate``. 0.0 for a household with no RESP.
+    resp_gross: float = 0.0
+    resp_tax: float = 0.0                # EAP tax: balance x taxable portion x rate
 
     # ── epic #603 Phase 2c: previously unrepresentable, now real ──
     life_insurance: float = 0.0          # tax-free death benefit (ITA s.148(1))
@@ -302,13 +308,13 @@ class EstateResult:
     def gross_estate(self) -> float:
         """Estate before deemed-disposition tax, net of debt."""
         return (self.tfsa + self.house_equity + self.registered_gross
-                + self.non_reg_gross + self.sm_investment_gross
+                + self.resp_gross + self.non_reg_gross + self.sm_investment_gross
                 + self.life_insurance
                 + self.taxable_property_gross - self.debts)
 
     @property
     def total_tax(self) -> float:
-        return (self.registered_tax + self.non_reg_tax
+        return (self.registered_tax + self.non_reg_tax + self.resp_tax
                 + self.sm_investment_tax
                 + self.taxable_property_tax + self.cca_recapture_tax
                 - self.qc_carryforward_relief)
@@ -584,7 +590,10 @@ def compute_estate(*, members: Sequence[TerminalReturn],
                    sm_investment_fmv: float = 0.0,
                    sm_investment_acb: float = 0.0,
                    qc_carry_forward: float = 0.0,
-                   qc_provincial_brackets: Optional[list] = None) -> EstateResult:
+                   qc_provincial_brackets: Optional[list] = None,
+                   resp_balance: float = 0.0,
+                   resp_eap_taxable_portion: Optional[float] = None,
+                   resp_eap_tax_rate: Optional[float] = None) -> EstateResult:
     """After-tax estate under a deemed disposition, per the DECLARED ``plan``.
 
     ``plan`` is MANDATORY (epic #603 Track C Phase 2c, issue #600): there is no
@@ -632,6 +641,11 @@ def compute_estate(*, members: Sequence[TerminalReturn],
             (the taxable capital gains on the non-reg + SM pots), so the
             carry-forward is applied against it here, in death order, up to
             each return's investment income (#1035). 0.0 -> byte-identical.
+        resp_balance: terminal RESP balance, priced as EAP-taxable (#489):
+            ``resp_balance x resp_eap_taxable_portion x resp_eap_tax_rate``.
+            Both rates are REQUIRED when the balance is positive -- a
+            missing rate refuses rather than pricing the RESP tax-free
+            (DP#32). 0.0 -> byte-identical.
         qc_provincial_brackets: the PROVINCIAL slice of ``brackets``
             (``TaxDataProvider.get_split_brackets``). Required when
             ``qc_carry_forward > 0`` -- the carry-forward is a QUEBEC-only
@@ -826,6 +840,16 @@ def compute_estate(*, members: Sequence[TerminalReturn],
 
     registered_gross = sum(m.registered for m in members)
 
+    if resp_balance > 0.0 and (resp_eap_taxable_portion is None
+                               or resp_eap_tax_rate is None):
+        raise ValueError(
+            "compute_estate cannot price a terminal RESP balance of "
+            f"{resp_balance} without resp_eap_taxable_portion and "
+            "resp_eap_tax_rate; pricing it tax-free would be a silent zero "
+            "(DP#32).")
+    resp_tax = (resp_balance * resp_eap_taxable_portion * resp_eap_tax_rate
+                if resp_balance > 0.0 else 0.0)
+
     return EstateResult(
         tfsa=tfsa,
         house_equity=house_equity,
@@ -836,6 +860,8 @@ def compute_estate(*, members: Sequence[TerminalReturn],
         sm_investment_gross=sm_investment_fmv,
         sm_investment_tax=sm_tax,
         debts=debts,
+        resp_gross=resp_balance,
+        resp_tax=resp_tax,
         life_insurance=plan.life_insurance_death_benefit,
         taxable_property_gross=taxable_property_gross,
         taxable_property_tax=property_tax,
