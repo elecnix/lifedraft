@@ -9,9 +9,14 @@ built by hand, and use fabricated round figures with role-based ids (DP#4/15).
 * a prepayment from savings lowers the target's principal in the fold, lowers
   the year's contributions by the same dollars (money conserved) and the interest
   saved follows from the lower balance in every later year;
-* the sources the engine cannot price through its account rules (a non-
-  registered sale, a TFSA or RRSP withdrawal) are refused at load, naming the
-  source, rather than accepted and ignored;
+* a prepayment from a non-registered sale realises its capital gain through the
+  existing waterfall cost function, and the gain reaches the AMT, loss
+  carry-forward and superficial-loss rules;
+* a MORTGAGE prepayment lands in the amortization schedule itself (the payment
+  is kept, the amortization shortens), and a closed term's break penalty is
+  priced through ``ird_penalty`` or refused when the declared data cannot price it;
+* the sources the engine cannot price (a TFSA or RRSP withdrawal) are refused at
+  load, naming the source, rather than accepted and ignored;
 * every declaration the engine cannot honour is refused at load, naming the id /
   source / kind -- never accepted and ignored (DP#32).
 """
@@ -141,13 +146,13 @@ def test_unknown_target_is_refused_naming_the_id():
         ic.to_internal_config(_doc(_arm(), target="no_such_liability"))
 
 
-@pytest.mark.parametrize("source", ["non_reg", "tfsa", "rrsp"])
+@pytest.mark.parametrize("source", ["tfsa", "rrsp"])
 def test_unpriced_sources_are_refused_naming_the_source(source):
     with pytest.raises(contract_errors.ContractAdaptationError, match=source):
         ic.to_internal_config(_doc(_arm(source)))
 
 
-@pytest.mark.parametrize("target", ["mortgage_main", "personal_loc"])
+@pytest.mark.parametrize("target", ["personal_loc"])
 def test_targets_the_engine_cannot_reduce_are_refused_naming_the_id(target):
     with pytest.raises(contract_errors.ContractAdaptationError, match=target):
         ic.to_internal_config(_doc(_arm(), target=target))
@@ -227,6 +232,133 @@ def test_closed_end_amount_above_balance_at_run_time_raises():
 def test_the_savings_carve_refuses_a_source_it_does_not_price():
     from loan_prepayment import carve_from_savings
     pre = {"id": "x", "target": "heloc_main", "target_kind": "heloc",
-           "amount": 1.0, "on": "2028-03-01", "source": "tfsa"}
+           "amount": 1.0, "on": "2028-03-01", "source": "tfsa",
+           "penalty": 0.0}
     with pytest.raises(ValueError, match="tfsa"):
         carve_from_savings(10_000.0, [pre], 2028)
+
+
+# -- non-registered source: the gain is priced by the existing waterfall -------
+
+def test_non_reg_prepayment_realises_gain_through_the_existing_rules():
+    base = _run(_doc(None))
+    prepaid = _run(_doc(_arm("non_reg")))
+    y_b, y_p = _at(base, PREPAY_YEAR), _at(prepaid, PREPAY_YEAR)
+    # the line falls by the NET proceeds delivered
+    assert y_b.heloc_balance - y_p.heloc_balance == pytest.approx(PREPAY, abs=0.01)
+    # the realised gain reaches the year's realised capital gains ...
+    gain = y_p.realized_capital_gains - y_b.realized_capital_gains
+    assert gain > 0
+    tax = y_p.loan_prepayment_tax
+    assert 0 < tax < gain * 0.5 * 0.6      # inclusion x a marginal rate below 60%
+    # ... the pot falls by the sale (net proceeds + the tax paid out of it)
+    assert (y_b.non_reg_balance - y_p.non_reg_balance
+            ) == pytest.approx(PREPAY + tax, abs=0.01)
+    # ... so wealth is lower than the no-prepayment run by exactly that tax
+    assert (_net_worth(y_b) - _net_worth(y_p)) == pytest.approx(tax, abs=0.01)
+    # the savings are not touched: the year's contributions are unchanged
+    assert y_p.contributions_total == pytest.approx(y_b.contributions_total)
+    # and it is dearer than repaying out of savings, which pays no gain tax
+    savings = _run(_doc(_arm("savings")))
+    assert y_p.loan_prepayment_tax > _at(savings, PREPAY_YEAR).loan_prepayment_tax
+
+
+def test_non_reg_prepayment_larger_than_the_pot_raises():
+    doc = _doc(_arm("non_reg", amount=40_000))
+    for acct in doc["accounts"]:
+        if acct.get("kind") == "non_reg":
+            acct["balance"]["amount"] = 1_000
+    with pytest.raises(ValueError, match="non-registered pot"):
+        _run(doc)
+
+
+# -- mortgage target: the schedule is computed WITH the lump sum -------------
+
+def _mortgage_doc(prepayment, *, open_term=True, rate_type=None):
+    doc = _doc(prepayment, target="mortgage_main")
+    for liab in doc["liabilities"]:
+        if liab["id"] == "mortgage_main":
+            if open_term is not None:
+                liab["open"] = open_term
+            if rate_type:
+                liab["rate_type"] = rate_type
+    return doc
+
+
+def test_mortgage_prepayment_shortens_the_amortization_and_saves_interest():
+    base = _run(_mortgage_doc(None))
+    prepaid = _run(_mortgage_doc(_arm("savings")))
+    y_b, y_p = _at(base, PREPAY_YEAR), _at(prepaid, PREPAY_YEAR)
+    # the balance falls by at least the lump sum (plus the interest it saves)
+    assert y_b.mortgage_balance - y_p.mortgage_balance >= PREPAY
+    assert y_p.loan_prepayment == pytest.approx(PREPAY)
+    # money conserved: contributions fall by the same dollars
+    assert (y_b.contributions_total - y_p.contributions_total
+            ) == pytest.approx(PREPAY, abs=0.01)
+    # the payment is KEPT, so the mortgage ends sooner and costs less interest
+    assert _at(prepaid, PREPAY_YEAR + 1).mortgage_payment == pytest.approx(
+        _at(base, PREPAY_YEAR + 1).mortgage_payment)
+    ended = lambda rs: next(i for i, r in enumerate(rs) if r.mortgage_balance <= 0)
+    assert ended(prepaid) < ended(base)
+    assert (sum(r.mortgage_interest for r in prepaid)
+            < sum(r.mortgage_interest for r in base))
+
+
+def test_closed_fixed_term_mortgage_prepayment_is_refused_naming_why():
+    with pytest.raises(contract_errors.ContractAdaptationError,
+                       match="posted"):
+        ic.to_internal_config(_mortgage_doc(_arm(), open_term=False))
+
+
+def test_closed_variable_term_prices_three_months_interest_via_ird_module():
+    from countries.canada.ird_penalty import compute_breakage_penalty
+    prepaid = _run(_mortgage_doc(_arm(), open_term=False, rate_type="variable"))
+    base = _run(_mortgage_doc(None, open_term=False, rate_type="variable"))
+    y_b, y_p = _at(base, PREPAY_YEAR), _at(prepaid, PREPAY_YEAR)
+    expected = compute_breakage_penalty(
+        PREPAY, 0.045, 12, rate_type="variable")["total_penalty"]
+    assert y_p.loan_prepayment_penalty == pytest.approx(expected)
+    assert y_b.loan_prepayment_penalty == 0.0
+    # the penalty is cash out of savings on top of the principal repaid
+    assert (y_b.contributions_total - y_p.contributions_total
+            ) == pytest.approx(PREPAY + expected, abs=0.01)
+
+
+def test_open_term_mortgage_prepayment_pays_no_penalty():
+    prepaid = _run(_mortgage_doc(_arm()))
+    assert _at(prepaid, PREPAY_YEAR).loan_prepayment_penalty == 0.0
+
+
+def test_mortgage_that_is_not_the_principals_is_refused():
+    doc = _mortgage_doc(_arm())
+    for liab in doc["liabilities"]:
+        if liab["id"] == "mortgage_main":
+            liab["collateral"] = None
+    with pytest.raises(contract_errors.ContractAdaptationError,
+                       match="mortgage_main"):
+        ic.to_internal_config(doc)
+
+
+def test_mortgage_prepayment_above_the_balance_raises():
+    with pytest.raises(ValueError, match="exceeds the mortgage balance"):
+        _run(_mortgage_doc(_arm(amount=5_000_000)))
+
+
+def test_amortization_helpers_refuse_what_they_cannot_honour():
+    from countries.canada.rate_model import (
+        amortization_schedule, build_rate_path, months_to_amortize)
+    assert months_to_amortize(0, 0.05, 100) == 0
+    assert months_to_amortize(1200, 0.0, 100) == 12
+    with pytest.raises(ValueError, match="interest"):
+        months_to_amortize(100_000, 0.06, 100)
+    path = build_rate_path("p", 0.05, 5, "fixed", [0.05])
+    with pytest.raises(ValueError, match="outside"):
+        amortization_schedule(100_000, path, 25, 24, lump_sums={30: 1_000.0})
+
+
+def test_a_zero_non_reg_prepayment_is_the_do_not_prepay_arm():
+    base = _run(_doc(None))
+    zero = _run(_doc(_arm("non_reg", amount=0)))
+    assert _at(zero, PREPAY_YEAR).non_reg_balance == pytest.approx(
+        _at(base, PREPAY_YEAR).non_reg_balance)
+    assert _at(zero, PREPAY_YEAR).loan_prepayment == 0.0

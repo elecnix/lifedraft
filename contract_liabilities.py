@@ -489,23 +489,17 @@ def map_consumer_loans(doc: Dict) -> List[Dict[str, Any]]:
     return consumer_loans
 
 
-#: The kinds a prepayment may repay, and why every other kind is refused.
-#: A mortgage's year-end balance is read off a schedule precomputed from the
-#: declared payment, so a lump sum has no schedule to land on; a
-#: ``line_of_credit``'s opening drawn balance never reaches the fold (only the
-#: solvency waterfall draws it), so there is no balance to reduce.
+#: The kinds a prepayment cannot repay, and why. A ``line_of_credit``'s opening
+#: drawn balance never reaches the fold (``contract_principal`` deliberately does
+#: not map it -- only the solvency waterfall ever draws it), so there is no
+#: balance to reduce.
 _UNREDUCIBLE_KINDS = {
-    "mortgage": "its balance is read off a schedule precomputed from the "
-                "declared payment, so a lump sum has no schedule to land on",
     "line_of_credit": "its opening drawn balance is not carried into the "
                       "simulation (only the solvency waterfall ever draws it), "
                       "so there is no balance to reduce",
 }
 
 _UNPRICED_SOURCES = {
-    "non_reg": "a sale would realise a capital gain whose tax, loss carry-"
-               "forward and AMT effects the engine only prices inside the "
-               "liquidation waterfall",
     "tfsa": "the withdrawal's room is regained only next January, which the "
             "engine does not yet model for a declared withdrawal",
     "rrsp": "a taxable withdrawal's income tax is priced only by the drawdown "
@@ -513,7 +507,40 @@ _UNPRICED_SOURCES = {
 }
 
 
-def map_loan_prepayments(doc: Dict, heloc: Optional[Dict],
+def _mortgage_prepayment_penalty(where: str, liab: Dict, amount: float,
+                                 on: Any) -> float:
+    """The break penalty a mortgage prepayment costs, priced by
+    ``countries.canada.ird_penalty`` from the DECLARED term (issue #513).
+
+    * ``open: true`` -- a declared zero, from the module's open-term branch.
+    * closed, ``variable`` -- 3 months' interest on the amount, from the module.
+      No free-prepayment privilege is assumed (none is declared), so this can
+      overstate the cost of a small lump sum.
+    * closed, ``fixed`` -- refused: the penalty is the greater of that and the
+      interest-rate differential, which needs the lender's posted rates, and the
+      contract declares none. The module's built-in table is a placeholder for
+      absent input (DP#13), not data the household declared."""
+    from countries.canada.ird_penalty import compute_breakage_penalty
+
+    is_open = bool(liab.get("open", False))
+    if not is_open and liab["rate_type"] == "fixed":
+        raise ContractAdaptationError(
+            f"{where} prepays a CLOSED fixed-rate mortgage {liab['id']!r}: its "
+            f"break penalty is the greater of 3 months' interest and the "
+            f"interest-rate differential, which needs the lender's posted rates, "
+            f"and the contract declares none (nor the lender's free-prepayment "
+            f"allowance). Declare the term open (liabilities[].open = true), or "
+            f"omit the prepayment (DP#32).")
+    renewal = liab["renewal_date"]
+    from datetime import date as _date
+    months_left = max(0, (_date.fromisoformat(renewal).year - on.year) * 12
+                      + _date.fromisoformat(renewal).month - on.month)
+    return compute_breakage_penalty(
+        amount, liab["rate"], months_left, rate_type=liab["rate_type"],
+        is_open=is_open)["total_penalty"]
+
+
+def map_loan_prepayments(doc: Dict, heloc: Optional[Dict], principal: Optional[Dict],
                          horizon_end: Optional[int]) -> List[Dict[str, Any]]:
     """``decisions.loan_prepayments[]`` -> the internal ``loan_prepayments`` list.
 
@@ -564,6 +591,19 @@ def map_loan_prepayments(doc: Dict, heloc: Optional[Dict],
                     f"any other heloc would silently reduce a different "
                     f"liability (DP#32).")
             target_kind = "heloc"
+        elif kind == "mortgage":
+            mortgages = [m for m in doc["liabilities"] if m["kind"] == "mortgage"]
+            if len(mortgages) > 1 or principal is None or \
+                    liabilities[target].get("collateral") != principal["id"]:
+                raise ContractAdaptationError(
+                    f"{where} targets mortgage {target!r}, but the amortization "
+                    f"schedule the engine computes is the principal residence's "
+                    f"single mortgage (declared mortgages: "
+                    f"{[m['id'] for m in mortgages]}; principal: "
+                    f"{principal['id'] if principal else None!r}). A repayment "
+                    f"against a tranche or another property's mortgage would "
+                    f"reduce the wrong balance (DP#32).")
+            target_kind = "mortgage"
         else:
             # Every other kind is a closed-end consumer loan, which
             # map_consumer_loans has already mapped or refused.
@@ -587,6 +627,9 @@ def map_loan_prepayments(doc: Dict, heloc: Optional[Dict],
                 f"so it would silently do nothing (DP#32).")
         opening = liabilities[target]["balance"]["amount"]
         reducible_only_down = target_kind == "consumer_loan"
+        penalty = (_mortgage_prepayment_penalty(where, liabilities[target],
+                                                pre["amount"], on)
+                   if target_kind == "mortgage" else 0.0)
         if pre["amount"] > opening and (reducible_only_down
                                         or on.year == as_of.year):
             raise ContractAdaptationError(
@@ -596,5 +639,6 @@ def map_loan_prepayments(doc: Dict, heloc: Optional[Dict],
         out.append({
             "id": pid, "target": target, "target_kind": target_kind,
             "amount": pre["amount"], "on": pre["on"], "source": source,
+            "penalty": penalty,
         })
     return out

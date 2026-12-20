@@ -2931,7 +2931,8 @@ def simulate_year_pure(
                                 + ws.solvency_realized_gain
                                 + ws.sale_realized_gain
                                 + ws.principal_sale_realized_gain
-                                + ws.heloc_servicing_realized_gain),
+                                + ws.heloc_servicing_realized_gain
+                                + ws.loan_prepayment_realized_gain),
         # Issue #956 bite B (sale-core): the net proceeds invested into non-reg
         # this year from declared property SALES, and the disposition tax those
         # sales crystallized (already netted out of the proceeds). Surfaced for
@@ -3049,7 +3050,7 @@ def simulate_year_pure(
         traced_borrowing_tax_savings=ws.traced_borrowing_tax_savings,
         mortgage_payment=ws.mort.get('total_payment', 0),
         mortgage_interest=ws.mort.get('total_interest', 0),
-        mortgage_principal=ws.principal_paid,
+        mortgage_principal=ws.principal_paid + ws.mortgage_prepayment,
         # issue #681: what the charge ACTUALLY allowed, not what the mortgage
         # happened to pay down. These used to be the same number
         # (``ws.principal_paid``) because the readvance was unbounded; they
@@ -3113,6 +3114,8 @@ def simulate_year_pure(
         consumer_loan_payment=ws.consumer_loan_payment,
         consumer_loan_interest=ws.consumer_loan_interest,
         loan_prepayment=ws.loan_prepayment_applied,
+        loan_prepayment_penalty=ws.loan_prepayment_penalty,
+        loan_prepayment_tax=ws.loan_prepayment_tax,
         # Issue #759: fixed-term installment obligations -- the remaining-
         # payment balance (a reporting figure, NOT in total_debt above) and
         # this year's payment (the installment half of the solvency

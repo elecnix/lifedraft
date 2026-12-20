@@ -93,7 +93,8 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """
     realized_gain = (ws.drawdown_realized_capital_gain
                     + ws.solvency_realized_gain
-                    + ws.heloc_servicing_realized_gain)
+                    + ws.heloc_servicing_realized_gain
+                    + ws.loan_prepayment_realized_gain)
     # Fast no-op: with no realized gain AND no minimum-tax credit carried in,
     # neither a new minimum-tax assessment nor a recovery is possible (a year
     # with no gain has AMTI == regular taxable income, so the minimum cannot

@@ -211,14 +211,18 @@ class CanadaAdapter:
                                rate_path,
                                amortization_years: int,
                                projection_months: int,
-                               readvance_smith: bool = False):
-        """Compute Canadian amortization schedule."""
+                               readvance_smith: bool = False,
+                               lump_sums=None):
+        """Compute Canadian amortization schedule. ``lump_sums`` is
+        ``{month index: dollars}`` of dated principal prepayments (issue #513);
+        the payment is kept and the amortization shortens."""
         return amortization_schedule(
             principal=principal,
             rate_path=rate_path,
             amortization_years=amortization_years,
             projection_months=projection_months,
             readvance_smith=readvance_smith,
+            lump_sums=lump_sums,
         )
     
     def annual_summary(self, schedule: List[Dict]):

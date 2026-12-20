@@ -685,7 +685,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Issue #513: the principal repaid by a declared prepayment is cash that
     # left the household this year, exactly as the contributions it displaced
     # were. 0.0 unless a prepayment is dated this year (DP#32).
-    required = (debt_service + ws.loan_prepayment_applied + spending_outflow
+    required = (debt_service + ws.loan_prepayment_cash + spending_outflow
                 + contributions)
 
     # epic #795 bite 3: ctx.after_tax_income is the PRE-credit after-tax

@@ -186,7 +186,7 @@ def to_internal_config(doc: Dict) -> Dict:
                                    family_pre_window)
 
     consumer_loans = map_consumer_loans(doc)
-    loan_prepayments = map_loan_prepayments(doc, heloc, horizon_end)
+    loan_prepayments = map_loan_prepayments(doc, heloc, principal, horizon_end)
     refinance_scenarios = map_mortgage_decisions(doc, prop_cfg)
 
     accounts_cfg, lira_cfg, lsif_cfg, portfolio_cfg = map_account_pots(doc, as_of)

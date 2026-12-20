@@ -622,7 +622,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
         loan_prepayments=[{
             'id': 'pay_car_g', 'target': 'car_loan_g',
             'target_kind': 'consumer_loan', 'amount': 1_000,
-            'on': '2026-03-01', 'source': 'savings',
+            'on': '2026-03-01', 'source': 'savings', 'penalty': 0.0,
         }],
     )
     with trace_firing() as fired:

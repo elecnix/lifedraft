@@ -55,7 +55,7 @@ from jurisdiction import (
 
 # Import config classes from the new module to break cycles
 from scenario_overlay import ScenarioOverlay, build_overlay_config
-from loan_prepayment import carve_from_savings
+from loan_prepayment import carve_from_savings, mortgage_lump_sums
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #681: the trajectory invariants are LIBRARY code, asserted from the
@@ -2607,12 +2607,18 @@ class FamilySimulation:
     def amort(self):
         """Amortization schedule — lazily computed from adapter."""
         if not hasattr(self, '_lazy_amort'):
+            # Issue #513: declared mortgage prepayments are dated lump sums the
+            # schedule is computed WITH, so every later year's interest and
+            # balance follow from them.
+            lumps = mortgage_lump_sums(
+                self.config.loan_prepayments, self.config.start_year)
             self._lazy_amort = self.adapter.amortization_schedule(
                 principal=self.config.mortgage_balance,
                 rate_path=self.rate_path,
                 amortization_years=self.config.amortization_years,
                 projection_months=self.config.projection_years * 12,
                 readvance_smith=self.use_readvanceable,
+                lump_sums=lumps,
             )
         return self._lazy_amort
     
