@@ -208,6 +208,7 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
         # (a household with no consumer debt), never a fabricated entry,
         # and the list is only present when the contract declared some.
         consumer_loans=list(cfg.get('consumer_loans', [])),
+        loan_prepayments=list(cfg.get('loan_prepayments', [])),
         # issue #692: the couple's non-principal properties. Absence-safe --
         # .get with no default returns [] (a household with only a principal
         # residence, or none), never a fabricated entry; the list is only
@@ -549,6 +550,9 @@ def config_to_dict(config: 'SimulationConfig') -> Dict:
         # consumer debt), never to a fabricated block (DP#24/DP#32).
         **({'consumer_loans': config.consumer_loans}
            if config.consumer_loans else {}),
+        # Issue #513: re-emitted only when declared (DP#24/DP#32).
+        **({'loan_prepayments': config.loan_prepayments}
+           if config.loan_prepayments else {}),
         # Issue #759: only re-emitted when the household actually declared
         # installment plans -- an empty list round-trips to "absent" (no
         # payment plan), never to a fabricated block (DP#24/DP#32).

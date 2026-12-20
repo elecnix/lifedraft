@@ -853,6 +853,10 @@ class YearWorkingState:
     consumer_loan_payment: float = 0.0
     consumer_loan_interest: float = 0.0
     new_consumer_loan_balances: list = field(default_factory=list)
+    # Issue #513: dollars of loan principal repaid this year by declared
+    # prepayments, all funded from savings (the only source priced). Written
+    # by apply_loan_prepayment; apply_solvency charges them as an outflow.
+    loan_prepayment_applied: float = 0.0
     # Issue #967: mid-horizon mortgages originated by properties'
     # `purchase.financing` -- the year's total payment (folded into
     # apply_solvency's debt-service term, the same NON-COMPRESSIBLE channel as

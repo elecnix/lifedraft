@@ -557,6 +557,15 @@ class SimulationConfig:
     # (input_contract refuses investment_portion > 0 loudly).
     consumer_loans: List[Dict] = field(default_factory=list)
 
+    # Issue #513: declared repayments of loan principal, each a dict
+    # {id, target, target_kind ('heloc' | 'consumer_loan'), amount, on (ISO
+    # date), source ('savings')} mapped from decisions.loan_prepayments[].
+    # The fold carves a 'savings' prepayment out of its year's contributions
+    # (loan_prepayment.carve_from_savings) and the loan_prepayment rule
+    # reduces the target's balance; the interest saved follows from the lower
+    # balance every later year. Empty = none declared (DP#32).
+    loan_prepayments: List[Dict] = field(default_factory=list)
+
     # Issue #692 (epic #690 bite 1): the couple's NON-principal real properties
     # -- a cottage, a rental -- each a dict of static facts {id, kind,
     # net_equity} produced by input_contract._map_owned_properties. Their net

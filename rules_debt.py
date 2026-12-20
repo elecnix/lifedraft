@@ -124,6 +124,56 @@ def apply_consumer_loans(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.consumer_loan_interest = total_interest
     return total_payment > 0
 
+@rule('loan_prepayment')
+def apply_loan_prepayment(ws: YearWorkingState, ctx: RuleContext) -> bool:
+    """Repay declared loan principal (issue #513).
+
+    Each prepayment dated in this calendar year reduces its target's END-of-
+    year balance, so the interest saved follows from the lower balance in
+    every later year (the next year's opening balance is this one's end). It
+    runs after every rule that sets the year's balances -- the HELOC interest,
+    the RRSP-refund paydown, the consumer loans' amortization -- so a
+    prepayment is the last thing to touch the principal, and before
+    ``solvency``, which charges the repaid dollars as an outflow.
+
+    The dollars come from savings: ``loan_prepayment.carve_from_savings``
+    already took them out of this year's contributions, so money is conserved
+    (the contributions fall by what the loan falls by). A prepayment larger
+    than its target's balance in its year raises, naming it: the balance of a
+    revolving line moves with draws and capitalized interest, so the
+    contract boundary can only check the opening one (DP#32 -- never clamped).
+
+    Returns True when principal was repaid, False when no prepayment is due or
+    every one due declares amount 0 (a real value: the 'do not prepay' arm).
+    """
+    from loan_prepayment import due_in_year
+
+    repaid = 0.0
+    for pre in due_in_year(ctx.config.loan_prepayments, ctx.calendar_year):
+        amount = pre['amount']
+        if pre['target_kind'] == 'heloc':
+            balance = ws.new_heloc_balance
+            where = f"HELOC {pre['target']!r}"
+        else:
+            ids = [loan['id'] for loan in ctx.config.consumer_loans]
+            idx = ids.index(pre['target'])
+            balance = ws.new_consumer_loan_balances[idx]
+            where = f"consumer loan {pre['target']!r}"
+        if amount > balance + 1e-6:
+            raise ValueError(
+                f"loan prepayment {pre['id']!r} repays {amount:,.2f} against "
+                f"{where} in {ctx.calendar_year}, whose balance that year is "
+                f"{balance:,.2f}. It is refused, not clamped to the balance "
+                f"(issue #513, DP#32).")
+        if pre['target_kind'] == 'heloc':
+            ws.new_heloc_balance = balance - amount
+        else:
+            ws.new_consumer_loan_balances[idx] = balance - amount
+        repaid += amount
+    ws.loan_prepayment_applied = repaid
+    return repaid > 0
+
+
 # Issue #759: the date-scheduled payment math for a fixed-term installment
 # plan, as a module-level pure function (DP#3) so it has ONE spelling --
 # ``apply_installments`` (the fold rule) and ``_annual_installment_service``

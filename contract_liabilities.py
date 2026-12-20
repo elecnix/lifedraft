@@ -487,3 +487,114 @@ def map_consumer_loans(doc: Dict) -> List[Dict[str, Any]]:
             "amortization_years": amort["years"],
         })
     return consumer_loans
+
+
+#: The kinds a prepayment may repay, and why every other kind is refused.
+#: A mortgage's year-end balance is read off a schedule precomputed from the
+#: declared payment, so a lump sum has no schedule to land on; a
+#: ``line_of_credit``'s opening drawn balance never reaches the fold (only the
+#: solvency waterfall draws it), so there is no balance to reduce.
+_UNREDUCIBLE_KINDS = {
+    "mortgage": "its balance is read off a schedule precomputed from the "
+                "declared payment, so a lump sum has no schedule to land on",
+    "line_of_credit": "its opening drawn balance is not carried into the "
+                      "simulation (only the solvency waterfall ever draws it), "
+                      "so there is no balance to reduce",
+}
+
+_UNPRICED_SOURCES = {
+    "non_reg": "a sale would realise a capital gain whose tax, loss carry-"
+               "forward and AMT effects the engine only prices inside the "
+               "liquidation waterfall",
+    "tfsa": "the withdrawal's room is regained only next January, which the "
+            "engine does not yet model for a declared withdrawal",
+    "rrsp": "a taxable withdrawal's income tax is priced only by the drawdown "
+            "rules, not for a declared one",
+}
+
+
+def map_loan_prepayments(doc: Dict, heloc: Optional[Dict],
+                         horizon_end: Optional[int]) -> List[Dict[str, Any]]:
+    """``decisions.loan_prepayments[]`` -> the internal ``loan_prepayments`` list.
+
+    Issue #513: a declared repayment of loan principal. Every declaration the
+    engine cannot honour is refused here, naming the id / source / kind, rather
+    than accepted and ignored (DP#32): an unknown target, a target kind with no
+    balance to reduce, a source the engine cannot price, an amount above a
+    closed-end loan's opening balance, a date before the snapshot or after the
+    horizon (the fold would never reach it), a duplicate id. The checks that
+    need the year's own balance (a revolving line's balance moves) run in the
+    fold's ``loan_prepayment`` rule instead.
+
+    Returns ``[]`` when none is declared; the caller then keeps the key out of
+    the internal shape so a household without one round-trips unchanged.
+    """
+    from datetime import date
+
+    declared = doc["decisions"].get("loan_prepayments", [])
+    liabilities = {liab["id"]: liab for liab in doc.get("liabilities", [])}
+    as_of = date.fromisoformat(doc["as_of"])
+    seen: set = set()
+    out: List[Dict[str, Any]] = []
+    for pre in declared:
+        pid, target, source = pre["id"], pre["target"], pre["source"]
+        where = f"decisions.loan_prepayments[id={pid!r}]"
+        if pid in seen:
+            raise ContractAdaptationError(
+                f"{where}: the id is declared twice; each prepayment needs its "
+                f"own id so a sweep and an error can name it.")
+        seen.add(pid)
+        if target not in liabilities:
+            raise ContractAdaptationError(
+                f"{where} targets {target!r}, but no liability with that id is "
+                f"declared (declared ids: {sorted(liabilities)}). Refusing "
+                f"rather than repaying nothing (DP#32).")
+        kind = liabilities[target]["kind"]
+        if kind in _UNREDUCIBLE_KINDS:
+            raise ContractAdaptationError(
+                f"{where} targets {target!r} (kind={kind}), which a prepayment "
+                f"cannot reduce: {_UNREDUCIBLE_KINDS[kind]}. Target the heloc or "
+                f"a car_loan / student_loan / personal_loan, or omit it (DP#32).")
+        if kind == "heloc":
+            if heloc is None or heloc["id"] != target:
+                raise ContractAdaptationError(
+                    f"{where} targets heloc {target!r}, but the engine's one "
+                    f"drawn HELOC facility is "
+                    f"{heloc['id'] if heloc else None!r}; a repayment against "
+                    f"any other heloc would silently reduce a different "
+                    f"liability (DP#32).")
+            target_kind = "heloc"
+        else:
+            # Every other kind is a closed-end consumer loan, which
+            # map_consumer_loans has already mapped or refused.
+            target_kind = "consumer_loan"
+        if source in _UNPRICED_SOURCES:
+            raise ContractAdaptationError(
+                f"{where} funds the repayment from source={source!r}, which the "
+                f"engine cannot price yet: {_UNPRICED_SOURCES[source]}. Only "
+                f"source='savings' is supported; refusing rather than accepting "
+                f"a source and ignoring its tax and room effects (DP#32).")
+        on = date.fromisoformat(pre["on"])
+        if on < as_of:
+            raise ContractAdaptationError(
+                f"{where} is dated {pre['on']}, before the document's as_of "
+                f"{doc['as_of']}: the snapshot already reflects it, so it would "
+                f"repay a balance that is no longer there (DP#32).")
+        if horizon_end is not None and on.year > horizon_end:
+            raise ContractAdaptationError(
+                f"{where} is dated {pre['on']}, after the projection horizon "
+                f"(last year {horizon_end}): the fold would never reach it, "
+                f"so it would silently do nothing (DP#32).")
+        opening = liabilities[target]["balance"]["amount"]
+        reducible_only_down = target_kind == "consumer_loan"
+        if pre["amount"] > opening and (reducible_only_down
+                                        or on.year == as_of.year):
+            raise ContractAdaptationError(
+                f"{where} repays {pre['amount']:,.2f} against {target!r}, whose "
+                f"balance is {opening:,.2f}. A repayment above the balance is "
+                f"refused, never clamped (DP#32).")
+        out.append({
+            "id": pid, "target": target, "target_kind": target_kind,
+            "amount": pre["amount"], "on": pre["on"], "source": source,
+        })
+    return out

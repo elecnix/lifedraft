@@ -273,6 +273,11 @@ RULE_ORDER: tuple = (
     # golden invariant is unchanged by construction.
     'principal_disposition',
     'rrsp_refund_heloc_paydown',
+    # Issue #513: declared prepayments of loan principal, AFTER every rule that
+    # sets the year's HELOC / consumer-loan end balances (interest, the RRSP
+    # refund paydown, a principal sale) and BEFORE 'solvency', which charges
+    # the repaid dollars as an outflow. A strict no-op when none is declared.
+    'loan_prepayment',
     'fhsa',
     'contribution_room',
     'retirement_drawdown',

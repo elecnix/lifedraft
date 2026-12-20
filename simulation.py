@@ -55,6 +55,7 @@ from jurisdiction import (
 
 # Import config classes from the new module to break cycles
 from scenario_overlay import ScenarioOverlay, build_overlay_config
+from loan_prepayment import carve_from_savings
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #681: the trajectory invariants are LIBRARY code, asserted from the
@@ -1824,6 +1825,11 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         cfg.children, getattr(cfg, 'gifts', []), child_savings_after_tax,
         state.jurisdiction_state.get('canada', {}).get('child_accounts', []))
     adult_annual_savings = annual_savings - sum(child_savings) - sum(child_gifts)
+    # Issue #513: dollars the household repays against a loan's principal come
+    # out of the savings the strategy would have invested (DP#18: redirected,
+    # not created); the loan_prepayment rule lowers the loan by the same sum.
+    adult_annual_savings, _ = carve_from_savings(
+        adult_annual_savings, cfg.loan_prepayments, sim_year)
     # Issue #859 (Part A): the LOAN-kind portion of that gift funding (a subset,
     # capped to the SAME room). It does not affect the carve or the child's
     # growth (both already use the total child_gifts) -- it is threaded onto the
@@ -3242,6 +3248,9 @@ class FamilySimulation:
                 cfg.children, getattr(cfg, 'gifts', []), child_savings_after_tax,
                 state.jurisdiction_state.get('canada', {}).get('child_accounts', []))
             adult_annual_savings = annual_savings - sum(child_savings) - sum(child_gifts)
+            # Issue #513: the same savings carve as simulate_year_pure's.
+            adult_annual_savings, _ = carve_from_savings(
+                adult_annual_savings, cfg.loan_prepayments, sim_year)
             # Issue #859 (Part A): the loan-kind subset of that funding, threaded
             # onto loan_funded_principal for the family balance sheet (DP#18).
             child_loans = child_loan_funded_for_year(

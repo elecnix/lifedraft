@@ -3112,6 +3112,7 @@ def simulate_year_pure(
         consumer_loan_balance=consumer_loan_balance,
         consumer_loan_payment=ws.consumer_loan_payment,
         consumer_loan_interest=ws.consumer_loan_interest,
+        loan_prepayment=ws.loan_prepayment_applied,
         # Issue #759: fixed-term installment obligations -- the remaining-
         # payment balance (a reporting figure, NOT in total_debt above) and
         # this year's payment (the installment half of the solvency

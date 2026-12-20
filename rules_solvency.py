@@ -682,7 +682,11 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # household that declares no credits block).
                      + ws.credits_applied_primary
                      + ws.credits_applied_spouse)
-    required = debt_service + spending_outflow + contributions
+    # Issue #513: the principal repaid by a declared prepayment is cash that
+    # left the household this year, exactly as the contributions it displaced
+    # were. 0.0 unless a prepayment is dated this year (DP#32).
+    required = (debt_service + ws.loan_prepayment_applied + spending_outflow
+                + contributions)
 
     # epic #795 bite 3: ctx.after_tax_income is the PRE-credit after-tax
     # income the prologue now passes (the credit moved into the registered

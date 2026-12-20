@@ -273,6 +273,9 @@ SIMULATE_DECISIONS = {
     # Issue #516: a declared disability becomes dated income segments in the
     # adapter, so a single run projects it.
     "disability": "consumed",
+    # Issue #513: a declared prepayment reduces its target's principal in the
+    # fold, so a single run reads it.
+    "loan_prepayments": "consumed",
 }
 # Every property of schema/defs/decisions.json $defs.mortgage_decisions (a
 # test enforces the equality).
