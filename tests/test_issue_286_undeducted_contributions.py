@@ -203,8 +203,11 @@ def test_seeding_moves_no_money(tmp_path):
     balance (and already netted out of the CRA room figure). Seeding the
     ledger may only add deduction entries -- it must not add to any balance,
     reduce any room, or otherwise move money. Declared vs absent, everything
-    else equal: every year's balances and debt are identical; only the
-    reported refund differs."""
+    else equal: every registered balance and the debt are identical in every
+    year. Since #306 the REFUND the claim earns is household cash, so it is the
+    only thing that reaches the taxable pot: each year's extra assets are
+    exactly the refunds received so far, compounded in the non-registered
+    pot."""
     (tmp_path / "absent").mkdir()
     (tmp_path / "declared").mkdir()
     absent_cfg = _map(_doc(), tmp_path / "absent")
@@ -221,8 +224,14 @@ def test_seeding_moves_no_money(tmp_path):
     absent = _full_run(absent_cfg)
     declared = _full_run(declared_cfg)
     assert len(absent) == len(declared) > 1
+    # The refund is booked in the year it is received, so on the first year
+    # the extra assets equal that year's extra refund to the cent.
+    assert (declared[0].total_assets - absent[0].total_assets
+            == pytest.approx(declared[0].rrsp_tax_savings
+                             - absent[0].rrsp_tax_savings))
+    assert declared[0].rrsp_tax_savings > absent[0].rrsp_tax_savings
     for a, d in zip(absent, declared):
-        assert d.total_assets == a.total_assets, a.year
+        assert d.total_assets >= a.total_assets, a.year
         assert d.total_rrsp == a.total_rrsp, a.year
         assert d.primary_rrsp == a.primary_rrsp, a.year
         assert d.spouse_rrsp == a.spouse_rrsp, a.year

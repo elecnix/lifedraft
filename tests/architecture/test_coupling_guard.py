@@ -165,14 +165,17 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      invariant to subtract; #513 added ws.loan_prepayment_applied/_cash/_penalty/_tax/
     #      _realized_gain/_taxable, written by loan_prepayment, and
     #      ws.mortgage_prepayment, written by mortgage).
-    #  26: fields written by >1 source module (module-level multi-writers).
+    #  28: fields written by >1 source module (module-level multi-writers;
+    #      #306 added ws.new_tfsa_p_room and ws.new_tfsa_sp_room, which
+    #      rrsp_refund_heloc_paydown now draws down when the refund fills TFSA
+    #      room, beside rules_contributions that opens and resets them).
     assert total_fields == 276, (
         f"expected 276 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
-    assert multi_module_writers == 26, (
-        f"expected 26 multi-module-writer fields, got {multi_module_writers}"
+    assert multi_module_writers == 28, (
+        f"expected 28 multi-module-writer fields, got {multi_module_writers}"
     )
 
 

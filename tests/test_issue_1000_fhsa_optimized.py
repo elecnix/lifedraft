@@ -149,7 +149,7 @@ def test_golden_invariant_byte_exact():
     here by running the fixture directly -- if this moves, STOP and report
     (do not re-pin)."""
     from test_golden_trajectory_581 import _run
-    assert _run(golden_household_config())[-1].total_assets == 9709753.139463063
+    assert _run(golden_household_config())[-1].total_assets == 10830487.451331832
 
 
 def test_variant_skipped_when_non_reg_residual_is_zero():

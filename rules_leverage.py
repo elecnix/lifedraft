@@ -781,9 +781,11 @@ def apply_heloc_interest_servicing(ws: YearWorkingState, ctx: RuleContext) -> bo
 
 @rule('rrsp_refund_heloc_paydown')
 def apply_rrsp_refund_heloc_paydown(ws: YearWorkingState, ctx: RuleContext) -> bool:
-    """Apply this year's RRSP tax refund to pay down the personal-draw
-    HELOC margin. Depends on ``rrsp_deduction`` (the refund amount) and
-    ``margin_heloc_interest`` (the balance to pay down).
+    """Give this year's RRSP tax refund its one home (issue #306): it pays
+    down the personal-draw HELOC margin when one is drawn (and the draw is not
+    held), and whatever is left becomes non-registered cash. Depends on
+    ``rrsp_deduction`` (the refund amount) and ``margin_heloc_interest`` (the
+    balance to pay down).
     """
     # Issue #286: the refund is the tax the ledger's capped bracket-fill claim
     # actually saved -- the SAME figure YearResult.rrsp_tax_savings reports,
@@ -796,7 +798,7 @@ def apply_rrsp_refund_heloc_paydown(ws: YearWorkingState, ctx: RuleContext) -> b
     # draw OUT of this sweep (SimulationConfig.hold_borrow_to_invest_draw,
     # set per exploration cell by explore('borrow_to_invest', ...)).
     # The drawn balance is NOT reduced by the refund -- the refund stays in
-    # the household's cash and flows to the usual allocation instead -- while
+    # the household's cash and is invested in non-reg (below) instead -- while
     # apply_margin_heloc_interest still prices/capitalizes (or cash-services,
     # per capitalize_interest) the interest exactly as before. Default False
     # = the pre-#1040 debt-sweep behaviour, byte-identical (DP#32: absence is
@@ -807,7 +809,42 @@ def apply_rrsp_refund_heloc_paydown(ws: YearWorkingState, ctx: RuleContext) -> b
         ws.new_heloc_balance -= heloc_paydown
     ws.heloc_paydown = heloc_paydown
     ws.new_heloc_rrsp_paydown = ws.opening_heloc_rrsp_paydown + heloc_paydown
-    return heloc_paydown > 0
+
+    # Issue #306: the refund has ONE home. What the paydown did not take is
+    # household cash in the year it is received. It fills the owners' TFSA
+    # room first (primary, then spouse), so a refund is not taxed annually in
+    # the non-registered pot while tax-free room sits unused, and the rest is
+    # invested in non-reg at book value (ACB rises with the balance, so
+    # acb <= fmv holds -- the booking the AMT recovery and the forced RRIF
+    # reinvestment use).
+    #
+    # Why it does not go through the strategy's allocation: the allocation runs
+    # in the prologue (simulation.py, ``engine.allocate``) before this fold,
+    # and the refund is computed here from the ledger that this year's
+    # contributions build (``rrsp_ledger`` -> ``rrsp_deduction``), so the
+    # amount does not exist when the allocation runs. Carrying it into next
+    # year's savings instead would need a new carried field in three folds and
+    # would leave the last projected year's refund in no balance.
+    #
+    # This rule runs after ``registered_growth`` and ``non_reg_growth``, so the
+    # refund does not earn a return in the year it arrives and compounds from
+    # the next one: a deduction claimed in year N is cash in year N, which is
+    # how the engine already times it (``rrsp_tax_savings`` is stamped on the
+    # claim year). Without this, a household with no drawn personal margin
+    # line saw the refund in no balance at all, so two deduction schedules tied
+    # to the cent while the recorded saving differed.
+    to_cash = rrsp_refund - heloc_paydown
+    to_tfsa_p = min(to_cash, max(0.0, ws.new_tfsa_p_room))
+    ws.new_tfsa_p_bal += to_tfsa_p
+    ws.new_tfsa_p_room -= to_tfsa_p
+    to_cash -= to_tfsa_p
+    to_tfsa_sp = min(to_cash, max(0.0, ws.new_tfsa_sp_room))
+    ws.new_tfsa_sp_bal += to_tfsa_sp
+    ws.new_tfsa_sp_room -= to_tfsa_sp
+    to_cash -= to_tfsa_sp
+    ws.new_nonreg_bal += to_cash
+    ws.new_nonreg_acb += to_cash
+    return rrsp_refund > 0
 
 @rule('sm_unwind')
 def apply_sm_unwind(ws: YearWorkingState, ctx: RuleContext) -> bool:

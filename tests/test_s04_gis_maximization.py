@@ -241,7 +241,7 @@ class TestGISWiredIntoFold(unittest.TestCase):
         gis_total = sum(getattr(r, 'gis_income', 0.0) for r in results)
         self.assertEqual(gis_total, 0.0,
                          "golden household must receive $0 GIS (ineligible)")
-        self.assertEqual(results[-1].total_assets, 9709753.139463063)
+        self.assertEqual(results[-1].total_assets, 10830487.451331832)
 
 
 if __name__ == '__main__':

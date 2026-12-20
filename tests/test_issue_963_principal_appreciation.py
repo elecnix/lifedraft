@@ -484,7 +484,7 @@ class GoldenInvariantHeld(unittest.TestCase):
 
     def test_golden_total_assets_byte_exact(self):
         results = _run(golden_household_config())
-        self.assertEqual(repr(results[-1].total_assets), '9709753.139463063')
+        self.assertEqual(repr(results[-1].total_assets), '10830487.451331832')
 
     def test_golden_config_has_no_appreciation_rate(self):
         cfg = SimulationConfig.from_dict(golden_household_config())
@@ -498,7 +498,7 @@ class GoldenInvariantHeld(unittest.TestCase):
         cfg = golden_household_config()
         cfg['property']['appreciation_rate'] = 0.0
         results = _run(cfg)
-        self.assertEqual(repr(results[-1].total_assets), '9709753.139463063')
+        self.assertEqual(repr(results[-1].total_assets), '10830487.451331832')
 
 
 if __name__ == '__main__':

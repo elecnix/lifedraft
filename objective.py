@@ -286,7 +286,8 @@ def terminal_registered_tax(results: List[YearResult], cfg: Dict) -> float:
 def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
     """Compute net benefit from simulation YearResult list.
 
-    Net benefit = total_assets - total_debt + cumulative tax savings
+    Net benefit = total_assets - total_debt + cumulative SM / traced-borrowing
+    tax savings (the RRSP refund is already in the balances, issue #306)
     - terminal tax on the registered balances, the SM sleeve, the non-reg
     capital gain and the RESP EAP portion + LSIF / ZEV credits.
 
@@ -311,8 +312,9 @@ def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
     final = results[-1]
     brackets = default_tax_provider().get_combined_brackets()
 
-    # Cumulative tax savings over the projection
-    total_rrsp_savings = sum(yr.rrsp_tax_savings for yr in results)
+    # Cumulative tax savings over the projection. Issue #306: the RRSP refund
+    # is NOT a term here -- it is household cash (or HELOC paydown) in the year
+    # it is received, so it is already inside total_assets - total_debt.
     total_sm_savings = sum(yr.readvance_tax_savings for yr in results)
     # Issue #850: the s.20(1)(c) deduction on the mortgage ADVANCE and on the
     # DRAWN revolving line. Without this term, ranking advance-vs-line prices
@@ -390,7 +392,7 @@ def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
         _assumptions.get('resp_eap_tax_rate'))
 
     return (final.total_assets - final.total_debt
-            + total_rrsp_savings + total_sm_savings + total_traced_savings
+            + total_sm_savings + total_traced_savings
             - registered_tax - cg_tax - resp_tax - sm_deemed_tax
             + lsif_credit_total + zev_incentive_total)
 

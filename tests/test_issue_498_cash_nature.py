@@ -124,7 +124,7 @@ def test_golden_unchanged_without_a_cash_account():
 
     golden = golden_household_config()
     assert SimulationConfig.from_dict(copy.deepcopy(golden)).account_non_reg_cash == {}
-    assert _golden_run(golden)[-1].total_assets == 9709753.139463063
+    assert _golden_run(golden)[-1].total_assets == 10830487.451331832
 
 
 def test_declared_invested_nature_is_byte_identical_to_absent(tmp_path):
@@ -182,6 +182,13 @@ def test_cash_account_grows_at_its_rate_not_the_model_rate(tmp_path, time_step):
     cash_rate = 0.03 * (1 - marginal)
 
     if time_step == "yearly":
+        # Issue #306: the year's RRSP refund is booked AFTER growth and fills
+        # TFSA room first. This fixture has TFSA room for it, so the refund is
+        # in the TFSA, never in the non-reg pot, and the year-1 non-reg
+        # balance is still the pre-growth pot every run shares.
+        refund = cash0[0].rrsp_tax_savings
+        assert refund > 0
+        assert cash3[0].rrsp_tax_savings == pytest.approx(refund)
         pre_growth = cash0[0].non_reg_balance
         assert cash3[0].non_reg_balance == pytest.approx(
             pre_growth * (1 + cash_rate), rel=1e-12)
