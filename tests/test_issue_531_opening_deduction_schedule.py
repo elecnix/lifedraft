@@ -385,7 +385,7 @@ class TestTheReportHonoursTheDeclaredSplit:
             'deduction_schedule': _schedule((2026, 20_000)),
         }, registered=[{
             'id': 'later', 'contributor': 'p1', 'account': 'p1_rrsp',
-            'date': '2027-03-01', 'amount': 5_000,
+            'date': '2027-03-01', 'amount': 5_000, 'source': 'external',
             'deduction_timing': 'contribution_year'}]), tmp_path)
         results = _run(cfg)
         primary = summarize_deduction_schedule(cfg, results, False)['primary']

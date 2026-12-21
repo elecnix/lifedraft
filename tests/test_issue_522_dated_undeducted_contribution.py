@@ -83,7 +83,7 @@ def _doc(undeducted, *, person='p1', as_of=AS_OF):
     doc['as_of'] = as_of
     doc['registered_contributions'] = [{
         'id': 'lump', 'contributor': 'p1', 'account': 'p1_rrsp',
-        'date': '2027-03-01', 'amount': 5_000,
+        'date': '2027-03-01', 'amount': 5_000, 'source': 'external',
         'deduction_timing': 'contribution_year'}]
     for p in doc['people']:
         if p['id'] == person and p['room']['rrsp'] is not None:

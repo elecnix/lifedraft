@@ -3,15 +3,16 @@
 ``SimulationConfig.loan_prepayments`` holds the household's declared
 prepayments. Three places in the engine read them and must agree, so the
 arithmetic has one spelling here (DP#9): the contribution step carves a
-``savings`` prepayment out of its year's savings (:func:`carve_from_savings`),
-the ``loan_prepayment`` rule reduces the target's balance by the same dollars
-(:func:`due_in_year`), and a mortgage target lands in the amortization schedule
-as dated lump sums (:func:`mortgage_lump_sums`).
+``savings`` prepayment -- and, since #549, a savings-funded declared
+contribution to any destination -- out of its year's savings
+(:func:`carve_from_savings`), the ``loan_prepayment`` rule reduces the target's
+balance by the same dollars (:func:`due_in_year`), and a mortgage target lands
+in the amortization schedule as dated lump sums (:func:`mortgage_lump_sums`).
 """
 from __future__ import annotations
 
 from datetime import date
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 #: Sources the engine prices. The contract boundary refuses every other one.
 PRICED_SOURCES = ('savings', 'non_reg')
@@ -54,15 +55,19 @@ def mortgage_lump_sums(prepayments: List[Dict], start_year: int) -> Dict[int, fl
 
 
 def carve_from_savings(savings: float, prepayments: List[Dict],
-                       calendar_year: int) -> Tuple[float, float]:
-    """``(savings left to invest, cash repaid from savings)`` for the year.
+                       calendar_year: int,
+                       contributions: Optional[List[Dict]] = None
+                       ) -> Tuple[float, float]:
+    """``(savings left to invest, cash redirected from savings)`` for the year.
 
-    Money is redirected, never created: the repaid dollars -- and any break
-    penalty the repayment costs -- leave the savings the strategy would have
-    allocated. A prepayment larger than the year's savings raises, naming it:
-    the shortfall is never silently clamped to what happens to be available
-    (DP#32). A ``non_reg`` prepayment is funded by a sale instead and takes
-    nothing from savings."""
+    Money is redirected, never created: savings-funded loan repayments and
+declared contributions (#549) -- plus any break penalty a repayment costs --
+leave the savings the strategy would have allocated. The total is checked
+ONCE across both lists, so two declarations cannot each fit inside the savings
+while their sum exceeds it. A shortfall raises, naming every declaration: it
+is never silently clamped (DP#32). A ``non_reg`` prepayment is funded by a sale
+and an ``external`` contribution arrives as a matching inflow, so neither takes
+anything from savings."""
     total = 0.0
     names = []
     for pre in due_in_year(prepayments, calendar_year):
@@ -74,10 +79,24 @@ def carve_from_savings(savings: float, prepayments: List[Dict],
         if pre['source'] == 'savings':
             total += pre['amount'] + pre['penalty']
             names.append(pre['id'])
+    for entry in contributions or ():
+        if entry['year'] != calendar_year:
+            continue
+        if entry['source'] == 'external':
+            continue
+        if entry['source'] != 'savings':
+            raise ValueError(
+                f"registered_contributions[{entry['id']!r}] has source "
+                f"{entry['source']!r}; only savings and external are priced "
+                f"(#549, DP#32).")
+        total += entry['amount']
+        names.append(entry['id'])
     if total > 0 and total > savings + 1e-9:
         raise ValueError(
-            f"loan prepayment(s) {names} repay {total:,.2f} from savings in "
-            f"{calendar_year}, but the household saves only {savings:,.2f} that "
-            f"year. Lower the amount, or fund it with source='non_reg'; the engine "
-            f"will not clamp the repayment to what is available.")
+            f"declared savings uses {names} require {total:,.2f} from savings "
+            f"in {calendar_year}, but the household saves only "
+            f"{savings:,.2f} that year. Lower an amount, or fund it with "
+            f"source='non_reg' (a loan) or source='external' (an account "
+            f"contribution); the engine will not clamp the use to what is "
+            f"available.")
     return savings - total, total
