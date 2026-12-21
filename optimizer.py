@@ -516,8 +516,12 @@ class Optimizer:
         If config differs from base_config (e.g. different mortgage_balance
         from LTV overlay), recompute amortization for the modified mortgage.
         """
-        # Recompute amortization if mortgage balance changed (LTV overlay)
-        if config.mortgage_balance != self.base_config.mortgage_balance:
+        # Recompute amortization when the scenario's schedule is not the base's:
+        # another balance (LTV overlay) or other prepayments (issue #513).
+        own_schedule = (
+            config.mortgage_balance != self.base_config.mortgage_balance
+            or config.loan_prepayments != self.base_config.loan_prepayments)
+        if own_schedule:
             self._precompute_amortization(config)
 
         # Issue #583: the opening state (including any year-0 margin draw,
@@ -543,7 +547,7 @@ class Optimizer:
             results.append(result)
 
         # Restore base amortization after modified-config runs
-        if config.mortgage_balance != self.base_config.mortgage_balance:
+        if own_schedule:
             self._precompute_amortization(self.base_config)
 
         # Issue #681: the same charge guard FamilySimulation.run() applies.

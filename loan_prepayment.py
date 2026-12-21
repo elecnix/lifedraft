@@ -78,6 +78,6 @@ def carve_from_savings(savings: float, prepayments: List[Dict],
         raise ValueError(
             f"loan prepayment(s) {names} repay {total:,.2f} from savings in "
             f"{calendar_year}, but the household saves only {savings:,.2f} that "
-            f"year. Lower the amount or the savings rate; the engine will not "
-            f"clamp the repayment to what is available.")
+            f"year. Lower the amount, or fund it with source='non_reg'; the engine "
+            f"will not clamp the repayment to what is available.")
     return savings - total, total

@@ -507,7 +507,7 @@ def test_a_prepayment_may_take_all_of_the_years_savings_and_not_a_dollar_more():
 def test_a_year_without_savings_funds_no_prepayment_but_accepts_a_zero_one():
     retired = 2045
     assert _at(_run(_doc(None)), retired).contributions_total == 0.0
-    with pytest.raises(ValueError, match="pay_line.*from savings in 2045"):
+    with pytest.raises(ValueError, match="pay_line.*from savings in 2045.*non_reg"):
         _run(_doc(_arm(amount=1, year=retired)))
     assert _at(_run(_doc(_arm(amount=0, year=retired))),
                retired).loan_prepayment == 0.0
@@ -572,3 +572,24 @@ def test_a_target_kind_the_fold_cannot_reduce_raises_instead_of_charging_cash():
     cfg.loan_prepayments = [{**cfg.loan_prepayments[0], "target_kind": "line_of_credit"}]
     with pytest.raises(ValueError, match="pay_line.*line_of_credit"):
         FamilySimulation(cfg).run()
+
+
+def test_an_optimizer_scenario_uses_its_own_prepayments_not_the_bases():
+    """The optimizer keeps one schedule for its base config. A scenario that
+    declares other prepayments needs its own, and the base's must come back
+    afterwards."""
+    from optimizer import GridOptimizer
+    from strategy import list_strategies
+    strategy = next(iter(list_strategies().values()))
+    plain, prepaid = _config(_mortgage_doc(None)), _config(_mortgage_doc(_arm()))
+
+    def balance(optimizer, cfg):
+        results, _ = optimizer._run_simulation(cfg, strategy)
+        return _at(results, PREPAY_YEAR).mortgage_balance
+
+    alone = {id(cfg): balance(GridOptimizer(cfg), cfg) for cfg in (plain, prepaid)}
+    assert alone[id(plain)] - alone[id(prepaid)] >= PREPAY
+    for base, scenario in ((plain, prepaid), (prepaid, plain)):
+        optimizer = GridOptimizer(base)
+        assert balance(optimizer, scenario) == pytest.approx(alone[id(scenario)])
+        assert balance(optimizer, base) == pytest.approx(alone[id(base)])
