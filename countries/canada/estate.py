@@ -582,6 +582,29 @@ def couple_terminal_returns(*, registered_primary: float,
     ]
 
 
+def resp_eap_tax(resp_balance: float, taxable_portion: Optional[float],
+                 rate: Optional[float]) -> float:
+    """Tax on a terminal RESP balance paid out as EAP (issue #489):
+    ``balance x taxable portion x rate``.
+
+    The one spelling both the after-tax estate and ``max_net_benefit`` read
+    (DP#9). It assumes the whole balance is paid out as EAP at one flat student
+    rate, so it needs no brackets and no ACB: a caller that supplies neither
+    still gets a number. Both rates are the caller's. In an engine run they are
+    the contract's ``assumptions.resp`` (``eap_taxable_portion`` and
+    ``eap_tax_rate``), or SimulationConfig's visible defaults when the contract
+    declares none. This function holds no constant of its own: a positive
+    balance without both rates is refused, not priced tax-free (DP#32)."""
+    if resp_balance <= 0.0:
+        return 0.0
+    if taxable_portion is None or rate is None:
+        raise ValueError(
+            f"cannot price a terminal RESP balance of {resp_balance} without "
+            f"resp_eap_taxable_portion and resp_eap_tax_rate; pricing it "
+            f"tax-free would be a silent zero (DP#32).")
+    return resp_balance * taxable_portion * rate
+
+
 def compute_estate(*, members: Sequence[TerminalReturn],
                    tfsa: float, non_reg_fmv: float, non_reg_acb: float,
                    house_equity: float, debts: float,
@@ -840,15 +863,8 @@ def compute_estate(*, members: Sequence[TerminalReturn],
 
     registered_gross = sum(m.registered for m in members)
 
-    if resp_balance > 0.0 and (resp_eap_taxable_portion is None
-                               or resp_eap_tax_rate is None):
-        raise ValueError(
-            "compute_estate cannot price a terminal RESP balance of "
-            f"{resp_balance} without resp_eap_taxable_portion and "
-            "resp_eap_tax_rate; pricing it tax-free would be a silent zero "
-            "(DP#32).")
-    resp_tax = (resp_balance * resp_eap_taxable_portion * resp_eap_tax_rate
-                if resp_balance > 0.0 else 0.0)
+    resp_tax = resp_eap_tax(resp_balance, resp_eap_taxable_portion,
+                            resp_eap_tax_rate)
 
     return EstateResult(
         tfsa=tfsa,

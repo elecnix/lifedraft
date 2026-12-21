@@ -78,3 +78,26 @@ def test_a_terminal_resp_without_declared_eap_rates_is_refused_not_priced_free()
     del cfg['assumptions']['resp_eap_tax_rate']
     with pytest.raises(ValueError, match='resp_eap_tax_rate'):
         objective.compute_after_tax_estate(results, cfg)
+
+
+def test_net_benefit_prices_an_resp_only_household_without_brackets_or_acb():
+    """The RESP leg is balance x taxable portion x rate. It needs neither the
+    terminal-year brackets nor the non-registered ACB, so a household whose only
+    terminal pot is an RESP is not refused for lacking them."""
+    from year_result import YearResult
+    row = YearResult(year=1, resp_balance=10_000.0, total_assets=10_000.0,
+                     non_reg_acb=None)
+    # oas_annual is declared because the capital-gains leg reads the OAS table
+    # by cfg['tax']['start_year'] otherwise, RESP or not
+    cfg = {'assumptions': {'resp_eap_taxable_portion': 0.60,
+                           'resp_eap_tax_rate': 0.15, 'oas_annual': 0.0}}
+    assert objective.compute_net_benefit([row], cfg) == pytest.approx(9_100.0)
+
+
+def test_net_benefit_refuses_an_resp_without_its_eap_rates():
+    from year_result import YearResult
+    row = YearResult(year=1, resp_balance=10_000.0, total_assets=10_000.0)
+    with pytest.raises(ValueError, match='resp_eap_tax_rate'):
+        objective.compute_net_benefit(
+            [row], {'assumptions': {'resp_eap_taxable_portion': 0.60,
+                                    'oas_annual': 0.0}})

@@ -69,6 +69,7 @@ from net_benefit_legs import (
 from jurisdiction_providers import get_provider
 _ESTATE_PROVIDER = get_provider('estate')
 _compute_estate = _ESTATE_PROVIDER['compute_estate']
+_resp_eap_tax = _ESTATE_PROVIDER['resp_eap_tax']
 # #705: the couple -> death-ordered terminal-return list mapping, resolved
 # through the same seam (it reads the ITA couple plan fields), so this module
 # assembles the per-member list compute_estate now takes without a countries
@@ -228,8 +229,7 @@ def _net_benefit_estate(results: List[YearResult], cfg: Dict):
             "YearResult carrying only the total cannot be split, and pricing it "
             "at $0 would be the silent tax-free RRSP of issue #290 (DP#32).")
     registered_gross = per_owner_rrsp + final.lif_balance + final.lira_balance
-    needs_estate = (registered_gross > 0.0 or final.sm_investment_balance > 0.0
-                    or final.resp_balance > 0.0)
+    needs_estate = registered_gross > 0.0 or final.sm_investment_balance > 0.0
     if not needs_estate:
         return None
     if final.non_reg_acb is None:
@@ -377,13 +377,17 @@ def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
     if _estate is None:
         registered_tax = 0.0
         sm_deemed_tax = 0.0
-        resp_tax = 0.0
     else:
         registered_tax = _estate.registered_tax
         sm_deemed_tax = _estate.sm_investment_tax
-        # #489: the RESP EAP tax is priced inside compute_estate, so the
-        # after-tax estate and this objective share ONE spelling (DP#9).
-        resp_tax = _estate.resp_tax
+
+    # Issue #489: the same function compute_estate prices the RESP with (DP#9).
+    # It is called apart from the estate because it needs neither the terminal
+    # brackets nor the non-registered ACB, which a household whose only terminal
+    # pot is an RESP has no other reason to supply. Missing rates are refused.
+    resp_tax = _resp_eap_tax(
+        final.resp_balance, _assumptions.get('resp_eap_taxable_portion'),
+        _assumptions.get('resp_eap_tax_rate'))
 
     return (final.total_assets - final.total_debt
             + total_rrsp_savings + total_sm_savings + total_traced_savings
