@@ -290,6 +290,16 @@ class TestCESGWithCatchup(unittest.TestCase):
             5000, child, 2026, family_income=40000, unused_room=2500)
         self.assertGreater(result['additional_cesg'], 0)
 
+    def test_zero_contribution_keeps_a_declared_failed_16_17_test_ineligible(self):
+        """Issue #295: a declared-but-unmet history is not flipped to eligible."""
+        child = RESPChild(
+            name="test", birth_year=2010,
+            total_before_age_15=0, contribution_years=[])
+        result = self.calc.calculate_cesg_with_catchup(
+            0, child, 2026, family_income=50000)
+        self.assertEqual(result['total_cesg'], 0)
+        self.assertFalse(result['eligible'])
+
 
 class TestQESI(unittest.TestCase):
     """Test Quebec Education Savings Incentive."""
@@ -316,6 +326,14 @@ class TestQESI(unittest.TestCase):
         result = self.calc.calculate_qesi(2500, child, 2026, family_income=150000)
         self.assertEqual(result['total_qesi'], 0)
         self.assertFalse(result['eligible'])
+
+    def test_zero_contribution_does_not_make_a_nonresident_qesi_eligible(self):
+        """Issue #295: residency is independent of the contribution amount."""
+        child = RESPChild(name="test", birth_year=2010, is_quebec_resident=False)
+        result = self.calc.calculate_qesi(0, child, 2026, family_income=50000)
+        self.assertEqual(result['total_qesi'], 0)
+        self.assertFalse(result['eligible'])
+        self.assertEqual(result['remaining_lifetime_qesi'], 0)
 
     def test_qesi_child_over_17(self):
         """Over 17 → no QESI."""

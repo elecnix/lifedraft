@@ -95,21 +95,22 @@ OPENING_MORTGAGE = 400_000
 OPENING_MARGIN = 150_000  # undrawn HELOC room -- never drawn in this scenario (#577 target)
 
 
-def _empty_resp_history(beneficiary: str) -> dict:
-    """Issue #295: a declared, empty pre-projection REÉÉ history.
+def _golden_resp_history(beneficiary: str) -> dict:
+    """Issue #295: the golden plan's declared per-beneficiary REÉÉ history.
 
-    child_a is 16 at the projection start, so a positive RESP contribution now
-    requires the declaration. Empty is truthful for this fabricated household
-    (it declares no pre-2026 RESP contributions or grants) and leaves its
-    in-projection grant behaviour byte-identical.
+    The $40,000 account composition splits evenly: $10,000 contributed,
+    $2,000 CESG and $1,000 QESI per child. The four dated $2,500 contributions
+    sit before age 15 for both children, so child_a is 16 at the projection
+    start with a history that satisfies the gate rather than missing one.
     """
     return {
         'beneficiary': beneficiary,
-        'contribution_years': [],
-        'total_contributions': 0.0,
-        'total_before_age_15': 0.0,
-        'total_cesg_received': 0.0,
-        'total_qesi_received': 0.0,
+        'contribution_years': [[2020, 2_500], [2021, 2_500],
+                               [2022, 2_500], [2023, 2_500]],
+        'total_contributions': 10_000.0,
+        'total_before_age_15': 10_000.0,
+        'total_cesg_received': 2_000.0,
+        'total_qesi_received': 1_000.0,
         'total_clb_received': 0.0,
     }
 
@@ -150,8 +151,8 @@ def golden_household_config() -> dict:
                 'total_qesi_received': 2_000,
                 'investment_earnings': 14_000,
                 'beneficiary_history': {
-                    'child_a': _empty_resp_history('child_a'),
-                    'child_b': _empty_resp_history('child_b'),
+                    'child_a': _golden_resp_history('child_a'),
+                    'child_b': _golden_resp_history('child_b'),
                 },
             },
             'rrsp_annual_max': 31_000,

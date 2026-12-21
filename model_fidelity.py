@@ -698,6 +698,10 @@ def _resp_children_predating_projection(ctx: FidelityContext) -> list:
         if child_id is None:
             child_id = ch.get('name')
         history = declared.get(child_id)
+        if history is None:
+            child_name = ch.get('name')
+            if child_name is not None and child_name != child_id:
+                history = declared.get(child_name)
         if isinstance(history, dict) and (
                 any(int(year) < start
                     for year, _ in history.get('contribution_years', []))

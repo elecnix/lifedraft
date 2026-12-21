@@ -564,6 +564,12 @@ class RESPCalculator:
         # who merely reaches 16 inside the projection without RESP money must
         # not be forced to declare a history; a POSITIVE contribution does.
         if contribution <= 0:
+            age = year - child.birth_year
+            eligible = child.cesg_eligible(year)
+            if eligible and age in (16, 17):
+                eligible = (
+                    child.preprojection_history_declared
+                    and bool(child.cesg_16_17_eligible(year)))
             return {
                 'current_year_cesg': 0,
                 'catchup_cesg': 0,
@@ -571,7 +577,7 @@ class RESPCalculator:
                 'total_cesg': 0,
                 'remaining_lifetime_cesg': round(max(
                     0, self.CESG_LIFETIME_MAX - child.total_cesg_received), 2),
-                'eligible': child.cesg_eligible(year),
+                'eligible': eligible,
             }
         if not child.cesg_eligible(year):
             remaining = self.CESG_LIFETIME_MAX - child.total_cesg_received
@@ -646,18 +652,6 @@ class RESPCalculator:
         DP#12: QESI uses its own income thresholds, separate from CESG.
         DP#20: Thresholds looked up by year.
         """
-        if contribution <= 0:
-            # Issue #295: a zero contribution asks no grant/eligibility
-            # question, so absent pre-projection history cannot fail the run
-            # merely because the beneficiary reached 16.
-            return {
-                'basic_qesi': 0,
-                'supplementary_qesi': 0,
-                'total_qesi': 0,
-                'remaining_lifetime_qesi': max(
-                    0, self.QESI_LIFETIME_MAX - child.total_qesi_received),
-                'eligible': child.cesg_eligible(year),
-            }
         if not child.is_quebec_resident_in(year):
             return {
                 'basic_qesi': 0,

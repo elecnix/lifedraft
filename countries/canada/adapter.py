@@ -107,7 +107,35 @@ class CanadaAdapter:
                           lifetime_room=FHSA_LIFETIME_LIMIT)
     
     # ── RESP ──
-    
+
+    def resp_beneficiary_history(self, child: Dict, histories: Dict,
+                                  start_year: int):
+        """Issue #295: resolve a child's declared RESP history and whether it
+        reaches before the projection start.
+
+        Contract-mapped children carry ``id`` and the loader keys the history
+        by that id; an internal fixture may carry only ``name``. Resolve both
+        spellings, preferring the id, so a declaration is never dropped because
+        of the key a caller happened to use (DP#9: one lookup, both paths).
+        """
+        child_id = child.get('id')
+        if child_id is None:
+            child_id = child.get('name')
+        history = histories.get(child_id)
+        if history is None:
+            child_name = child.get('name')
+            if child_name is not None and child_name != child_id:
+                history = histories.get(child_name)
+        if history is None:
+            return None, False
+        reaches_back = bool(
+            any(int(year) < start_year
+                for year, _ in history['contribution_years'])
+            or history['total_cesg_received'] > 0
+            or history['total_qesi_received'] > 0
+            or history['total_clb_received'] > 0)
+        return history, reaches_back
+
     def create_resp_calculator(self):
         """Create a Canadian RESP calculator (CESG, QESI, CLB)."""
         return RESPCalculator()

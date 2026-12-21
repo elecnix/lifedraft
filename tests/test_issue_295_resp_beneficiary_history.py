@@ -221,3 +221,41 @@ def test_contract_shaped_accounts_do_not_break_the_room_caveat():
     entry = next(a for a in active_approximations(cfg, None)
                  if a.id == 'resp_grant_room_accrues_only_inside_the_projection')
     assert entry.findings_for(FidelityContext(cfg=cfg))
+
+
+def test_history_lookup_accepts_the_child_id_or_name():
+    from countries.canada.adapter import CanadaAdapter
+
+    history = _empty_mapped_history('child_a')
+    found, reaches_back = CanadaAdapter().resp_beneficiary_history(
+        {'id': 'ca', 'name': 'child_a'}, {'child_a': history}, 2026)
+    assert found is history
+    assert reaches_back is True
+
+
+def test_declared_history_named_by_child_label_clears_the_model_caveat():
+    from model_fidelity import (
+        FidelityContext, all_approximations,)
+
+    cfg = {
+        'family': {'children': [
+            {'id': 'ca', 'name': 'child_a', 'birth_year': 2015}]},
+        'accounts': {'resp_composition': {'beneficiary_history': {
+            'child_a': _empty_mapped_history('child_a')}}},
+        'assumptions': {'start_year': 2026},
+    }
+    entry = next(a for a in all_approximations()
+                 if a.id == 'resp_grant_room_accrues_only_inside_the_projection')
+    assert not entry.findings_for(FidelityContext(cfg=cfg))
+
+
+def _empty_mapped_history(beneficiary):
+    return {
+        'beneficiary': beneficiary,
+        'contribution_years': [[2020, 2_500]],
+        'total_contributions': 2_500.0,
+        'total_before_age_15': 2_500.0,
+        'total_cesg_received': 500.0,
+        'total_qesi_received': 0.0,
+        'total_clb_received': 0.0,
+    }

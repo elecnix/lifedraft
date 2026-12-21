@@ -456,16 +456,9 @@ class Optimizer:
             child_birth_year = ch.get(
                 'birth_year',
                 config.start_year - ch.get('age', 0) if ch.get('age', 0) > 0 else 0)
-            child_id = ch.get('id')
-            if child_id is None:
-                child_id = ch.get('name')
-            history = beneficiary_history.get(child_id)
-            history_reaches_back = bool(history is not None and (
-                any(int(year) < config.start_year
-                    for year, _ in history['contribution_years'])
-                or history['total_cesg_received'] > 0
-                or history['total_qesi_received'] > 0
-                or history['total_clb_received'] > 0))
+            history, history_reaches_back = (
+                self.adapter.resp_beneficiary_history(
+                    ch, beneficiary_history, config.start_year))
             resp_children.append(self.adapter.create_resp_child(
                 name=ch.get('name', 'Child'),
                 birth_year=child_birth_year,

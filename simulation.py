@@ -2713,20 +2713,9 @@ class FamilySimulation:
                 self.config.resp_composition or {}).get('beneficiary_history', {})
             for i, ch in enumerate(self.config.children):
                 child_birth_year = ch.get('birth_year', self.config.start_year - ch.get('age', 0) if ch.get('age', 0) > 0 else 0)
-                child_id = ch.get('id')
-                if child_id is None:
-                    child_id = ch.get('name')
-                history = beneficiary_history.get(child_id)
-                # A declaration holding no pre-projection contribution or
-                # grant fact cannot distinguish accrued-but-unused room from
-                # pre-projection room; keep the observed window (the #534
-                # conservative behaviour) and let the fidelity caveat speak.
-                history_reaches_back = bool(history is not None and (
-                    any(int(year) < self.config.start_year
-                        for year, _ in history['contribution_years'])
-                    or history['total_cesg_received'] > 0
-                    or history['total_qesi_received'] > 0
-                    or history['total_clb_received'] > 0))
+                history, history_reaches_back = (
+                    self.adapter.resp_beneficiary_history(
+                        ch, beneficiary_history, self.config.start_year))
                 child = self.adapter.create_resp_child(
                     name=ch.get('name', 'Child'),
                     birth_year=child_birth_year,
