@@ -181,6 +181,24 @@ class TestEngine:
             baseline[1].contributions['primary_tfsa'] + 5000)
         assert r[1].rrsp_tax_savings == pytest.approx(baseline[1].rrsp_tax_savings)
 
+    def test_unused_tfsa_room_carries_into_the_next_year(self):
+        """Characterization for #566: the opening snapshot is a ledger balance.
+
+        Fabricated round amounts stand in for the household figures (DP#15).
+        With no 2026 savings consuming room, the spouse's 6,000 opening room
+        plus the 7,000 annual allocation admits 13,000 in 2027.
+        """
+        def no_2026_savings(d):
+            d['assumptions']['savings_rate'] = 0.0
+            spouse = next(p for p in d['people'] if p['id'] == 'p2')
+            spouse['room']['tfsa']['contribution_room'] = 6000
+
+        c = _contrib(account='p2_tfsa', contributor='p2', amount=13000,
+                     deduction_timing=None)
+        _, r = _run(_doc(c, mutate=no_2026_savings))
+        assert r[0].contributions['spouse_tfsa'] == 0.0
+        assert r[1].contributions['spouse_tfsa'] == pytest.approx(13000)
+
     @pytest.mark.parametrize('over', [
         {'amount': 500000},
         {'account': 'p1_tfsa', 'amount': 500000, 'deduction_timing': None},
