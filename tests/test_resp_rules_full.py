@@ -300,6 +300,15 @@ class TestCESGWithCatchup(unittest.TestCase):
         self.assertEqual(result['total_cesg'], 0)
         self.assertFalse(result['eligible'])
 
+    def test_zero_contribution_without_history_does_not_raise(self):
+        """Issue #295: the non-catch-up calculator also asks no grant question."""
+        child = RESPChild(
+            name="test", birth_year=2010,
+            preprojection_history_declared=False)
+        result = self.calc.calculate_cesg(0, child, 2026, family_income=50000)
+        self.assertEqual(result['total_cesg'], 0)
+        self.assertFalse(result['eligible'])
+
 
 class TestQESI(unittest.TestCase):
     """Test Quebec Education Savings Incentive."""

@@ -499,7 +499,7 @@ class RESPCalculator:
             }
 
         age = year - child.birth_year
-        if age >= 16 and not child.cesg_16_17_eligible(year):
+        if age >= 16 and ((contribution <= 0 and not child.preprojection_history_declared) or not child.cesg_16_17_eligible(year)):
             return {
                 'basic_cesg': 0,
                 'additional_cesg': 0,
