@@ -201,8 +201,13 @@ def apply_loan_prepayment(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 ws.new_consumer_loan_balances[idx] = balance - amount
         if pre['source'] == 'savings':
             cash += amount + penalty
-        else:
+        elif pre['source'] == 'non_reg':
             _sell_non_reg_for(ws, ctx, pre, amount + penalty)
+        else:
+            raise ValueError(
+                f"loan prepayment {pre['id']!r} has source {pre['source']!r}, "
+                f"which this rule cannot take the money from (issue #513, "
+                f"DP#32).")
         repaid += amount
         penalties += penalty
     ws.loan_prepayment_applied = repaid

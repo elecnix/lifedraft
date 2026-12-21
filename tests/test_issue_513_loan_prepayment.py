@@ -593,3 +593,23 @@ def test_an_optimizer_scenario_uses_its_own_prepayments_not_the_bases():
         optimizer = GridOptimizer(base)
         assert balance(optimizer, scenario) == pytest.approx(alone[id(scenario)])
         assert balance(optimizer, base) == pytest.approx(alone[id(base)])
+
+
+def test_no_path_sells_the_non_registered_pot_for_a_source_it_does_not_name():
+    """A run refuses an unpriced source in the savings carve. The rule itself must
+    refuse it too: ``simulate_year_pure`` can be called without that carve."""
+    from types import SimpleNamespace
+    from rules_debt import apply_loan_prepayment
+
+    cfg = _config(_doc(_arm()))
+    cfg.loan_prepayments = [{**cfg.loan_prepayments[0], "source": "tfsa"}]
+    with pytest.raises(ValueError, match="pay_line.*tfsa"):
+        FamilySimulation(cfg).run()
+
+    ws = SimpleNamespace(new_heloc_balance=OPENING_LINE, new_nonreg_bal=100_000.0,
+                         new_nonreg_acb=100_000.0, mortgage_prepayment=0.0,
+                         opening_mortgage_balance=0.0)
+    ctx = SimpleNamespace(config=cfg, calendar_year=PREPAY_YEAR)
+    with pytest.raises(ValueError, match="pay_line.*tfsa"):
+        apply_loan_prepayment(ws, ctx)
+    assert ws.new_nonreg_bal == 100_000.0
