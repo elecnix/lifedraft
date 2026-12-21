@@ -205,6 +205,13 @@ class RESPChild:
 
     contribution_years: list = field(default_factory=list)
     total_before_age_15: float = 0.0
+    # Issue #295: whether the pre-projection contribution years above are a
+    # DECLARED history rather than the zero/empty defaults. A direct caller
+    # that constructs the child itself owns the complete record (like
+    # room_accrual_start_year=None); the engine sets this False when a child
+    # predates the projection and the contract declared no history, so the
+    # 16/17 gate can refuse rather than read missing data as zero (DP#32).
+    preprojection_history_declared: bool = True
 
     resp_balance: float = 0.0
 
@@ -261,6 +268,14 @@ class RESPChild:
         age = year - self.birth_year
         if age < 16 or age > 17:
             return True
+
+        if not self.preprojection_history_declared:
+            raise ValueError(
+                f"RESP beneficiary {self.name!r} is {age} in {year}, but "
+                f"accounts[kind=resp].resp.beneficiary_history[].contributions "
+                f"does not declare the pre-15 contribution history that decides "
+                f"the CESG 16/17 test. Missing history is not a failed "
+                f"condition (#295, DP#32).")
 
         if self.total_before_age_15 >= 2000:
             return True
@@ -342,8 +357,11 @@ def resp_contribution_capacity(calc: 'RESPCalculator', child: 'RESPChild',
     lifetime_remaining = max(0.0, calc.CESG_LIFETIME_MAX - child.total_cesg_received)
     room = grant_room_available(child, year)
     years_left = resp_eligible_years_remaining(child, year)
-    eligible = bool(child.cesg_eligible(year)) and (
-        year - child.birth_year < 16 or bool(child.cesg_16_17_eligible(year)))
+    age = year - child.birth_year
+    missing_history = (age in (16, 17)
+                       and not child.preprojection_history_declared)
+    eligible = bool(child.cesg_eligible(year)) and not missing_history and (
+        age < 16 or bool(child.cesg_16_17_eligible(year)))
 
     if eligible and lifetime_remaining > 0:
         if room > 0:
@@ -366,6 +384,7 @@ def resp_contribution_capacity(calc: 'RESPCalculator', child: 'RESPChild',
 
     return {
         'eligible': eligible,
+        'history_missing': missing_history,
         'room_available': round(room, 2),
         'lifetime_remaining': round(lifetime_remaining, 2),
         'annual_grant_cap': round(grant_cap, 2),
@@ -541,6 +560,19 @@ class RESPCalculator:
 
         DP#20: Income thresholds and contribution limits looked up by year.
         """
+        # Issue #295: no contribution asks no grant question. A beneficiary
+        # who merely reaches 16 inside the projection without RESP money must
+        # not be forced to declare a history; a POSITIVE contribution does.
+        if contribution <= 0:
+            return {
+                'current_year_cesg': 0,
+                'catchup_cesg': 0,
+                'additional_cesg': 0,
+                'total_cesg': 0,
+                'remaining_lifetime_cesg': round(max(
+                    0, self.CESG_LIFETIME_MAX - child.total_cesg_received), 2),
+                'eligible': child.cesg_eligible(year),
+            }
         if not child.cesg_eligible(year):
             remaining = self.CESG_LIFETIME_MAX - child.total_cesg_received
             return {
@@ -614,6 +646,18 @@ class RESPCalculator:
         DP#12: QESI uses its own income thresholds, separate from CESG.
         DP#20: Thresholds looked up by year.
         """
+        if contribution <= 0:
+            # Issue #295: a zero contribution asks no grant/eligibility
+            # question, so absent pre-projection history cannot fail the run
+            # merely because the beneficiary reached 16.
+            return {
+                'basic_qesi': 0,
+                'supplementary_qesi': 0,
+                'total_qesi': 0,
+                'remaining_lifetime_qesi': max(
+                    0, self.QESI_LIFETIME_MAX - child.total_qesi_received),
+                'eligible': child.cesg_eligible(year),
+            }
         if not child.is_quebec_resident_in(year):
             return {
                 'basic_qesi': 0,

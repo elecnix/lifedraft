@@ -209,11 +209,22 @@ def _resp_beneficiary(where: str, acc: Dict, entry: Dict, year: int,
             f"guessed (DP#1/DP#32).")
     age = year - int(birth_date[:4])
     if age in (16, 17):
-        raise ContractAdaptationError(
-            f"{where} would contribute for {beneficiary!r} at age {age}. CESG "
-            f"at 16/17 depends on a pre-15 contribution history the contract "
-            f"does not carry per beneficiary; paying $0 would be a gate built "
-            f"from missing data, so the arm is refused (#549, DP#28/DP#32).")
+        declared_history = acc['resp'].get('beneficiary_history')
+        if declared_history is None:
+            declared_history = []
+        history = next(
+            (row for row in declared_history
+             if row['beneficiary'] == beneficiary),
+            None,
+        )
+        if history is None:
+            raise ContractAdaptationError(
+                f"{where} would contribute for {beneficiary!r} at age {age}. "
+                f"CESG at 16/17 depends on the pre-15 contribution history, "
+                f"and accounts[kind=resp].resp.beneficiary_history does not "
+                f"declare it for {beneficiary!r}; a refusal that names the "
+                f"missing field is not a finding that the condition failed "
+                f"(#295, DP#28/DP#32).")
     return beneficiary
 
 

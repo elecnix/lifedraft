@@ -89,6 +89,14 @@ class TestRESPChild(unittest.TestCase):
         child.total_before_age_15 = 2000
         self.assertTrue(child.cesg_16_17_eligible(2026))
 
+    def test_cesg_16_17_missing_declared_history_names_the_field(self):
+        """Issue #295: absent history is refused, not read as a failed test."""
+        child = RESPChild(
+            name="test", birth_year=2010,
+            preprojection_history_declared=False)
+        with self.assertRaisesRegex(ValueError, 'beneficiary_history'):
+            child.cesg_16_17_eligible(2026)
+
 
 class TestCESGCalculation(unittest.TestCase):
     """Test CESG calculation — all income tiers and edge cases."""

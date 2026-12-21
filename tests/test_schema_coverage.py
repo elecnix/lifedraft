@@ -343,14 +343,6 @@ DEAD_ALLOWLIST = {
         "sub-object, but to_internal_config's resp_composition aggregation (#647) reads only "
         "contributions_total/cesg_received/qesi_received -- the subscriber identities never reach a "
         "decision (the engine's RESP is a per-child balance list, not attributed to a subscriber)."),
-    "accounts[kind=resp].resp.beneficiaries": ("#603", "see accounts[kind=resp].resp.subscribers "
-        "above -- same non-consumption, same reason."),
-    "accounts[kind=resp].resp.clb_received": ("#603", "NOT folded into resp_composition's "
-        "contributions/cesg/qesi buckets (#647's aggregation sums only those three) -- a real gap: "
-        "CLB dollars land in resp_current_balance but get misclassified as investment_earnings when "
-        "the RESP later winds down (issue #578's EAP/PSE split), instead of taxed as a grant like "
-        "CESG/QESI. Narrower than #647's balance-drop (the dollar amount is still counted, only its "
-        "EAP-tax category is wrong) -- flagged here, not fixed in this PR; worth its own issue."),
     "accounts[kind=resp].owner.joint[].pct": ("#644", "was cited to _owner_shares' `return "
         "{j[\"person\"]: j[\"pct\"] ...}` -- one generic helper's keyword vouching for every kind "
         "that has a joint owner at once (#647's kind-blindness, surviving inside CONSUMED). "
@@ -592,6 +584,17 @@ CONSUMED = {
     "accounts[kind=resp].resp.contributions_total": ("contract_accounts.py", "total_contrib = sum(a[\"resp\"][\"contributions_total\"] for a in resp_accounts)"),
     "accounts[kind=resp].resp.cesg_received": ("contract_accounts.py", "total_cesg = sum(a[\"resp\"][\"cesg_received\"] for a in resp_accounts)"),
     "accounts[kind=resp].resp.qesi_received": ("contract_accounts.py", "total_qesi = sum(a[\"resp\"][\"qesi_received\"] for a in resp_accounts)"),
+    "accounts[kind=resp].resp.beneficiaries": ("contract_accounts.py", "declared = account[\"resp\"][\"beneficiaries\"]"),
+    "accounts[kind=resp].resp.clb_received": ("contract_accounts.py", '"clb_received": 0.0'),
+    # Issue #295: the per-beneficiary history is validated against the account
+    # totals and seeded into RESPChild (the 16/17 CESG gate and lifetime caps).
+    "accounts[kind=resp].resp.beneficiary_history[].beneficiary": ("contract_accounts.py", "beneficiary = entry[\"beneficiary\"]"),
+    "accounts[kind=resp].resp.beneficiary_history[].contributions[].year": ("contract_accounts.py", "year = int(row[\"year\"])"),
+    "accounts[kind=resp].resp.beneficiary_history[].contributions[].amount": ("contract_accounts.py", "amount = float(row[\"amount\"])"),
+    "accounts[kind=resp].resp.beneficiary_history[].grants[].year": ("contract_accounts.py", "year = int(row[\"year\"])"),
+    "accounts[kind=resp].resp.beneficiary_history[].grants[].cesg_received": ("contract_accounts.py", '"cesg_received": 0.0'),
+    "accounts[kind=resp].resp.beneficiary_history[].grants[].qesi_received": ("contract_accounts.py", '"qesi_received": 0.0'),
+    "accounts[kind=resp].resp.beneficiary_history[].grants[].clb_received": ("contract_accounts.py", '"clb_received": 0.0'),
     "accounts[kind=lsif].lsif.purchase_date": ("countries/canada/lsif_credit.py", "lsif.get(\"purchase_year\")"),
     "accounts[kind=lsif].lsif.purchase_province": ("countries/canada/lsif_credit.py", "is_quebec_resident=lsif.get(\"is_quebec_resident\""),
     "accounts[kind=lsif].lsif.federally_registered": ("countries/canada/lsif_credit.py", "federally_registered=lsif.get(\"federally_registered\""),

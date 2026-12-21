@@ -19,6 +19,7 @@ leaves its pot on today's global rate, fully liquid and fee-free (DP#32).
 """
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, List
 
 from contract_errors import ContractAdaptationError
@@ -518,6 +519,129 @@ def _registered_composition_accounts(doc: Dict, products: Dict) -> Dict[str, Dic
             for kind, acct in derived.items()}
 
 
+def _map_resp_beneficiary_history(doc: Dict,
+                                  resp_accounts: List[Dict]) -> Dict[str, Dict]:
+    """Issue #295: the declared per-beneficiary RESP contribution and grant
+    history, aggregated across every RESP account that names the beneficiary.
+
+    The declaration is optional for a plan that never reaches the 16/17 CESG
+    gate, but when one RESP carries it every RESP must: a partial declaration
+    would silently mix known and unknown history for the same child. Within an
+    account it must name each declared beneficiary exactly once, and the
+    per-account totals must equal the sums of its dated histories. Returns
+    ``{}`` when no RESP declares any history (the existing contract path is
+    then byte-identical).
+    """
+    present = [a for a in resp_accounts
+               if a["resp"].get("beneficiary_history") is not None]
+    if not present:
+        return {}
+    missing = [a["id"] for a in resp_accounts
+               if a["resp"].get("beneficiary_history") is None]
+    if missing:
+        raise ContractAdaptationError(
+            "accounts[].resp.beneficiary_history is declared on some RESP "
+            f"accounts but missing on {missing}. A family's per-beneficiary "
+            "RESP history is one declaration across every account that names "
+            "the child; a partial declaration mixes known and unknown history "
+            "(issue #295, DP#32).")
+
+    people = _people_by_id(doc)
+    contributions: Dict[str, Dict[int, float]] = {}
+    grants: Dict[str, Dict[str, Dict[int, float]]] = {}
+    for account in present:
+        where = f"accounts[{account['id']!r}].resp.beneficiary_history"
+        declared = account["resp"]["beneficiaries"]
+        if len(set(declared)) != len(declared):
+            raise ContractAdaptationError(
+                f"accounts[{account['id']!r}].resp.beneficiaries names a "
+                "person more than once, so its per-beneficiary history cannot "
+                "be attributed (issue #295, DP#32).")
+        history = account["resp"]["beneficiary_history"]
+        seen = set()
+        account_contrib = 0.0
+        account_grants = {"cesg_received": 0.0, "qesi_received": 0.0,
+                          "clb_received": 0.0}
+        for entry in history:
+            beneficiary = entry["beneficiary"]
+            if beneficiary not in declared:
+                raise ContractAdaptationError(
+                    f"{where} names {beneficiary!r}, who is not a declared "
+                    f"beneficiary of RESP {account['id']!r} (declared: "
+                    f"{declared}) (issue #295, DP#32).")
+            if beneficiary in seen:
+                raise ContractAdaptationError(
+                    f"{where} declares {beneficiary!r} more than once; one "
+                    "beneficiary has one history per account (issue #295, "
+                    "DP#32).")
+            seen.add(beneficiary)
+            by_year = contributions.setdefault(beneficiary, {})
+            for row in entry["contributions"]:
+                year = int(row["year"])
+                amount = float(row["amount"])
+                by_year[year] = by_year.get(year, 0.0) + amount
+                account_contrib += amount
+            grant_years = grants.setdefault(beneficiary, {
+                "cesg_received": {}, "qesi_received": {}, "clb_received": {}})
+            for row in entry["grants"]:
+                year = int(row["year"])
+                for field in account_grants:
+                    amount = float(row[field])
+                    grant_years[field][year] = (
+                        grant_years[field].get(year, 0.0) + amount)
+                    account_grants[field] += amount
+
+        undeclared = [person for person in declared if person not in seen]
+        if undeclared:
+            raise ContractAdaptationError(
+                f"{where} does not name {undeclared}; every beneficiary of "
+                "the plan needs a declared history or the 16/17 contribution "
+                "test would read unknown data as zero (issue #295, DP#32).")
+
+        totals = {
+            "contributions_total": account_contrib,
+            **account_grants,
+        }
+        for field, declared_total in totals.items():
+            actual = float(account["resp"][field])
+            if not math.isclose(actual, declared_total, rel_tol=0.0,
+                                abs_tol=0.01):
+                raise ContractAdaptationError(
+                    f"accounts[{account['id']!r}].resp.{field} is "
+                    f"{actual:,.2f}, but its beneficiary_history sums to "
+                    f"{declared_total:,.2f}; two contradictory declarations "
+                    "of the same history are refused rather than choosing one "
+                    "(issue #295, DP#32).")
+
+    out: Dict[str, Dict] = {}
+    for beneficiary, by_year in contributions.items():
+        person = people.get(beneficiary)
+        if person is None or not person.get("birth_date"):
+            raise ContractAdaptationError(
+                "accounts[].resp.beneficiary_history names "
+                f"{beneficiary!r}, who is not a declared person with a "
+                "birth_date; the pre-15 contribution test is date-computed "
+                "(issue #295, DP#1/DP#32).")
+        birth_year = int(person["birth_date"][:4])
+        years = sorted(by_year.items())
+        grant_buckets = grants[beneficiary]
+        out[beneficiary] = {
+            "beneficiary": beneficiary,
+            "contribution_years": [[year, amount] for year, amount in years],
+            "total_contributions": round(sum(by_year.values()), 2),
+            "total_before_age_15": round(sum(
+                amount for year, amount in years
+                if year <= birth_year + 15), 2),
+            "total_cesg_received": round(
+                sum(grant_buckets["cesg_received"].values()), 2),
+            "total_qesi_received": round(
+                sum(grant_buckets["qesi_received"].values()), 2),
+            "total_clb_received": round(
+                sum(grant_buckets["clb_received"].values()), 2),
+        }
+    return out
+
+
 def map_account_pots(doc: Dict, as_of: str) -> tuple:
     """The household-pooled account blocks, as
     ``(accounts_cfg, lira_cfg, lsif_cfg, portfolio_cfg)``.
@@ -549,6 +673,9 @@ def map_account_pots(doc: Dict, as_of: str) -> tuple:
             "total_qesi_received": total_qesi,
             "investment_earnings": max(0.0, resp_balance - total_contrib - total_cesg - total_qesi),
         }
+        beneficiary_history = _map_resp_beneficiary_history(doc, resp_accounts)
+        if beneficiary_history:
+            accounts_cfg["resp_composition"]["beneficiary_history"] = beneficiary_history
 
     lira_accounts = [a for a in doc.get("accounts", []) if a["kind"] in ("lira", "lif")]
     lira_cfg: Dict[str, Any] = {}

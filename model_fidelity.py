@@ -679,8 +679,32 @@ def _resp_children_predating_projection(ctx: FidelityContext) -> list:
         return []
     if not start:
         return [(_resp_child_label(ch), None) for ch in children]
+    accounts = cfg.get('accounts')
+    if not isinstance(accounts, dict):
+        accounts = {}
+    composition = accounts.get('resp_composition')
+    if not isinstance(composition, dict):
+        composition = {}
+    declared = composition.get('beneficiary_history')
+    if declared is None:
+        declared = {}
     out = []
     for ch in children:
+        # Issue #295: a declared history that reaches before the projection
+        # is the record this caveat says is missing. An EMPTY declaration does
+        # not tell us whether unused room accrued before the horizon, so the
+        # conservative #534 caveat still applies there.
+        child_id = ch.get('id')
+        if child_id is None:
+            child_id = ch.get('name')
+        history = declared.get(child_id)
+        if isinstance(history, dict) and (
+                any(int(year) < start
+                    for year, _ in history.get('contribution_years', []))
+                or history.get('total_cesg_received', 0) > 0
+                or history.get('total_qesi_received', 0) > 0
+                or history.get('total_clb_received', 0) > 0):
+            continue
         birth = ch.get('birth_year')
         if birth is None and ch.get('age') is not None:
             birth = start - ch.get('age')

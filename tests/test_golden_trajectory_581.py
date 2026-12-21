@@ -95,6 +95,25 @@ OPENING_MORTGAGE = 400_000
 OPENING_MARGIN = 150_000  # undrawn HELOC room -- never drawn in this scenario (#577 target)
 
 
+def _empty_resp_history(beneficiary: str) -> dict:
+    """Issue #295: a declared, empty pre-projection REÉÉ history.
+
+    child_a is 16 at the projection start, so a positive RESP contribution now
+    requires the declaration. Empty is truthful for this fabricated household
+    (it declares no pre-2026 RESP contributions or grants) and leaves its
+    in-projection grant behaviour byte-identical.
+    """
+    return {
+        'beneficiary': beneficiary,
+        'contribution_years': [],
+        'total_contributions': 0.0,
+        'total_before_age_15': 0.0,
+        'total_cesg_received': 0.0,
+        'total_qesi_received': 0.0,
+        'total_clb_received': 0.0,
+    }
+
+
 def golden_household_config() -> dict:
     """A couple + 2 children, long-horizon (age 95), every account type.
 
@@ -123,6 +142,18 @@ def golden_household_config() -> dict:
         },
         'accounts': {
             'resp_current_balance': 40_000,
+            'resp_composition': {
+                # The default composition the engine applied before #295
+                # (50% contributions, 10% CESG, 5% QESI, remainder earnings).
+                'total_contributions': 20_000,
+                'total_cesg_received': 4_000,
+                'total_qesi_received': 2_000,
+                'investment_earnings': 14_000,
+                'beneficiary_history': {
+                    'child_a': _empty_resp_history('child_a'),
+                    'child_b': _empty_resp_history('child_b'),
+                },
+            },
             'rrsp_annual_max': 31_000,
         },
         'assumptions': {
