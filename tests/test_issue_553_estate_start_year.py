@@ -212,3 +212,56 @@ def test_resp_wind_down_refuses_without_start_year():
 def test_resp_wind_down_still_no_ops_without_children():
     rows = [YearResult(year=1, resp_balance=50_000.0)]
     assert run_invariant('resp_winds_down_after_children_age_out', rows, {}) == []
+
+
+# ============================================================================
+# Review round three: the bound must be the claim it makes, and one more
+# check decides a verdict from the year.
+# ============================================================================
+
+def _provider():
+    from tax_data import TaxDataProvider
+    return TaxDataProvider()
+
+
+@pytest.mark.parametrize('year', [46, 1, 202, 0, -1])
+def test_the_tax_layer_refuses_anything_but_a_four_digit_year(year):
+    """`year <= 0` was narrower than the message beside it: 46 is the shape of
+    the projection offset and used to come back as a real barème."""
+    with pytest.raises(ValueError, match='not a taxation year'):
+        _provider()._load_year(year, 'canada', 'quebec')
+
+
+@pytest.mark.parametrize('province', PROVINCES)
+def test_a_horizon_offset_start_year_is_refused(province):
+    with pytest.raises(ValueError, match='start_year'):
+        run_invariant(CHECK, _rows(), _ctx(province, start_year=46))
+
+
+def _mortgage_rows():
+    """Opening 300k, 10k principal a year, force-zeroed in the 2028 sale."""
+    return [
+        YearResult(year=1, mortgage_balance=300_000.0, mortgage_principal=0.0),
+        YearResult(year=2, mortgage_balance=290_000.0, mortgage_principal=10_000.0),
+        YearResult(year=3, mortgage_balance=0.0, mortgage_principal=10_000.0),
+        YearResult(year=4, mortgage_balance=0.0, mortgage_principal=0.0),
+    ]
+
+
+def test_mortgage_conservation_refuses_without_start_year():
+    """The sale-year exemption is decided by the year: a zero year never
+    reaches it, so every post-sale year is reported as a break."""
+    with pytest.raises(ValueError, match='start_year'):
+        run_invariant('mortgage_conserves_principal', _mortgage_rows(),
+                      {'opening_mortgage_balance': 300_000.0,
+                       'principal_sale': {'year': 2028}})
+
+
+def test_mortgage_conservation_still_no_ops_without_a_mortgage():
+    assert run_invariant('mortgage_conserves_principal', [], {}) == []
+
+
+def test_mortgage_conservation_still_exempts_the_sale_years():
+    ctx = {'start_year': 2026, 'opening_mortgage_balance': 300_000.0,
+           'principal_sale': {'year': 2028}}
+    assert run_invariant('mortgage_conserves_principal', _mortgage_rows(), ctx) == []

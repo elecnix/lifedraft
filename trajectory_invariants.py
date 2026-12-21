@@ -69,12 +69,19 @@ That no-op rule covers context that *gates applicability*: no
 no RESP to wind down. It does NOT cover context without which the check would
 compute a *different number*: there, a no-op reports a verdict it never
 earned, and the check must refuse instead (#553, DP#32). `start_year` is such a
-key, and three checks decide a verdict from it: the estate check prices the
+key, and four checks decide a verdict from it: the estate check prices the
 deemed-disposition tax with it, ``check_rrif_minimum`` selects its
-year-versioned factor table by it, and ``check_resp_winds_down`` compares an
-absolute ``wind_down_year`` against it. A key that only *labels* a
-``Violation`` stays a no-op when absent -- a mislabelled year is cosmetic, a
-mispriced or never-fired one is not.
+year-versioned factor table by it, ``check_resp_winds_down`` compares an
+absolute ``wind_down_year`` against it, and ``check_mortgage_conserves_principal``
+compares it to the absolute ``principal_sale['year']`` to decide which years
+its ledger identity may exempt -- there a zero year skips the exemption and
+reports a false break. The question that finds them is not "who builds a tax
+config" (that missed three of the four) but **who selects a table, or compares
+an absolute year, from a declared year**. A key that only *labels* a
+``Violation`` stays a no-op when absent -- a mislabelled year is cosmetic; a
+mispriced, never-fired or falsely-broken one is not. And the year must be a
+four-digit calendar year (``require_start_year``): 0, 1 and 46 are one missing
+value wearing three different clothes.
 """
 
 from dataclasses import dataclass
@@ -426,8 +433,16 @@ def check_mortgage_conserves_principal(results, ctx):
     """
     opening = ctx.get('opening_mortgage_balance')
     if opening is None:
+        # Applicability gate: no mortgage was opened, so there is no principal
+        # to conserve.
         return []
-    start_year = ctx.get('start_year', 0)
+    # Past this gate the year DECIDES the verdict: `this_year` is compared to
+    # the absolute `principal_sale['year']` to decide which years the ledger
+    # identity may exempt. A zero year never reaches the sale year, so the
+    # exemption never fires and every post-sale year is reported as a break --
+    # the #553 defect with the opposite sign, a false refusal instead of a
+    # silent pass, and the same cure (#553, DP#32).
+    start_year = require_start_year(ctx, 'mortgage_conserves_principal')
     tol = ctx.get('tolerance', 1.0)
     sale = ctx.get('principal_sale')
     sale_year = None
@@ -862,8 +877,15 @@ def require_start_year(ctx: Dict[str, Any], check_name: str) -> int:
     cosmetic defect, a mis-priced one is the defect.
     """
     start_year = ctx.get('start_year')
+    # Four digits, not merely positive: 0, 1 and 46 are all the same missing
+    # value wearing different clothes. 46 is the shape of the projection offset
+    # (`start_year + i` with the index leaking out); 1 is a horizon position.
+    # Pricing either against a bareme is #553 with a different sentinel, and a
+    # message that promises four digits must be backed by a check that
+    # enforces four digits (review, tax_data.py).
     if (start_year is None or isinstance(start_year, bool)
-            or not isinstance(start_year, int) or start_year <= 0):
+            or not isinstance(start_year, int)
+            or not 1000 <= start_year <= 9999):
         raise ValueError(
             f"invariant {check_name!r} needs ctx['start_year'] -- the "
             f"projection's first calendar year -- to price the tax in each "
@@ -874,7 +896,10 @@ def require_start_year(ctx: Dict[str, Any], check_name: str) -> int:
             f"ctx['start_year'] = config.start_year -- run_path_ctx() already "
             f"does -- and note that a missing year is a refusal, not a no-op: "
             f"skipping the check would report a green verdict that was never "
-            f"earned."
+            f"earned. {start_year!r} is neither a calendar year nor an "
+            f"absence: a four-digit year (1000-9999) is required, so a "
+            f"horizon offset or a 0/1/2 index is refused exactly like a "
+            f"missing key."
         )
     return start_year
 
