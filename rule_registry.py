@@ -776,6 +776,12 @@ class YearWorkingState:
     # rules_drawdown._settle_rrif_spending_slice; threaded onto YearResult.
     rrif_slice_netted: float = 0.0
     rrif_slice_unfunded: float = 0.0
+    # Issue #537: the part of ``rrif_slice_unfunded`` that the remaining drawable
+    # balance delivers when it is liquidated for the slice (after tax), priced
+    # by the solvency waterfall's own sources. ``unfunded - covered`` is what the
+    # household went without, and that is what ``drawdown_shortfall`` books.
+    # 0.0 in a year where nothing was left to liquidate.
+    rrif_slice_covered: float = 0.0
     # Issue #825: per-spouse taxable draw the discretionary drawdown recognized
     # this year (set in apply_retirement_drawdown), so the forced RRIF minimum
     # re-brackets its own forced slice on top of it — 0.0 when no discretionary

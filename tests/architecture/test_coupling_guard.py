@@ -160,10 +160,12 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      #491 added ws.rrif_slice_netted and ws.rrif_slice_unfunded,
     #      written by rrif_minimum; #525 added ws.credits_applied_primary
     #      and ws.credits_applied_spouse, written by credits and read by
-    #      solvency).
+    #      solvency); #537 added ws.rrif_slice_covered, written by
+    #      rrif_minimum and threaded onto YearResult for the shortfall
+    #      invariant to subtract).
     #  26: fields written by >1 source module (module-level multi-writers).
-    assert total_fields == 268, (
-        f"expected 268 ws fields, got {total_fields} -- the scanner missed "
+    assert total_fields == 269, (
+        f"expected 269 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )

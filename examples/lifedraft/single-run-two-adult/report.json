@@ -2,8 +2,8 @@
   "engine_entry": "input_contract.load_and_map -> SimulationConfig.from_dict -> FamilySimulation(config, adapter=CanadaAdapter(config)).run()",
   "mode": "simulate",
   "projection": {
-    "full_report_bytes": 339912,
-    "full_report_digest": "sha256:842092b9e9041bb922385d93332226a8632b0ed802f3aeee6b2c6ca2a41b4d04",
+    "full_report_bytes": 341162,
+    "full_report_digest": "sha256:7f320a916ef68cb664d0d2e890adb2f24956cc8fd92064a668b127484f0348be",
     "function": "tools/examples.py::project_simulation",
     "series_columns": [
       "year",
@@ -1245,6 +1245,7 @@
     "resp_eap_paid": 0.0,
     "resp_pse_paid": 0.0,
     "retirement_income": 218668.48651058713,
+    "rrif_slice_covered": 0.0,
     "rrif_slice_netted": 46402.72,
     "rrif_slice_unfunded": 0.0,
     "rrsp_contribution_refused_own": 0,

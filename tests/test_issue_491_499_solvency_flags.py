@@ -86,14 +86,35 @@ def _overspending_household(spend: int, horizon_age: int | None = None,
 # $3,001.16 of the spouse's RRSP, which cannot cover the $5,435.05 netted RRIF
 # slice it owes, so the gap goes to the solvency waterfall -- which prices the
 # liquidation's tax, drains that $3,001.16 and still reports $3,204.89
-# uncovered -- while the drawdown summary reports no gap (its
-# ``_settle_rrif_spending_slice`` gate is ``remaining balance <= 1``). That
-# partial-coverage edge is a #491-class question of its own, reported with #530
-# rather than fixed there (it is a behaviour change outside #530's scope).
+# uncovered -- while the drawdown summary reported no gap (its
+# ``_settle_rrif_spending_slice`` gate was ``remaining balance <= 1``).
 # 235,000 keeps three neighbouring points on the exhausted edge this test is
 # about: it passed at 220,000-260,000 for both variants, and 240,000 is the
 # only point in that band that lands on the partial edge.
 _SPENDS = (230_000, 235_000, 250_000)
+
+# Issue #537: the partial-coverage point itself, kept as its own declared
+# fixture rather than folded back into _SPENDS -- it tests the other boundary
+# (a balance that remains but cannot cover the slice), and mixing the two would
+# make one parametrisation assert two different mechanisms.
+_PARTIAL_SPEND = 240_000
+
+
+def _truncated_at_first_ruin(spend: int, with_cash: bool):
+    """Run the full horizon, then re-run with the HORIZON ending on the first
+    ruined year, so the ruin lands in the terminal year exactly as in the
+    report. Returns that truncated trajectory."""
+    full = _run_golden(_overspending_household(spend, with_cash=with_cash))
+    first_ruin = next((r.year for r in full if r.ruined), None)
+    assert first_ruin is not None, (
+        f"spend {spend} no longer ruins the household; re-examine the fixture")
+    # Relative year N (1-indexed) is calendar START_YEAR + N - 1.
+    terminal_age = START_YEAR + first_ruin - 1 - PRIMARY_BIRTH
+    truncated = _run_golden(_overspending_household(
+        spend, horizon_age=terminal_age, with_cash=with_cash))
+    assert truncated[-1].year == first_ruin
+    assert truncated[-1].ruined, "the ruin must land in the terminal year"
+    return truncated
 
 
 @pytest.mark.parametrize('with_cash', (False, True), ids=('invested', 'cash_share'))
@@ -139,6 +160,59 @@ def test_a_projection_ruined_in_its_final_year_reports_the_drawdown_shortfall(
     assert drawdown['total_unmet'] > 0.0
     assert drawdown['total_unmet'] == pytest.approx(
         solvency['uncovered_shortfall'], abs=1.0)
+
+
+def test_the_terminal_verdict_charges_the_slice_the_remaining_balance_cannot_cover():
+    """Issue #537: the partial-coverage boundary of #491.
+
+    In this terminal year a drawable balance REMAINS, so the exhausted gate in
+    ``_settle_rrif_spending_slice`` does not fire and nothing was booked -- the
+    drawdown summary said ``exhausted: false, total_unmet: 0.0`` while the
+    solvency waterfall drained that balance, priced the tax of liquidating it,
+    and reported an uncovered shortfall. The two summaries disagreed about the
+    same year.
+
+    The verdict must count the part of the netted slice the remaining balance
+    cannot cover AFTER the tax of liquidating it: not the whole slice (that
+    would over-state unmet spending by the liquidation's tax, and the #491
+    agreement would fail in the other direction), and not zero (the gap the
+    household actually bore).
+    """
+    truncated = _truncated_at_first_ruin(_PARTIAL_SPEND, with_cash=True)
+    terminal = truncated[-1]
+
+    # The fixture must be on the boundary this issue is about: the year owes a
+    # netted RRIF slice it did not deliver, and something was left to draw.
+    assert terminal.rrif_slice_unfunded > 1.0, (
+        "the fixture no longer leaves an unfunded RRIF slice; re-examine it")
+
+    solvency = summarize_solvency(truncated)
+    drawdown = summarize_drawdown_shortfall(truncated)
+    assert solvency['ruined'] is True
+
+    assert drawdown['exhausted'] is True, (
+        f"ruined in the terminal year {terminal.year} with "
+        f"uncovered_shortfall={solvency['uncovered_shortfall']:.2f}, but the "
+        f"drawdown summary reports exhausted=False (#537)")
+    assert drawdown['first_shortfall_year'] == terminal.year
+    assert drawdown['total_unmet'] == pytest.approx(
+        solvency['uncovered_shortfall'], abs=1.0)
+
+    # PARTIAL coverage, not exhaustion: the remaining balance funded part of
+    # the slice, so the unmet amount is strictly less than the slice itself.
+    # Booking the whole gross slice would fail here.
+    assert 0.0 < drawdown['total_unmet'] < terminal.rrif_slice_unfunded
+
+    # ... and the year carries the split, so the invariant can subtract it.
+    assert terminal.rrif_slice_covered > 0.0, (
+        "the year must record what the remaining balance's liquidation delivered")
+
+    # ... and the years the remaining balance COULD cover stay un-exhausted:
+    # a fix that booked a shortfall whenever a slice went unfunded would turn
+    # every one of them into a false exhaustion.
+    earlier = [r for r in truncated if r.year < terminal.year]
+    assert earlier
+    assert [r.year for r in earlier if r.drawdown_shortfall != 0.0] == []
 
 
 @pytest.mark.parametrize('spend', _SPENDS)
