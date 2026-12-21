@@ -367,3 +367,19 @@ def test_rerun_with_modified_order_catches_management_fee_misorder(inventory: _I
     assert any(v.field == "management_fee" for v in violations), (
         "management_fee reordering was not detected"
     )
+
+
+@pytest.mark.parametrize("moved", ["rrsp_refund_heloc_paydown", "contributions"])
+def test_the_refund_cannot_spend_tfsa_room_before_contributions_opens_it(
+        inventory: _Inventory, moved):
+    """Issue #306: both rules WRITE ``ws.new_tfsa_p_room``, so neither is a pure
+    reader and that field alone does not order them. The chain contributions ->
+    rrsp_ledger -> rrsp_deduction -> refund does: any order that puts the refund
+    first breaks one of its links, whichever of the two rules moved."""
+    order = [name for name in sr.RULE_ORDER if name != moved]
+    if moved == "contributions":
+        order.insert(order.index("rrsp_refund_heloc_paydown") + 1, moved)
+    else:
+        order.insert(order.index("contributions"), moved)
+    assert order.index("rrsp_refund_heloc_paydown") < order.index("contributions")
+    assert _check_ordering(inventory, order=order)
