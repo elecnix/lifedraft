@@ -540,7 +540,7 @@ def _mortgage_prepayment_penalty(where: str, liab: Dict, amount: float,
         is_open=is_open)["total_penalty"]
 
 
-def map_loan_prepayments(doc: Dict, heloc: Optional[Dict], principal: Optional[Dict],
+def map_loan_prepayments(doc: Dict, heloc: Optional[Dict], mortgage: Optional[Dict],
                          horizon_end: Optional[int]) -> List[Dict[str, Any]]:
     """``decisions.loan_prepayments[]`` -> the internal ``loan_prepayments`` list.
 
@@ -552,6 +552,10 @@ def map_loan_prepayments(doc: Dict, heloc: Optional[Dict], principal: Optional[D
     horizon (the fold would never reach it), a duplicate id. The checks that
     need the year's own balance (a revolving line's balance moves) run in the
     fold's ``loan_prepayment`` rule instead.
+
+    ``heloc`` and ``mortgage`` are the facilities ``resolve_liability_facilities``
+    returned -- the ones the engine carries. A target is checked against them, not
+    against a second reading of which liability that should be (DP#9).
 
     Returns ``[]`` when none is declared; the caller then keeps the key out of
     the internal shape so a household without one round-trips unchanged.
@@ -592,17 +596,23 @@ def map_loan_prepayments(doc: Dict, heloc: Optional[Dict], principal: Optional[D
                     f"liability (DP#32).")
             target_kind = "heloc"
         elif kind == "mortgage":
-            mortgages = [m for m in doc["liabilities"] if m["kind"] == "mortgage"]
-            if len(mortgages) > 1 or principal is None or \
-                    liabilities[target].get("collateral") != principal["id"]:
+            # At least this target is a declared mortgage, so the engine has
+            # resolved a facility (or refused the document).
+            tranches = [m["id"] for m in doc["liabilities"]
+                        if m["kind"] == "mortgage"
+                        and m.get("collateral") == mortgage["collateral"]]
+            if target not in tranches:
                 raise ContractAdaptationError(
-                    f"{where} targets mortgage {target!r}, but the amortization "
-                    f"schedule the engine computes is the principal residence's "
-                    f"single mortgage (declared mortgages: "
-                    f"{[m['id'] for m in mortgages]}; principal: "
-                    f"{principal['id'] if principal else None!r}). A repayment "
-                    f"against a tranche or another property's mortgage would "
-                    f"reduce the wrong balance (DP#32).")
+                    f"{where} targets mortgage {target!r}, but the mortgage the "
+                    f"engine amortizes is {mortgage['id']!r}; a repayment "
+                    f"against another property's mortgage would reduce the "
+                    f"wrong balance (DP#32).")
+            if len(tranches) > 1:
+                raise ContractAdaptationError(
+                    f"{where} targets {target!r}, one tranche of a mortgage split "
+                    f"into {tranches}. The engine amortizes their sum on one "
+                    f"schedule, so a tranche has no balance of its own to reduce "
+                    f"(DP#32).")
             target_kind = "mortgage"
         else:
             # Every other kind is a closed-end consumer loan, which

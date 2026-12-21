@@ -329,13 +329,16 @@ def test_open_term_mortgage_prepayment_pays_no_penalty():
     assert _at(prepaid, PREPAY_YEAR).loan_prepayment_penalty == 0.0
 
 
-def test_mortgage_that_is_not_the_principals_is_refused():
+def test_a_mortgage_that_is_not_the_engines_is_refused():
+    """With the principal residence mortgaged, a second mortgage is not the one
+    the engine amortizes, so a lump against it is refused, naming both."""
     doc = _mortgage_doc(_arm())
-    for liab in doc["liabilities"]:
-        if liab["id"] == "mortgage_main":
-            liab["collateral"] = None
+    other = copy.deepcopy(_liability(doc, "mortgage_main"))
+    other.update(id="mortgage_other", collateral=None)
+    doc["liabilities"].append(other)
+    doc["decisions"]["loan_prepayments"][0]["target"] = "mortgage_other"
     with pytest.raises(contract_errors.ContractAdaptationError,
-                       match="mortgage_main"):
+                       match="mortgage_other.*mortgage_main"):
         ic.to_internal_config(doc)
 
 
@@ -362,3 +365,38 @@ def test_a_zero_non_reg_prepayment_is_the_do_not_prepay_arm():
     assert _at(zero, PREPAY_YEAR).non_reg_balance == pytest.approx(
         _at(base, PREPAY_YEAR).non_reg_balance)
     assert _at(zero, PREPAY_YEAR).loan_prepayment == 0.0
+
+
+# -- review of #545: the mortgage the engine amortizes is the one to prepay ----
+
+def _liability(doc, liab_id):
+    return next(l for l in doc["liabilities"] if l["id"] == liab_id)
+
+
+def test_a_mortgage_without_collateral_is_prepaid_when_it_is_the_engines():
+    """A legacy mortgage that declares no ``collateral`` is still the one the
+    engine amortizes (``resolve_liability_facilities``' fallback lookup)."""
+    def doc(pre):
+        d = _mortgage_doc(pre)
+        _liability(d, "mortgage_main")["collateral"] = None
+        return d
+    base, prepaid = _run(doc(None)), _run(doc(_arm()))
+    assert (_at(base, PREPAY_YEAR).mortgage_balance
+            - _at(prepaid, PREPAY_YEAR).mortgage_balance) >= PREPAY
+
+
+def test_a_tranche_of_a_multi_tranche_mortgage_is_refused():
+    """The engine amortizes the SUM of the tranches on one schedule, so a lump
+    against one tranche has no balance of its own to reduce."""
+    doc = _mortgage_doc(_arm())
+    second = copy.deepcopy(_liability(doc, "mortgage_main"))
+    second["id"] = "mortgage_b"
+    # two halves of one charge, so the document passes the charge-limit check
+    for tranche in (_liability(doc, "mortgage_main"), second):
+        tranche["balance"]["amount"] = 100_000
+    doc["liabilities"].append(second)
+    for target in ("mortgage_main", "mortgage_b"):
+        doc["decisions"]["loan_prepayments"][0]["target"] = target
+        with pytest.raises(contract_errors.ContractAdaptationError,
+                           match="tranche"):
+            ic.to_internal_config(doc)
