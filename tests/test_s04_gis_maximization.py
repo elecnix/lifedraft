@@ -32,7 +32,7 @@ names, no real data):
      ineligible: countable income far above the single elimination threshold
      of ~$7,452 = $4,000 exemption + $1,726 max / 0.50).
   3. The GOLDEN household (``golden_household_config``) is GIS-ineligible and
-     its terminal ``total_assets`` is byte-exact ``9709753.139463063`` -- GIS
+     its terminal ``total_assets`` is byte-exact ``10830487.451331832`` -- GIS
      wiring is a no-op there (DP#32).
 
 The pre-65 RRSP->TFSA preservation MANEUVER is deliberately NOT implemented here
@@ -232,7 +232,7 @@ class TestGISWiredIntoFold(unittest.TestCase):
     def test_golden_invariant_unchanged(self):
         """The golden household is GIS-ineligible -> GIS wiring is a no-op.
 
-        Terminal total_assets must stay byte-exact 9709753.139463063 (DP#32:
+        Terminal total_assets must stay byte-exact 10830487.451331832 (DP#32:
         the golden household's prior-year countable income is always far above
         the GIS threshold, so gis_income == 0 across all 46 years).
         """

@@ -532,14 +532,14 @@ class TestGoldenHouseholdIsByteExact:
         rs = _run(golden_household_config())
         # The canonical golden on `main` at the time of this PR (moved by #1046,
         # which wired the RESP annual allocation + RESPChild lifetime state --
-        # see AGENTS.md `The golden invariant`). Pinned so the #1065 fix, which
-        # touches no engine file, is proven not to move it; if `main` moves the
-        # golden again under this branch, update this constant in the SAME PR
-        # (the byte-exact guard is structural, not a magic number).
+        # see AGENTS.md `The golden invariant`). Pinned so that a change which
+        # is not supposed to reach the engine is proven not to move it; if a
+        # later PR moves the golden, update this constant in the SAME PR (the
+        # byte-exact guard is structural, not a magic number).
         assert rs[-1].total_assets == 10830487.451331832, (
             f"golden terminal total_assets {rs[-1].total_assets!r} != "
-            f"9709753.139463063 -- the #1065 fix must not move the golden "
-            f"household (the diff touches no engine file)")
+            f"10830487.451331832 -- the diff must not move the golden household "
+            f"beyond what its own rationale declares")
 
     def test_golden_min_after_tax_estate_score_follows_the_die_with_zero_formula(self):
         """Issue #1081 redefined the score as ``-drawable_after_tax - debts -
