@@ -212,7 +212,9 @@ def test_seam_inventory(inventory: _Inventory):
             if preceding:
                 seam_pairs.add((preceding[-1], consumer))
 
-    # 60: #513 added the `loan_prepayment` rule, which adds five seams --
+    # 61: #513 added the `loan_prepayment` rule, which adds six seams (one of
+    #      them mortgage -> loan_prepayment, the check that the schedule applied
+    #      the declared lump) --
     # consumer_loans -> loan_prepayment (the end balance it reduces),
     # loan_prepayment -> solvency (the cash repaid is an outflow) and
     # loan_prepayment -> amt / capital_loss / superficial_loss (the realised gain
@@ -221,8 +223,8 @@ def test_seam_inventory(inventory: _Inventory):
     # which adds two seams -- tuition_credit -> credits (the non-refundable
     # floor is taken against what tuition left) and credits -> solvency (the
     # cash-flow identity counts the post-credit after-tax income.)
-    assert len(seam_pairs) == 60, (
-        f"expected 60 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    assert len(seam_pairs) == 61, (
+        f"expected 61 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

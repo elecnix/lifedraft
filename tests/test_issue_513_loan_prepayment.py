@@ -434,3 +434,38 @@ def test_the_amt_base_holds_the_taxable_slice_of_the_prepayment_gain(monkeypatch
     # taxable income must move by exactly the extra taxable gain
     assert (large["taxable_income"] - small["taxable_income"]
             ) == pytest.approx(slice_large - slice_small)
+
+
+
+# -- review of #545: a lump the schedule never applies must not cost cash ------
+
+def test_a_mortgage_prepayment_dated_after_the_payoff_raises():
+    """The schedule stops at the payoff month, so a later lump is never read."""
+    doc = _mortgage_doc(_arm(amount=1_000, year=2030))
+    main = _liability(doc, "mortgage_main")
+    main["balance"]["amount"] = 20_000
+    main["amortization"]["years"] = 2
+    with pytest.raises(ValueError, match="pay_line"):
+        _run(doc)
+
+
+def test_a_mortgage_prepayment_dated_after_the_home_is_sold_raises():
+    doc = _mortgage_doc(_arm(amount=1_000, year=2030))
+    home = next(p for p in doc["properties"] if p["kind"] == "principal")
+    home["sale"] = {"date": "2028-06-01", "selling_costs": 0}
+    with pytest.raises(ValueError, match="pay_line"):
+        _run(doc)
+
+
+def test_the_optimizer_engine_prepays_the_same_mortgage():
+    """``optimizer.Optimizer`` builds its own amortization schedule; the lump
+    must reach that one too, or the ranking charges cash and retires no debt."""
+    from optimizer import GridOptimizer
+    from strategy import list_strategies
+    strategy = next(iter(list_strategies().values()))
+    balances = {}
+    for name, pre in (("base", None), ("prepaid", _arm())):
+        cfg = SimulationConfig.from_dict(ic.to_internal_config(_mortgage_doc(pre)))
+        results, _ = GridOptimizer(cfg)._run_simulation(cfg, strategy)
+        balances[name] = _at(results, PREPAY_YEAR).mortgage_balance
+    assert balances["base"] - balances["prepaid"] >= PREPAY

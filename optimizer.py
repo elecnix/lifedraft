@@ -34,6 +34,7 @@ from charge_limits import (
     ReadvanceableWithoutPropertyError,
 )
 from scenario_overlay import apply_ltv_overlay
+from loan_prepayment import mortgage_lump_sums
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #681: the run-path charge guard, asserted by BOTH folds (this one and
@@ -565,6 +566,9 @@ class Optimizer:
             amortization_years=config.amortization_years,
             projection_months=config.projection_years * 12,
             readvance_smith=False,  # readvance handled by simulate_year_pure
+            # Issue #513: the same dated lump sums FamilySimulation.amort applies.
+            lump_sums=mortgage_lump_sums(
+                config.loan_prepayments, config.start_year),
         )
         self._amort = amort
         self._amort_annual = annual_summary(amort)

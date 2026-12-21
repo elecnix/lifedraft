@@ -18,7 +18,7 @@ Split out of ``simulation_rules.py``; the rule bodies are unchanged.
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from rule_registry import RuleContext, YearWorkingState, rule
 
@@ -147,7 +147,8 @@ def apply_loan_prepayment(ws: YearWorkingState, ctx: RuleContext) -> bool:
     * A MORTGAGE target is NOT reduced here: its lump sum is already in the
       amortization schedule the ``mortgage`` rule read (payment kept, amortization
       shortened -- see ``rate_model.amortization_schedule``), so this rule only
-      books the cash.
+      books the cash, once it has checked that the schedule really applied the
+      lump (:func:`_check_mortgage_lumps_applied`).
     * ``source='savings'``: ``loan_prepayment.carve_from_savings`` already took
       the dollars (plus any break penalty) out of this year's contributions, so
       money is conserved.
@@ -166,7 +167,9 @@ def apply_loan_prepayment(ws: YearWorkingState, ctx: RuleContext) -> bool:
     repaid = 0.0
     cash = 0.0
     penalties = 0.0
-    for pre in due_in_year(ctx.config.loan_prepayments, ctx.calendar_year):
+    due = due_in_year(ctx.config.loan_prepayments, ctx.calendar_year)
+    _check_mortgage_lumps_applied(ws, ctx, due)
+    for pre in due:
         amount = pre['amount']
         penalty = pre['penalty']
         kind = pre['target_kind']
@@ -179,7 +182,7 @@ def apply_loan_prepayment(ws: YearWorkingState, ctx: RuleContext) -> bool:
             balance = ws.new_consumer_loan_balances[idx]
             where = f"consumer loan {pre['target']!r}"
         else:
-            balance = None  # the schedule already refused an over-balance lump
+            balance = None  # checked against the schedule, before this loop
         if balance is not None:
             if amount > balance + 1e-6:
                 raise ValueError(
@@ -201,6 +204,25 @@ def apply_loan_prepayment(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.loan_prepayment_cash = cash
     ws.loan_prepayment_penalty = penalties
     return repaid > 0
+
+
+def _check_mortgage_lumps_applied(ws: YearWorkingState, ctx: RuleContext,
+                                  due: List[Dict[str, Any]]) -> None:
+    """Refuse a mortgage prepayment that retired no debt (issue #513).
+
+    The schedule raises on a lump larger than the balance left in its month, but
+    it ends at the payoff month and so never reads a lump dated later, and it
+    knows nothing of a sale of the home, which discharges the mortgage outside
+    it. In both cases the cash would leave the household against no debt."""
+    names = [p['id'] for p in due if p['target_kind'] == 'mortgage']
+    declared = sum(p['amount'] for p in due if p['target_kind'] == 'mortgage')
+    applied = ws.mortgage_prepayment if ws.opening_mortgage_balance > 0 else 0.0
+    if declared > applied + 1e-6:
+        raise ValueError(
+            f"loan prepayment(s) {names} repay {declared:,.2f} on the mortgage in "
+            f"{ctx.calendar_year}, but only {applied:,.2f} reached it: the "
+            f"mortgage is already paid off or discharged by then. It is refused, "
+            f"not charged to cash for nothing (issue #513, DP#32).")
 
 
 def _sell_non_reg_for(ws: YearWorkingState, ctx: RuleContext, pre: Dict[str, Any],
