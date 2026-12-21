@@ -97,7 +97,12 @@ _SPENDS = (230_000, 235_000, 250_000)
 # fixture rather than folded back into _SPENDS -- it tests the other boundary
 # (a balance that remains but cannot cover the slice), and mixing the two would
 # make one parametrisation assert two different mechanisms.
-_PARTIAL_SPEND = 240_000
+#
+# Issue #306 (the RRSP refund is household cash) leaves this household more to
+# retire on, so the edge moved from 240,000 to 249,000 for the cash-share
+# variant. The terminal year there leaves $5,914.71 of its RRIF slice unfunded,
+# and liquidating what remains covers $5,127.82 of it.
+_PARTIAL_SPEND = 249_000
 
 
 def _truncated_at_first_ruin(spend: int, with_cash: bool):

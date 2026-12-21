@@ -233,7 +233,7 @@ class TestInsolvencyReachability:
             spending_target=500_000, liquidate=True,
             sm_fmv=2_000_000, sm_acb=1_000_000, sm_heloc=200_000)
         estate = compute_after_tax_estate(rs, cfg)
-        assert rs[-1].sm_heloc_balance == 0.0  # the #1032 unwind repaid it
+        assert rs[-1].sm_heloc_balance == pytest.approx(0.0, abs=1e-6)  # the #1032 unwind repaid it (to float dust)
         assert rs[-1].sm_investment_balance == 0.0
         assert estate.net_estate > 0.0  # the house remains -> solvent
         assert not estate.insolvent
@@ -532,14 +532,14 @@ class TestGoldenHouseholdIsByteExact:
         rs = _run(golden_household_config())
         # The canonical golden on `main` at the time of this PR (moved by #1046,
         # which wired the RESP annual allocation + RESPChild lifetime state --
-        # see AGENTS.md `The golden invariant`). Pinned so the #1065 fix, which
-        # touches no engine file, is proven not to move it; if `main` moves the
-        # golden again under this branch, update this constant in the SAME PR
-        # (the byte-exact guard is structural, not a magic number).
-        assert rs[-1].total_assets == 9709753.139463063, (
+        # see AGENTS.md `The golden invariant`). Pinned so that a change which
+        # is not supposed to reach the engine is proven not to move it; if a
+        # later PR moves the golden, update this constant in the SAME PR (the
+        # byte-exact guard is structural, not a magic number).
+        assert rs[-1].total_assets == 10830487.451331832, (
             f"golden terminal total_assets {rs[-1].total_assets!r} != "
-            f"9709753.139463063 -- the #1065 fix must not move the golden "
-            f"household (the diff touches no engine file)")
+            f"10830487.451331832 -- the diff must not move the golden household "
+            f"beyond what its own rationale declares")
 
     def test_golden_min_after_tax_estate_score_follows_the_die_with_zero_formula(self):
         """Issue #1081 redefined the score as ``-drawable_after_tax - debts -

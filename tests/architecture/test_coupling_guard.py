@@ -165,14 +165,17 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      invariant to subtract; #513 added ws.loan_prepayment_applied/_cash/_penalty/_tax/
     #      _realized_gain/_taxable, written by loan_prepayment, and
     #      ws.mortgage_prepayment, written by mortgage).
-    #  26: fields written by >1 source module (module-level multi-writers).
+    #  28: fields written by >1 source module (module-level multi-writers;
+    #      #306 added ws.new_tfsa_p_room and ws.new_tfsa_sp_room, which
+    #      rrsp_refund_heloc_paydown now draws down when the refund fills TFSA
+    #      room, beside rules_contributions that opens and resets them).
     assert total_fields == 276, (
         f"expected 276 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
-    assert multi_module_writers == 26, (
-        f"expected 26 multi-module-writer fields, got {multi_module_writers}"
+    assert multi_module_writers == 28, (
+        f"expected 28 multi-module-writer fields, got {multi_module_writers}"
     )
 
 
@@ -364,3 +367,38 @@ def test_rerun_with_modified_order_catches_management_fee_misorder(inventory: _I
     assert any(v.field == "management_fee" for v in violations), (
         "management_fee reordering was not detected"
     )
+
+
+#: (writer, field, reader): what orders the RRSP refund after ``contributions``.
+_REFUND_AFTER_CONTRIBUTIONS = (
+    ("contributions", "p_rrsp_actual", "rrsp_ledger"),
+    ("rrsp_ledger", "new_ledger", "rrsp_deduction"),
+    ("rrsp_deduction", "rrsp_deduction_savings", "rrsp_refund_heloc_paydown"),
+)
+
+
+def test_the_refund_is_chained_after_contributions(inventory: _Inventory):
+    """Issue #306: both rules WRITE ``ws.new_tfsa_p_room``, so neither is a pure
+    reader and that field does not order them. This chain does. Every link must
+    be a single-writer field, the kind ``_check_ordering`` holds to 'the writer
+    precedes ALL readers'; with one link gone, the refund could spend TFSA room
+    before ``contributions`` opens it and the guard would stay green."""
+    for writer, field, reader in _REFUND_AFTER_CONTRIBUTIONS:
+        info = inventory.fields[field]
+        assert info.writers == {writer}, field
+        assert reader in info.pure_readers, field
+
+
+@pytest.mark.parametrize("moved", ["rrsp_refund_heloc_paydown", "contributions"])
+def test_a_refund_before_contributions_breaks_that_chain(
+        inventory: _Inventory, moved):
+    order = [name for name in sr.RULE_ORDER if name != moved]
+    if moved == "contributions":
+        order.insert(order.index("rrsp_refund_heloc_paydown") + 1, moved)
+    else:
+        order.insert(order.index("contributions"), moved)
+    broken = {v.field for v in _check_ordering(inventory, order=order)}
+    # The link that breaks is the moved rule's own: other seams do not count.
+    link = next(field for writer, field, reader in _REFUND_AFTER_CONTRIBUTIONS
+                if moved in (writer, reader))
+    assert link in broken

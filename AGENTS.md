@@ -120,7 +120,14 @@ count, not just the named lines.)
 
 ### The golden invariant
 
-The 46-year golden household's terminal `total_assets` is **`9709753.139463063`** (moved by #1046,
+The 46-year golden household's terminal `total_assets` is **`10830487.451331832`** (moved by #306,
+which gives the RRSP refund one home: it used to reach household money only by paying down a
+drawn personal HELOC, so the golden household, which draws none, never saw its refunds in any
+balance (about $125k of refunds over the horizon, $6k a year at first); the refund the paydown
+does not take now fills the owners' TFSA room first and the rest lands in the non-registered pot at
+book value, in the year it is received, and compounds from the next year, so terminal assets rose by
+roughly $1.12M (the refund's TFSA share grows untaxed). It previously read
+`9709753.139463063`, moved by #1046,
 which wires the RESP annual allocation's per-child contribution cap (`resp_annual_match_cap`) and
 advances each RESPChild's lifetime state (total_cesg_received, total_before_age_15, etc.) after
 each year's CESG/QESI computation — the golden household's two RESP children now accumulate
