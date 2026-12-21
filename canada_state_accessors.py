@@ -130,6 +130,10 @@ def _default_canada_state() -> dict:
         'resp_contributions': [],
         'resp_cesg': [],
         'resp_qesi': [],
+        # Issue #568: cumulative AIP transferred to RRSPs. The CRA T1172
+        # $50,000 allowance is lifetime, so it cannot live only in the
+        # per-year working state.
+        'resp_aip_rrsp_transferred': 0.0,
 
         # Smith Manoeuvre
         'readvance_heloc_balance': 0.0,

@@ -57,6 +57,9 @@ class YearResult:
     resp_eap_paid: float = 0.0
     resp_pse_paid: float = 0.0
     resp_aip_tax: float = 0.0
+    # Issue #568: the slice of an unused plan's AIP moved to an RRSP instead
+    # of being taxed immediately. It remains taxable when withdrawn.
+    resp_aip_rrsp_transfer: float = 0.0
 
     # Debt
     mortgage_balance: float = 0.0

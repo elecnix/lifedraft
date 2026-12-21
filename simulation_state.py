@@ -2593,6 +2593,8 @@ def simulate_year_pure(
         'resp_contributions': ws.new_resp_contributions,
         'resp_cesg': ws.new_resp_cesg,
         'resp_qesi': ws.new_resp_qesi,
+        # Issue #568: the lifetime AIP-to-RRSP allowance is consumed once.
+        'resp_aip_rrsp_transferred': ws.new_resp_aip_rrsp_transferred,
         'readvance_heloc_balance': ws.new_sm_heloc,
         'sm_investment_balance': ws.new_sm_investment,
         'sm_investment_cost_basis': ws.new_sm_cost_basis,
@@ -2912,6 +2914,7 @@ def simulate_year_pure(
         resp_eap_paid=ws.resp_eap_paid,
         resp_pse_paid=ws.resp_pse_paid,
         resp_aip_tax=ws.resp_aip_tax,
+        resp_aip_rrsp_transfer=ws.resp_aip_rrsp_transfer,
         non_reg_balance=ws.new_nonreg_bal,
         non_reg_acb=ws.new_nonreg_acb,
         non_reg_unrealized_gains=ws.new_nonreg_bal - ws.new_nonreg_acb,

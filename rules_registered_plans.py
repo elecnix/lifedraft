@@ -149,6 +149,7 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     (pre-computed CESG/QESI grants), not on any other rule's ``ws`` output.
     """
     from countries.canada.resp_rules import (
+        RESPCalculator,
         resp_study_window_for_child,
         resp_annual_withdrawal, resp_collapse_aip,
         eap_payment_limit, eap_limited_years,
@@ -167,6 +168,7 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     resp_eap_paid = 0.0
     resp_pse_paid = 0.0
     resp_aip_tax = 0.0
+    resp_aip_rrsp_transfer = 0.0
     fired = False
 
     for i in range(n_resp_children):
@@ -247,9 +249,38 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
             elif bal > 1e-6 and (
                     has_aged_out
                     or (not ctx.config.resp_used_for_education and ctx.calendar_year >= first_year)):
-                collapse = resp_collapse_aip(cesg_i, qesi_i, earnings_i, ctx.primary_marginal_rate)
+                lifetime_remaining = max(
+                    0.0,
+                    RESPCalculator.AIP_RRSP_TRANSFER_LIFETIME_MAX
+                    # Transfers made before this projection have no contract
+                    # field yet (#572); the counter starts at zero.
+                    - ws.opening_resp_aip_rrsp_transferred
+                    - resp_aip_rrsp_transfer,
+                )
+                collapse = resp_collapse_aip(
+                    cesg_i, qesi_i, earnings_i, ctx.primary_marginal_rate,
+                    rrsp_room=ws.new_rrsp_room + ws.new_spouse_rrsp_room,
+                    lifetime_transfer_remaining=lifetime_remaining,
+                )
+                transfer = collapse['rrsp_transfer']
+                primary_transfer = min(transfer, max(0.0, ws.new_rrsp_room))
+                spouse_transfer = transfer - primary_transfer
+                ws.new_rrsp_bal += primary_transfer
+                ws.new_rrsp_room = max(0.0, ws.new_rrsp_room - primary_transfer)
+                ws.new_spouse_rrsp_bal += spouse_transfer
+                ws.new_spouse_rrsp_room = max(
+                    0.0, ws.new_spouse_rrsp_room - spouse_transfer)
+                resp_aip_rrsp_transfer += transfer
                 resp_pse_paid += contrib_i
                 resp_aip_tax += collapse['aip_tax']
+                # Issue #568: the collapse's cash leg must reach the balance
+                # sheet, or the comparison against a transfer has no basis.
+                # Returned contributions are tax-free; the untransferred AIP
+                # arrives net of its ordinary tax and 20% additional tax.
+                # The transferred slice went to the RRSP above instead.
+                cash_proceeds = contrib_i + collapse['net_aip']
+                ws.new_nonreg_bal += cash_proceeds
+                ws.new_nonreg_acb += cash_proceeds
                 bal = 0.0
                 contrib_i = 0.0
                 cesg_i = 0.0
@@ -269,4 +300,7 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.resp_eap_paid = resp_eap_paid
     ws.resp_pse_paid = resp_pse_paid
     ws.resp_aip_tax = resp_aip_tax
+    ws.resp_aip_rrsp_transfer = resp_aip_rrsp_transfer
+    ws.new_resp_aip_rrsp_transferred = (
+        ws.opening_resp_aip_rrsp_transferred + resp_aip_rrsp_transfer)
     return fired
