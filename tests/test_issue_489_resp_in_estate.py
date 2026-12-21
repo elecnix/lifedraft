@@ -101,3 +101,21 @@ def test_net_benefit_refuses_an_resp_without_its_eap_rates():
         objective.compute_net_benefit(
             [row], {'assumptions': {'resp_eap_taxable_portion': 0.60,
                                     'oas_annual': 0.0}})
+
+
+def test_the_estate_invariant_is_a_no_op_without_the_rates_an_resp_needs():
+    """The registry's contract: a check whose context was not given returns []
+    rather than raising, so one ctx can serve every check."""
+    from trajectory_invariants import run_invariant
+    from year_result import YearResult
+    name = 'estate_value_never_exceeds_pretax_balance_sheet'
+    rows = [YearResult(year=1, resp_balance=10_000.0, total_assets=10_000.0,
+                       non_reg_acb=0.0)]
+    ctx = {'house_value': 0.0, 'start_year': 2026}
+    assert run_invariant(name, rows, ctx) == []
+
+    # With the rates, the check runs: a tolerance the estate cannot meet is a
+    # violation, so the empty list above it is a verdict and not a skip.
+    ctx['assumptions'] = {'resp_eap_taxable_portion': 0.60, 'resp_eap_tax_rate': 0.15}
+    assert run_invariant(name, rows, ctx) == []
+    assert run_invariant(name, rows, {**ctx, 'tolerance': -20_000.0})
