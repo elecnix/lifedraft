@@ -309,6 +309,10 @@ class YearWorkingState:
     opening_resp_contributions: list = field(default_factory=list)
     opening_resp_cesg: list = field(default_factory=list)
     opening_resp_qesi: list = field(default_factory=list)
+    # Issue #568: cumulative AIP transferred to RRSPs in prior simulated
+    # years. The $50,000 allowance in CRA Form T1172 is lifetime, so a second
+    # collapse sees only what earlier collapses left.
+    opening_resp_aip_rrsp_transferred: float = 0.0
     # Issue #968: the per-property rental UCC at the START of this year (the
     # closing UCC threaded from the prior year -- the UCC immediately before a
     # mid-year disposition). The prologue computes the year's CLOSING UCC in
@@ -513,6 +517,11 @@ class YearWorkingState:
     resp_eap_paid: float = 0.0
     resp_pse_paid: float = 0.0
     resp_aip_tax: float = 0.0
+    # Issue #568: this year's AIP amount transferred to an RRSP (primary's
+    # room first, then the spouse's) and the cumulative lifetime total written
+    # back to jurisdiction_state for the next year's collapse.
+    resp_aip_rrsp_transfer: float = 0.0
+    new_resp_aip_rrsp_transferred: float = 0.0
 
     # ── mortgage rule ──
     mort: dict = field(default_factory=dict)
@@ -1109,6 +1118,8 @@ class YearWorkingState:
         ws.opening_resp_contributions = canada.get('resp_contributions', [])
         ws.opening_resp_cesg = canada.get('resp_cesg', [])
         ws.opening_resp_qesi = canada.get('resp_qesi', [])
+        ws.opening_resp_aip_rrsp_transferred = canada.get(
+            'resp_aip_rrsp_transferred', 0.0)
         # Issue #968: the opening rental UCC ledger (the UCC immediately before a
         # mid-year disposition). See the field's docstring above.
         ws.opening_rental_ucc = canada.get('rental_ucc', {})

@@ -481,6 +481,10 @@ class RESPCalculator:
     # The EAP payment limits (ITA s.146.1(2)(g.1)) are year-versioned data in
     # the module-level EAP_LIMITS table, read by eap_payment_limit() (#276).
     AIP_PENALTY_RATE: float = 0.20             # 20% additional tax on AIP (accumulated income payment)
+    # CRA Form T1172, line 4: the lifetime maximum RRSP deduction room that
+    # can be used to reduce the AIP subject to the additional tax. It is a
+    # lifetime total, net of every prior year's AIP transfer (line 5).
+    AIP_RRSP_TRANSFER_LIFETIME_MAX: float = 50_000
 
     def calculate_cesg(self, contribution: float, child: RESPChild,
                        year: int, family_income: float) -> Dict:
@@ -1247,22 +1251,42 @@ def resp_annual_withdrawal(contributions: float, cesg: float, qesi: float,
 
 
 def resp_collapse_aip(cesg: float, qesi: float, earnings: float,
-                       subscriber_marginal_rate: float,
+                       subscriber_marginal_rate: float, *,
+                       rrsp_room: float,
+                       lifetime_transfer_remaining: float,
                        aip_penalty_rate: float = RESPCalculator.AIP_PENALTY_RATE) -> Dict[str, float]:
-    """Collapse an RESP that was not used for education (#578).
+    """Collapse an RESP that was not used for education (#578/#568).
 
     CESG/QESI grants are repaid to the government (never received by the
-    family). Investment earnings come out as an Accumulated Income Payment
-    (AIP), taxable to the *subscriber* at their marginal rate plus a 20%
-    additional tax (ITA s.146.1). Contributions are returned tax-free
-    separately by the caller -- they are not part of this computation.
+    family). Contributions are returned tax-free separately by the caller --
+    they are not part of this computation.
+
+    Investment earnings come out as an Accumulated Income Payment (AIP). Up to
+    ``lifetime_transfer_remaining`` dollars of that AIP may be contributed to
+    the subscriber's or spouse's RRSP, bounded by their available
+    ``rrsp_room``; that slice is not immediately taxable and is taxed when the
+    RRSP is withdrawn (ITA s.146.1; CRA Form T1172). The AIP that does not fit
+    is taxed to the *subscriber* at their marginal rate plus the additional
+    tax.
+
+    Both transfer allowances are REQUIRED keyword arguments: omitting one
+    would silently price a transfer the household cannot make (DP#32).
     """
+    earnings = max(0.0, earnings)
+    rrsp_transfer = min(
+        earnings,
+        max(0.0, rrsp_room),
+        max(0.0, lifetime_transfer_remaining),
+    )
+    taxable_aip = max(0.0, earnings - rrsp_transfer)
     grant_repayment = cesg + qesi
-    aip_tax = earnings * (subscriber_marginal_rate + aip_penalty_rate)
+    aip_tax = taxable_aip * (subscriber_marginal_rate + aip_penalty_rate)
     return {
         'grant_repayment': round(grant_repayment, 2),
+        'rrsp_transfer': round(rrsp_transfer, 2),
+        'taxable_aip': round(taxable_aip, 2),
         'aip_tax': round(aip_tax, 2),
-        'net_aip': round(earnings - aip_tax, 2),
+        'net_aip': round(taxable_aip - aip_tax, 2),
     }
 
 
