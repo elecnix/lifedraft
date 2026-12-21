@@ -118,11 +118,17 @@ def test_the_check_still_fires_when_the_estate_exceeds_the_balance_sheet():
 
 def test_run_path_ctx_supplies_a_start_year_from_the_config():
     from simulation_config import SimulationConfig
-    from trajectory_invariants import run_path_ctx
+    from trajectory_invariants import require_start_year, run_path_ctx
 
     ctx = run_path_ctx(SimulationConfig())
     assert ctx['start_year'] == SimulationConfig().start_year
-    assert ctx['start_year'] > 0
+    # The bound the invariant enforces, not merely "positive": `> 0` accepted
+    # 46, which `require_start_year` refuses (see
+    # test_a_horizon_offset_start_year_is_refused). Asserted *through the gate*
+    # rather than by restating 1000-9999 here, so a future tightening of the
+    # gate cannot leave this certification behind: a config default of 46 now
+    # makes this line fail instead of certifying a ctx whose every call raises.
+    assert require_start_year(ctx, 'run_path_ctx') == ctx['start_year']
 
 
 # ============================================================================
