@@ -53,7 +53,7 @@ def _doc(*contributions, mutate=None):
 
 def _contrib(**over):
     c = {'id': 'lump', 'contributor': 'p1', 'account': 'p1_rrsp',
-         'date': '2027-03-01', 'amount': 10000,
+         'date': '2027-03-01', 'amount': 10000, 'source': 'external',
          'deduction_timing': 'contribution_year'}
     c.update(over)
     return {k: v for k, v in c.items() if v is not None}  # None = omit the key
@@ -99,6 +99,7 @@ class TestAdapter:
         got = {e['id']: e for e in legacy['registered_contributions']}
         assert got['own'] == {'id': 'own', 'year': 2027, 'plan': 'rrsp',
                               'role': 'primary', 'amount': 10000.0,
+                              'source': 'external',
                               'deduct_from_year': 2027}
         assert (got['spousal']['role'], got['spousal']['deduct_from_year']) == ('spousal', 2031)
         assert got['sp_own']['role'] == 'spouse'
@@ -109,9 +110,9 @@ class TestAdapter:
 
     @pytest.mark.parametrize('over, match', [
         ({'account': 'p2_fhsa', 'contributor': 'p2'}, 'no FHSA deduction'),
-        ({'account': 'family_resp'}, 'RESP'),
-        ({'account': 'joint_nonreg'}, "only rrsp, spousal_rrsp and tfsa"),
-        ({'account': 'nope'}, 'not a declared account'),
+        ({'account': 'family_resp'}, 'beneficiary'),
+        ({'account': 'p2_lira'}, 'declared one-off amount can target'),
+        ({'account': 'nope'}, 'neither a declared account nor a declared liability'),
         ({'contributor': 'p2'}, 'paid by its owner'),
         ({'account': 'spousal_rrsp_p2', 'contributor': 'p2'}, 'paid by the primary'),
         ({'date': '2026-01-01'}, 'before as_of'),
@@ -214,18 +215,20 @@ class TestEngine:
 def test_declared_for_year_splits_slots_and_deferrals():
     entries = [
         {'id': 'a', 'year': 2027, 'plan': 'rrsp', 'role': 'spousal',
-         'amount': 100.0, 'deduct_from_year': 2029},
+         'amount': 100.0, 'deduct_from_year': 2029, 'source': 'external'},
         {'id': 'b', 'year': 2027, 'plan': 'tfsa', 'role': 'spouse',
-         'amount': 50.0, 'deduct_from_year': None},
+         'amount': 50.0, 'deduct_from_year': None, 'source': 'savings'},
         {'id': 'c', 'year': 2028, 'plan': 'rrsp', 'role': 'primary',
-         'amount': 7.0, 'deduct_from_year': 2028},
+         'amount': 7.0, 'deduct_from_year': 2028, 'source': 'external'},
     ]
-    amounts, deferred = declared_for_year(entries, 2027, 2026)
+    amounts, deferred, resp, external = declared_for_year(entries, 2027, 2026)
     assert amounts['spousal_rrsp'] == 100.0 and amounts['spouse_tfsa'] == 50.0
     assert amounts['primary_rrsp'] == 0.0
+    assert resp == {} and external == 100.0
     assert deferred == [{'role': 'spousal', 'amount': 100.0, 'claimable_from': 3}]
-    amounts, deferred = declared_for_year(entries, 2028, 2026)
+    amounts, deferred, resp, external = declared_for_year(entries, 2028, 2026)
     assert amounts['primary_rrsp'] == 7.0 and deferred == []
+    assert resp == {} and external == 7.0
 
 
 # ── The ledger honours the deferral ─────────────────────────────────────────
@@ -358,7 +361,7 @@ class TestAdapterDefences:
 
     def _doc(self, **over):
         c = {'id': 'x', 'contributor': 'p1', 'account': 'a',
-             'date': '2027-01-01', 'amount': 1,
+             'date': '2027-01-01', 'amount': 1, 'source': 'external',
              'deduction_timing': 'contribution_year'}
         c.update(over)
         return {'as_of': '2026-07-01', 'registered_contributions': [c],

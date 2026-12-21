@@ -1,18 +1,12 @@
-"""Issue #559: the RESP refusal cited a limitation the engine no longer has.
+"""Issue #559: the RESP refusal must not cite the terminal-wealth limitation.
 
-``registered_contributions[]`` refuses an account of kind ``resp`` for a
-reason that still holds: a family RESP cannot be attributed to one
-beneficiary through that field (the even split across every RESP child is
-#549's territory). The refusal used to print a SECOND reason -- that the RESP
-was not yet in terminal wealth or the estate -- which ``#489`` (``2ca3e74``)
-falsified when it priced the terminal RESP in the after-tax estate.
-
-Nothing in the engine can fail on that sentence: the refusal is raised either
-way, and no arithmetic depends on the text. What IS checkable is that the
-reason printed is the reason that holds, and that the falsified one is gone --
-from the refusal and from the module docstring that quoted it. This test greps
-those two places. It cannot stop a NEW stale claim being written; see the PR
-body for what does.
+Issue #489 priced the terminal RESP in the after-tax estate, so the old
+"outside terminal wealth" reason was false. Issue #549 then made a RESP arm
+bookable when it names a beneficiary, and kept a loud refusal for the case
+that remains ambiguous: a family RESP amount with no named child. This test
+keeps #559's check that the falsified claim is gone from both the refusal and
+the module docstring, and pins the reason that still holds -- the split across
+the plan's beneficiaries. It cannot stop a NEW stale claim being written.
 """
 
 import re
@@ -41,8 +35,7 @@ def _family_resp_refusal() -> str:
         'as_of': '2026-07-01',
         'registered_contributions': [{
             'id': 'c', 'contributor': 'p1', 'account': 'fam_resp',
-            'date': '2027-01-01', 'amount': 2500,
-            'deduction_timing': 'contribution_year'}],
+            'date': '2027-01-01', 'amount': 2500, 'source': 'external'}],
         'accounts': [{'id': 'fam_resp', 'kind': 'resp', 'owner': 'p1'}],
     }
     with pytest.raises(ContractAdaptationError) as refused:
@@ -51,9 +44,9 @@ def _family_resp_refusal() -> str:
 
 
 def test_the_resp_refusal_keeps_the_reason_that_holds():
-    """The even split is why the field cannot express a per-child amount."""
+    """The pooled split is why an unnamed amount cannot be attributed."""
     msg = _family_resp_refusal()
-    assert 'evenly' in msg
+    assert 'split across' in msg
     assert 'beneficiar' in msg
 
 

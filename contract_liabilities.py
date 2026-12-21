@@ -564,8 +564,19 @@ def map_loan_prepayments(doc: Dict, heloc: Optional[Dict], mortgage: Optional[Di
     """
     from datetime import date
 
-    declared = doc["decisions"].get("loan_prepayments", [])
+    declared = list(doc["decisions"].get("loan_prepayments", []))
+    # Issue #549: a registered_contributions[] arm may target a liability so the
+    # SAME declared amount can be swept across account destinations and loan
+    # principal. It becomes the existing prepayment mechanism here -- one
+    # spelling of the repayment, never a second one.
     liabilities = {liab["id"]: liab for liab in doc.get("liabilities", [])}
+    for entry in doc.get("registered_contributions", []):
+        if entry["account"] in liabilities:
+            declared.append({
+                "id": entry["id"], "target": entry["account"],
+                "amount": entry["amount"], "on": entry["date"],
+                "source": entry["source"],
+            })
     as_of = date.fromisoformat(doc["as_of"])
     seen: set = set()
     out: List[Dict[str, Any]] = []
@@ -621,12 +632,13 @@ def map_loan_prepayments(doc: Dict, heloc: Optional[Dict], mortgage: Optional[Di
             # map_consumer_loans has already mapped or refused.
             target_kind = "consumer_loan"
         if source not in PRICED_SOURCES:
+            reason = _UNPRICED_SOURCES.get(
+                source, "only savings and a non-registered sale are priced")
             raise ContractAdaptationError(
                 f"{where} funds the repayment from source={source!r}, which the "
-                f"engine cannot price yet: {_UNPRICED_SOURCES[source]}. The "
-                f"supported sources are {', '.join(PRICED_SOURCES)}; refusing "
-                f"rather than accepting a source and ignoring its tax and room "
-                f"effects (DP#32).")
+                f"engine cannot price: {reason}. The supported sources are "
+                f"{', '.join(PRICED_SOURCES)}; refusing rather than accepting "
+                f"a source and ignoring its cash-flow effects (DP#32).")
         on = date.fromisoformat(pre["on"])
         if on < as_of:
             raise ContractAdaptationError(

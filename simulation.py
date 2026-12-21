@@ -1831,7 +1831,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # out of the savings the strategy would have invested (DP#18: redirected,
     # not created); the loan_prepayment rule lowers the loan by the same sum.
     adult_annual_savings, _ = carve_from_savings(
-        adult_annual_savings, cfg.loan_prepayments, sim_year)
+        adult_annual_savings, cfg.loan_prepayments, sim_year,
+        cfg.registered_contributions)
     # Issue #859 (Part A): the LOAN-kind portion of that gift funding (a subset,
     # capped to the SAME room). It does not affect the carve or the child's
     # growth (both already use the total child_gifts) -- it is threaded onto the
@@ -1849,8 +1850,9 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # matching inflow (free_cash_invested). All zeros for a household that
     # declares none (DP#32: byte-identical fold).
     from declared_contributions import declared_for_year
-    declared, declared_deferred = declared_for_year(
-        cfg.registered_contributions, sim_year, ctx.start_year)
+    declared, declared_deferred, declared_resp, declared_external = \
+        declared_for_year(
+            cfg.registered_contributions, sim_year, ctx.start_year)
     _canada = state.jurisdiction_state.get('canada', {})
     _p_rrsp_room = adult_rrsp_slot(_canada, 0)[1]  # #700: per-adult own_room
     _s_rrsp_room = adult_rrsp_slot(_canada, 1)[1]
@@ -1886,10 +1888,49 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # receives the share that can actually earn the grant.
     _resp_ceiling = None
     _resp_split_weights = []
+    _resp_declared_by_index = [0.0] * len(ctx.resp_children)
     if ctx.resp_children:
-        _resp_ceiling = ctx.resp_calc.resp_household_ceiling(ctx.resp_children, sim_year)
+        # Issue #549: a named declared amount reaches its beneficiary ahead of
+        # the savings split. Reserve it against that child's lifetime
+        # contribution limit and grant-earning capacity, then remove only that
+        # child's weight from the annual split -- the existing sharing and
+        # grant room of the other beneficiaries stay unchanged.
+        if len(ctx.resp_children) != len(cfg.children):
+            raise ValueError(
+                "RESP child models must stay aligned with cfg.children: "
+                f"{len(ctx.resp_children)} models for {len(cfg.children)} "
+                f"declared children. A declared beneficiary cannot be matched "
+                f"to lifetime room or a grant bucket without that 1:1 order "
+                f"(#549, DP#32).")
+        capacities = [
+            ctx.resp_calc.resp_contribution_capacity(c, sim_year)[
+                'contribution_capacity']
+            for c in ctx.resp_children
+        ]
+        for i, (child, child_cfg) in enumerate(
+                zip(ctx.resp_children, cfg.children, strict=True)):
+            child_id = child_cfg.get('id')
+            named = declared_resp.get(child_id, 0.0)
+            remaining = (ctx.resp_calc.RESP_LIFETIME_CONTRIBUTION_LIMIT
+                         - child.total_contributions)
+            if named > remaining + 1e-6:
+                raise ValueError(
+                    f"registered_contributions: the declared RESP amount of "
+                    f"${named:,.2f} for {child_id!r} in {sim_year} exceeds the "
+                    f"${remaining:,.2f} of lifetime contribution room left; an "
+                    f"over-contribution is not modelled (#549, DP#32).")
+            _resp_declared_by_index[i] = named
+        # A named amount consumes only ITS beneficiary's grant-earning
+        # capacity. Subtracting the whole declaration from the household
+        # ceiling would let an over-declaration to one child erase a sibling's
+        # still-open CESG room.
+        _resp_ceiling = sum(
+            max(0.0, capacity - _resp_declared_by_index[i])
+            for i, capacity in enumerate(capacities))
         _resp_split_weights = [
-            ctx.resp_calc.resp_split_weight(c, sim_year) for c in ctx.resp_children
+            max(0.0, ctx.resp_calc.resp_split_weight(c, sim_year)
+                - _resp_declared_by_index[i])
+            for i, c in enumerate(ctx.resp_children)
         ]
 
     # ── Build FamilyState for strategy engine ──
@@ -2030,7 +2071,12 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         alloc.spouse_rrsp += declared['spouse_rrsp']
         alloc.primary_tfsa += declared['primary_tfsa']
         alloc.spouse_tfsa += declared['spouse_tfsa']
-        free_cash_invested += sum(declared.values())
+        alloc.resp += declared['resp']
+        alloc.non_reg += declared['non_reg']
+        # Issue #549: only an externally funded arm is a matching inflow. A
+        # savings-funded arm was carved from adult_annual_savings above, so
+        # counting it here would create the money a second time.
+        free_cash_invested += declared_external
 
     # ── Build allocations dict for pure function ──
     allocations = {
@@ -2074,8 +2120,13 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         # Issue #534: split by capacity (proportional), so the closed-window
         # beneficiary no longer takes half of every dollar, and pay the grant
         # with the CATCH-UP calculation so accumulated room is actually used.
-        resp_shares = ctx.resp_calc.resp_contribution_split(alloc.resp, _resp_split_weights)
-        for ch, ch_contrib in zip(ctx.resp_children, resp_shares):
+        # Issue #549: split only the savings-flow portion; the named declared
+        # amounts were reserved for their own beneficiary above.
+        _annual_resp = alloc.resp - sum(_resp_declared_by_index)
+        resp_shares = ctx.resp_calc.resp_contribution_split(
+            _annual_resp, _resp_split_weights)
+        for i, (ch, ch_contrib) in enumerate(zip(ctx.resp_children, resp_shares)):
+            ch_contrib += _resp_declared_by_index[i]
             rd = {'contribution': ch_contrib, 'cesg': 0.0, 'qesi': 0.0}
             if ch.cesg_eligible(sim_year):
                 capacity = ctx.resp_calc.resp_contribution_capacity(ch, sim_year)
@@ -2643,7 +2694,19 @@ class FamilySimulation:
         """RESP child models — lazily created from adapter."""
         if not hasattr(self, '_lazy_resp_children'):
             children = []
-            for ch in self.config.children:
+            # Issue #549: a declared RESP amount is priced against the history
+            # the contract already declares. That history is pooled in the
+            # engine state and keeps its existing even split across the plan's
+            # beneficiaries; seeding it lets the lifetime CESG/QESI caps and
+            # unused room bind instead of pretending every child starts at $0.
+            declared_resp = any(
+                e['plan'] == 'resp'
+                for e in self.config.registered_contributions)
+            canada = self._state.jurisdiction_state.get('canada', {})
+            opening_contributions = canada.get('resp_contributions', [])
+            opening_cesg = canada.get('resp_cesg', [])
+            opening_qesi = canada.get('resp_qesi', [])
+            for i, ch in enumerate(self.config.children):
                 child_birth_year = ch.get('birth_year', self.config.start_year - ch.get('age', 0) if ch.get('age', 0) > 0 else 0)
                 child = self.adapter.create_resp_child(
                     name=ch.get('name', 'Child'),
@@ -2654,8 +2717,13 @@ class FamilySimulation:
                     # from the years it models. A child who predates the
                     # projection therefore starts at the base match, never at
                     # an invented catch-up (pre-projection room is #295).
-                    room_accrual_start_year=self.config.start_year,
+                    room_accrual_start_year=(
+                        None if declared_resp else self.config.start_year),
                 )
+                if declared_resp:
+                    child.total_contributions = opening_contributions[i]
+                    child.total_cesg_received = opening_cesg[i]
+                    child.total_qesi_received = opening_qesi[i]
                 children.append(child)
             self._lazy_resp_children = children
         return self._lazy_resp_children
