@@ -154,3 +154,61 @@ def test_a_real_year_still_resolves_in_both_provinces():
     provider = default_tax_provider()
     for province in PROVINCES:
         assert provider._load_year(2026, 'canada', province).year == 2026
+
+
+# ============================================================================
+# Two findings from the Cite review of #561 that the first version of this fix
+# did not survive: an ordering bug inside the fix itself, and a docstring claim
+# narrower than the truth. Both are the same mistake -- fixing the occurrence
+# that was quoted instead of the class.
+# ============================================================================
+
+@pytest.mark.parametrize('province', PROVINCES)
+def test_an_unpriced_resp_does_not_skip_the_refusal(province):
+    """The RESP/EAP no-op used to run *before* the year refusal.
+
+    An unpriced terminal RESP is itself a pricing decision (the check's
+    docstring calls it "a different estate"), so taking the no-op first left a
+    missing ``start_year`` silent on exactly the path the file calls
+    price-affecting -- the defect, still there, one branch up.
+    """
+    rows = [YearResult(year=1, resp_balance=10_000.0, total_assets=10_000.0,
+                       non_reg_acb=0.0)]
+    ctx = {'house_value': 800_000.0, 'tax_province': province}
+    with pytest.raises(ValueError, match="ctx\\['start_year'\\]"):
+        run_invariant(CHECK, rows, ctx)
+
+
+def test_the_estate_check_still_no_ops_without_a_house():
+    """The refusal did not swallow the real applicability gate: with no
+    property there is no balance sheet to assemble, so a no-op is right."""
+    rows = [YearResult(year=1, total_assets=1_000.0)]
+    assert run_invariant(CHECK, rows, {}) == []
+
+
+def test_rrif_minimum_refuses_without_start_year():
+    """It selects a year-versioned factor table by calendar year."""
+    rows = [YearResult(year=1, primary_rrsp=500_000.0, drawdown_taxable=0.0)]
+    with pytest.raises(ValueError, match='start_year'):
+        run_invariant('rrif_minimum_fires_from_71', rows,
+                      {'primary_birth_year': 1955})
+
+
+def test_rrif_minimum_still_no_ops_without_a_birth_year():
+    rows = [YearResult(year=1, primary_rrsp=500_000.0, drawdown_taxable=0.0)]
+    assert run_invariant('rrif_minimum_fires_from_71', rows, {}) == []
+
+
+def test_resp_wind_down_refuses_without_start_year():
+    """It compares an absolute ``wind_down_year`` against ``cal_year``: a zero
+    start_year slides that onto the 0-based horizon offset, the wind-down never
+    fires, and the check reports a pass it never tested."""
+    rows = [YearResult(year=1, resp_balance=50_000.0)]
+    with pytest.raises(ValueError, match='start_year'):
+        run_invariant('resp_winds_down_after_children_age_out', rows,
+                      {'children_birth_years': [2000]})
+
+
+def test_resp_wind_down_still_no_ops_without_children():
+    rows = [YearResult(year=1, resp_balance=50_000.0)]
+    assert run_invariant('resp_winds_down_after_children_age_out', rows, {}) == []

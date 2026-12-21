@@ -68,8 +68,13 @@ That no-op rule covers context that *gates applicability*: no
 ``house_value`` means no property to check, no ``children_birth_years`` means
 no RESP to wind down. It does NOT cover context without which the check would
 compute a *different number*: there, a no-op reports a verdict it never
-earned, and the check must refuse instead (#553, DP#32). `start_year` is the
-first such key, because the estate check prices tax with it.
+earned, and the check must refuse instead (#553, DP#32). `start_year` is such a
+key, and three checks decide a verdict from it: the estate check prices the
+deemed-disposition tax with it, ``check_rrif_minimum`` selects its
+year-versioned factor table by it, and ``check_resp_winds_down`` compares an
+absolute ``wind_down_year`` against it. A key that only *labels* a
+``Violation`` stays a no-op when absent -- a mislabelled year is cosmetic, a
+mispriced or never-fired one is not.
 """
 
 from dataclasses import dataclass
@@ -567,12 +572,15 @@ def check_rrif_minimum(results, ctx):
     optional, 0 disables the spouse leg); uses ``TaxDataProvider`` for the
     year-specific age-factor table (DP#12/DP#20) -- the same data source the
     engine itself uses, so this is not a re-implementation of the rule, just
-    an independent read of the published factor table.
+    an independent read of the published factor table. An absent
+    ``start_year`` is a REFUSAL, not a no-op: the factor table is
+    year-versioned, so a zero would read the wrong year's factors (#553).
     """
-    start_year = ctx.get('start_year')
     primary_birth = ctx.get('primary_birth_year')
-    if start_year is None or primary_birth is None:
+    if primary_birth is None:
+        # Applicability gate: without a birth year there is no age to test.
         return []
+    start_year = require_start_year(ctx, 'rrif_minimum_fires_from_71')
     spouse_birth = ctx.get('spouse_birth_year', 0)
     tol = ctx.get('tolerance', 1.0)
 
@@ -621,8 +629,14 @@ def check_resp_winds_down(results, ctx):
     """
     children = ctx.get('children_birth_years')
     if not children:
+        # Applicability gate: no children, no RESP to wind down.
         return []
-    start_year = ctx.get('start_year', 0)
+    # Past this point the verdict IS a date comparison against an absolute
+    # year, so a zero start_year would slide cal_year onto the 0-based horizon
+    # offset, the wind-down would never fire, and the check would report a
+    # pass it never tested (#553).
+    start_year = require_start_year(
+        ctx, 'resp_winds_down_after_children_age_out')
     study_end_age = ctx.get('study_end_age', 25)
     threshold = ctx.get('resp_near_zero_threshold', 5_000)
     wind_down_year = max(children) + study_end_age
@@ -889,13 +903,17 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     house_value = ctx.get('house_value')
     if house_value is None:
         return []
+    # The refusal comes BEFORE the RESP no-op: that no-op is itself a pricing
+    # decision -- the docstring below calls an unpriced terminal RESP "a
+    # different estate" -- so taking it first would leave a missing
+    # start_year silent on precisely the path this check cannot price (#553).
+    start_year = require_start_year(
+        ctx, 'estate_value_never_exceeds_pretax_balance_sheet')
     assumptions = ctx.get('assumptions', {})
     if any(r.resp_balance > 0 for r in results) and any(
             assumptions.get(rate) is None
             for rate in ('resp_eap_taxable_portion', 'resp_eap_tax_rate')):
         return []
-    start_year = require_start_year(
-        ctx, 'estate_value_never_exceeds_pretax_balance_sheet')
     province = ctx.get('tax_province', 'quebec')
     tol = ctx.get('tolerance', 1.0)
 
