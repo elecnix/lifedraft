@@ -93,7 +93,8 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """
     realized_gain = (ws.drawdown_realized_capital_gain
                     + ws.solvency_realized_gain
-                    + ws.heloc_servicing_realized_gain)
+                    + ws.heloc_servicing_realized_gain
+                    + ws.loan_prepayment_realized_gain)
     # Fast no-op: with no realized gain AND no minimum-tax credit carried in,
     # neither a new minimum-tax assessment nor a recovery is possible (a year
     # with no gain has AMTI == regular taxable income, so the minimum cannot
@@ -133,8 +134,9 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # so their (still-populated) pre-retirement grown income is excluded -- else
     # a retiree realizing a large gain would have regular tax computed as if the
     # salary were still coming in, wrongly suppressing the very AMT the gain owes.
-    # The taxable (50%-included) slice of the realized gain already lives inside
-    # drawdown_taxable (#754), so it is NOT re-added.
+    # The taxable (50%-included) slice of the drawdown's realized gain already
+    # lives inside drawdown_taxable (#754), so it is NOT re-added. The HELOC
+    # servicing sale and the loan prepayment sale (#513) publish theirs apart.
     employment_income = 0.0
     if not ctx.primary_retired:
         employment_income += ctx.primary_income_pre
@@ -144,6 +146,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         employment_income
         + ws.drawdown_taxable
         + ws.heloc_servicing_taxable
+        + ws.loan_prepayment_taxable
         + ws.lif_withdrawal
         + ws.cpp_income
         + ws.oas_income

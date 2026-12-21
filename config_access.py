@@ -99,6 +99,9 @@ _INTERNAL_ROOT_ALLOWED_KEYS = {
     # services alongside the mortgage (SimulationConfig.consumer_loans ->
     # simulation_rules.apply_consumer_loans -> apply_solvency debt service).
     'consumer_loans',
+    # issue #513: declared repayments of loan principal
+    # (SimulationConfig.loan_prepayments -> loan_prepayment rule + savings carve).
+    'loan_prepayments',
     # issue #759: fixed-term, zero-interest installment obligations -- a
     # first-class committed-payment list the engine services alongside the
     # mortgage + consumer loans (SimulationConfig.installments ->

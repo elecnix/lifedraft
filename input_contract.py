@@ -89,7 +89,9 @@ from contract_decisions import (
     map_superficial_loss,
 )
 from contract_estate import _family_pre_window, _map_estate, map_insurance_premiums
-from contract_liabilities import map_consumer_loans, resolve_liability_facilities
+from contract_liabilities import (
+    map_consumer_loans, map_loan_prepayments, resolve_liability_facilities,
+)
 from contract_people import (
     _find_primary_and_spouse, _horizon_end_year, _map_child,
     _map_registered_balances, _people_by_id, admit_people, map_members,
@@ -184,6 +186,7 @@ def to_internal_config(doc: Dict) -> Dict:
                                    family_pre_window)
 
     consumer_loans = map_consumer_loans(doc)
+    loan_prepayments = map_loan_prepayments(doc, heloc, mortgage, horizon_end)
     refinance_scenarios = map_mortgage_decisions(doc, prop_cfg)
 
     accounts_cfg, lira_cfg, lsif_cfg, portfolio_cfg = map_account_pots(doc, as_of)
@@ -352,6 +355,14 @@ def to_internal_config(doc: Dict) -> Dict:
     # optional block above (DP#24/DP#32).
     if consumer_loans:
         legacy["consumer_loans"] = consumer_loans
+
+    # Issue #513: declared repayments of loan principal
+    # (decisions.loan_prepayments[] -> SimulationConfig.loan_prepayments ->
+    # the loan_prepayment rule + the savings carve in simulation.py). Mapped
+    # only when declared, so a household without one round-trips to "absent"
+    # (DP#24/DP#32).
+    if loan_prepayments:
+        legacy["loan_prepayments"] = loan_prepayments
 
     # Issue #936: deposit products (a plain HISA, a term/GIC, a promotional
     # teaser -- one generic mechanism) reach the optimizer's take/leave sweep as

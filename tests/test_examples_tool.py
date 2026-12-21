@@ -1270,6 +1270,30 @@ def test_simulate_input_problems_accepts_an_empty_grids_block():
     assert ex.simulate_input_problems(doc) == []
 
 
+def test_simulate_mode_refuses_a_swept_loan_prepayment_amount(tmp_path):
+    """Issue #513: ``amount`` is one number, so arms can only be declared in
+    ``sensitivity.sweeps`` (refused here) or malformed (refused by the schema
+    before the single run starts)."""
+    def prepay(amount):
+        def mutate(doc):
+            target = next(l["id"] for l in doc["liabilities"] if l["kind"] == "mortgage")
+            doc["decisions"]["loan_prepayments"] = [{
+                "id": "pay", "target": target, "amount": amount,
+                "on": f"{int(doc['as_of'][:4]) + 1}-03-01", "source": "savings"}]
+        return mutate
+
+    doc = _single_point_doc()
+    prepay(0)(doc)
+    assert ex.simulate_input_problems(doc) == []
+    doc["sensitivity"]["sweeps"] = {"decisions.loan_prepayments.0.amount": [0, 20_000]}
+    problems = ex.simulate_input_problems(doc)
+    assert len(problems) == 1 and "sensitivity.sweeps must be empty" in problems[0]
+
+    from contract_errors import ContractValidationError
+    with pytest.raises(ContractValidationError, match="loan_prepayments/0/amount"):
+        ex.simulate_once(_sim_input_copy(tmp_path, prepay({"arms": [0, 20_000]})))
+
+
 @pytest.mark.parametrize("shape", sorted(_SWEEP_SHAPES))
 def test_simulate_input_problems_refuses_each_sweep_shape(shape):
     doc = _single_point_doc()

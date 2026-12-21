@@ -36,7 +36,7 @@ Usage:
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, NamedTuple, Optional, Tuple
 from copy import deepcopy
 from pathlib import Path
@@ -55,6 +55,9 @@ from jurisdiction import (
 
 # Import config classes from the new module to break cycles
 from scenario_overlay import ScenarioOverlay, build_overlay_config
+from loan_prepayment import (
+    carve_from_savings, check_loan_prepayments_runnable, mortgage_lump_sums,
+)
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #681: the trajectory invariants are LIBRARY code, asserted from the
@@ -1824,6 +1827,11 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         cfg.children, getattr(cfg, 'gifts', []), child_savings_after_tax,
         state.jurisdiction_state.get('canada', {}).get('child_accounts', []))
     adult_annual_savings = annual_savings - sum(child_savings) - sum(child_gifts)
+    # Issue #513: dollars the household repays against a loan's principal come
+    # out of the savings the strategy would have invested (DP#18: redirected,
+    # not created); the loan_prepayment rule lowers the loan by the same sum.
+    adult_annual_savings, _ = carve_from_savings(
+        adult_annual_savings, cfg.loan_prepayments, sim_year)
     # Issue #859 (Part A): the LOAN-kind portion of that gift funding (a subset,
     # capped to the SAME room). It does not affect the carve or the child's
     # growth (both already use the total child_gifts) -- it is threaded onto the
@@ -2601,12 +2609,18 @@ class FamilySimulation:
     def amort(self):
         """Amortization schedule — lazily computed from adapter."""
         if not hasattr(self, '_lazy_amort'):
+            # Issue #513: declared mortgage prepayments are dated lump sums the
+            # schedule is computed WITH, so every later year's interest and
+            # balance follow from them.
+            lumps = mortgage_lump_sums(
+                self.config.loan_prepayments, self.config.start_year)
             self._lazy_amort = self.adapter.amortization_schedule(
                 principal=self.config.mortgage_balance,
                 rate_path=self.rate_path,
                 amortization_years=self.config.amortization_years,
                 projection_months=self.config.projection_years * 12,
                 readvance_smith=self.use_readvanceable,
+                lump_sums=lumps,
             )
         return self._lazy_amort
     
@@ -2774,6 +2788,9 @@ class FamilySimulation:
         check_declared_contributions_runnable(
             self.config.registered_contributions, self.start_year,
             self.config.projection_years, self.config.time_step)
+        check_loan_prepayments_runnable(
+            self.config.loan_prepayments, self.start_year,
+            self.config.projection_years)
         if self.config.time_step == 'monthly':
             return self._run_monthly()
 
@@ -2970,7 +2987,9 @@ class FamilySimulation:
                 inputs=_build_year_inputs(
                     calendar_year=self.start_year,  # issue #343: calendar year for date-computed gates
                     allocations=lump_allocations,
-                    config=cfg,
+                    # Issue #513: this step only deploys the lump; the year's own
+                    # step below applies the year's loan prepayments, once.
+                    config=replace(cfg, loan_prepayments=[]),
                     investment_return=lump_return,
                     mortgage_rate=self.rate_path.get_rate(0),
                     heloc_rate=self.heloc_path.get_heloc_rate(0, self.rate_path.rate_type),
@@ -3242,6 +3261,9 @@ class FamilySimulation:
                 cfg.children, getattr(cfg, 'gifts', []), child_savings_after_tax,
                 state.jurisdiction_state.get('canada', {}).get('child_accounts', []))
             adult_annual_savings = annual_savings - sum(child_savings) - sum(child_gifts)
+            # Issue #513: the same savings carve as simulate_year_pure's.
+            adult_annual_savings, _ = carve_from_savings(
+                adult_annual_savings, cfg.loan_prepayments, sim_year)
             # Issue #859 (Part A): the loan-kind subset of that funding, threaded
             # onto loan_funded_principal for the family balance sheet (DP#18).
             child_loans = child_loan_funded_for_year(

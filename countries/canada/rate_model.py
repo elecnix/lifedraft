@@ -383,13 +383,13 @@ def build_variable_rate_path(name: str, start_rate: float,
 # ──────────────────────────────────────────────────────
 
 def monthly_payment(principal: float, annual_rate: float, 
-                    amortization_years: int) -> float:
+                    amortization_years: float) -> float:
     """Standard mortgage monthly payment calculation.
     
     Args:
         principal: Outstanding balance
         annual_rate: Annual interest rate (decimal)
-        amortization_years: Remaining amortization
+        amortization_years: Remaining amortization; a fraction is a part-year
     
     Returns:
         Monthly payment amount
@@ -414,17 +414,36 @@ def monthly_payment(principal: float, annual_rate: float,
     return payment
 
 
+def months_to_amortize(balance: float, annual_rate: float, payment: float) -> int:
+    """Whole months a fixed ``payment`` needs to retire ``balance`` (the inverse
+    of :func:`monthly_payment`). A payment that does not cover the month's
+    interest never retires it; that is reported as a ``ValueError`` rather than
+    an infinite term."""
+    if balance <= 0:
+        return 0
+    if annual_rate <= 0:
+        return math.ceil(balance / payment)
+    r = annual_rate / 12
+    if payment <= balance * r:
+        raise ValueError(
+            f"payment {payment:,.2f} does not cover the month's interest on "
+            f"{balance:,.2f}; the balance is never retired")
+    return math.ceil(-math.log(1 - r * balance / payment) / math.log(1 + r))
+
+
 def amortization_schedule(principal: float, rate_path: RatePath,
                           amortization_years: int = 25,
                           projection_months: int = 120,
                           extra_payment: float = 0.0,
                           readvance_smith: bool = False,
-                          readvance_invest_monthly: bool = True) -> List[Dict]:
+                          readvance_invest_monthly: bool = True,
+                          lump_sums: Optional[Dict[int, float]] = None) -> List[Dict]:
     """Month-by-month amortization with rate changes.
     
     Handles:
     - Rate changes at renewal (recalculates payment)
     - Extra payments to principal
+    - Dated lump-sum prepayments (issue #513): see ``lump_sums``
     - Readvanceable mortgage: readvancing paid principal into HELOC
     
     Args:
@@ -435,6 +454,16 @@ def amortization_schedule(principal: float, rate_path: RatePath,
         extra_payment: Additional monthly principal payment
         readvance_smith: Whether to readvance paid principal for investment
         readvance_invest_monthly: Whether readvanceable investment is monthly
+        lump_sums: ``{month index: dollars}`` of principal prepaid at the END
+            of that (0-based) month, after the month's regular payment. The
+            PAYMENT is kept and the amortization shortens -- the Canadian
+            default for a lump sum -- so the schedule retires the balance
+            sooner: the remaining amortization is re-derived from the kept
+            payment, so a later renewal re-prices the shortened term, not the
+            original one. A lump larger than the balance left that month raises
+            (never clamped). It is reported on the entry as ``prepayment`` and is
+            NOT part of ``principal`` (the scheduled amount), so a readvanceable
+            line is not re-drawn by a lump the household chose to repay.
 
     Returns:
         List of dicts with monthly details
@@ -442,6 +471,12 @@ def amortization_schedule(principal: float, rate_path: RatePath,
     balance = principal
     schedule = []
     remaining_months = amortization_years * 12
+    lump_sums = lump_sums or {}
+    for lump_month in lump_sums:
+        if not 0 <= lump_month < projection_months:
+            raise ValueError(
+                f"lump sum in month {lump_month} lies outside the "
+                f"{projection_months}-month projection and would never be applied")
 
     # Calculate initial payment
     current_rate = rate_path.get_rate_month(0)
@@ -462,7 +497,10 @@ def amortization_schedule(principal: float, rate_path: RatePath,
             current_rate = new_rate
             # Recalculate payment based on remaining balance and amortization
             remaining_amort = max(1, remaining_months) / 12.0
-            payment = monthly_payment(balance, current_rate, math.ceil(remaining_amort))
+            # Months, not whole years rounded up: a prepayment can leave a term that
+            # is not a multiple of 12, and rounding it up would give back part of
+            # the shortening it bought (issue #513).
+            payment = monthly_payment(balance, current_rate, remaining_amort)
         
         # Monthly interest
         monthly_interest = balance * current_rate / 12
@@ -480,6 +518,19 @@ def amortization_schedule(principal: float, rate_path: RatePath,
         # Update balance (negative total_principal_month → balance grows)
         balance -= total_principal_month
         remaining_months -= 1
+
+        # Issue #513: a dated lump sum, after the regular payment. The payment
+        # is kept; the amortization shortens to what that payment now needs.
+        prepayment = lump_sums.get(month, 0.0)
+        if prepayment > balance + 1e-6:
+            raise ValueError(
+                f"prepayment of {prepayment:,.2f} in month {month} exceeds the "
+                f"mortgage balance {balance:,.2f} left that month; it is "
+                f"refused, not clamped (issue #513)")
+        if prepayment > 0:
+            balance = max(0.0, balance - prepayment)
+            if balance > 0:
+                remaining_months = months_to_amortize(balance, current_rate, payment)
         
         # Readvanceable mortgage: readvance principal to HELOC
         if readvance_smith and total_principal_month > 0:
@@ -497,6 +548,7 @@ def amortization_schedule(principal: float, rate_path: RatePath,
             'payment': payment,
             'interest': monthly_interest,
             'principal': total_principal_month,
+            'prepayment': prepayment,
             'balance': balance,
             'heloc_balance': heloc_balance,
             'cumulative_interest': total_interest,
@@ -527,8 +579,10 @@ def annual_summary(schedule: List[Dict]) -> List[Dict]:
                 'total_payment': 0,
                 'total_interest': 0,
                 'total_principal': 0,
+                'total_prepayment': 0,
                 'total_readvanced': 0,
-                'start_balance': entry['balance'] + entry['principal'],
+                'start_balance': entry['balance'] + entry['principal']
+                                 + entry.get('prepayment', 0.0),
                 'end_balance': entry['balance'],
                 'heloc_end': entry['heloc_balance'],
                 'rate_start': entry['rate'],
@@ -540,6 +594,7 @@ def annual_summary(schedule: List[Dict]) -> List[Dict]:
         y['total_payment'] += entry['payment']
         y['total_interest'] += entry['interest']
         y['total_principal'] += entry['principal']
+        y['total_prepayment'] += entry.get('prepayment', 0.0)
         y['end_balance'] = entry['balance']
         y['heloc_end'] = entry['heloc_balance']
         y['rate_end'] = entry['rate']

@@ -92,6 +92,7 @@ EXPECTED_RULE_NAMES = frozenset({
     'sm_interest',                 # issue #1036 D4/N2: SM HELOC interest + QC-carry-forward-limited deduction -- runs AFTER heloc_interest_servicing so the drawn-margin (Leg 3) deduction EXCLUDES heloc_interest_unfunded (interest neither paid nor payable; a deduction requires paid-or-payable)
     'principal_disposition',        # issue #956 bite E: a declared mid-horizon SALE of the PRINCIPAL residence settles in its sale year (net proceeds invested post-growth, gain taxed + PRE-apportioned ≈ 0 for a fully-designated home, secured debt discharged, conservation identity on net_assets Δnet_assets = V - selling_costs - T)
     'rrsp_refund_heloc_paydown',   # apply RRSP refund to HELOC paydown
+    'loan_prepayment',             # issue #513: declared prepayments of HELOC / consumer-loan principal, funded from savings
     'fhsa',                        # FHSA contribution + growth + annual room (issue #124)
     'contribution_room',           # DP#20: add this year's year-versioned RRSP/TFSA room
     'retirement_drawdown',         # issue #294/#363/#579: net-target retirement drawdown
@@ -194,6 +195,7 @@ EXPECTED_RULE_ORDER = (
     # 'rrsp_refund_heloc_paydown' (no HELOC to pay down post-sale).
     'principal_disposition',
     'rrsp_refund_heloc_paydown',
+    'loan_prepayment',
     'fhsa',
     'contribution_room',
     'retirement_drawdown',
@@ -607,6 +609,36 @@ def test_every_rule_fires_somewhere_in_representative_households():
                 allocations={'_primary_income': 130_000, '_annual_savings': 0},
                 config=consumer_config, investment_return=0.06,
                 primary_marginal_rate=0.40,
+            ),
+        )
+    _merge(fired)
+
+    # Scenario G2: the same car loan with a declared prepayment (issue #513).
+    # Separate for the same reason as Scenario G: no other representative
+    # household declares loan_prepayments, so the 'loan_prepayment' rule is a
+    # no-op everywhere else.
+    prepay_config = _make_config(
+        consumer_loans=consumer_config.consumer_loans,
+        loan_prepayments=[{
+            'id': 'pay_car_g', 'target': 'car_loan_g',
+            'target_kind': 'consumer_loan', 'amount': 1_000,
+            'on': '2026-03-01', 'source': 'savings', 'penalty': 0.0,
+        }],
+    )
+    with trace_firing() as fired:
+        simulate_year_pure(
+            state=SimState(
+                consumer_loan_balances=[12_000],
+                jurisdiction_state={'canada': _default_canada_state()},
+            ),
+            year=0,
+            inputs=_build_year_inputs(
+                # the year saves exactly what it repays, so nothing is left to allocate
+                allocations={'_primary_income': 130_000, '_annual_savings': 1_000},
+                config=prepay_config, investment_return=0.06,
+                primary_marginal_rate=0.40,
+                # the ABSOLUTE year the prepayment's date is compared against
+                calendar_year=2026,
             ),
         )
     _merge(fired)

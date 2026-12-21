@@ -501,6 +501,13 @@ class YearResult:
     consumer_loan_balance: float = 0.0
     consumer_loan_payment: float = 0.0
     consumer_loan_interest: float = 0.0
+    # Issue #513: principal repaid this year by declared prepayments (funded from
+    # savings, so contributions_total is lower by the same dollars). 0.0 when none.
+    loan_prepayment: float = 0.0
+    # ... the break penalty a closed-term mortgage prepayment cost, and the tax a
+    # non_reg sale paid out of its proceeds (both 0.0 when none).
+    loan_prepayment_penalty: float = 0.0
+    loan_prepayment_tax: float = 0.0
 
     # Issue #759: fixed-term, zero-interest installment obligations. The
     # remaining-payment balance (the sum of monthly payments + final balloon

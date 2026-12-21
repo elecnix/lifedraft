@@ -853,6 +853,23 @@ class YearWorkingState:
     consumer_loan_payment: float = 0.0
     consumer_loan_interest: float = 0.0
     new_consumer_loan_balances: list = field(default_factory=list)
+    # Issue #513: dollars of loan principal repaid this year by declared
+    # prepayments, all funded from savings (the only source priced). Written
+    # by apply_loan_prepayment; apply_solvency charges them as an outflow.
+    loan_prepayment_applied: float = 0.0
+    # ... of which cash taken from savings (principal + any break penalty);
+    # solvency charges it as an outflow. A non_reg sale funds the rest.
+    loan_prepayment_cash: float = 0.0
+    loan_prepayment_penalty: float = 0.0
+    # The non_reg sale's tax (paid out of the proceeds) and signed realised gain,
+    # published for the AMT / capital-loss / superficial-loss rules.
+    loan_prepayment_tax: float = 0.0
+    loan_prepayment_realized_gain: float = 0.0
+    # The included slice of that gain, which apply_amt adds to the year's
+    # taxable income (the tax itself was paid out of the sale's proceeds).
+    loan_prepayment_taxable: float = 0.0
+    # Principal prepaid on the mortgage by a schedule lump sum (issue #513).
+    mortgage_prepayment: float = 0.0
     # Issue #967: mid-horizon mortgages originated by properties'
     # `purchase.financing` -- the year's total payment (folded into
     # apply_solvency's debt-service term, the same NON-COMPRESSIBLE channel as

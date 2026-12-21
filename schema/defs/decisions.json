@@ -190,6 +190,25 @@
       }
     },
 
+    "loan_prepayment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "target", "amount", "on", "source"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "Issue #513: stable identifier for this prepayment, unique within decisions.loan_prepayments[]." },
+        "target": { "$ref": "#/$defs/liability_id",
+          "description": "Issue #513: the id of the declared liabilities[] entry whose principal this dollar repays. Refused loudly at load if no such liability is declared, or if it is one the engine cannot reduce: an unsecured line_of_credit (its opening drawn balance is not carried into the fold), a mortgage that is not the principal residence's single mortgage, and a HELOC that is not the engine's facility. Accepted: the principal residence's mortgage (the amortization schedule is computed WITH the lump sum: the payment is kept and the amortization shortens), the facility HELOC (kind=heloc) and the closed-end car_loan / student_loan / personal_loan kinds. A closed fixed-rate mortgage is refused (its break penalty needs posted rates the contract does not declare); an open term pays no penalty and a closed variable term pays 3 months' interest, both priced by countries/canada/ird_penalty." },
+        "amount": { "$ref": "#/$defs/money",
+          "description": "Issue #513: the dollars repaid against the target's principal on `on`. A declared 0 is a real value -- the explicit 'do not prepay' arm of a sensitivity.sweeps comparison -- and is distinct from the entry being absent. Refused at load when it exceeds a closed-end loan's opening balance, and at run time when it exceeds the target's balance in its year or the household's savings that year: never clamped (DP#32)." },
+        "on": { "$ref": "#/$defs/date",
+          "description": "Issue #513: the day the prepayment is made. The fold applies it in this date's calendar year, after that year's interest; it must not precede the document's as_of and must fall inside the projection horizon, or it would silently never run." },
+        "source": { "type": "string", "enum": ["savings", "non_reg", "tfsa", "rrsp"],
+          "description": "Issue #513: where the dollars come from. 'savings' = the household's own savings that year: the amount (plus any break penalty) is carved out of the contributions the strategy would otherwise make, so prepay-vs-invest is a like-for-like comparison and money is conserved. 'non_reg' = a sale of the non-registered pot, taxed through the liquidation waterfall's capital-gains cost function (the realised gain reaches the AMT and capital-loss rules). 'tfsa' (room consumed until the next January) and 'rrsp' (taxable withdrawal) are valid values that the engine cannot yet price, and are REFUSED loudly at load naming the source rather than accepted and ignored (DP#32)." }
+      },
+      "description": "Issue #513: ONE declared repayment of loan principal -- an amount, a date, a funding source, aimed at one liability by id. Prepay-versus-invest is expressed as a sweep over `amount` (arms 0 and the amount) or over `source` in sensitivity.sweeps, e.g. the path decisions.loan_prepayments.0.amount."
+    },
+
     "resp_action": {
       "type": "object",
       "additionalProperties": false,
@@ -277,6 +296,7 @@
         "resp_action": { "type": "array", "items": { "$ref": "#/$defs/resp_action" } },
         "estate_elections": { "type": "array", "items": { "$ref": "#/$defs/estate_election_candidate" } },
         "deposit_products": { "type": "array", "items": { "$ref": "#/$defs/deposit_product" }, "description": "OPTIONAL (issue #936): bank deposit products (a plain HISA, a term/GIC, a promotional teaser -- one generic mechanism) the optimizer ranks take-vs-leave as pure contract data. Absent/empty = no product swept -- a strict no-op, the golden trajectory is byte-identical (DP#32)." },
+        "loan_prepayments": { "type": "array", "items": { "$ref": "#/$defs/loan_prepayment" }, "description": "OPTIONAL (issue #513): declared repayments of loan principal, each aimed at one liability by id. Absent/empty = no prepayment -- a strict no-op, the golden trajectory is byte-identical (DP#32). Unlike the candidate lists above, these are applied in every run, not ranked: compare 'repay' with 'invest' by sweeping a prepayment's amount." },
         "borrow_to_invest": { "type": "array", "items": { "$ref": "#/$defs/borrow_to_invest_option" }, "description": "OPTIONAL (issue #1036): one-shot borrow-to-invest candidates (draw $X against a declared HELOC at year 0, invest the proceeds in non-reg, deduct the interest under ITA s.20(1)(c)). The optimizer sweeps the declared amount ladder plus the implicit no-draw baseline and ranks under the household's objective, mirroring decisions.mortgage.structure_options[]. Absent/empty = no borrow-to-invest sweep -- a strict no-op, the golden trajectory is byte-identical (DP#32). Independent of any mortgage / readvanceable facility: a mortgage-free household with a HELOC can express leverage this way. The unwind trigger is the #1017 decumulation lever, not modelled in this slice." },
         "superficial_loss": { "$ref": "#/$defs/superficial_loss" },
         "disability": {
