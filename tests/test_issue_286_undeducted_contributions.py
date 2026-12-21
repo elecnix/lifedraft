@@ -204,10 +204,10 @@ def test_seeding_moves_no_money(tmp_path):
     ledger may only add deduction entries -- it must not add to any balance,
     reduce any room, or otherwise move money. Declared vs absent, everything
     else equal: every registered balance and the debt are identical in every
-    year. Since #306 the REFUND the claim earns is household cash, so it is the
-    only thing that reaches the taxable pot: each year's extra assets are
-    exactly the refunds received so far, compounded in the non-registered
-    pot."""
+    year. Since #306 the REFUND the claim earns is household cash and is routed
+    like any other savings -- TFSA room first, then non-registered -- so the
+    extra assets are exactly the extra sheltered balance, in every year, and
+    they compound there rather than disappearing after their claim year."""
     (tmp_path / "absent").mkdir()
     (tmp_path / "declared").mkdir()
     absent_cfg = _map(_doc(), tmp_path / "absent")
@@ -231,7 +231,18 @@ def test_seeding_moves_no_money(tmp_path):
                              - absent[0].rrsp_tax_savings))
     assert declared[0].rrsp_tax_savings > absent[0].rrsp_tax_savings
     for a, d in zip(absent, declared):
-        assert d.total_assets >= a.total_assets, a.year
+        # Cite asked (#547) whether the loose bound was intended. It was not:
+        # `>=` let a regression that books the refund in its claim year and then
+        # loses it from every later balance pass, which is the one failure this
+        # test exists to catch. Registered balances and debt are asserted equal
+        # above, so the whole difference in assets must sit in the sheltered
+        # pot the refund was routed into -- TFSA room first, non-registered
+        # after it -- and it must still be there in every later year.
+        sheltered = ((d.total_tfsa - a.total_tfsa)
+                     + (d.non_reg_balance - a.non_reg_balance))
+        assert (d.total_assets - a.total_assets
+                == pytest.approx(sheltered)), d.year
+        assert sheltered > 0, d.year
         assert d.total_rrsp == a.total_rrsp, a.year
         assert d.primary_rrsp == a.primary_rrsp, a.year
         assert d.spouse_rrsp == a.spouse_rrsp, a.year
