@@ -23,6 +23,22 @@ def due_in_year(prepayments: List[Dict], calendar_year: int) -> List[Dict]:
             if date.fromisoformat(p['on']).year == calendar_year]
 
 
+def check_loan_prepayments_runnable(prepayments: List[Dict], start_year: int,
+                                    projection_years: int) -> None:
+    """Refuse a run whose fold never reaches a declared prepayment.
+
+    The contract boundary refuses a date past the horizon when the horizon is
+    dated against the primary. This check holds for every run: it reads the span
+    the fold really covers, whoever set it (DP#32)."""
+    last_year = start_year + projection_years - 1
+    for pre in prepayments:
+        if not start_year <= date.fromisoformat(pre['on']).year <= last_year:
+            raise ValueError(
+                f"loan prepayment {pre['id']!r} is dated {pre['on']}, outside "
+                f"the projection {start_year}-{last_year}: it would never be "
+                f"applied (issue #513, DP#32).")
+
+
 def mortgage_lump_sums(prepayments: List[Dict], start_year: int) -> Dict[int, float]:
     """``{month index: dollars}`` for the amortization schedule: every
     prepayment aimed at the mortgage, at its date's month counted from January

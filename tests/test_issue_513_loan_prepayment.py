@@ -166,9 +166,11 @@ def test_amount_above_the_target_balance_is_refused():
 
 def test_amount_above_the_balance_in_its_year_raises_at_run_time():
     """A revolving line's balance moves, so a later-year amount is checked in
-    the fold against that year's balance, never clamped."""
-    over = _doc(_arm(amount=10 * OPENING_LINE))
-    with pytest.raises(ValueError, match="pay_line"):
+    the fold against that year's balance, never clamped. The amount is within the
+    year's savings, so the savings check cannot be what refuses it."""
+    over = _doc(_arm())
+    _liability(over, "heloc_main")["balance"]["amount"] = 1_000
+    with pytest.raises(ValueError, match="heloc_main.*whose balance that year is"):
         _run(over)
 
 
@@ -183,7 +185,7 @@ def test_savings_shortfall_raises_loudly_at_run_time():
     for liab in huge["liabilities"]:
         if liab["id"] == "heloc_main":
             liab["balance"] = {"amount": 150_000, "as_of": "2026-06-30"}
-    with pytest.raises(ValueError, match="pay_line"):
+    with pytest.raises(ValueError, match="pay_line.*from savings in 2028"):
         _run(huge)
 
 
@@ -469,3 +471,65 @@ def test_the_optimizer_engine_prepays_the_same_mortgage():
         results, _ = GridOptimizer(cfg)._run_simulation(cfg, strategy)
         balances[name] = _at(results, PREPAY_YEAR).mortgage_balance
     assert balances["base"] - balances["prepaid"] >= PREPAY
+
+
+# -- the edges of the lever: savings, horizon, time step ----------------------
+
+def _config(doc, **overrides):
+    cfg = SimulationConfig.from_dict(ic.to_internal_config(doc))
+    for name, value in overrides.items():
+        assert hasattr(cfg, name), name
+        setattr(cfg, name, value)
+    return cfg
+
+
+def test_a_prepayment_may_take_all_of_the_years_savings_and_not_a_dollar_more():
+    saved = _at(_run(_doc(None)), PREPAY_YEAR).annual_savings
+    assert saved > 0
+    spent = _at(_run(_doc(_arm(amount=saved))), PREPAY_YEAR)
+    assert spent.loan_prepayment == pytest.approx(saved)
+    assert spent.contributions_total == pytest.approx(0.0, abs=0.01)
+    with pytest.raises(ValueError, match="pay_line.*from savings"):
+        _run(_doc(_arm(amount=saved + 1)))
+
+
+def test_a_year_without_savings_funds_no_prepayment_but_accepts_a_zero_one():
+    retired = 2045
+    assert _at(_run(_doc(None)), retired).contributions_total == 0.0
+    with pytest.raises(ValueError, match="pay_line.*from savings in 2045"):
+        _run(_doc(_arm(amount=1, year=retired)))
+    assert _at(_run(_doc(_arm(amount=0, year=retired))),
+               retired).loan_prepayment == 0.0
+
+
+def test_the_last_projected_year_is_inside_the_horizon_and_the_next_is_not():
+    def doc(year):
+        d = _doc(_arm(year=year))
+        d["decisions"]["horizon"]["until_age"] = 50  # p1 is 50 in 2030
+        return d
+    results = _run(doc(2030))
+    assert len(results) == 2030 - START_YEAR + 1
+    assert results[-1].loan_prepayment == PREPAY
+    with pytest.raises(contract_errors.ContractAdaptationError, match="2031-03-01"):
+        ic.to_internal_config(doc(2031))
+
+
+def test_an_undated_horizon_does_not_let_an_unreachable_prepayment_through():
+    """A horizon naming nobody in the document gives the contract no last year to
+    check against, so the run itself refuses a date its fold never reaches."""
+    def doc(year):
+        d = _doc(_arm(year=year))
+        d["decisions"]["horizon"]["person"] = "nobody"
+        return d
+    with pytest.raises(ValueError, match="pay_line.*2099"):
+        _run(doc(2099))
+    assert _at(_run(doc(PREPAY_YEAR)), PREPAY_YEAR).loan_prepayment == PREPAY
+
+
+def test_the_optimizer_fold_refuses_an_unreachable_prepayment_too():
+    from optimizer import GridOptimizer
+    from strategy import list_strategies
+    cfg = _config(_doc(_arm()), projection_years=2)  # 2026 and 2027
+    with pytest.raises(ValueError, match="pay_line.*2028"):
+        GridOptimizer(cfg)._run_simulation(
+            cfg, next(iter(list_strategies().values())))

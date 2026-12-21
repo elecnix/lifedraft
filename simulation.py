@@ -55,7 +55,9 @@ from jurisdiction import (
 
 # Import config classes from the new module to break cycles
 from scenario_overlay import ScenarioOverlay, build_overlay_config
-from loan_prepayment import carve_from_savings, mortgage_lump_sums
+from loan_prepayment import (
+    carve_from_savings, check_loan_prepayments_runnable, mortgage_lump_sums,
+)
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #681: the trajectory invariants are LIBRARY code, asserted from the
@@ -2786,6 +2788,9 @@ class FamilySimulation:
         check_declared_contributions_runnable(
             self.config.registered_contributions, self.start_year,
             self.config.projection_years, self.config.time_step)
+        check_loan_prepayments_runnable(
+            self.config.loan_prepayments, self.start_year,
+            self.config.projection_years)
         if self.config.time_step == 'monthly':
             return self._run_monthly()
 
