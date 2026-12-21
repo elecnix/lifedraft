@@ -833,10 +833,19 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     ``total_assets``, see ``simulation_state.SimState.total_assets``) and
     ``ctx['start_year']``; a no-op without ``house_value`` since the pre-tax
     balance sheet can't be assembled without it. ``ctx['tax_province']``
-    defaults to ``'quebec'``.
+    defaults to ``'quebec'``. ``ctx['assumptions']`` (the
+    ``objective.objective_cfg`` assumptions block) carries the RESP EAP rates
+    the estate prices a terminal RESP with (#489). Without both rates the check is a
+    no-op for a trajectory that holds an RESP: the RESP's tax cannot be priced,
+    and pricing it at $0 would check a different estate.
     """
     house_value = ctx.get('house_value')
     if house_value is None:
+        return []
+    assumptions = ctx.get('assumptions', {})
+    if any(r.resp_balance > 0 for r in results) and any(
+            assumptions.get(rate) is None
+            for rate in ('resp_eap_taxable_portion', 'resp_eap_tax_rate')):
         return []
     start_year = ctx.get('start_year', 0)
     province = ctx.get('tax_province', 'quebec')
@@ -849,6 +858,7 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
         cfg = {
             'property': {'house_value': house_value},
             'tax': {'province': province, 'year': start_year + i},
+            'assumptions': assumptions,
         }
         est = compute_after_tax_estate([r], cfg)
         pretax_balance_sheet = r.total_assets - r.total_debt + house_value
