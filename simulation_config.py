@@ -101,6 +101,14 @@ class SimulationConfig:
     # rate (DP#32: never price deductible interest off a blended rate).
     deductible_mortgage_balance: float = 0.0
     deductible_mortgage_interest: float = 0.0
+    # Issue #113: validated closed-mortgage prepayment terms (original
+    # principal, annual lump-sum percentage, payment-increase multiplier,
+    # penalty mode and the mode's declared rates). None = no terms to price
+    # (an open term, or a closed fixed term with no declared privileges -- the
+    # latter is refused at load if a prepayment targets it). Consumed by the
+    # amortization schedule, the ONE place that knows the year's remaining
+    # allowance and whether a future repayment closes the loan.
+    mortgage_prepayment_privileges: Optional[Dict] = None
     ltv_max: float = 0.80
     amortization_years: int = 25
     margin_available: float = 200000

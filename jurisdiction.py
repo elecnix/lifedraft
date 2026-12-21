@@ -376,10 +376,12 @@ class JurisdictionAdapter(Protocol):
                                amortization_years: int,
                                projection_months: int,
                                readvance_smith: bool = False,
-                               lump_sums: Optional[Dict[int, float]] = None) -> List[Dict]:
+                               lump_sums: Optional[Dict[int, List[Dict]]] = None,
+                               prepayment_privileges: Optional[Dict] = None) -> List[Dict]:
         """Compute amortization schedule. ``lump_sums`` maps a month index to
-        principal prepaid that month (issue #513); the payment is kept and the
-        amortization shortens."""
+        the declared prepayments applied that month (issue #513); the payment
+        is kept and the amortization shortens. ``prepayment_privileges`` carries
+        the declared allowance/penalty terms (issue #113)."""
         ...
     
     def annual_summary(self, schedule: List[Dict]) -> List[Dict]:

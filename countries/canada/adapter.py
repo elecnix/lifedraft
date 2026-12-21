@@ -260,10 +260,17 @@ class CanadaAdapter:
                                amortization_years: int,
                                projection_months: int,
                                readvance_smith: bool = False,
-                               lump_sums=None):
+                               lump_sums=None,
+                               prepayment_privileges=None):
         """Compute Canadian amortization schedule. ``lump_sums`` is
-        ``{month index: dollars}`` of dated principal prepayments (issue #513);
-        the payment is kept and the amortization shortens."""
+        ``{month index: [{id, amount, on}, ...]}`` of dated principal
+        prepayments (issue #513); the payment is kept and the amortization
+        shortens. ``prepayment_privileges`` is the validated issue #113 terms
+        (a dict from the config or a PrepaymentPrivileges instance)."""
+        from countries.canada.prepayment_privileges import PrepaymentPrivileges
+        terms = prepayment_privileges
+        if isinstance(terms, dict):
+            terms = PrepaymentPrivileges.from_dict(terms)
         return amortization_schedule(
             principal=principal,
             rate_path=rate_path,
@@ -271,6 +278,7 @@ class CanadaAdapter:
             projection_months=projection_months,
             readvance_smith=readvance_smith,
             lump_sums=lump_sums,
+            prepayment_privileges=terms,
         )
     
     def annual_summary(self, schedule: List[Dict]):

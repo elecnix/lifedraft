@@ -99,6 +99,10 @@ def _normalized_mortgage_facility(tranche: Dict) -> Dict:
         "rate_type": tranche["rate_type"],
         "amortization": tranche["amortization"],
         "collateral": tranche.get("collateral"),
+        "open": tranche.get("open", False),
+        "renewal_date": tranche["renewal_date"],
+        "prepayment_privileges": tranche.get("prepayment_privileges"),
+        "tranche_count": 1,
         "deductible_balance": balance if tranche.get("deductible") else 0.0,
         "deductible_interest": balance * tranche["rate"] if tranche.get("deductible") else 0.0,
         "cash_back_total": cash_back["amount"] if cash_back else 0.0,
@@ -238,6 +242,7 @@ def _aggregate_mortgage_facility(
     facility = _normalized_mortgage_facility(first)
     facility["balance"] = {"amount": total, "as_of": first["balance"]["as_of"]}
     facility["rate"] = weighted_rate
+    facility["tranche_count"] = len(matches)
     facility["deductible_balance"] = sum(
         m["balance"]["amount"] for m in matches if m.get("deductible"))
     facility["deductible_interest"] = sum(
@@ -509,37 +514,65 @@ _UNPRICED_SOURCES = {
 }
 
 
-def _mortgage_prepayment_penalty(where: str, liab: Dict, amount: float,
-                                 on: Any) -> float:
-    """The break penalty a mortgage prepayment costs, priced by
-    ``countries.canada.ird_penalty`` from the DECLARED term (issue #513).
+def map_mortgage_prepayment_privileges(mortgage: Optional[Dict]) -> Optional[Dict]:
+    """The internal terms that price a closed mortgage's partial prepayments.
 
-    * ``open: true`` -- a declared zero, from the module's open-term branch.
-    * closed, ``variable`` -- 3 months' interest on the amount, from the module.
-      No free-prepayment privilege is assumed (none is declared), so this can
-      overstate the cost of a small lump sum.
-    * closed, ``fixed`` -- refused: the penalty is the greater of that and the
-      interest-rate differential, which needs the lender's posted rates, and the
-      contract declares none. The module's built-in table is a placeholder for
-      absent input (DP#13), not data the household declared."""
-    from countries.canada.ird_penalty import compute_breakage_penalty
+    Issue #113. A declared ``prepayment_privileges`` block becomes validated
+    terms plus the two facts the schedule supplies: the contract rate and the
+    months left in the term. An OPEN term has no penalty and refuses a
+    privilege block (the two declarations contradict each other).
 
-    is_open = bool(liab.get("open", False))
-    if not is_open and liab["rate_type"] == "fixed":
-        raise ContractAdaptationError(
-            f"{where} prepays a CLOSED fixed-rate mortgage {liab['id']!r}: its "
-            f"break penalty is the greater of 3 months' interest and the "
-            f"interest-rate differential, which needs the lender's posted rates, "
-            f"and the contract declares none (nor the lender's free-prepayment "
-            f"allowance). Declare the term open (liabilities[].open = true), or "
-            f"omit the prepayment (DP#32).")
-    renewal = liab["renewal_date"]
-    from datetime import date as _date
-    months_left = max(0, (_date.fromisoformat(renewal).year - on.year) * 12
-                      + _date.fromisoformat(renewal).month - on.month)
-    return compute_breakage_penalty(
-        amount, liab["rate"], months_left, rate_type=liab["rate_type"],
-        is_open=is_open)["total_penalty"]
+    A closed VARIABLE term with no block keeps today's behaviour explicitly:
+    no annual allowance, no payment-increase allowance, and three months'
+    interest at the contract rate on every prepaid dollar. Those are real
+    zeroes representing a contract that declared no privilege -- not an
+    inferred discount. A closed FIXED term with no block returns None; the
+    prepayment mapper refuses it loudly when a prepayment actually targets it,
+    because its IRD needs a comparison rate no contract fact supplies.
+    """
+    if mortgage is None:
+        return None
+    block = mortgage.get("prepayment_privileges")
+    is_open = bool(mortgage.get("open", False))
+    if is_open:
+        if block is not None:
+            raise ContractAdaptationError(
+                f"Mortgage {mortgage['id']!r} declares both open=true and "
+                f"prepayment_privileges. An open term has no prepayment "
+                f"penalty and no privilege to exhaust; declaring both is "
+                f"contradictory, so it is refused rather than choosing one "
+                f"silently (issue #113, DP#32)."
+            )
+        return None
+    as_of = mortgage["balance"]["as_of"]
+    renewal = mortgage["renewal_date"]
+    from datetime import date
+    # The schedule's month 0 is January of the snapshot year (the contract's
+    # own dated lumps are indexed the same way), so the term measured here is
+    # the one that month 0 opens with.
+    start = date(int(as_of[:4]), 1, 1)
+    end = date.fromisoformat(renewal)
+    remaining_months = max(0, (end.year - start.year) * 12
+                           + end.month - start.month)
+    if block is None:
+        if mortgage["rate_type"] != "variable":
+            return None
+        block = {
+            "original_principal": mortgage["balance"]["amount"],
+            "annual_lump_sum_pct": 0.0,
+            "payment_increase_multiplier": 0.0,
+            "penalty_mode": "three_months_interest",
+            "penalty_months_interest": 3,
+            "penalty_rate_basis": "contract",
+        }
+    # Validate here, at the contract boundary, so a malformed block is refused
+    # even on a document that declares no prepayment yet.
+    from countries.canada.prepayment_privileges import PrepaymentPrivileges
+    terms = dict(block)
+    terms["contract_rate"] = mortgage["rate"]
+    terms["remaining_term_months"] = remaining_months
+    PrepaymentPrivileges.from_dict(terms)
+    return terms
 
 
 def map_loan_prepayments(doc: Dict, heloc: Optional[Dict], mortgage: Optional[Dict],
@@ -652,9 +685,21 @@ def map_loan_prepayments(doc: Dict, heloc: Optional[Dict], mortgage: Optional[Di
                 f"so it would silently do nothing (DP#32).")
         opening = liabilities[target]["balance"]["amount"]
         reducible_only_down = target_kind == "consumer_loan"
-        penalty = (_mortgage_prepayment_penalty(where, liabilities[target],
-                                                pre["amount"], on)
-                   if target_kind == "mortgage" else 0.0)
+        # Issue #113: a declared closed fixed-rate contract must supply the
+        # terms that make its prepayment cost priceable. Without them the run
+        # would either invent an IRD comparison rate or silently charge no
+        # penalty -- both are plausible wrong numbers (DP#32).
+        if (target_kind == "mortgage"
+                and not liabilities[target].get("open", False)
+                and liabilities[target]["rate_type"] == "fixed"
+                and liabilities[target].get("prepayment_privileges") is None):
+            raise ContractAdaptationError(
+                f"{where} prepays a CLOSED fixed-rate mortgage {liabilities[target]['id']!r}: "
+                f"its excess-prepayment penalty is three months' interest or the "
+                f"interest-rate differential, and the contract declares neither "
+                f"prepayment_privileges nor an IRD comparison (posted) rate. "
+                f"Declare the privilege block on the liability, declare the "
+                f"term open, or omit the prepayment (issue #113, DP#32).")
         if pre["amount"] > opening and (reducible_only_down
                                         or on.year == as_of.year):
             raise ContractAdaptationError(
@@ -664,6 +709,9 @@ def map_loan_prepayments(doc: Dict, heloc: Optional[Dict], mortgage: Optional[Di
         out.append({
             "id": pid, "target": target, "target_kind": target_kind,
             "amount": pre["amount"], "on": pre["on"], "source": source,
-            "penalty": penalty,
+            **({"remaining_term_months": max(
+                    0, (date.fromisoformat(liabilities[target]["renewal_date"]).year - on.year) * 12
+                    + date.fromisoformat(liabilities[target]["renewal_date"]).month - on.month)}
+               if target_kind == "mortgage" else {}),
         })
     return out

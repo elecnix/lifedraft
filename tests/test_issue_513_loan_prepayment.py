@@ -59,6 +59,10 @@ def _doc(prepayment=None, *, target="heloc_main"):
         if liab["id"] == "heloc_main":
             liab["balance"] = {"amount": OPENING_LINE, "as_of": "2026-06-30"}
             liab["rate"] = LINE_RATE
+        # Issue #113: this file pins the earlier prepayment lever. The shipped
+        # example now carries an illustrative privilege block for the schema
+        # guard; each test here declares the term/penalty case it actually pins.
+        liab.pop("prepayment_privileges", None)
     if prepayment is not None:
         doc["decisions"]["loan_prepayments"] = [
             {"id": "pay_line", "target": target, **prepayment}]

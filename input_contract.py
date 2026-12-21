@@ -90,7 +90,8 @@ from contract_decisions import (
 )
 from contract_estate import _family_pre_window, _map_estate, map_insurance_premiums
 from contract_liabilities import (
-    map_consumer_loans, map_loan_prepayments, resolve_liability_facilities,
+    map_consumer_loans, map_loan_prepayments, map_mortgage_prepayment_privileges,
+    resolve_liability_facilities,
 )
 from contract_people import (
     _find_primary_and_spouse, _horizon_end_year, _map_child,
@@ -184,6 +185,17 @@ def to_internal_config(doc: Dict) -> Dict:
     prop_cfg = map_property_config(principal, mortgage, heloc,
                                    credit_facility, primary_id, spouse_id,
                                    family_pre_window)
+    # Issue #113: closed-mortgage prepayment privileges reach the one schedule
+    # that can price a dated lump against the year's remaining allowance and
+    # know whether a future repayment closes the loan. A multi-tranche facility
+    # has no single per-tranche schedule to apply them to; the existing tranche
+    # refusal fires if a prepayment is actually declared.
+    prepayment_privileges = (
+        map_mortgage_prepayment_privileges(mortgage)
+        if mortgage is not None and mortgage.get("tranche_count", 1) == 1
+        else None)
+    if prepayment_privileges is not None:
+        prop_cfg["prepayment_privileges"] = prepayment_privileges
 
     consumer_loans = map_consumer_loans(doc)
     loan_prepayments = map_loan_prepayments(doc, heloc, mortgage, horizon_end)

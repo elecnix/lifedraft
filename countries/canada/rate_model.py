@@ -36,6 +36,11 @@ from countries.canada.ird_penalty import (
 # types; importing the helper keeps a single spelling of that math (no clone).
 # No circular import: account_models imports only dataclasses/typing.
 from countries.canada.account_models import _apply_growth
+from countries.canada.prepayment_privileges import (
+    PrepaymentPrivileges, price_prepayment,
+)
+
+_BALANCE_EPSILON = 1e-6
 
 
 # ──────────────────────────────────────────────────────
@@ -437,15 +442,18 @@ def amortization_schedule(principal: float, rate_path: RatePath,
                           extra_payment: float = 0.0,
                           readvance_smith: bool = False,
                           readvance_invest_monthly: bool = True,
-                          lump_sums: Optional[Dict[int, float]] = None) -> List[Dict]:
+                          lump_sums: Optional[Dict[int, List[Dict]]] = None,
+                          prepayment_privileges: Optional[PrepaymentPrivileges] = None
+                          ) -> List[Dict]:
     """Month-by-month amortization with rate changes.
-    
+
     Handles:
     - Rate changes at renewal (recalculates payment)
     - Extra payments to principal
     - Dated lump-sum prepayments (issue #513): see ``lump_sums``
+    - Prepayment privileges and excess penalties (issue #113)
     - Readvanceable mortgage: readvancing paid principal into HELOC
-    
+
     Args:
         principal: Initial mortgage balance
         rate_path: RatePath with year-by-year rates
@@ -454,43 +462,66 @@ def amortization_schedule(principal: float, rate_path: RatePath,
         extra_payment: Additional monthly principal payment
         readvance_smith: Whether to readvance paid principal for investment
         readvance_invest_monthly: Whether readvanceable investment is monthly
-        lump_sums: ``{month index: dollars}`` of principal prepaid at the END
-            of that (0-based) month, after the month's regular payment. The
-            PAYMENT is kept and the amortization shortens -- the Canadian
-            default for a lump sum -- so the schedule retires the balance
-            sooner: the remaining amortization is re-derived from the kept
-            payment, so a later renewal re-prices the shortened term, not the
-            original one. A lump larger than the balance left that month raises
-            (never clamped). It is reported on the entry as ``prepayment`` and is
-            NOT part of ``principal`` (the scheduled amount), so a readvanceable
-            line is not re-drawn by a lump the household chose to repay.
+        lump_sums: ``{month index: [{id, amount, on}, ...]}`` of declared
+            principal prepayments at the END of that (0-based) month, after the
+            regular payment. The PAYMENT is kept and the amortization shortens
+            -- the Canadian default for a lump sum -- so the schedule retires
+            the balance sooner: the remaining amortization is re-derived from
+            the kept payment, so a later renewal re-prices the shortened term,
+            not the original one. A lump larger than the balance left that
+            month raises (never clamped). It is reported on the entry as
+            ``prepayment`` and is NOT part of ``principal`` (the scheduled
+            amount), so a readvanceable line is not re-drawn by a lump the
+            household chose to repay.
+        prepayment_privileges: The contract's validated privilege/penalty
+            terms (issue #113). ``extra_payment`` and each dated lump consume
+            the year's shared annual lump-sum allowance, then the per-payment
+            increase room, and principal above both is priced by the declared
+            penalty mode. A repayment that closes the loan gets no privilege
+            and the whole amount is penalized. Absent terms charge no penalty
+            and report a real zero for every declaration.
 
     Returns:
-        List of dicts with monthly details
+        List of dicts with monthly details. ``prepayment_penalties`` maps each
+        dated prepayment id to its penalty for that month; the year's shared
+        allowance resets at each calendar-year boundary.
     """
     balance = principal
     schedule = []
     remaining_months = amortization_years * 12
     lump_sums = lump_sums or {}
-    for lump_month in lump_sums:
+    for lump_month, entries in lump_sums.items():
         if not 0 <= lump_month < projection_months:
             raise ValueError(
                 f"lump sum in month {lump_month} lies outside the "
                 f"{projection_months}-month projection and would never be applied")
+        for entry in entries:
+            if entry['amount'] < 0:
+                raise ValueError("a prepayment amount cannot be negative")
+
+    # Issue #113: free LUMP-SUM room used in the current calendar year. The
+    # payment-increase privilege is capped per payment, so it needs no annual
+    # accumulator. Dated prepayments are dated by calendar month, and the
+    # schedule's month 0 is January of the projection's start year.
+    lump_sum_used_ytd = 0.0
+    schedule_year_seen = -1
 
     # Calculate initial payment
     current_rate = rate_path.get_rate_month(0)
     payment = monthly_payment(balance, current_rate, amortization_years)
-    
+
     heloc_balance = 0.0
     total_interest = 0.0
     total_principal = 0.0
     total_readvanced = 0.0
-    
+
     for month in range(projection_months):
         year_frac = month / 12.0
         year = int(year_frac)
-        
+        if year != schedule_year_seen:
+            lump_sum_used_ytd = 0.0
+            schedule_year_seen = year
+
         # Check for rate change (recalculate payment at renewal)
         new_rate = rate_path.get_rate_month(month)
         if abs(new_rate - current_rate) > 0.0001:
@@ -501,46 +532,95 @@ def amortization_schedule(principal: float, rate_path: RatePath,
             # is not a multiple of 12, and rounding it up would give back part of
             # the shortening it bought (issue #513).
             payment = monthly_payment(balance, current_rate, remaining_amort)
-        
+
         # Monthly interest
         monthly_interest = balance * current_rate / 12
-        
+
         # Principal portion of regular payment (negative = negative amortization)
         principal_portion = payment - monthly_interest
         if principal_portion > balance:
             principal_portion = balance
             payment = balance + monthly_interest
 
-        # Total principal (including extra)
-        total_principal_month = principal_portion + min(extra_payment, balance - principal_portion)
-        total_principal_month = min(total_principal_month, balance)
+        # Issue #113: price the monthly extra against the declared privileges.
+        available_after_regular = max(0.0, balance - principal_portion)
+        extra_applied = min(extra_payment, available_after_regular)
+        extra_penalty = 0.0
+        extra_free = extra_applied
+        extra_excess = 0.0
+        if prepayment_privileges is not None and extra_applied > 0:
+            closes_loan = (
+                available_after_regular > _BALANCE_EPSILON
+                and extra_payment >= available_after_regular - _BALANCE_EPSILON)
+            priced = price_prepayment(
+                prepayment_privileges, extra_applied,
+                regular_payment=payment,
+                lump_sum_used_ytd=lump_sum_used_ytd,
+                remaining_months=max(
+                    0, prepayment_privileges.remaining_term_months - month),
+                closes_loan=closes_loan)
+            lump_sum_used_ytd += priced['lump_sum']
+            extra_free = priced['free']
+            extra_excess = priced['excess']
+            extra_penalty = priced['penalty']
 
-        # Update balance (negative total_principal_month → balance grows)
+        total_principal_month = min(
+            principal_portion + extra_applied, balance)
         balance -= total_principal_month
         remaining_months -= 1
 
-        # Issue #513: a dated lump sum, after the regular payment. The payment
-        # is kept; the amortization shortens to what that payment now needs.
-        prepayment = lump_sums.get(month, 0.0)
-        if prepayment > balance + 1e-6:
-            raise ValueError(
-                f"prepayment of {prepayment:,.2f} in month {month} exceeds the "
-                f"mortgage balance {balance:,.2f} left that month; it is "
-                f"refused, not clamped (issue #513)")
+        # Issue #513/#113: dated lump sums, after the regular payment. The
+        # payment is kept; the amortization shortens to what that payment now
+        # needs. Each declaration's penalty travels back by id so the fold can
+        # debit it from the SAME funding source as its principal.
+        prepayment = 0.0
+        prepayment_free = 0.0
+        prepayment_excess = 0.0
+        prepayment_penalties: Dict[str, float] = {}
+        running_balance = balance
+        for declared in lump_sums.get(month, []):
+            amount = declared['amount']
+            prepayment += amount
+            if amount > running_balance + _BALANCE_EPSILON:
+                raise ValueError(
+                    f"prepayment {declared['id']!r} of {amount:,.2f} in month "
+                    f"{month} exceeds the mortgage balance {running_balance:,.2f} "
+                    f"left that month; it is refused, not clamped (issue #513)")
+            if prepayment_privileges is None:
+                prepayment_free += amount
+                prepayment_penalties[declared['id']] = 0.0
+            elif amount > 0:
+                closes_loan = amount >= running_balance - _BALANCE_EPSILON
+                priced = price_prepayment(
+                    prepayment_privileges, amount,
+                    regular_payment=0.0,
+                    lump_sum_used_ytd=lump_sum_used_ytd,
+                    remaining_months=(
+                        declared.get('remaining_term_months')
+                        if declared.get('remaining_term_months') is not None else
+                        max(0, prepayment_privileges.remaining_term_months - month)),
+                    closes_loan=closes_loan)
+                lump_sum_used_ytd += priced['lump_sum']
+                prepayment_free += priced['free']
+                prepayment_excess += priced['excess']
+                prepayment_penalties[declared['id']] = priced['penalty']
+            else:
+                prepayment_penalties[declared['id']] = 0.0
+            running_balance = max(0.0, running_balance - amount)
         if prepayment > 0:
-            balance = max(0.0, balance - prepayment)
+            balance = running_balance
             if balance > 0:
                 remaining_months = months_to_amortize(balance, current_rate, payment)
-        
+
         # Readvanceable mortgage: readvance principal to HELOC
         if readvance_smith and total_principal_month > 0:
             readvanced = total_principal_month if readvance_invest_monthly else 0
             heloc_balance += readvanced
             total_readvanced += readvanced
-        
+
         total_interest += monthly_interest
         total_principal += total_principal_month
-        
+
         schedule.append({
             'month': month + 1,
             'year': year + 1,
@@ -549,21 +629,35 @@ def amortization_schedule(principal: float, rate_path: RatePath,
             'interest': monthly_interest,
             'principal': total_principal_month,
             'prepayment': prepayment,
+            'prepayment_free': prepayment_free,
+            'prepayment_excess': prepayment_excess,
+            'prepayment_penalties': prepayment_penalties,
+            'extra_payment': extra_applied,
+            'extra_payment_free': extra_free,
+            'extra_payment_excess': extra_excess,
+            'extra_payment_penalty': extra_penalty,
             'balance': balance,
             'heloc_balance': heloc_balance,
             'cumulative_interest': total_interest,
             'cumulative_principal': total_principal,
             'cumulative_readvanced': total_readvanced,
         })
-        
+
         if balance <= 0:
             break
-    
+
     return schedule
 
 
 def annual_summary(schedule: List[Dict]) -> List[Dict]:
-    """Aggregate monthly schedule into annual summaries."""
+    """Aggregate monthly schedule into annual summaries.
+
+    ``total_payment`` includes regular payments, monthly extra principal and a
+    monthly extra's prepayment penalty: all are cash the household pays. A
+    dated lump sum's principal and penalty are declared cash flows reported
+    separately (``total_prepayment`` / ``prepayment_penalties``) and are not
+    counted here, so the fold never charges the same dollars twice (issue #113).
+    """
     if not schedule:
         return []
     
@@ -580,6 +674,9 @@ def annual_summary(schedule: List[Dict]) -> List[Dict]:
                 'total_interest': 0,
                 'total_principal': 0,
                 'total_prepayment': 0,
+                'prepayment_penalties': {},
+                'total_prepayment_penalty': 0.0,
+                'extra_payment_penalty': 0.0,
                 'total_readvanced': 0,
                 'start_balance': entry['balance'] + entry['principal']
                                  + entry.get('prepayment', 0.0),
@@ -591,7 +688,14 @@ def annual_summary(schedule: List[Dict]) -> List[Dict]:
             }
         y = years[yr]
         y['payments'] += 1
-        y['total_payment'] += entry['payment']
+        y['total_payment'] += (
+            entry['payment'] + entry.get('extra_payment', 0.0)
+            + entry.get('extra_payment_penalty', 0.0))
+        y['extra_payment_penalty'] += entry.get('extra_payment_penalty', 0.0)
+        for prepayment_id, penalty in entry.get('prepayment_penalties', {}).items():
+            y['prepayment_penalties'][prepayment_id] = (
+                y['prepayment_penalties'].get(prepayment_id, 0.0) + penalty)
+            y['total_prepayment_penalty'] += penalty
         y['total_interest'] += entry['interest']
         y['total_principal'] += entry['principal']
         y['total_prepayment'] += entry.get('prepayment', 0.0)

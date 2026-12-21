@@ -169,9 +169,11 @@ def apply_loan_prepayment(ws: YearWorkingState, ctx: RuleContext) -> bool:
     penalties = 0.0
     due = due_in_year(ctx.config.loan_prepayments, ctx.calendar_year)
     _check_mortgage_lumps_applied(ws, ctx, due)
+    mort = getattr(ws, 'mort', None)
+    mortgage_penalties = {} if mort is None else mort.get(
+        'prepayment_penalties', {})
     for pre in due:
         amount = pre['amount']
-        penalty = pre['penalty']
         kind = pre['target_kind']
         if kind == 'heloc':
             balance = ws.new_heloc_balance
@@ -183,11 +185,17 @@ def apply_loan_prepayment(ws: YearWorkingState, ctx: RuleContext) -> bool:
             where = f"consumer loan {pre['target']!r}"
         elif kind == 'mortgage':
             balance = None  # checked against the schedule, before this loop
+            if amount > 0 and pre['id'] not in mortgage_penalties:
+                raise ValueError(
+                    f"loan prepayment {pre['id']!r} reached no priced mortgage "
+                    f"penalty in {ctx.calendar_year}; the schedule and the fold "
+                    f"disagree (issue #113, DP#32).")
         else:
             raise ValueError(
                 f"loan prepayment {pre['id']!r} has target_kind {kind!r}, which "
                 f"the fold has no balance to reduce for; the cash would leave "
                 f"against no debt (issue #513, DP#32).")
+        penalty = mortgage_penalties.get(pre['id'], 0.0) if kind == 'mortgage' else 0.0
         if balance is not None:
             if amount > balance + 1e-6:
                 raise ValueError(
