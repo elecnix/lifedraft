@@ -148,8 +148,19 @@ def test_unknown_target_is_refused_naming_the_id():
 
 @pytest.mark.parametrize("source", ["tfsa", "rrsp"])
 def test_unpriced_sources_are_refused_naming_the_source(source):
-    with pytest.raises(contract_errors.ContractAdaptationError, match=source):
+    with pytest.raises(contract_errors.ContractAdaptationError,
+                       match=f"{source}.*savings.*non_reg"):
         ic.to_internal_config(_doc(_arm(source)))
+
+
+def test_every_source_the_schema_allows_is_either_priced_or_refused_by_name():
+    from contract_liabilities import _UNPRICED_SOURCES
+    from loan_prepayment import PRICED_SOURCES
+    with open(os.path.join(os.path.dirname(__file__), "..", "schema", "defs",
+                           "decisions.json")) as fh:
+        prepayment = json.load(fh)["$defs"]["loan_prepayment"]
+    assert (sorted(prepayment["properties"]["source"]["enum"])
+            == sorted([*PRICED_SOURCES, *_UNPRICED_SOURCES]))
 
 
 @pytest.mark.parametrize("target", ["personal_loc"])
@@ -552,3 +563,12 @@ def test_a_monthly_run_applies_a_first_year_prepayment_once(source, lump_sum):
     assert (base.consumer_loan_balance - prepaid.consumer_loan_balance
             ) == pytest.approx(amount)
     assert prepaid.loan_prepayment == amount
+
+
+def test_a_target_kind_the_fold_cannot_reduce_raises_instead_of_charging_cash():
+    """A config built without the contract can carry any kind; the rule must not
+    take the cash and leave every balance as it was."""
+    cfg = _config(_doc(_arm()))
+    cfg.loan_prepayments = [{**cfg.loan_prepayments[0], "target_kind": "line_of_credit"}]
+    with pytest.raises(ValueError, match="pay_line.*line_of_credit"):
+        FamilySimulation(cfg).run()

@@ -181,8 +181,13 @@ def apply_loan_prepayment(ws: YearWorkingState, ctx: RuleContext) -> bool:
             idx = ids.index(pre['target'])
             balance = ws.new_consumer_loan_balances[idx]
             where = f"consumer loan {pre['target']!r}"
-        else:
+        elif kind == 'mortgage':
             balance = None  # checked against the schedule, before this loop
+        else:
+            raise ValueError(
+                f"loan prepayment {pre['id']!r} has target_kind {kind!r}, which "
+                f"the fold has no balance to reduce for; the cash would leave "
+                f"against no debt (issue #513, DP#32).")
         if balance is not None:
             if amount > balance + 1e-6:
                 raise ValueError(

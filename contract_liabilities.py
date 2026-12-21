@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError
+from loan_prepayment import PRICED_SOURCES
 
 
 def _find_liability(doc: Dict, kind: str, collateral_id: Optional[str] = None) -> Optional[Dict]:
@@ -499,6 +500,7 @@ _UNREDUCIBLE_KINDS = {
                       "so there is no balance to reduce",
 }
 
+# Why each schema source outside loan_prepayment.PRICED_SOURCES is refused.
 _UNPRICED_SOURCES = {
     "tfsa": "the withdrawal's room is regained only next January, which the "
             "engine does not yet model for a declared withdrawal",
@@ -618,12 +620,13 @@ def map_loan_prepayments(doc: Dict, heloc: Optional[Dict], mortgage: Optional[Di
             # Every other kind is a closed-end consumer loan, which
             # map_consumer_loans has already mapped or refused.
             target_kind = "consumer_loan"
-        if source in _UNPRICED_SOURCES:
+        if source not in PRICED_SOURCES:
             raise ContractAdaptationError(
                 f"{where} funds the repayment from source={source!r}, which the "
-                f"engine cannot price yet: {_UNPRICED_SOURCES[source]}. Only "
-                f"source='savings' is supported; refusing rather than accepting "
-                f"a source and ignoring its tax and room effects (DP#32).")
+                f"engine cannot price yet: {_UNPRICED_SOURCES[source]}. The "
+                f"supported sources are {', '.join(PRICED_SOURCES)}; refusing "
+                f"rather than accepting a source and ignoring its tax and room "
+                f"effects (DP#32).")
         on = date.fromisoformat(pre["on"])
         if on < as_of:
             raise ContractAdaptationError(

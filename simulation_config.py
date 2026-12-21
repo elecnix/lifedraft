@@ -558,8 +558,9 @@ class SimulationConfig:
     consumer_loans: List[Dict] = field(default_factory=list)
 
     # Issue #513: declared repayments of loan principal, each a dict
-    # {id, target, target_kind ('heloc' | 'consumer_loan'), amount, on (ISO
-    # date), source ('savings')} mapped from decisions.loan_prepayments[].
+    # {id, target, target_kind ('heloc' | 'consumer_loan' | 'mortgage'),
+    # amount, on (ISO date), source (loan_prepayment.PRICED_SOURCES), penalty}
+    # mapped from decisions.loan_prepayments[].
     # The fold carves a 'savings' prepayment out of its year's contributions
     # (loan_prepayment.carve_from_savings) and the loan_prepayment rule
     # reduces the target's balance; the interest saved follows from the lower
