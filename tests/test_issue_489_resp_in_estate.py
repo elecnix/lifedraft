@@ -114,6 +114,11 @@ def test_the_estate_invariant_is_a_no_op_without_the_rates_an_resp_needs():
     ctx = {'house_value': 0.0, 'start_year': 2026}
     assert run_invariant(name, rows, ctx) == []
 
+    # Half of the rates price nothing either.
+    for partial in ({}, {'resp_eap_tax_rate': 0.15},
+                    {'resp_eap_taxable_portion': 0.60, 'resp_eap_tax_rate': None}):
+        assert run_invariant(name, rows, {**ctx, 'assumptions': partial}) == []
+
     # With the rates, the check runs: a tolerance the estate cannot meet is a
     # violation, so the empty list above it is a verdict and not a skip.
     ctx['assumptions'] = {'resp_eap_taxable_portion': 0.60, 'resp_eap_tax_rate': 0.15}
