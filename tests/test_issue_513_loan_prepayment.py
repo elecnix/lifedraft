@@ -613,3 +613,24 @@ def test_no_path_sells_the_non_registered_pot_for_a_source_it_does_not_name():
     with pytest.raises(ValueError, match="pay_line.*tfsa"):
         apply_loan_prepayment(ws, ctx)
     assert ws.new_nonreg_bal == 100_000.0
+
+
+def test_a_renewal_after_a_prepayment_keeps_the_shortened_term():
+    """The prepayment leaves a term that is not a whole number of years. The
+    renewal must price that term: rounding it up to a year lowers the payment
+    and gives back part of the interest the prepayment saved."""
+    from countries.canada.rate_model import (
+        RatePath, RateStep, months_to_amortize, monthly_payment)
+
+    renewal = PREPAY_YEAR + 1 - START_YEAR
+    path = RatePath(name="renews higher", steps=[
+        RateStep(rate=0.045, start_year=0, end_year=renewal),
+        RateStep(rate=0.06, start_year=renewal, end_year=60)])
+    results = FamilySimulation(
+        _config(_mortgage_doc(_arm("savings"))), rate_path=path).run()
+    before = results[renewal - 1]
+    months_left = months_to_amortize(
+        before.mortgage_balance, 0.045, before.mortgage_payment / 12)
+    assert months_left % 12 != 0, "the fixture must leave a part-year"
+    assert results[renewal].mortgage_payment == pytest.approx(
+        12 * monthly_payment(before.mortgage_balance, 0.06, months_left / 12))

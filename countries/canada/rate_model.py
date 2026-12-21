@@ -383,13 +383,13 @@ def build_variable_rate_path(name: str, start_rate: float,
 # ──────────────────────────────────────────────────────
 
 def monthly_payment(principal: float, annual_rate: float, 
-                    amortization_years: int) -> float:
+                    amortization_years: float) -> float:
     """Standard mortgage monthly payment calculation.
     
     Args:
         principal: Outstanding balance
         annual_rate: Annual interest rate (decimal)
-        amortization_years: Remaining amortization
+        amortization_years: Remaining amortization; a fraction is a part-year
     
     Returns:
         Monthly payment amount
@@ -497,7 +497,10 @@ def amortization_schedule(principal: float, rate_path: RatePath,
             current_rate = new_rate
             # Recalculate payment based on remaining balance and amortization
             remaining_amort = max(1, remaining_months) / 12.0
-            payment = monthly_payment(balance, current_rate, math.ceil(remaining_amort))
+            # Months, not whole years rounded up: a prepayment can leave a term that
+            # is not a multiple of 12, and rounding it up would give back part of
+            # the shortening it bought (issue #513).
+            payment = monthly_payment(balance, current_rate, remaining_amort)
         
         # Monthly interest
         monthly_interest = balance * current_rate / 12
