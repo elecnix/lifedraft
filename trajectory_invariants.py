@@ -75,7 +75,10 @@ year-versioned factor table by it, ``check_resp_winds_down`` compares an
 absolute ``wind_down_year`` against it, and ``check_mortgage_conserves_principal``
 compares it to the absolute ``principal_sale['year']`` to decide which years
 its ledger identity may exempt -- there a zero year skips the exemption and
-reports a false break. The question that finds them is not "who builds a tax
+reports a false break. That last one decides only when a ``principal_sale`` is
+declared: with no disposition the year never decides, it only labels, so the
+check keeps running on the zero default rather than turning a real ledger test
+into a refusal. The question that finds them is not "who builds a tax
 config" (that missed three of the four) but **who selects a table, or compares
 an absolute year, from a declared year**. A key that only *labels* a
 ``Violation`` stays a no-op when absent -- a mislabelled year is cosmetic; a
@@ -436,18 +439,26 @@ def check_mortgage_conserves_principal(results, ctx):
         # Applicability gate: no mortgage was opened, so there is no principal
         # to conserve.
         return []
-    # Past this gate the year DECIDES the verdict: `this_year` is compared to
-    # the absolute `principal_sale['year']` to decide which years the ledger
-    # identity may exempt. A zero year never reaches the sale year, so the
-    # exemption never fires and every post-sale year is reported as a break --
-    # the #553 defect with the opposite sign, a false refusal instead of a
-    # silent pass, and the same cure (#553, DP#32).
-    start_year = require_start_year(ctx, 'mortgage_conserves_principal')
     tol = ctx.get('tolerance', 1.0)
     sale = ctx.get('principal_sale')
     sale_year = None
     if isinstance(sale, dict):
         sale_year = sale.get('year')
+    if sale_year is None:
+        # No disposition, so no year is exempted and `this_year` never decides
+        # anything -- it only labels a `Violation`. The module docstring keeps a
+        # label-only reader a no-op, so the year stays optional here: refusing
+        # would replace a real ledger check with a ValueError for a caller that
+        # would have been checked correctly (Cite, on `69c2d27`).
+        start_year = ctx.get('start_year', 0)
+    else:
+        # With a sale the year DECIDES the verdict: `this_year` is compared to
+        # the absolute `principal_sale['year']` to decide which years the ledger
+        # identity may exempt. A zero year never reaches the sale year, so the
+        # exemption never fires and every post-sale year is reported as a break
+        # -- the #553 defect with the opposite sign, a false refusal instead of
+        # a silent pass, and the same cure (#553, DP#32).
+        start_year = require_start_year(ctx, 'mortgage_conserves_principal')
     violations = []
     prev = opening
     for i, r in enumerate(results):

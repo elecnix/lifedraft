@@ -271,3 +271,16 @@ def test_mortgage_conservation_still_exempts_the_sale_years():
     ctx = {'start_year': 2026, 'opening_mortgage_balance': 300_000.0,
            'principal_sale': {'year': 2028}}
     assert run_invariant('mortgage_conserves_principal', _mortgage_rows(), ctx) == []
+
+
+def test_mortgage_conservation_runs_without_a_sale_or_a_start_year():
+    """No disposition, so the year never decides anything: with no
+    `principal_sale` the year only labels a Violation, and the module docstring
+    keeps a label-only reader a no-op. Refusing here would replace a real ledger
+    check with a ValueError for a caller that would have been checked correctly.
+    """
+    violations = run_invariant(
+        'mortgage_conserves_principal', _mortgage_rows(),
+        {'opening_mortgage_balance': 300_000.0})
+    assert violations, 'the ledger break must still be reported'
+    assert violations[0].year == 2
