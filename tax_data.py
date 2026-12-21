@@ -719,6 +719,31 @@ class TaxDataProvider:
         callers are known to treat results as read-only and sharing the cached
         object is safe.
         """
+        # Issue #553: a non-positive year is not a year, it is an unset value
+        # wearing an integer's clothes. Before this, a lookup for year 0 fell
+        # through to the nearest-available branch in ``_load_year_uncached``
+        # and returned that branch's base table VERBATIM: Quebec (which holds a
+        # 2023 base) handed back the 2023 brackets, while Ontario (no 2023
+        # provincial entry) raised "No tax data for canada/ontario/0". One
+        # absent input, two answers -- and the quiet one priced a 2026-start
+        # horizon on 2023 rates. Unlike a genuine historical year (2004 is
+        # approximated from the nearest base, deliberately: DP#20), there is
+        # no year here to approximate FROM.
+        # `year <= 0` alone left the same defect one digit up: 46 is the shape
+        # of the projection offset (`start_year + i` with the horizon index
+        # leaking out), 1 is a horizon position, and 202 is a truncated year --
+        # each still resolved to a real bareme, so the guard rejected only the
+        # spellings the review happened to name. The bound is now the claim the
+        # message makes: a four-digit calendar year (review, tax_data.py).
+        if (isinstance(year, bool) or not isinstance(year, int)
+                or not 1000 <= year <= 9999):
+            raise ValueError(
+                f"{year!r} is not a taxation year for {country}/{province}: "
+                f"a four-digit calendar year (1000-9999) is required. A "
+                f"non-positive year, or a two-digit one such as 46, is a "
+                f"missing value or a horizon offset, not a year to price "
+                f"(issue #553)."
+            )
         cache_key = (country, province, year, self.indexation_rate)
         cached = self._year_cache.get(cache_key)
         if cached is not None:
