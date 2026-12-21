@@ -379,10 +379,17 @@ class YearResult:
     # Issue #491: the part of ``rrif_slice_netted`` that never reached spending. The
     # drawdown is sized to ``target - slice``, so when the slice falls short
     # the household is short by this much even though delivered == target.
-    # When every drawable account is empty it is ALSO counted in
-    # ``drawdown_shortfall``, so ``drawdown_shortfall`` is
-    # ``(target - delivered) + rrif_slice_unfunded`` in an exhausted year.
+    # Issue #537: that gap is not all unmet spending -- the remaining drawable
+    # balance can be liquidated for part of it, and ``rrif_slice_covered`` is
+    # the after-tax proceeds that liquidation delivers. So in an exhausted year
+    # ``drawdown_shortfall`` is ``(target - delivered) + rrif_slice_unfunded
+    # - rrif_slice_covered``, and a year whose balance cannot cover the slice
+    # bears only the difference.
     rrif_slice_unfunded: float = 0.0
+    # Issue #537: the part of ``rrif_slice_unfunded`` that the remaining drawable
+    # balance delivers when liquidated for the slice, after tax. 0.0 when
+    # nothing was left to liquidate.
+    rrif_slice_covered: float = 0.0
     retirement_income: float = 0.0    # CPP + OAS + pension + drawdown (total)
     employment_income: float = 0.0    # Family employment income (post-retirement stop)
     # Issue #758: True when any member is past retirement_age this year (the

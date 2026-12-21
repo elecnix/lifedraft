@@ -224,6 +224,62 @@ def _expense_segment_monthly_outflows(segment: Dict[str, Any],
         outflows[month - 1] = per_month * days_active / days_in_month
     return outflows
 
+
+def drawable_liquidation_sources(ws: YearWorkingState,
+                                 ctx: RuleContext) -> List['LiquidationSource']:
+    """Issue #537: the retirement drawdown's own pools, as waterfall sources,
+    each priced by the cost function the solvency waterfall prices it with.
+
+    One spelling (DP#9) of the question "what does liquidating what is left
+    actually deliver, after the tax of liquidating it?". ``apply_solvency``
+    uses it as the tail of its waterfall (after the reserve and the credit
+    facility); ``rules_drawdown._settle_rrif_spending_slice`` uses it to price
+    the part of a netted forced-RRIF slice that the remaining drawable balance
+    cannot cover. Re-deriving a flat rate there instead would make the two
+    summaries disagree about the same year by the difference between that rate
+    and this one.
+
+    Issue #823: illiquidity -- balances whose account declared ``locked_until``
+    are NOT liquid in any year the owner has not yet reached the unlock age, so
+    they are excluded here (and thus from the waterfall and from runway, which
+    composes its verdict). After the owner's unlock age the balance IS liquid.
+    An empty ``account_locked`` map (no account declared ``locked_until``)
+    excludes nothing -- the fully-liquid behaviour (golden). DP#1: the owner's
+    age is date-computed from ``calendar_year - owner_birth_year``, never a
+    hardcoded constant.
+    """
+    from liquidation_waterfall import (
+        LiquidationSource, capital_gains_cost, identity_cost,
+        ordinary_income_cost,
+    )
+
+    # Signed, NOT clamped to [0, 1] -- a forced sale while the account sits
+    # below cost basis (the correlated job-loss/market-crash case issue #679 is
+    # about) must report a genuine realised loss.
+    non_reg_gain_frac = (
+        (ws.new_nonreg_bal - ws.new_nonreg_acb) / ws.new_nonreg_bal
+        if ws.new_nonreg_bal > 0 else 0.0
+    )
+
+    locked_non_reg = _still_locked(ctx, 'non_reg')
+    locked_tfsa = _still_locked(ctx, 'tfsa')
+    locked_registered = _still_locked(ctx, 'rrsp') + _still_locked(ctx, 'spousal_rrsp')
+
+    return [
+        LiquidationSource('non_reg', max(0.0, ws.new_nonreg_bal - locked_non_reg),
+                          capital_gains_cost(non_reg_gain_frac,
+                                             ctx.config.capital_gains_inclusion,
+                                             ctx.primary_marginal_rate)),
+        LiquidationSource('tfsa',
+                          max(0.0, ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal - locked_tfsa),
+                          identity_cost),
+        LiquidationSource('registered',
+                          max(0.0, ws.new_rrsp_bal + ws.new_spousal_rrsp_bal
+                              + ws.new_spouse_rrsp_bal - locked_registered),
+                          ordinary_income_cost(ctx.primary_marginal_rate)),
+    ]
+
+
 @rule('solvency')
 def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """The cash-flow identity (issue #679), enforced every year, and what
@@ -667,19 +723,6 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if shortfall <= 1e-9:
         return False
 
-    from liquidation_waterfall import (
-        LiquidationSource, capital_gains_cost, identity_cost,
-        ordinary_income_cost, run_waterfall,
-    )
-
-    # Signed, NOT clamped to [0, 1] -- a forced sale while the account sits
-    # below cost basis (the correlated job-loss/market-crash case issue
-    # #679 is about) must report a genuine realised loss.
-    non_reg_gain_frac = (
-        (ws.new_nonreg_bal - ws.new_nonreg_acb) / ws.new_nonreg_bal
-        if ws.new_nonreg_bal > 0 else 0.0
-    )
-
     # Issue #689: the undrawn ROOM left on the credit facility, AFTER this
     # year's interest capitalization above -- $0 whenever no line_of_credit
     # was declared (credit_facility_limit defaults to 0.0, DP#32) and
@@ -691,17 +734,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         0.0, ctx.config.credit_facility_limit - ws.new_credit_facility_balance)
     ws.solvency_credit_facility_unrepresentable = ctx.config.credit_facility_limit <= 0
 
-    # Issue #823: illiquidity -- balances whose account declared `locked_until`
-    # are NOT liquid in any year the owner has not yet reached the unlock age,
-    # so they are excluded from the solvency liquidation waterfall (and thus
-    # from runway, which composes this verdict). After the owner's unlock age
-    # the balance IS liquid. An empty `account_locked` map (no account
-    # declared locked_until) excludes nothing -- today's fully-liquid
-    # behaviour (golden). DP#1: the owner's age is date-computed from
-    # calendar_year - owner_birth_year, never a hardcoded constant.
-    locked_non_reg = _still_locked(ctx, 'non_reg')
-    locked_tfsa = _still_locked(ctx, 'tfsa')
-    locked_registered = _still_locked(ctx, 'rrsp') + _still_locked(ctx, 'spousal_rrsp')
+    from liquidation_waterfall import LiquidationSource, identity_cost, run_waterfall
 
     sources = [
         # Issue #688: the reserve is drawn FIRST, and it is the POST-growth
@@ -709,14 +742,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # own declared cash rate this year), not the Jan-1 balance.
         LiquidationSource('emergency_reserve', ws.new_emergency_reserve, identity_cost),
         LiquidationSource('revolving_credit', revolving_credit_available, identity_cost),
-        LiquidationSource('non_reg', max(0.0, ws.new_nonreg_bal - locked_non_reg),
-                           capital_gains_cost(non_reg_gain_frac,
-                                               ctx.config.capital_gains_inclusion,
-                                               ctx.primary_marginal_rate)),
-        LiquidationSource('tfsa', max(0.0, ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal - locked_tfsa), identity_cost),
-        LiquidationSource('registered',
-                           max(0.0, ws.new_rrsp_bal + ws.new_spousal_rrsp_bal + ws.new_spouse_rrsp_bal - locked_registered),
-                           ordinary_income_cost(ctx.primary_marginal_rate)),
+        # Issue #537: the DRAWABLE pools follow, priced by the one spelling of
+        # "what does liquidating this deliver after tax" that the drawdown's
+        # terminal-year RRIF-slice settlement prices the SAME pools with.
+        *drawable_liquidation_sources(ws, ctx),
     ]
 
     result = run_waterfall(shortfall, sources)
