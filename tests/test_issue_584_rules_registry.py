@@ -633,7 +633,8 @@ def test_every_rule_fires_somewhere_in_representative_households():
             ),
             year=0,
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130_000, '_annual_savings': 0},
+                # the year saves exactly what it repays, so nothing is left to allocate
+                allocations={'_primary_income': 130_000, '_annual_savings': 1_000},
                 config=prepay_config, investment_return=0.06,
                 primary_marginal_rate=0.40,
                 # the ABSOLUTE year the prepayment's date is compared against
