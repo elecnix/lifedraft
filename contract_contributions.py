@@ -11,8 +11,8 @@ refuses (DP#32) everything it cannot book faithfully, rather than dropping it:
   not deducted either), so the contribution would land and its deduction would
   silently vanish; ``resp`` is refused because the engine splits the household
   RESP allocation evenly across every RESP child, so a contribution for one
-  beneficiary would be credited to the others, and the RESP is not in terminal
-  wealth (#489);
+  beneficiary would be credited to the others (#549 tracks a per-child
+  attribution);
 * a contributor who cannot contribute to that account (an rrsp/tfsa paid by
   someone other than its owner; a spousal_rrsp paid by anyone but the primary,
   since the engine's single spousal pot is the primary's contribution to the
@@ -49,8 +49,7 @@ _REFUSED_KINDS = {
              "be booked and its deduction silently dropped"),
     'resp': ("the engine splits the household RESP allocation evenly across "
              "every RESP beneficiary, so a contribution for one beneficiary "
-             "would be credited to the others; and the RESP is not yet in "
-             "terminal wealth or the estate (#489)"),
+             "would be credited to the others"),
 }
 
 
