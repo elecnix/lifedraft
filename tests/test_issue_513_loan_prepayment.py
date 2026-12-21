@@ -400,3 +400,37 @@ def test_a_tranche_of_a_multi_tranche_mortgage_is_refused():
         with pytest.raises(contract_errors.ContractAdaptationError,
                            match="tranche"):
             ic.to_internal_config(doc)
+
+
+# -- review of #545: the regular tax the AMT compares against sees the gain ----
+
+def test_the_amt_base_holds_the_taxable_slice_of_the_prepayment_gain(monkeypatch):
+    import countries.canada.amt as amt
+    real, seen = amt.total_tax_with_amt, []
+
+    def record(**kw):
+        seen.append(kw)
+        return real(**kw)
+
+    monkeypatch.setattr(amt, "total_tax_with_amt", record)
+
+    def run(gain_share):
+        """The prepayment year's AMT call, with an ACB that leaves ``gain_share`` of the non-registered pot as accrued gain."""
+        doc = _doc(_arm("non_reg", year=2026) | {"on": "2026-09-01"})
+        for acct in doc["accounts"]:
+            if acct["kind"] == "non_reg":
+                acct["balance"]["amount"] = 200_000
+                acct["acb"] = 200_000 * (1 - gain_share)
+        seen.clear()
+        _run(doc)
+        # the marginal-rate calls carry no gain; the year-end AMT rule's does
+        return next(kw for kw in seen if kw["taxable_capital_gains"] > 0)
+
+    small, large = run(0.10), run(0.60)
+    slice_small = small["taxable_capital_gains"]
+    slice_large = large["taxable_capital_gains"]
+    assert slice_large > slice_small > 0
+    # everything else about the two years' ordinary income is the same, so the
+    # taxable income must move by exactly the extra taxable gain
+    assert (large["taxable_income"] - small["taxable_income"]
+            ) == pytest.approx(slice_large - slice_small)

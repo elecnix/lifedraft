@@ -232,6 +232,10 @@ def _sell_non_reg_for(ws: YearWorkingState, ctx: RuleContext, pre: Dict[str, Any
     ws.new_nonreg_acb = acb - acb * (step.gross_drawn / balance)
     ws.loan_prepayment_tax += step.tax
     ws.loan_prepayment_realized_gain += step.realized_gain
+    # The slice that is taxable income this year. A loss is not: it reaches the
+    # carry-forward pool through the signed gain above.
+    ws.loan_prepayment_taxable += (max(0.0, step.realized_gain)
+                                   * ctx.config.capital_gains_inclusion)
 
 
 # Issue #759: the date-scheduled payment math for a fixed-term installment

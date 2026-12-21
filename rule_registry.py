@@ -865,6 +865,9 @@ class YearWorkingState:
     # published for the AMT / capital-loss / superficial-loss rules.
     loan_prepayment_tax: float = 0.0
     loan_prepayment_realized_gain: float = 0.0
+    # The included slice of that gain, which apply_amt adds to the year's
+    # taxable income (the tax itself was paid out of the sale's proceeds).
+    loan_prepayment_taxable: float = 0.0
     # Principal prepaid on the mortgage by a schedule lump sum (issue #513).
     mortgage_prepayment: float = 0.0
     # Issue #967: mid-horizon mortgages originated by properties'
