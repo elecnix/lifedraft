@@ -63,6 +63,13 @@ offending year -- never raises. An empty list means the invariant holds for
 the whole horizon. Checks that need context they were not given return ``[]``
 (a no-op) rather than raising, so a generic ``ctx`` can be reused across many
 checks without every check needing every key.
+
+That no-op rule covers context that *gates applicability*: no
+``house_value`` means no property to check, no ``children_birth_years`` means
+no RESP to wind down. It does NOT cover context without which the check would
+compute a *different number*: there, a no-op reports a verdict it never
+earned, and the check must refuse instead (#553, DP#32). `start_year` is the
+first such key, because the estate check prices tax with it.
 """
 
 from dataclasses import dataclass
@@ -822,6 +829,42 @@ def check_sm_investment_tax_drag(results, ctx):
 # issue #600) estate-model inputs.
 # ============================================================================
 
+def require_start_year(ctx: Dict[str, Any], check_name: str) -> int:
+    """The projection's first CALENDAR year, or a refusal naming the key.
+
+    ``YearResult.year`` is a 1-indexed offset into the horizon, never a date,
+    so any check that prices something at a tax year has to reconstruct the
+    calendar year from ``ctx['start_year']``. Reading it with a ``0`` default
+    is not a missing value: 0 is a perfectly ordinary integer, and the tax
+    layer used to resolve it to the *earliest base table it held* -- 2023
+    brackets in Quebec, the default province -- so the check priced a
+    2026-start horizon on 2023 rates and returned a confident verdict, while
+    Ontario (no 2023 provincial entry) raised ``No tax data for
+    canada/ontario/0``. Same absent input, two answers, one of them a wrong
+    number (issue #553, DP#32).
+
+    Used by checks that PRICE with the year. Checks that only label their
+    ``Violation`` with it can keep defaulting -- a mislabelled year is a
+    cosmetic defect, a mis-priced one is the defect.
+    """
+    start_year = ctx.get('start_year')
+    if (start_year is None or isinstance(start_year, bool)
+            or not isinstance(start_year, int) or start_year <= 0):
+        raise ValueError(
+            f"invariant {check_name!r} needs ctx['start_year'] -- the "
+            f"projection's first calendar year -- to price the tax in each "
+            f"year of the horizon. Without it the year read as 0, which is "
+            f"not a tax year: Quebec silently returned its 2023 base table "
+            f"while Ontario raised, so the same trajectory was priced two "
+            f"different ways depending on the province (issue #553). Pass "
+            f"ctx['start_year'] = config.start_year -- run_path_ctx() already "
+            f"does -- and note that a missing year is a refusal, not a no-op: "
+            f"skipping the check would report a green verdict that was never "
+            f"earned."
+        )
+    return start_year
+
+
 @invariant('estate_value_never_exceeds_pretax_balance_sheet')
 def check_estate_le_pretax_balance_sheet(results, ctx):
     """``max_after_tax_estate`` (objective.py, issue #580) must never report
@@ -832,7 +875,11 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     Needs ``ctx['house_value']`` (the property is not tracked in
     ``total_assets``, see ``simulation_state.SimState.total_assets``) and
     ``ctx['start_year']``; a no-op without ``house_value`` since the pre-tax
-    balance sheet can't be assembled without it. ``ctx['tax_province']``
+    balance sheet can't be assembled without it, but a REFUSAL without
+    ``start_year`` -- this check prices the deemed-disposition tax, so an
+    absent year is not a check with nothing to do, it is a check about to
+    price the wrong barème (#553; see ``require_start_year``).
+    ``ctx['tax_province']``
     defaults to ``'quebec'``. ``ctx['assumptions']`` (the
     ``objective.objective_cfg`` assumptions block) carries the RESP EAP rates
     the estate prices a terminal RESP with (#489). Without both rates the check is a
@@ -847,7 +894,8 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
             assumptions.get(rate) is None
             for rate in ('resp_eap_taxable_portion', 'resp_eap_tax_rate')):
         return []
-    start_year = ctx.get('start_year', 0)
+    start_year = require_start_year(
+        ctx, 'estate_value_never_exceeds_pretax_balance_sheet')
     province = ctx.get('tax_province', 'quebec')
     tol = ctx.get('tolerance', 1.0)
 

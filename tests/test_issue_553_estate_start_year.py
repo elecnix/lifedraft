@@ -1,0 +1,156 @@
+"""Issue #553: a missing ``start_year`` must not price the estate on 2023 rates.
+
+The estate invariant (``estate_value_never_exceeds_pretax_balance_sheet``)
+prices the deemed-disposition tax at death, so it needs the projection's first
+*calendar* year: ``YearResult.year`` is a 1-indexed relative offset, never a
+calendar year (``objective.compute_after_tax_estate``'s own docstring). The
+check read ``ctx.get('start_year', 0)``, so a ctx without that key asked the
+tax layer for year **0** -- which is not a tax year at all.
+
+What year 0 did depended on the province, which is how the defect stayed
+invisible:
+
+* Quebec (the *default* province) has a 2023 base table, and
+  ``TaxDataProvider._load_year`` resolves any year below its earliest one to
+  the nearest earlier base. Year 0 therefore came back as the **2023**
+  brackets, the estate was priced, and the check returned a verdict -- a
+  confident wrong number over a horizon that starts in 2026.
+* Ontario has no 2023 provincial entry, so the same call raised
+  ``ValueError: No tax data for canada/ontario/0``.
+
+Same absent input, two answers, and the one that returned quietly is the one
+that computed a real patrimony on a stale barème.
+
+These tests pin the refusal: both provinces must refuse, identically, naming
+``start_year``; and the tax layer must refuse a non-positive year rather than
+substitute the earliest base table it happens to hold.
+"""
+
+import pytest
+
+from trajectory_invariants import run_invariant
+from year_result import YearResult
+
+
+CHECK = 'estate_value_never_exceeds_pretax_balance_sheet'
+PROVINCES = ('quebec', 'ontario')
+
+
+def _rows():
+    """A small trajectory with a house and money: the check has work to do."""
+    return [
+        YearResult(year=1, total_assets=500_000.0, total_tfsa=100_000.0,
+                   non_reg_acb=0.0),
+        YearResult(year=2, total_assets=520_000.0, total_tfsa=110_000.0,
+                   non_reg_acb=0.0),
+    ]
+
+
+def _ctx(province, **overrides):
+    ctx = {'house_value': 800_000.0, 'tax_province': province}
+    ctx.update(overrides)
+    return ctx
+
+
+# ============================================================================
+# The invariant refuses, in both provinces, and says what it is missing.
+# ============================================================================
+
+@pytest.mark.parametrize('province', PROVINCES)
+def test_the_estate_invariant_refuses_a_trajectory_with_no_start_year(province):
+    """#553: a verdict priced at year 0 is a wrong number wearing a green tick.
+
+    On the pre-fix code this raised for Ontario (an unhelpful data-layer
+    ``No tax data for canada/ontario/0``) and *returned a verdict* for Quebec,
+    priced on the 2023 table -- so the parametrised run failed on Quebec.
+    """
+    with pytest.raises(ValueError, match='start_year'):
+        run_invariant(CHECK, _rows(), _ctx(province))
+
+
+@pytest.mark.parametrize('province', PROVINCES)
+def test_the_refusal_names_the_key_and_the_mechanism_not_a_year_zero(province):
+    """The message has to be actionable: name the missing key, not the symptom.
+
+    ``No tax data for canada/ontario/0`` sends the reader to the tax tables;
+    the defect is in the caller that never supplied a start year.
+    """
+    with pytest.raises(ValueError) as excinfo:
+        run_invariant(CHECK, _rows(), _ctx(province))
+    message = str(excinfo.value)
+    assert "ctx['start_year']" in message
+    assert 'No tax data' not in message
+
+
+@pytest.mark.parametrize('province', PROVINCES)
+def test_an_explicit_none_is_refused_like_an_absent_key(province):
+    """`ctx['start_year'] = None` is the same absence, and used to be worse:
+    `None + 0` raised a bare TypeError from inside the year arithmetic."""
+    with pytest.raises(ValueError, match='start_year'):
+        run_invariant(CHECK, _rows(), _ctx(province, start_year=None))
+
+
+# ============================================================================
+# The refusal is not over-broad: a declared start year still prices the estate.
+# ============================================================================
+
+@pytest.mark.parametrize('province', PROVINCES)
+def test_a_declared_start_year_still_runs_the_check(province):
+    """Guards the fix against becoming a no-op, which would be the same
+    silence in a different costume (DP#32)."""
+    assert run_invariant(CHECK, _rows(), _ctx(province, start_year=2026)) == []
+
+
+def test_the_check_still_fires_when_the_estate_exceeds_the_balance_sheet():
+    """A verdict that cannot fail is not a verdict: drive the same code path
+    with a tolerance the estate cannot meet (#489 does this for the RESP leg)."""
+    violations = run_invariant(
+        CHECK, _rows(), _ctx('quebec', start_year=2026, tolerance=-5_000_000.0))
+    assert violations, 'the check ran but could not report a violation'
+    assert violations[0].year == 2026, 'the violation year must be a calendar year'
+
+
+# ============================================================================
+# The run path always supplies the year, so the refusal cannot refuse a
+# legitimate production run (the check is not in RUN_PATH_INVARIANTS anyway,
+# but run_path_ctx is what a caller of it reaches for).
+# ============================================================================
+
+def test_run_path_ctx_supplies_a_start_year_from_the_config():
+    from simulation_config import SimulationConfig
+    from trajectory_invariants import run_path_ctx
+
+    ctx = run_path_ctx(SimulationConfig())
+    assert ctx['start_year'] == SimulationConfig().start_year
+    assert ctx['start_year'] > 0
+
+
+# ============================================================================
+# The mechanism, not just the caller: year 0 must not resolve to 2023.
+# ============================================================================
+
+@pytest.mark.parametrize('province', PROVINCES)
+def test_the_tax_layer_refuses_a_year_zero_instead_of_substituting_2023(province):
+    """The invariant is one caller. The data layer's own fallback is what
+    turned the sentinel `0` into a real barème: for Quebec (a 2023 base
+    exists) it returned the 2023 table verbatim; for Ontario (no 2023
+    provincial entry) it raised. Both must now refuse, for the same reason.
+    """
+    from tax_data import default_tax_provider
+
+    provider = default_tax_provider()
+    with pytest.raises(ValueError, match='not a taxation year'):
+        provider._load_year(0, 'canada', province)
+    with pytest.raises(ValueError, match='not a taxation year'):
+        provider._load_year(-1, 'canada', province)
+
+
+def test_a_real_year_still_resolves_in_both_provinces():
+    """The guard is on the sentinel, not on the (documented) nearest-base
+    fallback this codebase relies on for genuine historical years -- 2004
+    federal limits, for one."""
+    from tax_data import default_tax_provider
+
+    provider = default_tax_provider()
+    for province in PROVINCES:
+        assert provider._load_year(2026, 'canada', province).year == 2026
