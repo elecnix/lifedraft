@@ -2706,21 +2706,34 @@ class FamilySimulation:
             opening_contributions = canada.get('resp_contributions', [])
             opening_cesg = canada.get('resp_cesg', [])
             opening_qesi = canada.get('resp_qesi', [])
+            # Issue #295: the contract's declared history, keyed by beneficiary
+            # id. An absent entry is unknown, not zero; a child born inside the
+            # projection has a complete record by construction.
+            beneficiary_history = (
+                self.config.resp_composition or {}).get('beneficiary_history', {})
             for i, ch in enumerate(self.config.children):
                 child_birth_year = ch.get('birth_year', self.config.start_year - ch.get('age', 0) if ch.get('age', 0) > 0 else 0)
+                history, history_reaches_back = (
+                    self.adapter.resp_beneficiary_history(
+                        ch, beneficiary_history, self.config.start_year))
                 child = self.adapter.create_resp_child(
                     name=ch.get('name', 'Child'),
                     birth_year=child_birth_year,
                     province=ch.get('province', self.config.province),  # DP#8/#16: from config, not hardcoded
                     resp_balance=self.config.resp_current_balance / len(self.config.children) if self.config.children else 0,
                     # Issue #534: this model can only see grant room accrue
-                    # from the years it models. A child who predates the
-                    # projection therefore starts at the base match, never at
-                    # an invented catch-up (pre-projection room is #295).
+                    # from the years it models unless #295's declared history
+                    # supplies the whole record. A child who predates the
+                    # projection without that history therefore starts at the
+                    # base match, never at an invented catch-up.
                     room_accrual_start_year=(
-                        None if declared_resp else self.config.start_year),
+                        None if declared_resp or history_reaches_back
+                        else self.config.start_year),
+                    history=history,
+                    preprojection_history_declared=(
+                        history is not None or child_birth_year >= self.config.start_year),
                 )
-                if declared_resp:
+                if history is None and declared_resp:
                     child.total_contributions = opening_contributions[i]
                     child.total_cesg_received = opening_cesg[i]
                     child.total_qesi_received = opening_qesi[i]

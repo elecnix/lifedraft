@@ -450,18 +450,29 @@ class Optimizer:
         # resp_children (simulation.py) -- not a provider-registry lookup.
         resp_calc = self.adapter.create_resp_calculator()
         resp_children = []
+        beneficiary_history = (
+            config.resp_composition or {}).get('beneficiary_history', {})
         for ch in config.children:
             child_birth_year = ch.get(
                 'birth_year',
                 config.start_year - ch.get('age', 0) if ch.get('age', 0) > 0 else 0)
+            history, history_reaches_back = (
+                self.adapter.resp_beneficiary_history(
+                    ch, beneficiary_history, config.start_year))
             resp_children.append(self.adapter.create_resp_child(
                 name=ch.get('name', 'Child'),
                 birth_year=child_birth_year,
                 province=ch.get('province', config.province),
                 resp_balance=(config.resp_current_balance / len(config.children)
                               if config.children else 0),
-                # Issue #534: same accrual window as FamilySimulation.
-                room_accrual_start_year=config.start_year,
+                # Issue #534: same accrual window as FamilySimulation; #295's
+                # declared history replaces it with the complete record.
+                room_accrual_start_year=(
+                    None if history_reaches_back else config.start_year),
+                history=history,
+                preprojection_history_declared=(
+                    history is not None
+                    or child_birth_year >= config.start_year),
             ))
 
         return SimulationContext(

@@ -708,6 +708,17 @@ class AccountKindCoverageTest(unittest.TestCase):
         second["resp"]["contributions_total"] = 8000
         second["resp"]["cesg_received"] = 1600
         second["resp"]["qesi_received"] = 400
+        # Issue #295: a second RESP declares the same per-beneficiary history
+        # as every other RESP; these entries equal its altered account totals.
+        second["resp"]["beneficiary_history"] = [
+            {
+                "beneficiary": "ca",
+                "contributions": [{"year": 2025, "amount": 8000}],
+                "grants": [{"year": 2025, "cesg_received": 1600,
+                            "qesi_received": 400, "clb_received": 0}],
+            },
+            {"beneficiary": "cb", "contributions": [], "grants": []},
+        ]
         doc["accounts"].append(second)
         legacy = ic.to_internal_config(doc)
         comp = legacy["accounts"]["resp_composition"]

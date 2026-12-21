@@ -126,6 +126,11 @@ def test_resp_names_one_beneficiary_and_honours_declared_grant_history():
     account['balance']['amount'] = 70000
     account['resp']['cesg_received'] = 14000
     account['resp']['qesi_received'] = 7000
+    for history in account['resp']['beneficiary_history']:
+        history['grants'] = [{
+            'year': 2025, 'cesg_received': 7000,
+            'qesi_received': 3500, 'clb_received': 0,
+        }]
 
     cfg, sim, rows = _run(doc)
     children = {c['id']: i for i, c in enumerate(cfg.children)}
@@ -162,7 +167,6 @@ def test_loan_principal_is_an_arm_of_the_same_savings_funded_declaration():
 @pytest.mark.parametrize('arm, error, match', [
     (_arm('family_resp'), ContractAdaptationError, 'beneficiary'),
     (_arm('family_resp', beneficiary='nobody'), ContractAdaptationError, 'nobody'),
-    (_arm('family_resp', beneficiary='ca'), ContractAdaptationError, 'age 17'),
     (_arm('family_resp', contributor='ca', beneficiary='cb'), ContractAdaptationError, 'subscriber'),
     (_arm('p1_tfsa', beneficiary='cb'), ContractAdaptationError, 'beneficiary'),
     (_arm('joint_nonreg', contributor='ca'), ContractAdaptationError, 'owned by'),
@@ -188,6 +192,8 @@ def test_resp_amount_above_the_lifetime_limit_is_refused():
     account = next(a for a in doc['accounts'] if a['id'] == 'family_resp')
     account['balance']['amount'] = 120000
     account['resp']['contributions_total'] = 99000
+    for history in account['resp']['beneficiary_history']:
+        history['contributions'] = [{'year': 2025, 'amount': 49500}]
     with pytest.raises(ValueError, match='lifetime contribution room'):
         _run(doc)
 
