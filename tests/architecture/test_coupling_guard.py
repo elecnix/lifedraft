@@ -369,17 +369,36 @@ def test_rerun_with_modified_order_catches_management_fee_misorder(inventory: _I
     )
 
 
-@pytest.mark.parametrize("moved", ["rrsp_refund_heloc_paydown", "contributions"])
-def test_the_refund_cannot_spend_tfsa_room_before_contributions_opens_it(
-        inventory: _Inventory, moved):
+#: (writer, field, reader): what orders the RRSP refund after ``contributions``.
+_REFUND_AFTER_CONTRIBUTIONS = (
+    ("contributions", "p_rrsp_actual", "rrsp_ledger"),
+    ("rrsp_ledger", "new_ledger", "rrsp_deduction"),
+    ("rrsp_deduction", "rrsp_deduction_savings", "rrsp_refund_heloc_paydown"),
+)
+
+
+def test_the_refund_is_chained_after_contributions(inventory: _Inventory):
     """Issue #306: both rules WRITE ``ws.new_tfsa_p_room``, so neither is a pure
-    reader and that field alone does not order them. The chain contributions ->
-    rrsp_ledger -> rrsp_deduction -> refund does: any order that puts the refund
-    first breaks one of its links, whichever of the two rules moved."""
+    reader and that field does not order them. This chain does. Every link must
+    be a single-writer field, the kind ``_check_ordering`` holds to 'the writer
+    precedes ALL readers'; with one link gone, the refund could spend TFSA room
+    before ``contributions`` opens it and the guard would stay green."""
+    for writer, field, reader in _REFUND_AFTER_CONTRIBUTIONS:
+        info = inventory.fields[field]
+        assert info.writers == {writer}, field
+        assert reader in info.pure_readers, field
+
+
+@pytest.mark.parametrize("moved", ["rrsp_refund_heloc_paydown", "contributions"])
+def test_a_refund_before_contributions_breaks_that_chain(
+        inventory: _Inventory, moved):
     order = [name for name in sr.RULE_ORDER if name != moved]
     if moved == "contributions":
         order.insert(order.index("rrsp_refund_heloc_paydown") + 1, moved)
     else:
         order.insert(order.index("contributions"), moved)
-    assert order.index("rrsp_refund_heloc_paydown") < order.index("contributions")
-    assert _check_ordering(inventory, order=order)
+    broken = {v.field for v in _check_ordering(inventory, order=order)}
+    # The link that breaks is the moved rule's own: other seams do not count.
+    link = next(field for writer, field, reader in _REFUND_AFTER_CONTRIBUTIONS
+                if moved in (writer, reader))
+    assert link in broken
