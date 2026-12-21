@@ -750,13 +750,13 @@ register(Approximation(
                     'the RESP contribution ceiling derived from it'),
     direction=Direction.UNDERSTATES,
     detail=("resp_rules.grant_room_accrued counts years from the later of the child's "
-             "birth, 2007, and RESPChild.room_accrual_start_year -- which "
-             "FamilySimulation and the optimizer set to config.start_year. That is "
-             "deliberate (DP#32: never invent room from absent data): seeding the "
-             "declared per-beneficiary grant history, and reading the 16-17 "
-             "contribution test off it, is issue #295 and needs a contract field "
-             "that does not exist yet (accounts[].resp carries per-ACCOUNT totals, "
-             "not per-beneficiary). Until #295 lands, a pre-existing RESP shows the "
+             "birth, 2007, and RESPChild.room_accrual_start_year. FamilySimulation and the "
+             "optimizer set that start to config.start_year unless the declared history "
+             "contains a contribution year or grant before the projection. That is "
+             "deliberate (DP#32): absent history is not a zero, so no pre-start room is "
+             "invented. Declare accounts[kind=resp].resp.beneficiary_history with dated "
+             "pre-projection contributions (and grants received) to model the full window "
+             "and silence this caveat; an undeclared pre-existing RESP otherwise shows the "
              "base match only, never a fabricated catch-up."),
     issue='#534',
     applies=_resp_room_accrual_partial,
