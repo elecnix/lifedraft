@@ -533,3 +533,22 @@ def test_the_optimizer_fold_refuses_an_unreachable_prepayment_too():
     with pytest.raises(ValueError, match="pay_line.*2028"):
         GridOptimizer(cfg)._run_simulation(
             cfg, next(iter(list_strategies().values())))
+
+
+@pytest.mark.parametrize("source", ["savings", "non_reg"])
+@pytest.mark.parametrize("lump_sum", [0, 20_000])
+def test_a_monthly_run_applies_a_first_year_prepayment_once(source, lump_sum):
+    """A monthly run with a lump sum steps year 0 twice (the lump, then the
+    year); the prepayment belongs to the year alone."""
+    amount = 2_000
+
+    def first_year(prepayment):
+        doc = _doc(prepayment, target="car_loan_p2")
+        cfg = _config(doc, time_step="monthly", capitalize_interest=True)
+        return FamilySimulation(cfg, lump_sum=lump_sum).run()[0]
+
+    base = first_year(None)
+    prepaid = first_year(_arm(source, amount, START_YEAR) | {"on": "2026-09-01"})
+    assert (base.consumer_loan_balance - prepaid.consumer_loan_balance
+            ) == pytest.approx(amount)
+    assert prepaid.loan_prepayment == amount

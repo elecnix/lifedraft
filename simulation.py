@@ -36,7 +36,7 @@ Usage:
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, NamedTuple, Optional, Tuple
 from copy import deepcopy
 from pathlib import Path
@@ -2987,7 +2987,9 @@ class FamilySimulation:
                 inputs=_build_year_inputs(
                     calendar_year=self.start_year,  # issue #343: calendar year for date-computed gates
                     allocations=lump_allocations,
-                    config=cfg,
+                    # Issue #513: this step only deploys the lump; the year's own
+                    # step below applies the year's loan prepayments, once.
+                    config=replace(cfg, loan_prepayments=[]),
                     investment_return=lump_return,
                     mortgage_rate=self.rate_path.get_rate(0),
                     heloc_rate=self.heloc_path.get_heloc_rate(0, self.rate_path.rate_type),
