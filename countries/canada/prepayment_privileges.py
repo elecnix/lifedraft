@@ -26,7 +26,7 @@ from typing import Dict, Optional
 
 from countries.canada.ird_penalty import (
     compute_ird_penalty,
-    compute_three_months_interest,
+    compute_months_interest,
 )
 
 PENALTY_MODES = ("three_months_interest", "ird")
@@ -172,7 +172,8 @@ def excess_penalty(privileges: PrepaymentPrivileges, excess: float,
         rate = (privileges.standard_variable_rate
                 if privileges.penalty_rate_basis == "standard_variable"
                 else privileges.contract_rate)
-        return compute_three_months_interest(excess, rate)
+        return compute_months_interest(
+            excess, rate, privileges.penalty_months_interest)
     # IRD is a direct contract-vs-comparison calculation. A one-entry table
     # keeps compute_ird_penalty's closest-term helper from selecting a default
     # posted rate: the contract declared the comparison rate itself.

@@ -120,6 +120,12 @@ def test_standard_variable_basis_prices_the_penalty_at_the_declared_rate():
     assert _at(beyond, PREPAY_YEAR).loan_prepayment_penalty == pytest.approx(87.5)
 
 
+def test_the_declared_number_of_penalty_months_reaches_the_arithmetic():
+    """A six-month clause charges twice the three-month amount: $150, not $75."""
+    beyond = _run(_doc(15_000, privileges={"penalty_months_interest": 6}))
+    assert _at(beyond, PREPAY_YEAR).loan_prepayment_penalty == pytest.approx(150.0)
+
+
 def test_the_annual_allowance_resets_at_each_calendar_year():
     """Two $10k lumps in two years are each inside a fresh 10% allowance."""
     prepayments = [
@@ -358,7 +364,22 @@ def test_an_open_term_cannot_also_declare_a_prepayment_privilege():
         ic.to_internal_config(doc)
 
 
-def test_a_multi_tranche_facility_loads_without_pricing_privileges():
+def test_a_multi_tranche_facility_without_privileges_still_loads():
+    import copy
+
+    doc = _doc(0, prepayments=[])
+    mortgage = next(l for l in doc["liabilities"] if l["kind"] == "mortgage")
+    mortgage.pop("prepayment_privileges")
+    second = copy.deepcopy(mortgage)
+    second["id"] = "mortgage_second"
+    second["balance"] = {"amount": 20_000, "as_of": mortgage["balance"]["as_of"]}
+    doc["liabilities"].append(second)
+    legacy = ic.to_internal_config(doc)
+    assert legacy["property"]["mortgage_balance"] == 120_000
+    assert "prepayment_privileges" not in legacy["property"]
+
+
+def test_multi_tranche_privileges_are_refused_loudly():
     import copy
 
     doc = _doc(0, prepayments=[])
@@ -367,11 +388,6 @@ def test_a_multi_tranche_facility_loads_without_pricing_privileges():
     second["id"] = "mortgage_second"
     second["balance"] = {"amount": 20_000, "as_of": mortgage["balance"]["as_of"]}
     doc["liabilities"].append(second)
-    legacy = ic.to_internal_config(doc)
-    assert "prepayment_privileges" not in legacy["property"]
-
-    doc["decisions"]["loan_prepayments"] = [{
-        "id": "tranche_only", "target": mortgage["id"], "amount": 5_000,
-        "on": "2028-03-01", "source": "savings"}]
-    with pytest.raises(contract_errors.ContractAdaptationError, match="tranche"):
+    with pytest.raises(contract_errors.ContractAdaptationError,
+                       match="per-tranche"):
         ic.to_internal_config(doc)

@@ -228,6 +228,21 @@ def _aggregate_mortgage_facility(
             f"contracts (DP#32). Align the tranches' amortization_years, or track "
             f"#1075 for a multi-schedule engine."
         )
+    privileged = [m["id"] for m in matches if m.get("prepayment_privileges")]
+    if privileged:
+        raise ContractAdaptationError(
+            f"This document declares prepayment privileges on tranche(s) "
+            f"{privileged} of a mortgage split into {len(matches)} tranches "
+            f"({[m['id'] for m in matches]}). Issue #113's privilege is "
+            f"per-tranche (each tranche has its own annual allowance), while "
+            f"this engine amortizes the summed tranches on ONE schedule and "
+            f"already refuses a prepayment against an individual tranche. "
+            f"Applying one declared allowance to the summed facility would "
+            f"price another tranche's principal against the wrong cap; "
+            f"silently discarding the block would hide a real contract term. "
+            f"Refusing loudly (DP#32). Declare a single mortgage, or track "
+            f"#1075/#112 for per-tranche schedules and privileges."
+        )
     total = sum(m["balance"]["amount"] for m in matches)
     if total <= 0:
         raise ContractAdaptationError(
