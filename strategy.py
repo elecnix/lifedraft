@@ -31,7 +31,7 @@ Usage:
 """
 
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Tuple
 from enum import Enum
 
@@ -600,6 +600,38 @@ class StrategyEngine:
         # non_reg's infinite headroom absorbs anything left; unused stays 0
         # unless a future variant caps non_reg (kept explicit, not assumed).
         result.unused = max(0.0, remaining)
+        return result
+
+    def fill_room_tfsa_first(self, lump_sum: float,
+                             state: FamilyState) -> AllocationResult:
+        """Fill TFSA room before RRSP room, then the rest of the waterfall.
+
+        Issue #569: withdrawn registered money is tax-free cash looking for a
+        home. When its TFSA room is at least its RRSP room, placing the TFSA
+        slice first keeps growth tax-free and avoids turning a withdrawal into
+        a deduction decision the household did not make. The remainder is
+        handed to :meth:`fill_room` (with TFSA room zeroed), so RESP match,
+        FHSA room and the non-registered residual keep their one existing
+        spelling.
+        """
+        result = AllocationResult()
+        remaining = lump_sum
+
+        primary = min(state.primary_tfsa_room, max(0.0, remaining))
+        result.primary_tfsa = primary
+        remaining -= primary
+
+        spouse = min(state.spouse_tfsa_room, max(0.0, remaining))
+        result.spouse_tfsa = spouse
+        remaining -= spouse
+
+        tail = self.fill_room(
+            remaining,
+            replace(state, primary_tfsa_room=0.0, spouse_tfsa_room=0.0),
+        )
+        for name in ('primary_rrsp', 'spousal_rrsp', 'spouse_rrsp',
+                     'fhsa', 'resp', 'non_reg', 'unused'):
+            setattr(result, name, getattr(tail, name))
         return result
 
     def fill_room(self, lump_sum: float, state: FamilyState,
