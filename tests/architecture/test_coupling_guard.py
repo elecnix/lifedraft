@@ -179,9 +179,11 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  286: #570 added five fields for the federal non-capital-loss ledger --
     #      opening_federal_non_capital_losses, new_federal_non_capital_losses
     #      and the created/deducted/expired settlement figures, written by
-    #      sm_interest and read by retirement_drawdown / amt.
-    assert total_fields == 286, (
-        f"expected 286 ws fields, got {total_fields} -- the scanner missed "
+    #      sm_interest and read by retirement_drawdown / amt; plus the
+    #      federal-only nondrawdown routing saving written by
+    #      retirement_drawdown and read by solvency.
+    assert total_fields == 287, (
+        f"expected 287 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )

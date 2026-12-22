@@ -162,6 +162,14 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     inclusion = ctx.config.capital_gains_inclusion
     taxable_capital_gains = inclusion * realized_gain
 
+    # Issue #570: an s.111(1)(a) non-capital-loss carryover is a DEDUCTION from
+    # regular taxable income, not merely a preference-item add-back. Remove the
+    # loss before the regular-tax benchmark is computed; the AMT helper then
+    # adds back only the statutory half (s.127.52(1)(i)). Leaving it in would
+    # assess both regular tax and AMTI on income the household did not have.
+    taxable_income = max(
+        0.0, taxable_income - ws.federal_non_capital_loss_deducted)
+
     # Regular FEDERAL tax after the Quebec abatement and federal non-refundable
     # credits -- the figure the minimum amount is measured against (CRA T691).
     # This is exactly the federal side of compute_total_tax; the AMT comparison

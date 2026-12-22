@@ -112,6 +112,11 @@ class YearResult:
     # objective side-credit (``readvance_tax_savings``) stays 0 in retirement
     # -- this is the taxable-income routing, not its return.
     sm_interest_nondrawdown_tax_saving: float = 0.0
+    # Issue #570: the federal-only saving from routing an opening
+    # non-capital-loss vintage against the retiree's rental/loan income. The
+    # current-charge field above keeps its combined federal+provincial value;
+    # this one must never include the provincial rate.
+    federal_non_capital_loss_nondrawdown_tax_saving: float = 0.0
     sm_qc_deductible: float = 0.0
     sm_qc_carry_forward: float = 0.0
     sm_deductible_proportion: float = 0.0  # From HELOC tracing

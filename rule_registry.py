@@ -610,6 +610,12 @@ class YearWorkingState:
     # primary is retired AND the deduction exceeds the drawdown base; 0.0 for
     # the golden household (no borrowing) -> byte-exact.
     sm_interest_nondrawdown_tax_saving: float = 0.0
+    # Issue #570: the FEDERAL saving from an opening loss vintage routed
+    # against the retiree's rental/private-loan income. Separate from the
+    # current-charge field above because a s.111(1) loss relieves federal tax
+    # only -- valuing it on the combined federal+provincial brackets would
+    # invent a provincial credit. Booked as cash by apply_solvency.
+    federal_non_capital_loss_nondrawdown_tax_saving: float = 0.0
 
     # ── management_fee rule (issue #142, ITA s.20(1)(e)) ──
     # The year's total management-fee cash outflow (rate x opening pot

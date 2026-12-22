@@ -253,17 +253,22 @@ class TestFederalLossLedger:
 class TestLaterRulesSeeTheFederalLoss:
     def test_prior_loss_is_routed_against_rental_income_in_retirement(self):
         """An opening vintage consumed against rental income must produce the
-        actual bracket-fill saving through the drawdown route, not just vanish
-        from the ledger after ``prior_used`` is set."""
+        actual FEDERAL bracket-fill saving through the drawdown route, not the
+        combined federal+provincial rate the current charge earns."""
         from dataclasses import replace
+
+        from test_issue_142_management_fee_deduction import _ctx
+
         from rule_registry import YearWorkingState
         from rules_drawdown import apply_retirement_drawdown
         from tax_calculator import deduction_value, default_tax_provider
-        from test_issue_142_management_fee_deduction import _ctx
 
-        brackets = default_tax_provider().get_combined_brackets(2026, 'qc')
+        federal, _provincial = default_tax_provider().get_split_brackets(
+            2026, province='qc')
         ctx = replace(_ctx(SimulationConfig(), retired=True,
-                           taxable_income=50_000), year_brackets=brackets)
+                           taxable_income=50_000),
+                      year_brackets=default_tax_provider().get_combined_brackets(
+                          2026, 'qc'))
         ws = YearWorkingState()
         ws.sm_interest_deduction = 0.0
         ws.federal_non_capital_loss_deducted = 30_000.0
@@ -273,9 +278,11 @@ class TestLaterRulesSeeTheFederalLoss:
         ws.drawdown_net_target = 0.0
 
         apply_retirement_drawdown(ws, ctx)
-        assert ws.sm_interest_nondrawdown_tax_saving == pytest.approx(
-            deduction_value(50_000.0, 30_000.0, brackets))
-        assert ws.sm_interest_nondrawdown_tax_saving > 0.0
+        assert ws.federal_non_capital_loss_nondrawdown_tax_saving == \
+            pytest.approx(deduction_value(50_000.0, 30_000.0, federal))
+        assert ws.federal_non_capital_loss_nondrawdown_tax_saving > 0.0
+        # The current-charge channel is separate and empty here.
+        assert ws.sm_interest_nondrawdown_tax_saving == 0.0
 
     def test_rent_only_retiree_routes_the_charge_instead_of_discarding_it(self):
         """The cpp+pension base is zero, but #1083 routes the remainder against
@@ -431,3 +438,6 @@ class TestLaterRulesSeeTheFederalLoss:
         apply_amt(ws, _ctx(SimulationConfig(), retired=True))
 
         assert captured["non_capital_loss_deducted"] == 3_290.0
+        # s.111(1) loss is a DEDUCTION: regular taxable income and the AMT
+        # benchmark must see 100,000 - 3,290, not the pre-loss 100,000.
+        assert captured["taxable_income"] == pytest.approx(96_710.0)

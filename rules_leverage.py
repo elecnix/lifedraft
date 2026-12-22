@@ -309,8 +309,10 @@ def _non_capital_loss_income_capacity(ctx: RuleContext,
     In accumulation that is the primary's prologue-taxed income. In
     retirement the primary's cpp+pension drawdown base is a second taxable
     slice (``drawdown_other_taxable_income_primary``), so the non-capital-loss
-    ledger counts both. Spouses file separately in Canada: no spouse income is
-    ever added here (DP#9).
+    ledger counts both. That field is populated by the ``retirement_income``
+    rule, which runs FIRST in RULE_ORDER -- before ``sm_interest`` reads it.
+    Spouses file separately in Canada: no spouse income is ever added here
+    (DP#9).
     """
     capacity = max(0.0, ctx.primary_taxable_income)
     if ctx.primary_retired:

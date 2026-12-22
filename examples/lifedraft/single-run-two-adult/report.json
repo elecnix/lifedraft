@@ -2,8 +2,8 @@
   "engine_entry": "input_contract.load_and_map -> SimulationConfig.from_dict -> FamilySimulation(config, adapter=CanadaAdapter(config)).run()",
   "mode": "simulate",
   "projection": {
-    "full_report_bytes": 382876,
-    "full_report_digest": "sha256:a38e3b743cdecf6430886ac6a575d4164b7c79c3d7439ca48c30f5926127e4a9",
+    "full_report_bytes": 385576,
+    "full_report_digest": "sha256:fb041abddf4755a87095411219cb0d55d094b9b78a265b30e2f3d17890635c54",
     "function": "tools/examples.py::project_simulation",
     "series_columns": [
       "year",
@@ -1193,6 +1193,7 @@
     "federal_non_capital_loss_created": 1090.9483626644087,
     "federal_non_capital_loss_deducted": 0.0,
     "federal_non_capital_loss_expired": 1090.9483626644087,
+    "federal_non_capital_loss_nondrawdown_tax_saving": 0.0,
     "forced_liquidation_realized_loss": 0.0,
     "forced_liquidation_tax": 235.4260485347725,
     "foreign_withholding_tax": 1980.9108161823256,

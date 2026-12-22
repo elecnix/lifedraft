@@ -3066,6 +3066,8 @@ def simulate_year_pure(
         # primary's prologue-taxed rental/loan slice (0.0 in accumulation and
         # whenever the deduction fits inside the drawdown base).
         sm_interest_nondrawdown_tax_saving=ws.sm_interest_nondrawdown_tax_saving,
+        federal_non_capital_loss_nondrawdown_tax_saving=(
+            ws.federal_non_capital_loss_nondrawdown_tax_saving),
         sm_qc_deductible=ws.qc_deductible,
         sm_qc_carry_forward=ws.new_qc_carry_forward,
         sm_deductible_proportion=ws.deductible_proportion,
