@@ -96,6 +96,7 @@ from contract_liabilities import (
 from contract_people import (
     _find_primary_and_spouse, _horizon_end_year, _map_child,
     _map_registered_balances, _people_by_id, admit_people, map_members,
+    stale_contribution_rooms,
 )
 from contract_principal import map_property_config
 from contract_property import _find_property, _map_owned_properties
@@ -128,6 +129,7 @@ def to_internal_config(doc: Dict) -> Dict:
     ContractValidationError here, not a confusing KeyError three functions
     deep)."""
     validate_contract(doc)
+    stale_rooms = stale_contribution_rooms(doc)
     primary_id, spouse_id = _find_primary_and_spouse(doc)
     # Issue #516: refuse a disability event the engine cannot carry, first.
     validate_disability_event(doc, primary_id, spouse_id)
@@ -204,6 +206,8 @@ def to_internal_config(doc: Dict) -> Dict:
     accounts_cfg, lira_cfg, lsif_cfg, portfolio_cfg = map_account_pots(doc, as_of)
     assumptions = doc["assumptions"]
     assumptions_cfg, resp_account_settings = map_assumptions(doc, start_year)
+    if stale_rooms:
+        assumptions_cfg["stale_contribution_rooms"] = stale_rooms
     accounts_cfg.update(resp_account_settings)
 
     # Issue #823: per-account expected_return / locked_until overrides,

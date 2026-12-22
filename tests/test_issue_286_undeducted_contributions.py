@@ -165,7 +165,7 @@ def test_child_leaf_refused(tmp_path):
     doc = _doc()
     for p in doc["people"]:
         if p["id"] == "ca":
-            p["room"]["rrsp"] = {"contribution_room": 0, "as_of": "2026-01-01",
+            p["room"]["rrsp"] = {"contribution_room": 0, "as_of": doc["as_of"],
                                  "undeducted_contributions": 1_000}
     with pytest.raises(ContractAdaptationError, match="undeducted_contributions"):
         _map(doc, tmp_path)

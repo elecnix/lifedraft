@@ -58,6 +58,9 @@ def _doc(claim_year, *, heloc_balance=0.0):
         if liability['id'] == 'heloc_main':
             liability['balance'] = {'amount': heloc_balance, 'as_of': AS_OF}
     for p in doc['people']:
+        for room in p['room'].values():
+            if room is not None:
+                room['as_of'] = AS_OF
         if p['id'] == 'p1' and p['room']['rrsp'] is not None:
             p['room']['rrsp']['undeducted_contributions'] = {
                 'amount': 20_000, 'contributed_on': AUGUST,

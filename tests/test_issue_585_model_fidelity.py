@@ -509,6 +509,10 @@ _CODE_ANCHORS = {
     # records; delete it and the caveat can never fire.
     'spending_figures_unreconciled': (
         'contract_assumptions.py', 'def _reconcile_spending_figures('),
+    # Issue #565: the loader that refuses an unacknowledged stale room and
+    # records the acknowledged ones the caveat names.
+    'stale_contribution_room': (
+        'contract_people.py', 'def stale_contribution_rooms('),
     # Issue #758: runway caveats. The two structural biases (all-spend-rigid,
     # contributions-counted) and the credit-line/waterfall-order findings are
     # produced by runway.compute_runway reading the #679 solvency verdict; the

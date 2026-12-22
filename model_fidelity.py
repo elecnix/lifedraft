@@ -925,6 +925,56 @@ register(Approximation(
 ))
 
 
+# ── Issue #565: contribution room older than the document ───────────────
+#
+# Contribution room is declared once with its own `as_of`, and nothing aged it:
+# a contribution made after that statement spends the room while the engine
+# keeps ranking contributions against the older figure. The contract loader now
+# refuses an older room unless the document's provenance sidecar names that
+# room's pointer, so an acknowledged stale declaration is the one case that can
+# still reach a run. It must remain a DECLARED fact on every output surface,
+# not a load-time log line the household never sees.
+
+def stale_contribution_rooms(cfg: dict) -> List[Dict]:
+    """Acknowledged contribution rooms older than the document (#565)."""
+    cfg = {} if cfg is None else cfg
+    assumptions = cfg.get('assumptions')
+    if assumptions is None:
+        return []
+    rooms = assumptions.get('stale_contribution_rooms')
+    return [] if rooms is None else list(rooms)
+
+
+def _describe_stale_contribution_rooms(ctx: FidelityContext) -> List[str]:
+    return [
+        (f"{room['pointer']}: {room['kind'].upper()} room "
+         f"{room['contribution_room']:.2f} is dated {room['room_as_of']}, older "
+         f"than the document's {room['document_as_of']}; its provenance entry "
+         f"acknowledges the stale declaration")
+        for room in stale_contribution_rooms(ctx.cfg)
+    ]
+
+
+register(Approximation(
+    id='stale_contribution_room',
+    summary=("A contribution-room declaration predates the document and is used "
+             "as declared: the engine cannot tell whether contributions made "
+             "after its statement already spent some of that room"),
+    biased_figure=("the contribution-room ceiling and every contribution placement "
+                  "or ranking computed against it"),
+    direction=Direction.UNKNOWN,
+    detail=("contract_people.stale_contribution_rooms(): room dated before the "
+            "document is accepted only when /people/<i>/room/<kind> is named in "
+            "the provenance sidecar. Direction is UNKNOWN because a later statement "
+            "could show either more room (annual accrual) or less (contributions "
+            "already made). Refresh the declaration, or keep the provenance entry "
+            "to acknowledge that the ranking uses the older figure."),
+    issue='#565',
+    applies=lambda ctx: bool(stale_contribution_rooms(ctx.cfg)),
+    findings=_describe_stale_contribution_rooms,
+))
+
+
 # ── Issue #707: a decumulation plan that runs out of money before the horizon ─
 #
 # NOT an approximation the CODE makes -- a RUNTIME RUIN the trajectory

@@ -39,6 +39,63 @@ def _people_by_id(doc: Dict) -> Dict[str, Dict]:
     return {p["id"]: p for p in doc["people"]}
 
 
+def stale_contribution_rooms(doc: Dict) -> List[Dict]:
+    """Rooms older than the document, accepted only when provenance names them.
+
+    A contribution-room declaration is a point-in-time fact (``as_of``), but
+    the engine has no way to age it: a contribution made after its statement
+    can spend the room while the declaration still says it is available. The
+    contract therefore requires an older room to be explicitly acknowledged by
+    a provenance entry at ``/people/<i>/room/<kind>``. An unacknowledged older
+    room is a loud load error; an acknowledged one is returned so the fidelity
+    output can name both dates (issue #565).
+
+    Rooms dated on or after the document are declarations from a current or
+    later statement, not stale observations, and need no entry.
+    """
+    document_as_of = doc["as_of"]
+    document_date = _date.fromisoformat(document_as_of)
+    provenance = doc.get("provenance")
+    provenance = {} if provenance is None else provenance
+    stale: List[Dict] = []
+    unacknowledged: List[Dict] = []
+
+    for index, person in enumerate(doc["people"]):
+        for kind, grant in person["room"].items():
+            if grant is None:
+                continue
+            room_as_of = grant["as_of"]
+            if _date.fromisoformat(room_as_of) >= document_date:
+                continue
+            pointer = f"/people/{index}/room/{kind}"
+            record = {
+                "pointer": pointer,
+                "person": person["id"],
+                "kind": kind,
+                "contribution_room": grant["contribution_room"],
+                "room_as_of": room_as_of,
+                "document_as_of": document_as_of,
+            }
+            if pointer in provenance:
+                stale.append(record)
+            else:
+                unacknowledged.append(record)
+
+    if unacknowledged:
+        details = "\n".join(
+            f"  - {record['pointer']}: room as_of {record['room_as_of']} "
+            f"is older than document as_of {record['document_as_of']}"
+            for record in unacknowledged
+        )
+        raise ContractValidationError(
+            "Stale contribution room is not acknowledged by provenance "
+            "(issue #565):\n" + details
+            + "\nAdd a provenance entry at the room's pointer explaining its "
+              "date, or refresh the declaration."
+        )
+    return stale
+
+
 def _find_primary_and_spouse(doc: Dict) -> (str, Optional[str]):
     """Pick ONE couple to drive the legacy engine (documented Phase 1
     limitation -- see module docstring). Preference order: the person named
