@@ -284,6 +284,31 @@ class TestLaterRulesSeeTheFederalLoss:
         # The current-charge channel is separate and empty here.
         assert ws.sm_interest_nondrawdown_tax_saving == 0.0
 
+    def test_prior_loss_retirement_routing_without_federal_split_is_refused(
+            self, monkeypatch):
+        from dataclasses import replace
+
+        from test_issue_142_management_fee_deduction import _ctx
+
+        import rules_leverage
+        from rule_registry import YearWorkingState
+        from rules_drawdown import apply_retirement_drawdown
+
+        monkeypatch.setattr(
+            rules_leverage, '_year_split_brackets_for',
+            lambda _ctx: (None, None))
+        ctx = replace(_ctx(SimulationConfig(), retired=True,
+                           taxable_income=50_000), year_brackets=[])
+        ws = YearWorkingState()
+        ws.federal_non_capital_loss_deducted = 30_000.0
+        ws.drawdown_other_taxable_income_primary = 0.0
+        ws.drawdown_other_taxable_income = 0.0
+        ws.drawdown_bracket_target_explicit = True
+        ws.drawdown_net_target = 0.0
+
+        with pytest.raises(ValueError, match='federal split'):
+            apply_retirement_drawdown(ws, ctx)
+
     def test_rent_only_retiree_routes_the_charge_instead_of_discarding_it(self):
         """The cpp+pension base is zero, but #1083 routes the remainder against
         rental income, so a $40k charge on $50k of rent is deducted, not booked
