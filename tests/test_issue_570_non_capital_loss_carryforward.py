@@ -243,6 +243,41 @@ class TestFederalLossLedger:
 
 
 class TestLaterRulesSeeTheFederalLoss:
+    def test_rent_only_retiree_routes_the_charge_instead_of_discarding_it(self):
+        """The cpp+pension base is zero, but #1083 routes the remainder against
+        rental income, so a $40k charge on $50k of rent is deducted, not booked
+        as a loss or discarded. The ledger capacity counts that same field."""
+        from dataclasses import replace
+
+        from test_issue_142_management_fee_deduction import _ctx
+
+        from countries.canada.non_capital_loss import settle_year
+        from rule_registry import YearWorkingState
+        from rules_drawdown import apply_retirement_drawdown
+        from rules_leverage import _non_capital_loss_income_capacity
+        from tax_calculator import deduction_value, default_tax_provider
+
+        brackets = default_tax_provider().get_combined_brackets(2026, 'qc')
+        ctx = replace(_ctx(SimulationConfig(), retired=True,
+                           taxable_income=50_000), year_brackets=brackets)
+        ws = YearWorkingState()
+        ws.sm_interest_deduction = 40_000.0
+        ws.drawdown_other_taxable_income_primary = 0.0
+        ws.drawdown_other_taxable_income = 0.0
+        ws.drawdown_bracket_target_explicit = True
+        ws.drawdown_net_target = 0.0
+
+        apply_retirement_drawdown(ws, ctx)
+        expected = deduction_value(50_000.0, 40_000.0, brackets)
+        assert expected > 0.0
+        assert ws.sm_interest_nondrawdown_tax_saving == pytest.approx(expected)
+
+        capacity = _non_capital_loss_income_capacity(ctx, ws)
+        assert capacity == 50_000.0
+        settled = settle_year([], 2026, current_deduction=40_000.0,
+                              taxable_income=capacity)
+        assert settled.created == 0.0
+
     def test_prior_loss_without_a_federal_split_is_refused(self, monkeypatch):
         """A federal-only loss cannot be valued on the COMBINED brackets: that
         would credit it at the provincial rate too. With no federal split, the

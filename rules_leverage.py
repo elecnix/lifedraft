@@ -573,11 +573,13 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # NOT zero -- rental operating income and private-loan interest income
     # survive (``primary_income`` is zeroed at retirement, those are not) --
     # so the side-credit would double-count against the routing. Zeroing it in
-    # retirement leaves the routing as the sole mechanism. The cost: the
-    # statutory saving on the NON-drawdown income slice (rental/loan) in
-    # retirement is not captured (the routing reaches only the cpp+pension+draw
-    # base) -- an edge case (retiree with rental/loan income AND a leveraged
-    # margin), documented as a known limit, not double-counted.
+    # retirement leaves the routing as the sole mechanism. Issue #1083 closed
+    # the former non-drawdown gap: when the cpp+pension base is exhausted,
+    # ``apply_retirement_drawdown`` routes the remainder against
+    # ``ctx.primary_taxable_income`` (rental operating + private-loan interest)
+    # and books that saving through ``sm_interest_nondrawdown_tax_saving``. The
+    # loss-ledger capacity below therefore counts BOTH routed fields, and a
+    # rent-only retiree's charge is deducted there rather than discarded.
     #
     # The side-credit is valued as a FEDERAL + QUEBEC pair (#1035): the federal
     # slice on ``total_deductible`` (uncapped -- no federal limit), the Quebec
