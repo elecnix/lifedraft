@@ -201,6 +201,14 @@ class TestFederalLossLedger:
         assert new_loss.created == 1_000
         assert new_loss.closing[-1] == {"year": 2029, "amount": 1_000}
 
+    def test_no_capacity_does_not_consume_a_prior_loss(self):
+        from countries.canada.non_capital_loss import settle_year
+        opening = [{"year": 2025, "amount": 30_000.0}]
+        settled = settle_year(opening, 2026, current_deduction=0.0,
+                              taxable_income=0.0)
+        assert settled.prior_used == 0.0
+        assert settled.closing == opening
+
     def test_created_and_expired_can_match_without_being_the_same_vintage(self):
         """The example's terminal row creates 1,090.95 and expires 1,090.95.
         Those are two different vintages: the year-2055 loss reaches Y+21 while
@@ -243,6 +251,32 @@ class TestFederalLossLedger:
 
 
 class TestLaterRulesSeeTheFederalLoss:
+    def test_prior_loss_is_routed_against_rental_income_in_retirement(self):
+        """An opening vintage consumed against rental income must produce the
+        actual bracket-fill saving through the drawdown route, not just vanish
+        from the ledger after ``prior_used`` is set."""
+        from dataclasses import replace
+        from rule_registry import YearWorkingState
+        from rules_drawdown import apply_retirement_drawdown
+        from tax_calculator import deduction_value, default_tax_provider
+        from test_issue_142_management_fee_deduction import _ctx
+
+        brackets = default_tax_provider().get_combined_brackets(2026, 'qc')
+        ctx = replace(_ctx(SimulationConfig(), retired=True,
+                           taxable_income=50_000), year_brackets=brackets)
+        ws = YearWorkingState()
+        ws.sm_interest_deduction = 0.0
+        ws.federal_non_capital_loss_deducted = 30_000.0
+        ws.drawdown_other_taxable_income_primary = 0.0
+        ws.drawdown_other_taxable_income = 0.0
+        ws.drawdown_bracket_target_explicit = True
+        ws.drawdown_net_target = 0.0
+
+        apply_retirement_drawdown(ws, ctx)
+        assert ws.sm_interest_nondrawdown_tax_saving == pytest.approx(
+            deduction_value(50_000.0, 30_000.0, brackets))
+        assert ws.sm_interest_nondrawdown_tax_saving > 0.0
+
     def test_rent_only_retiree_routes_the_charge_instead_of_discarding_it(self):
         """The cpp+pension base is zero, but #1083 routes the remainder against
         rental income, so a $40k charge on $50k of rent is deducted, not booked
