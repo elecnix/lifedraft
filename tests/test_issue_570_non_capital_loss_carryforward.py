@@ -246,8 +246,12 @@ class TestFederalLossLedger:
         {"current_deduction": 0, "taxable_income": -1},
         {"current_deduction": 0, "taxable_income": 0,
          "carryforward_years": -1},
+        {"current_deduction": float('nan'), "taxable_income": 0},
+        {"current_deduction": float('inf'), "taxable_income": 0},
+        {"current_deduction": 0, "taxable_income": float('nan')},
+        {"current_deduction": 0, "taxable_income": float('inf')},
     ])
-    def test_negative_inputs_are_refused(self, kwargs):
+    def test_negative_or_non_finite_inputs_are_refused(self, kwargs):
         from countries.canada.non_capital_loss import settle_year
         with pytest.raises(ValueError, match="must be >= 0"):
             settle_year([], 2026, **kwargs)
@@ -258,6 +262,8 @@ class TestFederalLossLedger:
         [{"year": "2026", "amount": 100}],
         [{"year": 2026, "amount": "100"}],
         [{"year": 2026, "amount": -100}],
+        [{"year": 2026, "amount": float('nan')}],
+        [{"year": 2026, "amount": float('inf')}],
         [{"year": 2027, "amount": 100}],
     ])
     def test_malformed_or_impossible_vintages_are_refused(self, opening):
@@ -326,6 +332,35 @@ class TestLaterRulesSeeTheFederalLoss:
         with pytest.raises(ValueError, match='federal split'):
             apply_retirement_drawdown(ws, ctx)
 
+    def test_no_split_does_not_raise_when_no_prior_slice_remains(
+            self, monkeypatch):
+        """A current remainder that consumes all rental income leaves zero
+        prior slice to value, so a missing federal split must not abort a year
+        where there is nothing federal to price."""
+        from dataclasses import replace
+
+        from test_issue_142_management_fee_deduction import _ctx
+
+        import rules_leverage
+        from rule_registry import YearWorkingState
+        from rules_drawdown import apply_retirement_drawdown
+
+        monkeypatch.setattr(
+            rules_leverage, '_year_split_brackets_for',
+            lambda _ctx: (None, None))
+        ctx = replace(_ctx(SimulationConfig(), retired=True,
+                           taxable_income=50_000), year_brackets=None)
+        ws = YearWorkingState()
+        ws.sm_interest_deduction = 50_000.0
+        ws.federal_non_capital_loss_deducted = 30_000.0
+        ws.drawdown_other_taxable_income_primary = 0.0
+        ws.drawdown_other_taxable_income = 0.0
+        ws.drawdown_bracket_target_explicit = True
+        ws.drawdown_net_target = 0.0
+
+        apply_retirement_drawdown(ws, ctx)
+        assert ws.federal_non_capital_loss_nondrawdown_tax_saving == 0.0
+
     def test_rent_only_retiree_routes_the_charge_instead_of_discarding_it(self):
         """The cpp+pension base is zero, but #1083 routes the remainder against
         rental income, so a $40k charge on $50k of rent is deducted, not booked
@@ -376,7 +411,7 @@ class TestLaterRulesSeeTheFederalLoss:
             rules_leverage, '_year_split_brackets_for',
             lambda _ctx: (None, None))
         ctx = replace(_ctx(SimulationConfig(), taxable_income=10_000),
-                      year_brackets=[{'min': 0.0, 'max': None, 'rate': 0.50}])
+                      year_brackets=None)
         ws = YearWorkingState()
         ws.opening_federal_non_capital_losses = [
             {'year': 2025, 'amount': 1_000.0}]
@@ -410,15 +445,20 @@ class TestLaterRulesSeeTheFederalLoss:
         from rules_leverage import apply_sm_interest
 
         ctx = replace(_ctx(SimulationConfig(), taxable_income=10_000),
-                      year_brackets=None)
+                      year_brackets=default_tax_provider().get_combined_brackets(
+                          2026, 'qc'))
         ws = YearWorkingState()
         ws.opening_federal_non_capital_losses = [
             {"year": 2025, "amount": 1_000.0}]
+        federal, _ = default_tax_provider().get_split_brackets(
+            2026, province='qc')
         assert apply_sm_interest(ws, ctx)
         assert ws.federal_non_capital_loss_deducted == 1_000.0
         assert ws.new_federal_non_capital_losses == []
-        # Flat-rate fallback when a direct caller supplies no brackets.
-        assert ws.traced_borrowing_tax_savings == pytest.approx(400.0)
+        # Valued on the FEDERAL split, never the combined/flat rate.
+        assert ws.traced_borrowing_tax_savings == pytest.approx(
+            deduction_value(9_000.0, 1_000.0, federal))
+
 
     def test_retirement_leaves_the_prior_loss_for_the_drawdown_routing(self):
         from dataclasses import replace
@@ -483,3 +523,30 @@ class TestLaterRulesSeeTheFederalLoss:
         # s.111(1) loss is a DEDUCTION: regular taxable income and the AMT
         # benchmark must see 100,000 - 3,290, not the pre-loss 100,000.
         assert captured["taxable_income"] == pytest.approx(96_710.0)
+
+    def test_amt_adds_back_only_the_loss_dollars_actually_deducted(
+            self, monkeypatch):
+        from test_issue_142_management_fee_deduction import _ctx
+
+        import countries.canada.amt as amt_module
+        from rule_registry import YearWorkingState
+        from rules_amt import apply_amt
+
+        captured = {}
+
+        def fake_total_tax_with_amt(**kwargs):
+            captured.update(kwargs)
+            return {
+                "amt_surcharge": 0.0, "minimum_amount": 0.0,
+                "adjusted_income": kwargs["taxable_income"],
+            }
+
+        monkeypatch.setattr(
+            amt_module, "total_tax_with_amt", fake_total_tax_with_amt)
+        ws = YearWorkingState()
+        ws.drawdown_taxable = 400_000.0
+        ws.federal_non_capital_loss_deducted = 1_000_000.0
+        apply_amt(ws, _ctx(SimulationConfig(), retired=True))
+
+        assert captured["taxable_income"] == 0.0
+        assert captured["non_capital_loss_deducted"] == pytest.approx(400_000.0)

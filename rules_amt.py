@@ -12,9 +12,8 @@ Split out of ``simulation_rules.py``; the rule body is unchanged.
 
 from __future__ import annotations
 
-from tax_data import default_tax_provider
-
 from rule_registry import RuleContext, YearWorkingState, rule
+from tax_data import default_tax_provider
 
 
 @rule('amt')
@@ -114,8 +113,11 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         return False
 
     from countries.canada.amt import (
-        AMTParameters, total_tax_with_amt, carry_forward_amt_credit,
-        QuebecIMRParameters, compute_quebec_imr,
+        AMTParameters,
+        QuebecIMRParameters,
+        carry_forward_amt_credit,
+        compute_quebec_imr,
+        total_tax_with_amt,
     )
     from countries.canada.tax_calc import (
         compute_non_refundable_credits,
@@ -163,12 +165,16 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     taxable_capital_gains = inclusion * realized_gain
 
     # Issue #570: an s.111(1)(a) non-capital-loss carryover is a DEDUCTION from
-    # regular taxable income, not merely a preference-item add-back. Remove the
-    # loss before the regular-tax benchmark is computed; the AMT helper then
-    # adds back only the statutory half (s.127.52(1)(i)). Leaving it in would
-    # assess both regular tax and AMTI on income the household did not have.
-    taxable_income = max(
-        0.0, taxable_income - ws.federal_non_capital_loss_deducted)
+    # regular taxable income, not merely a preference-item add-back. Remove only
+    # the loss dollars the income can actually absorb, then hand that SAME
+    # clamped amount to the AMT helper, which adds back the statutory half
+    # (s.127.52(1)(i)). Leaving the full loss in the AMT argument would add back
+    # half of dollars that never reduced income.
+    _pre_loss_taxable_income = taxable_income
+    _loss_deducted = min(
+        max(0.0, ws.federal_non_capital_loss_deducted),
+        _pre_loss_taxable_income)
+    taxable_income = _pre_loss_taxable_income - _loss_deducted
 
     # Regular FEDERAL tax after the Quebec abatement and federal non-refundable
     # credits -- the figure the minimum amount is measured against (CRA T691).
@@ -204,7 +210,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # year are only HALF added back to the AMT base (s.127.52(1)(i)).
         # Omitting them would compute a minimum tax as if the prior-year loss
         # had never been deducted. 0.0 for a household with no such loss.
-        non_capital_loss_deducted=ws.federal_non_capital_loss_deducted,
+        non_capital_loss_deducted=_loss_deducted,
         nonrefundable_credits=nr_credits,
         params=AMTParameters.for_year(year, provider),
     )

@@ -22,6 +22,7 @@ income capacity a year offers. Same inputs always produce the same settlement.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -75,14 +76,14 @@ def settle_year(opening: Sequence[LossEntry], current_year: int,
             non-positive loss, or a future vintage (DP#32: never coerce an
             impossible ledger to zero).
     """
-    if current_deduction < 0.0:
+    if not math.isfinite(current_deduction) or current_deduction < 0.0:
         raise ValueError(
-            f"federal non-capital loss: current_deduction must be >= 0, got "
-            f"{current_deduction!r}")
-    if taxable_income < 0.0:
+            f"federal non-capital loss: current_deduction must be >= 0 and "
+            f"finite, got {current_deduction!r}")
+    if not math.isfinite(taxable_income) or taxable_income < 0.0:
         raise ValueError(
-            f"federal non-capital loss: taxable_income must be >= 0, got "
-            f"{taxable_income!r}")
+            f"federal non-capital loss: taxable_income must be >= 0 and "
+            f"finite, got {taxable_income!r}")
     if carryforward_years < 0:
         raise ValueError(
             f"federal non-capital loss: carryforward_years must be >= 0, got "
@@ -106,10 +107,10 @@ def settle_year(opening: Sequence[LossEntry], current_year: int,
             raise ValueError(
                 f"federal non-capital loss: entry amount must be numeric, got "
                 f"{amount!r}")
-        if amount <= 0.0:
+        if not math.isfinite(amount) or amount <= 0.0:
             raise ValueError(
-                f"federal non-capital loss: entry amount must be positive, got "
-                f"{amount!r}")
+                f"federal non-capital loss: entry amount must be positive and "
+                f"finite, got {amount!r}")
         if vintage > current_year:
             raise ValueError(
                 f"federal non-capital loss: entry {entry!r} is from a FUTURE "

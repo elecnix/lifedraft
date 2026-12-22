@@ -334,10 +334,6 @@ def _non_capital_loss_tax_saving(ctx: RuleContext, prior_used: float,
         return 0.0
     residual = max(0.0, ctx.primary_taxable_income - current_deduction)
     from tax_calculator import deduction_value
-    if ctx.year_brackets is None:
-        # Direct unit-test callers without brackets keep the rule's existing
-        # flat-rate fallback (the live fold always supplies brackets).
-        return prior_used * ctx.primary_marginal_rate
     federal, _ = _year_split_brackets_for(ctx)
     if federal is None:
         # A federal-only loss cannot be valued on the COMBINED list: that would
