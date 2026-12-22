@@ -65,8 +65,8 @@ def _add_accumulator_adult(doc, *, benefits=None, retirement_ages=(80,)):
         "incomes": [{"id": "ac_employment", "kind": "employment",
                      "amount": 60000, "from": "2018-01-01", "to": None}],
         "room": {
-            "rrsp": {"contribution_room": 20000, "as_of": "2026-01-01"},
-            "tfsa": {"contribution_room": 10000, "as_of": "2026-01-01"},
+            "rrsp": {"contribution_room": 20000, "as_of": doc["as_of"]},
+            "tfsa": {"contribution_room": 10000, "as_of": doc["as_of"]},
             "fhsa": None, "resp": None,
         },
     }

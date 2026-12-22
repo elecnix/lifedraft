@@ -65,11 +65,11 @@
       "room": {
         "rrsp": {
           "contribution_room": 42000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         },
         "tfsa": {
           "contribution_room": 18000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         },
         "fhsa": null,
         "resp": null
@@ -113,11 +113,11 @@
       "room": {
         "rrsp": {
           "contribution_room": 31000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         },
         "tfsa": {
           "contribution_room": 26000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         },
         "fhsa": null,
         "resp": null
@@ -149,7 +149,7 @@
         "fhsa": null,
         "resp": {
           "contribution_room": 4000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         }
       }
     },
@@ -172,7 +172,7 @@
         "fhsa": null,
         "resp": {
           "contribution_room": 4000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         }
       }
     }

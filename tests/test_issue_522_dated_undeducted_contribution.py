@@ -86,6 +86,9 @@ def _doc(undeducted, *, person='p1', as_of=AS_OF):
         'date': '2027-03-01', 'amount': 5_000, 'source': 'external',
         'deduction_timing': 'contribution_year'}]
     for p in doc['people']:
+        for room in p['room'].values():
+            if room is not None:
+                room['as_of'] = as_of
         if p['id'] == person and p['room']['rrsp'] is not None:
             p['room']['rrsp']['undeducted_contributions'] = undeducted
     contract_schema.validate_contract(doc)
@@ -370,7 +373,7 @@ class TestTheContractBoundary:
         for p in doc['people']:
             if p['id'] == 'ca':
                 p['room']['rrsp'] = {'contribution_room': 0,
-                                     'as_of': '2026-01-01',
+                                     'as_of': doc['as_of'],
                                      'undeducted_contributions': {
                                          'amount': 1_000,
                                          'contributed_on': AUGUST}}

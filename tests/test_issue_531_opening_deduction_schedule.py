@@ -86,6 +86,9 @@ def _doc(undeducted, *, person='p1', as_of=AS_OF, registered=None,
         if liability['id'] == 'heloc_main':
             liability['balance'] = {'amount': heloc_balance, 'as_of': as_of}
     for p in doc['people']:
+        for room in p['room'].values():
+            if room is not None:
+                room['as_of'] = as_of
         if p['id'] == person and p['room']['rrsp'] is not None:
             p['room']['rrsp']['undeducted_contributions'] = undeducted
     contract_schema.validate_contract(doc)
