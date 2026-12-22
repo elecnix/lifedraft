@@ -302,6 +302,99 @@ def _year_split_brackets_for(ctx: RuleContext) -> tuple:
         return None, None
 
 
+def _non_capital_loss_income_capacity(ctx: RuleContext,
+                                      ws: YearWorkingState) -> float:
+    """Taxable-income capacity available to the primary's deductions.
+
+    In accumulation that is the primary's prologue-taxed income. In
+    retirement the primary's cpp+pension drawdown base is a second taxable
+    slice (``drawdown_other_taxable_income_primary``), so the non-capital-loss
+    ledger counts both. That field is populated by the ``retirement_income``
+    rule, which runs FIRST in RULE_ORDER -- before ``sm_interest`` reads it.
+    Spouses file separately in Canada: no spouse income is ever added here
+    (DP#9).
+    """
+    capacity = max(0.0, ctx.primary_taxable_income)
+    if ctx.primary_retired:
+        capacity += max(0.0, ws.drawdown_other_taxable_income_primary)
+    return capacity
+
+
+def _non_capital_loss_tax_saving(ctx: RuleContext, prior_used: float,
+                                 current_deduction: float) -> float:
+    """Bracket-fill federal value of OPENING loss dollars used this year.
+
+    Accumulation books this as a side-credit, so it is valued on the income
+    left after the current year's deduction. Retirement routes the same loss
+    dollars through ``apply_retirement_drawdown`` (OAS-clawback base + draw
+    re-bracketing + the prologue slice), so returning 0 here avoids counting
+    the same relief twice.
+    """
+    if ctx.primary_retired or prior_used <= 0.0:
+        return 0.0
+    residual = max(0.0, ctx.primary_taxable_income - current_deduction)
+    from tax_calculator import deduction_value
+    federal, _ = _year_split_brackets_for(ctx)
+    if federal is None:
+        # A federal-only loss cannot be valued on the COMBINED list: that would
+        # credit it at the provincial rate too. The live fold resolves a federal
+        # split for every supported year; a caller without one must fail loudly
+        # rather than book an invented credit (DP#32).
+        raise ValueError(
+            "No federal split tax brackets for this year; refusing to value a "
+            "federal non-capital loss at combined federal+provincial rates "
+            "(DP#32)")
+    return deduction_value(residual, prior_used, federal)
+
+
+def _settle_federal_non_capital_loss(ctx: RuleContext,
+                                     ws: YearWorkingState,
+                                     current_deduction: float):
+    """Settle the federal loss ledger, separating the two tax species.
+
+    In accumulation the current charge and opening vintages both reduce the
+    primary's prologue income, current first. In retirement the CURRENT charge
+    may also reduce the cpp+pension base (priced with combined brackets), but a
+    federal-only opening loss may not: it is claimable only against prologue
+    income, whose value can be computed on the federal split. The loss stays in
+    the ledger when no such slice exists.
+    """
+    from countries.canada.non_capital_loss import (
+        NonCapitalLossSettlement, settle_year)
+
+    capacity = _non_capital_loss_income_capacity(ctx, ws)
+    if not ctx.primary_retired:
+        return settle_year(
+            ws.opening_federal_non_capital_losses, ctx.calendar_year,
+            current_deduction=current_deduction, taxable_income=capacity)
+
+    current_settlement = settle_year(
+        [], ctx.calendar_year, current_deduction=current_deduction,
+        taxable_income=capacity)
+    draw_base = max(0.0, ws.drawdown_other_taxable_income_primary)
+    current_primary_used = min(
+        max(0.0, current_deduction - draw_base),
+        max(0.0, ctx.primary_taxable_income))
+    prior_capacity = max(
+        0.0, ctx.primary_taxable_income - current_primary_used)
+    prior_settlement = settle_year(
+        ws.opening_federal_non_capital_losses, ctx.calendar_year,
+        current_deduction=0.0, taxable_income=prior_capacity)
+    closing = list(prior_settlement.closing)
+    if current_settlement.created > 0.0:
+        closing.append({
+            'year': ctx.calendar_year,
+            'amount': current_settlement.created,
+        })
+    return NonCapitalLossSettlement(
+        current_used=current_settlement.current_used,
+        prior_used=prior_settlement.prior_used,
+        created=current_settlement.created,
+        expired=prior_settlement.expired,
+        closing=closing,
+    )
+
+
 @rule('sm_interest')
 def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """The §20(1)(c)-qualifying, QC-carry-forward-limited deductible interest
@@ -427,13 +520,30 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     total_deductible = (sm_deductible + traced_deductible
                         + ws.management_fee_deductible)
 
+    # Issue #570: settle this year's federal deduction against the primary's
+    # taxable-income capacity. The current charge is used first; opening loss
+    # vintages then consume only what is left, oldest first. A current excess
+    # becomes a dated loss instead of vanishing, and an opening loss past its
+    # twenty-year window is reported as expired (never silently dropped).
+    # Quebec's Schedule L balance below remains a SEPARATE provincial ledger.
+    settlement = _settle_federal_non_capital_loss(
+        ctx, ws, total_deductible)
+    ws.new_federal_non_capital_losses = settlement.closing
+    ws.federal_non_capital_loss_created = settlement.created
+    ws.federal_non_capital_loss_deducted = settlement.prior_used
+    ws.federal_non_capital_loss_expired = settlement.expired
+    loss_tax_savings = _non_capital_loss_tax_saving(
+        ctx, settlement.prior_used, total_deductible)
+
     if not sm_active and traced_deductible <= 0 and ws.management_fee_deductible <= 0:
-        # Nothing traced anywhere: no deduction, and the carry-forward simply
-        # carries. Byte-for-byte the pre-#850 `else` branch -- the golden
-        # household lands here every year of its 46-year horizon.
+        # Nothing traced anywhere: no CURRENT deduction, and the QC
+        # carry-forward simply carries. An opening federal loss may still be
+        # consumed against this year's income capacity -- that is a real
+        # deduction even though no new charge was booked this year. The
+        # golden household has neither a charge nor a loss (DP#32).
         ws.new_qc_carry_forward = ws.opening_qc_carry_forward
-        ws.traced_borrowing_tax_savings = 0.0
-        return False
+        ws.traced_borrowing_tax_savings = loss_tax_savings
+        return settlement.prior_used > 0.0 or settlement.expired > 0.0
 
     # ── The shared QC investment-expense cap ──
     # The income base is the investment income of the pots the traced
@@ -504,11 +614,13 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # NOT zero -- rental operating income and private-loan interest income
     # survive (``primary_income`` is zeroed at retirement, those are not) --
     # so the side-credit would double-count against the routing. Zeroing it in
-    # retirement leaves the routing as the sole mechanism. The cost: the
-    # statutory saving on the NON-drawdown income slice (rental/loan) in
-    # retirement is not captured (the routing reaches only the cpp+pension+draw
-    # base) -- an edge case (retiree with rental/loan income AND a leveraged
-    # margin), documented as a known limit, not double-counted.
+    # retirement leaves the routing as the sole mechanism. Issue #1083 closed
+    # the former non-drawdown gap: when the cpp+pension base is exhausted,
+    # ``apply_retirement_drawdown`` routes the remainder against
+    # ``ctx.primary_taxable_income`` (rental operating + private-loan interest)
+    # and books that saving through ``sm_interest_nondrawdown_tax_saving``. The
+    # loss-ledger capacity below therefore counts BOTH routed fields, and a
+    # rent-only retiree's charge is deducted there rather than discarded.
     #
     # The side-credit is valued as a FEDERAL + QUEBEC pair (#1035): the federal
     # slice on ``total_deductible`` (uncapped -- no federal limit), the Quebec
@@ -564,7 +676,8 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # fixture. ``qc_deductible`` stays the provincial side-credit amount (#1035).
     ws.sm_interest_deduction = total_deductible
     ws.readvance_tax_savings = tax_savings * sm_share
-    ws.traced_borrowing_tax_savings = tax_savings * (1.0 - sm_share)
+    ws.traced_borrowing_tax_savings = (
+        tax_savings * (1.0 - sm_share) + loss_tax_savings)
     return True
 
 @rule('sm_investment_growth')

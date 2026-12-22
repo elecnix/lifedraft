@@ -112,6 +112,11 @@ class YearResult:
     # objective side-credit (``readvance_tax_savings``) stays 0 in retirement
     # -- this is the taxable-income routing, not its return.
     sm_interest_nondrawdown_tax_saving: float = 0.0
+    # Issue #570: the federal-only saving from routing an opening
+    # non-capital-loss vintage against the retiree's rental/loan income. The
+    # current-charge field above keeps its combined federal+provincial value;
+    # this one must never include the provincial rate.
+    federal_non_capital_loss_nondrawdown_tax_saving: float = 0.0
     sm_qc_deductible: float = 0.0
     sm_qc_carry_forward: float = 0.0
     sm_deductible_proportion: float = 0.0  # From HELOC tracing
@@ -644,6 +649,24 @@ class YearResult:
     capital_loss_carryforward: float = 0.0
     capital_loss_offset_applied: float = 0.0
     capital_loss_offset_priced: float = 0.0
+
+    # Issue #570: federal non-capital losses from deductible charges that
+    # exceeded taxable income (ITA s.111(1)(a)). ``federal_non_capital_losses``
+    # is the dated closing ledger, ``created`` the current excess,
+    # ``deducted`` the opening vintage dollars used this year, and ``expired``
+    # the loss whose twenty-year forward window closed. All empty/0.0 for a
+    # household whose deductions always fit inside its income (the golden
+    # household). ``carryforward`` is the closing ledger total: at the projection
+    # horizon it is loss still unused because no later year exists to consume it.
+    # Quebec's Schedule L carry-forward is a separate mechanism.
+    federal_non_capital_losses: List[Dict] = field(default_factory=list)
+    federal_non_capital_loss_created: float = 0.0
+    federal_non_capital_loss_deducted: float = 0.0
+    federal_non_capital_loss_expired: float = 0.0
+    # Sum of the dated closing ledger. At the projection horizon this is the
+    # loss still UNUSED: the model stops before a year that could deduct it, so
+    # it is carried out explicitly rather than deducted or silently dropped.
+    federal_non_capital_loss_carryforward: float = 0.0
 
     # Issue #141: the superficial-loss window (ITA s.53(1)(c)/(f)),
     # evaluated at annual-step granularity -- see superficial_loss.py.

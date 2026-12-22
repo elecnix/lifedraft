@@ -2614,6 +2614,10 @@ def simulate_year_pure(
         'advance_tracing': ws.new_advance_tracing,
         'margin_tracing': ws.new_margin_tracing,
         'qc_carry_forward': ws.new_qc_carry_forward,
+        # Issue #570: the dated FEDERAL non-capital-loss ledger. Separate from
+        # Quebec's Schedule L carry-forward above; [] for a household whose
+        # deductions always fit inside its income (the golden path).
+        'federal_non_capital_losses': ws.new_federal_non_capital_losses,
         'spousal_contribution_years': ws.opening_spousal_contribution_years + ([year] if ws.sp_rrsp_actual > 0 else []),
         'rrsp_ledger': ws.new_ledger.contributions,
         'rrsp_deduction_carry_forward': ws.new_ledger.undeducted_total(),
@@ -3062,6 +3066,8 @@ def simulate_year_pure(
         # primary's prologue-taxed rental/loan slice (0.0 in accumulation and
         # whenever the deduction fits inside the drawdown base).
         sm_interest_nondrawdown_tax_saving=ws.sm_interest_nondrawdown_tax_saving,
+        federal_non_capital_loss_nondrawdown_tax_saving=(
+            ws.federal_non_capital_loss_nondrawdown_tax_saving),
         sm_qc_deductible=ws.qc_deductible,
         sm_qc_carry_forward=ws.new_qc_carry_forward,
         sm_deductible_proportion=ws.deductible_proportion,
@@ -3179,6 +3185,20 @@ def simulate_year_pure(
         capital_loss_carryforward=ws.new_capital_loss_carryforward,
         capital_loss_offset_applied=ws.capital_loss_offset_applied,
         capital_loss_offset_priced=ws.cg_loss_offset_used,
+        # Issue #570: the federal non-capital-loss ledger and this year's
+        # creation/use/expiry, surfaced for transparency (DP#32). The
+        # golden household's deductions fit inside its income -> all empty/0.0.
+        federal_non_capital_losses=ws.new_federal_non_capital_losses,
+        federal_non_capital_loss_created=(
+            ws.federal_non_capital_loss_created),
+        federal_non_capital_loss_deducted=(
+            ws.federal_non_capital_loss_deducted),
+        federal_non_capital_loss_expired=(
+            ws.federal_non_capital_loss_expired),
+        # At the projection horizon this is loss still UNUSED: no later year
+        # exists to deduct it, so the closing ledger is carried out explicitly.
+        federal_non_capital_loss_carryforward=sum(
+            entry['amount'] for entry in ws.new_federal_non_capital_losses),
         # Issue #141: the superficial-loss window surfaced for transparency
         # (raw dollars denied this step, the equal-sized s.53(1)(f) ACB
         # deferral, and the pended/released splits of the annualized

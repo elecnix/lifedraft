@@ -274,8 +274,8 @@
     }
   ],
   "projection": {
-    "full_report_bytes": 14077150,
-    "full_report_digest": "sha256:fa7e9326d90538055a65cf557d028a38e4313a5a6c4e8a5622be5a287a382afe",
+    "full_report_bytes": 15681468,
+    "full_report_digest": "sha256:1d958e19956381b798dc154cc5f403f4486ea81799b00638104d98a6afb33ed1",
     "function": "tools/examples.py::project_report",
     "key_year_columns": [
       "year",

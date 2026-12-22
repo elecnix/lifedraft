@@ -158,6 +158,15 @@ def _default_canada_state() -> dict:
         'advance_tracing': _default_heloc_tracing(),
         'margin_tracing': _default_heloc_tracing(),
 
+        # Issue #570: dated FEDERAL non-capital losses created by deductible
+        # charges that exceeded the year's taxable income (ITA s.111(1)(a)).
+        # Each entry is {'year': vintage, 'amount': dollars}; the ledger is
+        # consumed oldest-first for twenty forward years. [] for a household
+        # whose deductions always fit inside its income (the golden household).
+        # Quebec's Schedule L carry-forward below is a SEPARATE provincial
+        # mechanism, not a substitute for this federal ledger.
+        'federal_non_capital_losses': [],
+
         # Quebec deduction carry-forward
         'qc_carry_forward': 0.0,
 

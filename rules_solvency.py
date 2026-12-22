@@ -249,7 +249,9 @@ def drawable_liquidation_sources(ws: YearWorkingState,
     hardcoded constant.
     """
     from liquidation_waterfall import (
-        LiquidationSource, capital_gains_cost, identity_cost,
+        LiquidationSource,
+        capital_gains_cost,
+        identity_cost,
         ordinary_income_cost,
     )
 
@@ -640,7 +642,11 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # 0.0 unless the primary is retired AND the deduction
                      # exceeds the cpp+pension drawdown base (the golden
                      # household and every accumulation year: strict no-op).
-                     + ws.sm_interest_nondrawdown_tax_saving)
+                     + ws.sm_interest_nondrawdown_tax_saving
+                     # Issue #570: the federal-only saving from an opening
+                     # non-capital-loss vintage routed against rental/loan
+                     # income (the current-charge field above is separate).
+                     + ws.federal_non_capital_loss_nondrawdown_tax_saving)
         discretionary_compressed = seg_discretionary_compressed
     else:
         # Issue #761: under a dated INCOME SHOCK a household cuts DISCRETIONARY
@@ -724,7 +730,9 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # the POST-saving figure, exactly as the tuition credits above report
         # the POST-credit one. 0.0 for every household/phase the routing does
         # not reach (the golden invariant is untouched).
-        + ws.sm_interest_nondrawdown_tax_saving)
+        + ws.sm_interest_nondrawdown_tax_saving
+        # Issue #570: report the federal loss-routing saving as cash too.
+        + ws.federal_non_capital_loss_nondrawdown_tax_saving)
     # The reported `living_costs` field stays the declared working-phase
     # budget (what the household declared); only the identity's `required`
     # uses `spending_outflow` (the retirement target in retirement years, or

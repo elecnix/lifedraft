@@ -77,19 +77,27 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # provincial cap's release is #1035, out of scope here; (d) the leveraged
     # portfolio's DISTRIBUTED income still never ENTERS the base (the deferred
     # income-flowing half).
-    if ctx.primary_retired and ws.sm_interest_deduction > 0.0:
-        _D = ws.sm_interest_deduction
+    if ctx.primary_retired and (
+            ws.sm_interest_deduction + ws.federal_non_capital_loss_deducted
+            > 0.0):
+        # Issue #570: the CURRENT charge and an opening federal loss are two
+        # different tax species. The current charge may reduce the
+        # cpp+pension base, which `plan_drawdown_net` prices on COMBINED
+        # brackets. A federal-only s.111(1) loss may not: it is routed only
+        # against the prologue-taxed rental/loan slice, where it can be valued
+        # on the federal split. Reducing the combined draw base with it would
+        # shelter provincial tax too.
         from tax_calculator import bracket_ceiling
-        # Issue #1083: how much of D the PRIMARY's cpp+pension base can absorb
-        # (read BEFORE the floor below). The excess is the retiree's
-        # rental/loan slice's share -- routed further down.
+        _current = ws.sm_interest_deduction
+        _prior_loss = ws.federal_non_capital_loss_deducted
         _base_primary_pre = ws.drawdown_other_taxable_income_primary
-        _absorbed = min(_D, _base_primary_pre)
-        _remainder = _D - _absorbed
+        _current_in_base = min(_current, _base_primary_pre)
+        _current_remainder = _current - _current_in_base
+        _prior_remainder = _prior_loss
         ws.drawdown_other_taxable_income = max(
-            0.0, ws.drawdown_other_taxable_income - _D)
+            0.0, ws.drawdown_other_taxable_income - _current)
         ws.drawdown_other_taxable_income_primary = max(
-            0.0, ws.drawdown_other_taxable_income_primary - _D)
+            0.0, ws.drawdown_other_taxable_income_primary - _current)
         # Recompute the OAS-inclusive bracket-fill base consistently from the
         # reduced base (the headroom is bracket_target - bracket_fill_base, so a
         # lower base grows the room before the ceiling -- the deduction frees
@@ -124,22 +132,46 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # deduction crossing a bracket boundary is worth its actual marginal
         # dollars, never a flat top rate (the pre-#1033 mechanism that is NOT
         # returning here: the objective's side-credit fields stay gated off).
-        # Disjoint from the drawdown-base capture by construction
-        # (``_absorbed + _remainder == _D``): no dollar offsets two incomes.
-        # A remainder beyond this slice is a non-capital loss / carry-forward
-        # (not modeled -- same follow-up family as Major 4's floor).
-        if _remainder > 0.0 and ctx.primary_taxable_income > 0.0:
+        # Disjoint by construction: the current charge is split into the
+        # combined draw base and the prologue slice, while the federal loss is
+        # valued only on the prologue share left after the current remainder.
+        # A remainder beyond this slice becomes a federal non-capital loss in
+        # the ``sm_interest`` rule's dated ledger (issue #570), carried to a
+        # later year instead of being silently forfeited.
+        if _current_remainder > 0.0 and ctx.primary_taxable_income > 0.0:
             from tax_calculator import deduction_value
             if ctx.year_brackets is not None:
                 ws.sm_interest_nondrawdown_tax_saving = deduction_value(
-                    ctx.primary_taxable_income, _remainder, ctx.year_brackets)
+                    ctx.primary_taxable_income, _current_remainder,
+                    ctx.year_brackets)
             else:
                 # Direct unit-test callers without brackets keep the flat-rate
                 # valuation, byte-for-byte the side-credit's own fallback
                 # pattern in ``apply_sm_interest`` (the live fold always
                 # passes ``year_brackets``).
                 ws.sm_interest_nondrawdown_tax_saving = (
-                    _remainder * ctx.primary_marginal_rate)
+                    _current_remainder * ctx.primary_marginal_rate)
+        # Issue #570: the opening loss is FEDERAL-only. Value its prologue-slice
+        # share on the federal brackets, after the current charge has taken its
+        # own share of that income. A federal loss valued on the combined list
+        # would invent a provincial credit (DP#32).
+        if _prior_remainder > 0.0 and ctx.primary_taxable_income > 0.0:
+            _current_slice = min(_current_remainder,
+                                 ctx.primary_taxable_income)
+            _prior_slice_income = max(
+                0.0, ctx.primary_taxable_income - _current_slice)
+            if _prior_slice_income > 0.0:
+                from rules_leverage import _year_split_brackets_for
+                from tax_calculator import deduction_value
+                federal, _ = _year_split_brackets_for(ctx)
+                if federal is None:
+                    raise ValueError(
+                        "No federal split tax brackets for this year; "
+                        "refusing to value a federal non-capital loss at "
+                        "combined federal+provincial rates (DP#32)")
+                ws.federal_non_capital_loss_nondrawdown_tax_saving = (
+                    deduction_value(_prior_slice_income, _prior_remainder,
+                                    federal))
     if ws.drawdown_net_target <= 0:
         return False
 
