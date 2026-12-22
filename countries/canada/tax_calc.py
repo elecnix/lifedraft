@@ -47,6 +47,10 @@ from tax_calculator import (
 # tax_calc only re-exports it for import compatibility -- it does NOT own it
 # (DP#9: one spelling).
 from countries.canada.cpp_sharing import cpp_basic_exemption_pensionable  # noqa: F401,E402
+# Issue #81 (DP#9: one spelling): the Canada-US treaty fallback lives beside
+# the withholding table it defaults, and is re-exported here for the existing
+# ``wht_rate_international`` parameter's named default.
+from countries.canada.income_type import WHT_TREATY_RATE  # noqa: F401,E402
 
 # =============================================================================
 # Canadian-specific constants
@@ -67,18 +71,6 @@ _CRA_MEDICAL_THRESHOLD_CAP_BY_YEAR: dict[int, int] = {
     2025: 2834,  # CRA line 33099 lesser-of ceiling
     2026: 2902,  # CRA line 33099 lesser-of ceiling
 }
-
-# US-Canada treaty withholding-tax rate on foreign (non-Canadian) dividends
-# held outside a treaty-exempt account (issue #975). 15% is the reduced
-# treaty rate a non-resident qualifies for via IRS Form W-8BEN; the
-# international-ETF branch of ``withholding_tax_drag`` leaks it unrecoverable
-# in TFSA/RESP. No year-versioned slot exists in ``TaxYearData``; the
-# US-listed branch already takes this rate as its ``wht_rate_us`` parameter,
-# so the international branch mirrors it with ``wht_rate_international``
-# defaulting to this constant (DP#9: one spelling of the treaty rate).
-# Source: Canada-United States Income Tax Convention, Article XV
-# (reduced withholding on dividends, 15% for the general portfolio rate).
-WHT_TREATY_RATE = 0.15
 
 
 # =============================================================================
@@ -993,7 +985,7 @@ def withholding_tax_drag(
     account_type: str,
     etf_type: str,
     yield_pct: float = 0.02,  # DP#2/DP#13: configurable per holding, not hardcoded opinion
-    wht_rate_us: float = 0.15,
+    wht_rate_us: float = WHT_TREATY_RATE,
     wht_rate_international: float = WHT_TREATY_RATE,
 ) -> float:
     """Compute the annual WHT tax drag in basis points."""

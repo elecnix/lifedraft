@@ -2,8 +2,8 @@
   "engine_entry": "input_contract.load_and_map -> SimulationConfig.from_dict -> FamilySimulation(config, adapter=CanadaAdapter(config)).run()",
   "mode": "simulate",
   "projection": {
-    "full_report_bytes": 346609,
-    "full_report_digest": "sha256:66634367cbea5e6035c51859e4e6f91f358b1bf54d46131eafcd5aa0dcfba942",
+    "full_report_bytes": 348831,
+    "full_report_digest": "sha256:f0398d4d28d49eb86ad0c246ecaa02f0f758dd887228351909a7d93853ea4b29",
     "function": "tools/examples.py::project_simulation",
     "series_columns": [
       "year",
@@ -1191,6 +1191,7 @@
     "expense_segment_outflow": 0.0,
     "forced_liquidation_realized_loss": 0.0,
     "forced_liquidation_tax": 116.81431615199607,
+    "foreign_withholding_tax": 1804.8234441065522,
     "gis_income": 0,
     "gst_hst_registration_required": false,
     "heloc_balance": 340000.00000000023,

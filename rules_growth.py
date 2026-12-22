@@ -129,6 +129,25 @@ def _blended_pot_rate(ctx: 'RuleContext', kind: str, pot_total: float) -> float:
         gross -= wht_drag.get(kind, 0.0)
     return gross
 
+
+def _record_foreign_withholding_tax(ws: YearWorkingState, ctx: RuleContext,
+                                    kind: str, pre_growth_balance: float) -> None:
+    """Accumulate this pot's dollar withholding cost for the year (issue #81).
+
+    The growth rules subtract the drag rate before compounding; recording the
+    same ``balance x rate`` here makes the cost visible on ``YearResult``
+    instead of leaving it implicit in a slightly lower return. An absent kind
+    contributes nothing, and a declared 0.0 rate adds exactly zero (DP#32).
+    """
+    drag = ctx.registered_wht_drag
+    if not drag:
+        return
+    rate = drag.get(kind)
+    if rate is None:
+        return
+    ws.foreign_withholding_tax += pre_growth_balance * rate
+
+
 @rule('registered_growth')
 def apply_registered_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """Grow RRSP/TFSA balances at the gross (tax-sheltered) rate.
@@ -146,11 +165,14 @@ def apply_registered_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     not a second growth model, just a per-pot rate (DP#21: the return model
     stays the single source of the global rate; this is an override ON it).
     """
-    rrsp_rate = _blended_pot_rate(ctx, 'rrsp',
-                                  ws.new_rrsp_bal + ws.new_spousal_rrsp_bal + ws.new_spouse_rrsp_bal)
-    tfsa_rate = _blended_pot_rate(ctx, 'tfsa',
-                                  ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal)
-    pre = ws.new_rrsp_bal + ws.new_spousal_rrsp_bal + ws.new_spouse_rrsp_bal + ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal
+    rrsp_pre = (ws.new_rrsp_bal + ws.new_spousal_rrsp_bal
+                + ws.new_spouse_rrsp_bal)
+    tfsa_pre = ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal
+    rrsp_rate = _blended_pot_rate(ctx, 'rrsp', rrsp_pre)
+    tfsa_rate = _blended_pot_rate(ctx, 'tfsa', tfsa_pre)
+    _record_foreign_withholding_tax(ws, ctx, 'rrsp', rrsp_pre)
+    _record_foreign_withholding_tax(ws, ctx, 'tfsa', tfsa_pre)
+    pre = rrsp_pre + tfsa_pre
     ws.new_rrsp_bal *= (1 + rrsp_rate)
     ws.new_spousal_rrsp_bal *= (1 + rrsp_rate)
     ws.new_spouse_rrsp_bal *= (1 + rrsp_rate)
