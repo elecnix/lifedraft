@@ -4,7 +4,7 @@
     "chosen": {
       "declared": true,
       "foreign_kind": "rrsp",
-      "objective_score": 8528786.601449918,
+      "objective_score": 8528807.3257941,
       "placement_id": "as_declared",
       "placement_label": "As declared",
       "strategy": "smith_deduct_later + Bracket-filling (draw registered up to a target bracket, then TFSA)"
@@ -88,7 +88,7 @@
       {
         "declared": true,
         "foreign_kind": "rrsp",
-        "objective_score": 8528786.601449918,
+        "objective_score": 8528807.3257941,
         "placement_id": "as_declared",
         "placement_label": "As declared",
         "strategy": "smith_deduct_later + Bracket-filling (draw registered up to a target bracket, then TFSA)"
@@ -96,7 +96,7 @@
       {
         "declared": false,
         "foreign_kind": "rrsp",
-        "objective_score": 8528786.601449918,
+        "objective_score": 8528807.3257941,
         "placement_id": "foreign_in_rrsp",
         "placement_label": "Foreign equity in RRSP",
         "strategy": "smith_deduct_later + Bracket-filling (draw registered up to a target bracket, then TFSA)"
@@ -274,8 +274,8 @@
     }
   ],
   "projection": {
-    "full_report_bytes": 15629086,
-    "full_report_digest": "sha256:ecca276b873515977668f9070c9c8a574b52257877d3d34f093c3ab6882c97c9",
+    "full_report_bytes": 15681468,
+    "full_report_digest": "sha256:1d958e19956381b798dc154cc5f403f4486ea81799b00638104d98a6afb33ed1",
     "function": "tools/examples.py::project_report",
     "key_year_columns": [
       "year",
