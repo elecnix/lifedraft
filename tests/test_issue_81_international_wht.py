@@ -17,6 +17,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from test_golden_trajectory_581 import _run, golden_household_config
+from test_issue_859_cross_member_asset_location import (
+    FOREIGN,
+    HIGH,
+    LOW,
+    _cfg,
+)
 from test_issue_917_adapter_registered_composition import (
     FOREIGN_PRODUCT,
     _example_couple,
@@ -25,6 +31,7 @@ from test_issue_917_adapter_registered_composition import (
 
 import contract_schema
 import input_contract as ic
+from asset_location_optimize import rank_member_placements
 from countries.canada.portfolio import PortfolioConfig
 from countries.canada.tax_calc import WHT_TREATY_RATE, withholding_tax_drag
 from output_plugins import YEAR_COLUMNS
@@ -155,3 +162,19 @@ def test_equal_gross_portfolios_diverge_with_international_withholding():
     assert sum(r.foreign_withholding_tax for r in low_run) < sum(
         r.foreign_withholding_tax for r in high_run
     )
+
+
+def test_cross_member_optimizer_uses_the_declared_portfolio_rate():
+    base = _cfg([HIGH, LOW], FOREIGN,
+                {"member": "high", "kind": "rrsp"})
+    no_withholding = copy.deepcopy(base)
+    high_withholding = copy.deepcopy(base)
+    no_withholding["portfolio"] = {"wht_rate_international": 0.0}
+    high_withholding["portfolio"] = {"wht_rate_international": 0.30}
+
+    no_wht_scores = [row["objective_score"]
+                     for row in rank_member_placements(no_withholding)]
+    high_wht_scores = [row["objective_score"]
+                       for row in rank_member_placements(high_withholding)]
+
+    assert no_wht_scores[0] > high_wht_scores[0]
