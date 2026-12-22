@@ -862,8 +862,13 @@ def state_after_allocation(state: FamilyState,
             ('fhsa_lifetime_remaining', alloc.fhsa)):
         updates[name] = max(0.0, getattr(state, name) - consumed)
     capacity = state.resp_contribution_capacity
-    updates['resp_contribution_capacity'] = (
-        None if capacity is None else max(0.0, capacity - alloc.resp))
+    if capacity is None:
+        # Issue #576 review: the fallback ceiling _resp_allocation_ceiling
+        # derives from state is still real room. Recording None here would let
+        # the second allocation in the same year promise that same ceiling
+        # again, so materialize the ceiling before subtracting this allocation.
+        capacity = _resp_allocation_ceiling(state)
+    updates['resp_contribution_capacity'] = max(0.0, capacity - alloc.resp)
     return replace(state, **updates)
 
 

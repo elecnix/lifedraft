@@ -13,7 +13,9 @@ from countries.canada.adapter import CanadaAdapter
 from rule_registry import YearWorkingState
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
-from strategy import AllocationResult, AllocationStrategy
+from strategy import (
+    AllocationResult, AllocationStrategy, FamilyState, state_after_allocation,
+)
 
 
 def _config(tfsa_room, rrsp_room=0.0):
@@ -128,3 +130,35 @@ def test_reinvestment_refuses_a_short_allocation_instead_of_dropping_money():
             return_value=(AllocationResult(), None)):
         with pytest.raises(RuntimeError, match='unallocated'):
             _reinvest_study_withdrawals(YearWorkingState(), ctx, 100.0)
+
+
+def test_deferred_declaration_cannot_absorb_the_resp_rrsp_slice():
+    from types import SimpleNamespace
+
+    from rules_contributions import apply_rrsp_ledger
+
+    ws = YearWorkingState(year=0, p_rrsp_actual=10_000.0)
+    ws.resp_reinvestment = {'primary_rrsp': 5_000.0}
+    ctx = SimpleNamespace(allocations={'_declared_rrsp_deferred': [{
+        'role': 'primary', 'amount': 10_000.0,
+        'claimable_from': 1, 'claim_in': None,
+    }]})
+
+    apply_rrsp_ledger(ws, ctx)
+
+    entries = ws.new_ledger.contributions
+    assert [(e['role'], e['amount'], e['deducted'], e.get('claimable_from'))
+            for e in entries] == [
+        ('primary', 10_000.0, False, 1),
+        ('primary', 5_000.0, False, None),
+    ]
+
+
+def test_state_after_allocation_materializes_a_none_resp_ceiling():
+    state = FamilyState(
+        resp_eligible_children=1, resp_annual_match_cap=750.0,
+        resp_contribution_capacity=None)
+
+    after = state_after_allocation(state, AllocationResult(resp=750.0))
+
+    assert after.resp_contribution_capacity == pytest.approx(0.0)

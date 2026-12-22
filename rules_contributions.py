@@ -113,8 +113,7 @@ def apply_rrsp_ledger(ws: YearWorkingState, ctx: RuleContext) -> bool:
     for role, booked in (('primary', ws.p_rrsp_actual),
                          ('spousal', ws.s_rrsp_actual),
                          ('spouse', ws.sp_rrsp_actual)):
-        booked += resp_extra[role]
-        if booked <= 0:
+        if booked <= 0 and resp_extra[role] <= 0:
             continue
         fired = True
         # The declared contribution reserved its room before the savings flow
@@ -131,6 +130,10 @@ def apply_rrsp_ledger(ws: YearWorkingState, ctx: RuleContext) -> bool:
                                             claimable_from=d['claimable_from'],
                                             claim_in=d.get('claim_in'))
                 ordinary -= slice_
+        # Issue #576 review: the RESP slice is never available to the deferred
+        # declaration above. It is added after that loop so it is always
+        # claimed in the year it is contributed.
+        ordinary += resp_extra[role]
         if ordinary > 0:
             new_ledger.add_contribution(year=ws.year, amount=ordinary, role=role)
     ws.new_ledger = new_ledger
