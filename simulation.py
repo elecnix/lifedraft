@@ -48,6 +48,8 @@ from tax_calculator import (
 )
 from strategy import (
     AllocationStrategy, StrategyEngine, FamilyState, AllocationResult,
+    allocate_withdrawn_money as _allocate_free_cash,
+    state_after_allocation as _state_after_allocation,
 )
 from jurisdiction import (
     JurisdictionAdapter, QCDeductionResult,
@@ -1548,55 +1550,6 @@ def _adult_maps(primary_income, spouse_income, p_loans, s_loans,
             employment_by_role, self_employment_by_role)
 
 
-def _state_after_allocation(state: FamilyState,
-                            alloc: AllocationResult) -> FamilyState:
-    """The same family state with every room ``alloc`` consumed subtracted.
-
-    Used when two allocations share one year's room (a borrowed lump sum and
-    the withdrawn cash reinvested after it, issue #569), so the second
-    allocation cannot promise room the first already used. Every amount is
-    floored at zero, matching the fold's own room clamping; the caller keeps
-    the original ``annual_savings`` (this helper changes ROOM only).
-    """
-    updates = {}
-    for name, consumed in (
-            ('primary_rrsp_room', alloc.primary_rrsp + alloc.spousal_rrsp),
-            ('spouse_rrsp_room', alloc.spouse_rrsp),
-            ('primary_tfsa_room', alloc.primary_tfsa),
-            ('spouse_tfsa_room', alloc.spouse_tfsa),
-            ('fhsa_room', alloc.fhsa),
-            ('fhsa_lifetime_remaining', alloc.fhsa)):
-        updates[name] = max(0.0, getattr(state, name) - consumed)
-    capacity = state.resp_contribution_capacity
-    updates['resp_contribution_capacity'] = (
-        None if capacity is None else max(0.0, capacity - alloc.resp))
-    return replace(state, **updates)
-
-
-def _allocate_free_cash(engine: StrategyEngine, state: FamilyState,
-                        amount: float) -> tuple:
-    """Reinvest withdrawn cash under the declared room-filling rule (#569).
-
-    Returns ``(allocation, state_after)``. The amount goes through the SAME
-    room waterfall that places a one-off investable lump; the rule is the
-    issue's declared one -- ``the proceeds fill the account with the most
-    room first``. TFSA room wins ties with RRSP room, so a withdrawal is not
-    silently turned into a deduction decision; the other plan follows, then
-    RESP/FHSA, and only the remainder lands in non-registered. Reusing the
-    waterfall (rather than inventing a second destination policy) is the
-    point: the engine does not decide TFSA-vs-RRSP from a hidden opinion.
-    The returned state has the consumed room subtracted, for a caller that
-    allocates more cash in the same year (the monthly year-0 pre-step).
-    """
-    rrsp_room = state.primary_rrsp_room + state.spouse_rrsp_room
-    tfsa_room = state.primary_tfsa_room + state.spouse_tfsa_room
-    if tfsa_room >= rrsp_room and tfsa_room > 0:
-        alloc = engine.fill_room_tfsa_first(amount, state)
-    else:
-        alloc = engine.fill_room(amount, state)
-    return alloc, _state_after_allocation(state, alloc)
-
-
 def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult, 'object']:
     """Pure annual step (DP#26/#583): ``(state, year, ctx) -> (YearResult, next_state)``.
 
@@ -2274,6 +2227,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             calendar_year=sim_year,  # issue #343: drives LIRA→LIF conversion at age 71
             allocations=allocations,
             config=cfg,
+            strategy=ctx.strategy,
             investment_return=ctx.return_model.return_for_year(year),
             mortgage_rate=mortgage_rate,
             heloc_rate=heloc_rate,
@@ -3160,6 +3114,7 @@ class FamilySimulation:
                     # Issue #513: this step only deploys the lump; the year's own
                     # step below applies the year's loan prepayments, once.
                     config=replace(cfg, loan_prepayments=[]),
+                    strategy=self.strategy,
                     investment_return=lump_return,
                     mortgage_rate=self.rate_path.get_rate(0),
                     heloc_rate=self.heloc_path.get_heloc_rate(0, self.rate_path.rate_type),
@@ -3610,6 +3565,7 @@ class FamilySimulation:
                     calendar_year=sim_year,  # issue #343: drives LIRA→LIF conversion at age 71
                     allocations=allocations,
                     config=cfg,
+                    strategy=self.strategy,
                     investment_return=ret_effective,
                     mortgage_rate=mortgage_rate,
                     heloc_rate=heloc_rate,

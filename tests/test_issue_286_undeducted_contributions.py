@@ -84,7 +84,8 @@ def _year0_without_new_contributions(cfg_dict):
 
     cfg = SimulationConfig.from_dict(cfg_dict)
     with mock.patch('strategy.StrategyEngine.allocate',
-                    return_value=AllocationResult()):
+                    return_value=AllocationResult()), \
+         mock.patch('rules_registered_plans._reinvest_study_withdrawals'):
         results = FamilySimulation(cfg, adapter=CanadaAdapter(cfg),
                                    deduct_later=False).run()
     return results[0]

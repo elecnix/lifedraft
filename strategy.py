@@ -841,6 +841,63 @@ class StrategyEngine:
         return results
 
 
+def state_after_allocation(state: FamilyState,
+                           alloc: AllocationResult) -> FamilyState:
+    """The same family state with every room ``alloc`` consumed subtracted.
+
+    Used when two allocations share one year's room (a borrowed lump sum and
+    withdrawn registered money reinvested after it, issue #569; or the RESP
+    withdrawals of a study year, issue #576), so the second allocation cannot
+    promise room the first already used. Every amount is floored at zero,
+    matching the fold's own room clamping; the caller keeps the original
+    ``annual_savings`` (this helper changes ROOM only).
+    """
+    updates = {}
+    for name, consumed in (
+            ('primary_rrsp_room', alloc.primary_rrsp + alloc.spousal_rrsp),
+            ('spouse_rrsp_room', alloc.spouse_rrsp),
+            ('primary_tfsa_room', alloc.primary_tfsa),
+            ('spouse_tfsa_room', alloc.spouse_tfsa),
+            ('fhsa_room', alloc.fhsa),
+            ('fhsa_lifetime_remaining', alloc.fhsa)):
+        updates[name] = max(0.0, getattr(state, name) - consumed)
+    capacity = state.resp_contribution_capacity
+    if capacity is None:
+        # Issue #576 review: the fallback ceiling _resp_allocation_ceiling
+        # derives from state is still real room. Recording None here would let
+        # the second allocation in the same year promise that same ceiling
+        # again, so materialize the ceiling before subtracting this allocation.
+        capacity = _resp_allocation_ceiling(state)
+    updates['resp_contribution_capacity'] = max(0.0, capacity - alloc.resp)
+    return replace(state, **updates)
+
+
+def allocate_withdrawn_money(engine: StrategyEngine, state: FamilyState,
+                             amount: float) -> tuple[AllocationResult, FamilyState]:
+    """Reinvest withdrawn registered money under the declared fill rule.
+
+    Issue #569: the amount goes through the SAME room waterfall that places a
+    one-off investable lump; the rule is the issue's declared one -- the
+    proceeds fill the account with the most room first. TFSA room wins ties
+    with RRSP room, so a withdrawal is not silently turned into a deduction
+    decision; the other plan follows, then RESP/FHSA, and only the remainder
+    lands in non-registered. Reusing the waterfall (rather than inventing a
+    second destination policy) is the point.
+
+    Issue #576 calls this SAME helper for the EAP/PSE proceeds of a study-year
+    RESP withdrawal, so both withdrawal paths are measured on one surface. The
+    returned state has the consumed room subtracted, for a caller that
+    allocates more cash in the same year.
+    """
+    rrsp_room = state.primary_rrsp_room + state.spouse_rrsp_room
+    tfsa_room = state.primary_tfsa_room + state.spouse_tfsa_room
+    if tfsa_room >= rrsp_room and tfsa_room > 0:
+        alloc = engine.fill_room_tfsa_first(amount, state)
+    else:
+        alloc = engine.fill_room(amount, state)
+    return alloc, state_after_allocation(state, alloc)
+
+
 def create_strategy_from_config(cfg: Dict) -> AllocationStrategy:
     """Create an AllocationStrategy from input.json config.
     

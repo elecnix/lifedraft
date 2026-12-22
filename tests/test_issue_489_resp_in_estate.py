@@ -30,10 +30,10 @@ def _config(resp_balance, portion=None, rate=None):
                 {'role': 'primary', 'birth_year': 1985, 'gross_income': 150_000,
                  'retirement_age': 65},
             ],
-            'children': [{'birth_year': 2008}],
+            'children': [{'birth_year': 2026}],
         },
         'assumptions': assumptions,
-        'savings': {'rate': 0.10},
+        'savings': {'rate': 0.0},
         'accounts': {'resp_current_balance': resp_balance, 'resp_pct': 0.0},
         'tax': {'province': 'qc'},
     }

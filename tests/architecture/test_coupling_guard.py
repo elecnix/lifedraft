@@ -174,8 +174,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      transfer (opening_/new_resp_aip_rrsp_transferred and
     #      resp_aip_rrsp_transfer), and the resp rule now also writes the
     #      RRSP balances/rooms that rules_contributions opens and resets.
-    assert total_fields == 280, (
-        f"expected 280 ws fields, got {total_fields} -- the scanner missed "
+    #  281/#576: the RESP rule's `resp_reinvestment` audit map, written by
+    #      `resp` and read by `solvency` (the matching inflow).
+    assert total_fields == 281, (
+        f"expected 281 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -231,8 +233,11 @@ def test_seam_inventory(inventory: _Inventory):
     # which adds two seams -- tuition_credit -> credits (the non-refundable
     # floor is taken against what tuition left) and credits -> solvency (the
     # cash-flow identity counts the post-credit after-tax income.)
-    assert len(seam_pairs) == 61, (
-        f"expected 61 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  63/#576: `resp` -> `rrsp_ledger` (the RRSP slice of a study-year
+    #      withdrawal enters the ledger in its contribution year) and
+    #      `resp` -> `solvency` (the reinvested EAP/PSE is the matching inflow).
+    assert len(seam_pairs) == 63, (
+        f"expected 63 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

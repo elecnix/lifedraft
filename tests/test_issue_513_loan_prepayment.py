@@ -26,6 +26,8 @@ import logging
 import os
 import sys
 
+from unittest import mock
+
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "architecture"))
@@ -77,7 +79,10 @@ def _run(doc):
     logging.disable(logging.WARNING)
     try:
         cfg = SimulationConfig.from_dict(ic.to_internal_config(doc))
-        results = FamilySimulation(cfg).run()
+        # Issue #576: this fixture tests prepayment mechanics, not the RESP
+        # wind-down, so keep the study-year withdrawal's reinvestment out of it.
+        with mock.patch('rules_registered_plans._reinvest_study_withdrawals'):
+            results = FamilySimulation(cfg).run()
         assert_run_invariants(results, cfg)
         return results
     finally:

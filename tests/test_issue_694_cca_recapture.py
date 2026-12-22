@@ -31,6 +31,7 @@ import copy
 import os
 import sys
 import unittest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -91,7 +92,10 @@ _CCA = {"rate": 0.04, "capital_cost": 380000, "opening_ucc": 380000}
 def _run(doc):
     legacy = ic.to_internal_config(doc)
     cfg = SimulationConfig.from_dict(legacy)
-    return FamilySimulation(cfg).run()
+    # Issue #576: CCA fixtures isolate their mechanism from RESP reinvestment.
+    with unittest.mock.patch(
+            'rules_registered_plans._reinvest_study_withdrawals'):
+        return FamilySimulation(cfg).run()
 
 
 # ── the tax law, in isolation (countries/canada/cca) ────────────────────────
@@ -209,7 +213,10 @@ class CCARecaptureAtEstate(unittest.TestCase):
     def _estate(self, doc):
         legacy = ic.to_internal_config(doc)
         cfg = SimulationConfig.from_dict(legacy)
-        results = FamilySimulation(cfg).run()
+        # Issue #576: isolate the CCA recapture from RESP reinvestment.
+        with unittest.mock.patch(
+                'rules_registered_plans._reinvest_study_withdrawals'):
+            results = FamilySimulation(cfg).run()
         return objective.compute_after_tax_estate(results, legacy)
 
     def test_recapture_is_taxed_as_ordinary_income_at_death(self):

@@ -141,8 +141,6 @@ EXPECTED_RULE_ORDER = (
     # read its outputs off YearWorkingState later in the order.
     'retirement_income',
     'contributions',
-    'rrsp_ledger',
-    'rrsp_deduction',
     'heloc_tracing',
     'borrowing_purpose',
     'registered_growth',
@@ -154,6 +152,11 @@ EXPECTED_RULE_ORDER = (
     'deposit_product_growth',
     'lira_lif',
     'resp',
+    # Issue #576: the RESP rule reinvests study-year EAP/PSE proceeds before
+    # the ledger/deduction, so an RRSP slice is claimed in its contribution
+    # year. No rule between contributions and resp reads either output.
+    'rrsp_ledger',
+    'rrsp_deduction',
     'mortgage',
     # issue #763: amortize closed-end consumer loans BEFORE solvency reads
     # their payment as debt service (after 'mortgage', alongside the other

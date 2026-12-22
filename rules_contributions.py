@@ -100,10 +100,20 @@ def apply_rrsp_ledger(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # household without registered_contributions[]).
     deferred = ctx.allocations.get('_declared_rrsp_deferred', ())
     fired = False
+    # Issue #576: an RRSP/RRSP-spousal slice of a study-year RESP withdrawal
+    # was reinvested by the `resp` rule before this one. Fold it into the
+    # booked amount so the contribution enters the ledger and is deductible in
+    # its contribution year, without making `resp` a second writer of the
+    # contribution fields themselves.
+    resp_extra = {
+        'primary': ws.resp_reinvestment.get('primary_rrsp', 0.0),
+        'spousal': ws.resp_reinvestment.get('spousal_rrsp', 0.0),
+        'spouse': ws.resp_reinvestment.get('spouse_rrsp', 0.0),
+    }
     for role, booked in (('primary', ws.p_rrsp_actual),
                          ('spousal', ws.s_rrsp_actual),
                          ('spouse', ws.sp_rrsp_actual)):
-        if booked <= 0:
+        if booked <= 0 and resp_extra[role] <= 0:
             continue
         fired = True
         # The declared contribution reserved its room before the savings flow
@@ -120,6 +130,10 @@ def apply_rrsp_ledger(ws: YearWorkingState, ctx: RuleContext) -> bool:
                                             claimable_from=d['claimable_from'],
                                             claim_in=d.get('claim_in'))
                 ordinary -= slice_
+        # Issue #576 review: the RESP slice is never available to the deferred
+        # declaration above. It is added after that loop so it is always
+        # claimed in the year it is contributed.
+        ordinary += resp_extra[role]
         if ordinary > 0:
             new_ledger.add_contribution(year=ws.year, amount=ordinary, role=role)
     ws.new_ledger = new_ledger

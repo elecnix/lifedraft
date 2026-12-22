@@ -24,6 +24,7 @@ import json
 import os
 import sys
 import unittest
+import unittest.mock
 from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -87,7 +88,10 @@ def _primary(internal):
 
 def _run(doc):
     cfg = SimulationConfig.from_dict(_internal(doc))
-    return FamilySimulation(cfg, adapter=CanadaAdapter(cfg)).run()
+    # Issue #576: disability-runway fixtures isolate the runway, not the RESP.
+    with unittest.mock.patch(
+            'rules_registered_plans._reinvest_study_withdrawals'):
+        return FamilySimulation(cfg, adapter=CanadaAdapter(cfg)).run()
 
 
 def _salary_in(year):
@@ -396,7 +400,10 @@ class TestSelfFundedRunway(unittest.TestCase):
         # 114 months from age 50 ends before the retirement year (age 60).
         doc = _doc(coverage=_coverage(), event=_event(duration_months=114))
         doc["household_budget"]["annual_living_costs"] = living_costs
-        rw = disability_runway(doc)
+        # Issue #576: isolate the runway from the study-year RESP reinvestment.
+        with unittest.mock.patch(
+                'rules_registered_plans._reinvest_study_withdrawals'):
+            rw = disability_runway(doc)
         assert rw["engaged"]
         return rw["self_funded"]["runway_months"], rw["with_coverage"]["runway_months"]
 
