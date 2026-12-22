@@ -12,7 +12,7 @@ Split out of ``simulation_rules.py``; the rule bodies are unchanged.
 from __future__ import annotations
 
 from rule_registry import RuleContext, YearWorkingState, rule
-from rules_growth import _blended_pot_rate
+from rules_growth import _blended_pot_rate, _record_foreign_withholding_tax
 
 
 @rule('lira_lif')
@@ -100,6 +100,8 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
             fired = True
         else:
             lira_rate = _blended_pot_rate(ctx, 'lira', ws.opening_lira_balance)
+            _record_foreign_withholding_tax(
+                ws, ctx, 'lira', ws.opening_lira_balance)
             new_lira_balance = ws.opening_lira_balance * (1 + lira_rate)
             fired = True
 
@@ -119,6 +121,7 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
         lif_maximum_withdrawal = max_withdrawal
         actual_withdrawal, updated_fund = fund.withdraw(lif_withdrawal, ctx.calendar_year)
         lif_rate = _blended_pot_rate(ctx, 'lif', updated_fund.balance)
+        _record_foreign_withholding_tax(ws, ctx, 'lif', updated_fund.balance)
         _, grown_fund = updated_fund.grow(lif_rate)
         new_lif_balance = grown_fund.balance
         new_lif_birth_year = grown_fund.owner_birth_year
@@ -128,6 +131,8 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
     elif ws.opening_lif_balance > 0 and ws.opening_lira_balance > 0:
         # Defensive: LIF exists but LIRA hasn't converted yet.
         lif_rate = _blended_pot_rate(ctx, 'lif', ws.opening_lif_balance)
+        _record_foreign_withholding_tax(
+            ws, ctx, 'lif', ws.opening_lif_balance)
         new_lif_balance = ws.opening_lif_balance * (1 + lif_rate)
         fired = True
 

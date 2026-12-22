@@ -97,6 +97,12 @@ class YearResult:
     rrsp_deduction_base: Optional[Dict] = None
     readvance_interest: float = 0.0
     readvance_tax_savings: float = 0.0
+    # Issue #81: the foreign withholding tax withheld this year, in dollars.
+    # It is ALREADY absent from the grown balances (the growth rule subtracts
+    # the drag before compounding); this field makes the cost identifiable
+    # instead of leaving it implicit in a slightly lower net return. 0.0 when
+    # the household declares no foreign registered holdings (DP#32).
+    foreign_withholding_tax: float = 0.0
     # Issue #1083: the s.20(1)(c) deduction's statutory (bracket-fill) tax
     # saving on the retired primary's PROLOGUE-taxed slice (rental/loan
     # income), for the share of the deduction the cpp+pension drawdown base

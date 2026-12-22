@@ -3038,6 +3038,9 @@ def simulate_year_pure(
         rrsp_deduction_base=ws.rrsp_deduction_base,
         readvance_interest=ws.readvance_interest,
         readvance_tax_savings=ws.readvance_tax_savings,
+        # Issue #81: the growth rules accumulated this year's dollar cost as
+        # they subtracted each registered pot's declared withholding drag.
+        foreign_withholding_tax=ws.foreign_withholding_tax,
         # Issue #1083: the deduction's statutory saving on the retired
         # primary's prologue-taxed rental/loan slice (0.0 in accumulation and
         # whenever the deduction fits inside the drawdown base).

@@ -18,7 +18,7 @@ from typing import Dict
 from tax_data import default_tax_provider
 
 from rule_registry import RuleContext, YearWorkingState, rule
-from rules_growth import _blended_pot_rate
+from rules_growth import _blended_pot_rate, _record_foreign_withholding_tax
 
 
 @rule('contributions')
@@ -335,6 +335,7 @@ def apply_fhsa(ws: YearWorkingState, ctx: RuleContext) -> bool:
     fhsa_actual = min(ctx.fhsa_contribution, max(0, ws.opening_fhsa_room), fhsa_lifetime_remaining)
     fhsa_pre_growth = ws.opening_fhsa_balance + fhsa_actual
     fhsa_rate = _blended_pot_rate(ctx, 'fhsa', fhsa_pre_growth)
+    _record_foreign_withholding_tax(ws, ctx, 'fhsa', fhsa_pre_growth)
     new_fhsa_bal = fhsa_pre_growth * (1 + fhsa_rate)
     new_fhsa_room = max(0, ws.opening_fhsa_room - fhsa_actual)
     new_fhsa_lifetime_used = ws.opening_fhsa_lifetime_used + fhsa_actual

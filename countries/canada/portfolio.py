@@ -37,7 +37,7 @@ from enum import Enum
 
 from countries.canada.income_type import (
     IncomeType, effective_tax_rate, wht_drag, after_tax_return as _after_tax_return,
-    WHT_BY_ACCOUNT,
+    WHT_BY_ACCOUNT, WHT_TREATY_RATE,
 )
 
 
@@ -332,11 +332,15 @@ class AccountPortfolio:
         
         return total_after_tax
 
-    def wht_drag_bps(self, account_type: str) -> float:
+    def wht_drag_bps(self, account_type: str,
+                     wht_rate_international: float = WHT_TREATY_RATE) -> float:
         """Compute foreign withholding tax drag in basis points.
 
         Args:
             account_type: 'rrsp', 'tfsa', 'fhsa', 'lira', 'lif', or 'non_reg'
+            wht_rate_international: Issue #81: the portfolio's declared rate on
+                international-equity dividends, defaulting to the named treaty
+                rate. A declared 0.0 is honoured as zero (DP#32).
 
         Returns:
             WHT drag in basis points
@@ -365,7 +369,9 @@ class AccountPortfolio:
             regime = 'non_reg'
             recoverable = True
         us_drag = wht_drag(regime, 'us', dividend_yield=foreign_yield * 0.6, wht_recoverable=recoverable)
-        intl_drag = wht_drag(regime, 'intl', dividend_yield=foreign_yield * 0.4, wht_recoverable=recoverable)
+        intl_drag = wht_drag(regime, 'intl', dividend_yield=foreign_yield * 0.4,
+                             wht_recoverable=recoverable,
+                             wht_rate_international=wht_rate_international)
         return us_drag + intl_drag
 
 
@@ -416,6 +422,11 @@ class PortfolioConfig:
     """
     allocation_strategy: str = "balanced"
     accounts: Dict[str, AccountPortfolio] = field(default_factory=dict)
+    # Issue #81: the portfolio's international-equity withholding rate. The
+    # named treaty rate is the DEFAULT FOR ABSENT INPUT, never a replacement
+    # for a declared 0.0 (DP#2/DP#32). One portfolio-level spelling because the
+    # engine aggregates same-kind accounts into one growth pot.
+    wht_rate_international: float = WHT_TREATY_RATE
 
     @classmethod
     def from_dict(cls, data: dict) -> 'PortfolioConfig':
@@ -431,6 +442,14 @@ class PortfolioConfig:
         """
         if not data:
             return cls()
+
+        wht_rate_international = data.get('wht_rate_international',
+                                          WHT_TREATY_RATE)
+        if wht_rate_international is None:
+            raise ValueError(
+                "portfolio.wht_rate_international is null; omit the key to use "
+                f"the named default {WHT_TREATY_RATE}, or declare 0.0 as a real zero"
+            )
 
         registry = None
         accounts = {}
@@ -469,6 +488,7 @@ class PortfolioConfig:
         return cls(
             allocation_strategy=data.get('allocation_strategy', 'balanced'),
             accounts=accounts,
+            wht_rate_international=wht_rate_international,
         )
 
     def to_dict(self) -> dict:
@@ -495,6 +515,7 @@ class PortfolioConfig:
             }
         return {
             'allocation_strategy': self.allocation_strategy,
+            'wht_rate_international': self.wht_rate_international,
             'accounts': accounts_dict,
         }
 
@@ -562,7 +583,7 @@ class PortfolioConfig:
             acct = self.accounts.get(kind)
             if acct is None:
                 continue
-            rate = acct.wht_drag_bps(kind) / 10000.0
+            rate = acct.wht_drag_bps(kind, self.wht_rate_international) / 10000.0
             if rate > 0:
                 drag[kind] = rate
         return drag
@@ -582,7 +603,8 @@ class PortfolioConfig:
                 'balance': acct.balance,
                 'gross_return': acct.yield_breakdown.total_yield,
                 'after_tax_return': acct.after_tax_return_by_account(acct_name, marginal_rate, province),
-                'wht_drag_bps': acct.wht_drag_bps(acct_name),
+                'wht_drag_bps': acct.wht_drag_bps(
+                    acct_name, self.wht_rate_international),
                 'composition': acct.composition.total_pct,
             }
         return result

@@ -193,6 +193,7 @@ YEAR_COLUMNS = [
     ('primary_marginal', 'Prim MTR', 'pct'),
     ('total_family_income', 'Income', 'money'),
     ('annual_savings', 'Savings', 'money'),
+    ('foreign_withholding_tax', 'Foreign WHT', 'money'),
     ('total_assets', 'Assets', 'money'),
     ('total_debt', 'Debt', 'money'),
 ]
@@ -248,6 +249,7 @@ YEAR_GROUPS: Dict[str, List[tuple]] = {
         ('spouse_marginal', 'Spouse MTR', 'pct'),
         ('bracket_gap', 'Bracket Gap', 'pct'),
         ('rrsp_tax_savings', 'RRSP Tax Savings', 'money'),
+        ('foreign_withholding_tax', 'Foreign WHT', 'money'),
         ('readvance_tax_savings', 'SM Tax Savings', 'money'),
         ('readvance_interest', 'SM Interest', 'money'),
         ('sm_qc_deductible', 'QC Deduct. Int', 'money'),
@@ -320,6 +322,11 @@ def _is_sm_active(year_by_year: List[Fields]) -> bool:
     return any(
         _year_get(yr, key) for yr in year_by_year for key in _SM_KEYS
     )
+
+
+def _is_wht_active(year_by_year: List[Fields]) -> bool:
+    """True if foreign withholding tax was charged in any year (issue #81)."""
+    return any(_year_get(yr, 'foreign_withholding_tax') for yr in year_by_year)
 
 
 def _rank_score(row: Dict, *, report: str, where: str) -> float:
@@ -2390,7 +2397,8 @@ class MarkdownReport(OutputReport):
             parts.append("")
             for group in ('Balances', 'Taxes & SM'):
                 cols = YEAR_GROUPS[group]
-                if group == 'Taxes & SM' and not _is_sm_active(yby):
+                if group == 'Taxes & SM' and not (
+                        _is_sm_active(yby) or _is_wht_active(yby)):
                     continue
                 parts.append(f"### {group}")
                 parts.append("")

@@ -840,6 +840,12 @@ def map_account_pots(doc: Dict, as_of: str) -> tuple:
     products = doc["assumptions"]["products"]  # both schema-required (may be {})
     if products:
         portfolio_cfg["products"] = products
+    # Issue #81: one PORTFOLIO-level international withholding rate. Omitted
+    # leaves PortfolioConfig's named WHT_TREATY_RATE fallback in place; an
+    # explicit 0.0 is preserved by the ``is not None`` test (DP#32).
+    wht_rate_international = doc["assumptions"].get("wht_rate_international")
+    if wht_rate_international is not None:
+        portfolio_cfg["wht_rate_international"] = wht_rate_international
 
     # Issue #917: thread each REGISTERED pot's declared product holdings into
     # portfolio.accounts.{rrsp,tfsa} as a derived composition + yield -- the

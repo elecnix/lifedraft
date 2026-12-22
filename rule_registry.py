@@ -491,6 +491,14 @@ class YearWorkingState:
     # exactly this. Written by non_reg_growth on every path.
     taxable_after_tax_rate: float = 0.0
 
+    # ── growth rules: foreign withholding cost (issue #81) ──
+    # The dollar cost of the registered pots' declared international-equity
+    # withholding, accumulated by the growth rules at the moment they subtract
+    # the drag from each pot's rate. Surfaced on YearResult so the expense is
+    # visible rather than implicit in a lower net return. 0.0 when no foreign
+    # registered holdings are declared (DP#32).
+    foreign_withholding_tax: float = 0.0
+
     # ── lira_lif rule ──
     lif_withdrawal: float = 0.0
     # Issue #1002: the LIF statutory MAXIMUM withdrawal for the year (computed
