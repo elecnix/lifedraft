@@ -651,11 +651,17 @@ class YearResult:
     # ``deducted`` the opening vintage dollars used this year, and ``expired``
     # the loss whose twenty-year forward window closed. All empty/0.0 for a
     # household whose deductions always fit inside its income (the golden
-    # household). Quebec's Schedule L carry-forward is a separate mechanism.
+    # household). ``carryforward`` is the closing ledger total: at the projection
+    # horizon it is loss still unused because no later year exists to consume it.
+    # Quebec's Schedule L carry-forward is a separate mechanism.
     federal_non_capital_losses: List[Dict] = field(default_factory=list)
     federal_non_capital_loss_created: float = 0.0
     federal_non_capital_loss_deducted: float = 0.0
     federal_non_capital_loss_expired: float = 0.0
+    # Sum of the dated closing ledger. At the projection horizon this is the
+    # loss still UNUSED: the model stops before a year that could deduct it, so
+    # it is carried out explicitly rather than deducted or silently dropped.
+    federal_non_capital_loss_carryforward: float = 0.0
 
     # Issue #141: the superficial-loss window (ITA s.53(1)(c)/(f)),
     # evaluated at annual-step granularity -- see superficial_loss.py.

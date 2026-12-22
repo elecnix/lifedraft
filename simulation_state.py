@@ -3193,6 +3193,10 @@ def simulate_year_pure(
             ws.federal_non_capital_loss_deducted),
         federal_non_capital_loss_expired=(
             ws.federal_non_capital_loss_expired),
+        # At the projection horizon this is loss still UNUSED: no later year
+        # exists to deduct it, so the closing ledger is carried out explicitly.
+        federal_non_capital_loss_carryforward=sum(
+            entry['amount'] for entry in ws.new_federal_non_capital_losses),
         # Issue #141: the superficial-loss window surfaced for transparency
         # (raw dollars denied this step, the equal-sized s.53(1)(f) ACB
         # deferral, and the pended/released splits of the annualized

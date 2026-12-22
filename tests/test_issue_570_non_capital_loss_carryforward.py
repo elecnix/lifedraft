@@ -91,6 +91,8 @@ class TestFederalLossReachesTheLiveFold:
         assert rows[0].federal_non_capital_losses == [
             {"year": 2026, "amount": pytest.approx(charge)}
         ]
+        assert rows[0].federal_non_capital_loss_carryforward == pytest.approx(
+            charge)
         # The provincial Schedule L remainder remains distinct and observable.
         assert rows[0].sm_qc_carry_forward == pytest.approx(charge)
 
@@ -105,6 +107,7 @@ class TestFederalLossReachesTheLiveFold:
         assert row.federal_non_capital_loss_deducted == pytest.approx(loss)
         assert row.federal_non_capital_loss_created == 0.0
         assert row.federal_non_capital_losses == []
+        assert row.federal_non_capital_loss_carryforward == 0.0
 
         federal, quebec = default_tax_provider().get_split_brackets(
             2026, province="qc")
@@ -198,6 +201,21 @@ class TestFederalLossLedger:
         assert new_loss.created == 1_000
         assert new_loss.closing[-1] == {"year": 2029, "amount": 1_000}
 
+    def test_created_and_expired_can_match_without_being_the_same_vintage(self):
+        """The example's terminal row creates 1,090.95 and expires 1,090.95.
+        Those are two different vintages: the year-2055 loss reaches Y+21 while
+        the same-sized year-2076 excess is created. The closing ledger keeps the
+        new vintage."""
+        from countries.canada.non_capital_loss import settle_year
+        settled = settle_year(
+            [{"year": 2055, "amount": 1_090.9483626644087}], 2076,
+            current_deduction=1_090.9483626644087, taxable_income=0.0)
+        assert settled.created == 1_090.9483626644087
+        assert settled.expired == 1_090.9483626644087
+        assert settled.closing == [
+            {"year": 2076, "amount": 1_090.9483626644087}
+        ]
+
     @pytest.mark.parametrize("kwargs", [
         {"current_deduction": -1, "taxable_income": 0},
         {"current_deduction": 0, "taxable_income": -1},
@@ -225,6 +243,29 @@ class TestFederalLossLedger:
 
 
 class TestLaterRulesSeeTheFederalLoss:
+    def test_prior_loss_without_a_federal_split_is_refused(self, monkeypatch):
+        """A federal-only loss cannot be valued on the COMBINED brackets: that
+        would credit it at the provincial rate too. With no federal split, the
+        rule must refuse loudly rather than book an overstated saving."""
+        from dataclasses import replace
+
+        from test_issue_142_management_fee_deduction import _ctx
+
+        import rules_leverage
+        from rule_registry import YearWorkingState
+
+        monkeypatch.setattr(
+            rules_leverage, '_year_split_brackets_for',
+            lambda _ctx: (None, None))
+        ctx = replace(_ctx(SimulationConfig(), taxable_income=10_000),
+                      year_brackets=[{'min': 0.0, 'max': None, 'rate': 0.50}])
+        ws = YearWorkingState()
+        ws.opening_federal_non_capital_losses = [
+            {'year': 2025, 'amount': 1_000.0}]
+
+        with pytest.raises(ValueError, match='federal split'):
+            rules_leverage.apply_sm_interest(ws, ctx)
+
     def test_retirement_charge_absorbed_by_routed_income_is_not_a_loss(self):
         """No double capture: the retirement routing removes the charge from
         ``drawdown_other_taxable_income_primary``, and the SAME field is in the

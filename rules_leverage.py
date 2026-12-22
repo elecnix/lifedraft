@@ -337,12 +337,16 @@ def _non_capital_loss_tax_saving(ctx: RuleContext, prior_used: float,
         # flat-rate fallback (the live fold always supplies brackets).
         return prior_used * ctx.primary_marginal_rate
     federal, _ = _year_split_brackets_for(ctx)
-    # The loss is federal. When tax data cannot supply a split, valuing it on
-    # the combined list is the same disclosed fallback the current-year
-    # side-credit uses rather than fabricating a federal rate (DP#32).
-    return deduction_value(
-        residual, prior_used,
-        federal if federal is not None else ctx.year_brackets)
+    if federal is None:
+        # A federal-only loss cannot be valued on the COMBINED list: that would
+        # credit it at the provincial rate too. The live fold resolves a federal
+        # split for every supported year; a caller without one must fail loudly
+        # rather than book an invented credit (DP#32).
+        raise ValueError(
+            "No federal split tax brackets for this year; refusing to value a "
+            "federal non-capital loss at combined federal+provincial rates "
+            "(DP#32)")
+    return deduction_value(residual, prior_used, federal)
 
 
 @rule('sm_interest')
