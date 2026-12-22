@@ -64,6 +64,10 @@ class PrepaymentPrivileges:
         if self.remaining_term_months < 0:
             raise ValueError(
                 "prepayment_privileges.remaining_term_months cannot be negative")
+        if not 0.0 <= self.contract_rate <= 1.0:
+            raise ValueError(
+                "prepayment_privileges contract_rate must be a fraction in "
+                "[0, 1] (0.06, not 6.0); it prices the declared penalty")
         if self.penalty_mode not in PENALTY_MODES:
             raise ValueError(
                 f"prepayment_privileges.penalty_mode must be one of "

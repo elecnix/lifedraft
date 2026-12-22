@@ -273,6 +273,7 @@ def _terms(**overrides):
     ({"annual_lump_sum_pct": 1.1}, "annual_lump_sum_pct"),
     ({"payment_increase_multiplier": -1}, "payment_increase_multiplier"),
     ({"remaining_term_months": -1}, "remaining_term_months"),
+    ({"contract_rate": 6.0}, "contract_rate"),
     ({"penalty_mode": "bogus"}, "penalty_mode"),
     ({"penalty_months_interest": None}, "penalty_months_interest"),
     ({"penalty_rate_basis": "bogus"}, "penalty_rate_basis"),
