@@ -11,6 +11,7 @@ function and is unit-tested directly on hand-checkable brackets.
 import copy
 import json
 import os
+from unittest import mock
 
 import pytest
 
@@ -70,7 +71,10 @@ def _config(doc):
 
 def _run(doc):
     cfg = _config(doc)
-    return cfg, FamilySimulation(cfg, adapter=CanadaAdapter(cfg)).run()
+    # Issue #576: isolate the declared-contribution schedule from a RESP
+    # study-year withdrawal's own contribution.
+    with mock.patch('rules_registered_plans._reinvest_study_withdrawals'):
+        return cfg, FamilySimulation(cfg, adapter=CanadaAdapter(cfg)).run()
 
 
 @pytest.fixture(scope='module')
@@ -446,8 +450,10 @@ class TestScheduleFloorFollowsTheRunsStrategy:
     def _summary(self, deduct_later):
         cfg = _config(_doc(_contrib(amount=30000), mutate=self._strategies))
         assert cfg.deduct_later_bracket_target == self.TARGET
-        r = FamilySimulation(cfg, adapter=CanadaAdapter(cfg),
-                             deduct_later=deduct_later).run()
+        # Issue #576: isolate the schedule from RESP reinvestment.
+        with mock.patch('rules_registered_plans._reinvest_study_withdrawals'):
+            r = FamilySimulation(cfg, adapter=CanadaAdapter(cfg),
+                                 deduct_later=deduct_later).run()
         return summarize_deduction_schedule(cfg, r, deduct_later)['primary']
 
     def test_deduct_now_run_is_not_floored_by_another_strategys_target(self):
@@ -476,14 +482,16 @@ class TestScheduleFloorFollowsTheRunsStrategy:
         from countries.canada.rate_model import build_rate_path
         from strategy import AllocationStrategy
         cfg = _config(_doc(_contrib(amount=30000), mutate=self._strategies))
-        row = evaluate_strategy_with_simulation(
-            name='t', strategy=AllocationStrategy(name='t', rrsp_pct=0.5,
-                                                  tfsa_pct=0.5),
-            config=cfg, deduct_later=deduct_later,
-            rate_path=build_rate_path(name='t', initial_rate=0.05,
-                                      term_years=5, rate_type='variable',
-                                      renewal_rates=[0.05]),
-            include_year_by_year=False)
+        # Issue #576: isolate the schedule row from RESP reinvestment.
+        with mock.patch('rules_registered_plans._reinvest_study_withdrawals'):
+            row = evaluate_strategy_with_simulation(
+                name='t', strategy=AllocationStrategy(name='t', rrsp_pct=0.5,
+                                                      tfsa_pct=0.5),
+                config=cfg, deduct_later=deduct_later,
+                rate_path=build_rate_path(name='t', initial_rate=0.05,
+                                          term_years=5, rate_type='variable',
+                                          renewal_rates=[0.05]),
+                include_year_by_year=False)
         assert row['deduction_schedule']['primary']['floor'] == floor
 
 

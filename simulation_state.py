@@ -2040,6 +2040,12 @@ class YearInputs:
 
     allocations: Dict[str, float]
     config: SimulationConfig
+    # Issue #576: the declared allocation strategy, so a study-year RESP
+    # withdrawal can reuse the SAME room-filling rule as #569. Static per-run
+    # scenario data, never an evolving balance (DP#26). None is only valid for
+    # a caller that produces no RESP withdrawal; the RESP rule refuses loudly
+    # rather than silently choosing a destination.
+    strategy: object = None
     investment_return: Optional[float] = None
     mortgage_rate: float = 0.05
     heloc_rate: float = 0.05
@@ -2887,6 +2893,17 @@ def simulate_year_pure(
     # employment_income / retirement_income / total_family_income: computed
     # above, next to the issue #277 GIS-countable carry, from the same ws.
 
+    # Issue #576: a study-year RESP withdrawal books its reinvested EAP/PSE in
+    # the same contribution audit the ordinary allocations use. Empty when no
+    # withdrawal occurred, so the no-withdrawal dict is byte-identical.
+    reported_contributions = {
+        k: v for k, v in allocations.items() if not k.startswith('_')}
+    if ws.resp_reinvestment:
+        reported_contributions = dict(reported_contributions)
+        for account, amount in ws.resp_reinvestment.items():
+            reported_contributions[account] = (
+                reported_contributions.get(account, 0.0) + amount)
+
     result = YearResult(
         year=year + 1,
         mortgage_rate=mortgage_rate,
@@ -2895,7 +2912,7 @@ def simulate_year_pure(
         spouse_income=allocations.get('_spouse_income', 0),
         total_family_income=total_family_income,
         annual_savings=allocations.get('_annual_savings', 0),
-        contributions={k: v for k, v in allocations.items() if not k.startswith('_')},
+        contributions=reported_contributions,
         # Issue #170: the declared-but-refused RRSP contributions (over-room
         # slices the clamp declined) travel on every year's output, so a
         # household whose manual split exceeds room SEES the refusal instead

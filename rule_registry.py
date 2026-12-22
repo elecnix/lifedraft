@@ -242,6 +242,12 @@ class RuleContext:
     # return; defaulted so hand-built contexts (direct-unit-test pattern) stay
     # a strict no-op -- no distribution rate, no accretion.
     non_reg_after_tax_distribution_rate: Optional[float] = None
+    # Issue #576: the declared allocation strategy for the room-filling rule
+    # (#569). Static scenario data, threaded explicitly through the fold; None
+    # is refused only when a study-year RESP withdrawal actually needs it.
+    # Placed with the defaulted fields so a direct rule unit test can keep
+    # constructing a context without it; the live fold always supplies it.
+    strategy: object = None
 
     @classmethod
     def from_year_inputs(cls, inputs: "YearInputs", *, year: int,
@@ -525,6 +531,13 @@ class YearWorkingState:
     resp_eap_paid: float = 0.0
     resp_pse_paid: float = 0.0
     resp_aip_tax: float = 0.0
+    # Issue #576: the EAP/PSE proceeds of a study-year withdrawal, by the
+    # destination the #569 room-filling rule selected. The same dollars leave
+    # ``new_resp_balances`` and enter these accounts; the audit map lets the
+    # YearResult report the contribution and apply_solvency count the matching
+    # inflow without inventing a second allocation. Empty when no study-year
+    # withdrawal occurs (the golden path, DP#32).
+    resp_reinvestment: dict = field(default_factory=dict)
     # Issue #568: this year's AIP amount transferred to an RRSP (primary's
     # room first, then the spouse's) and the cumulative lifetime total written
     # back to jurisdiction_state for the next year's collapse.

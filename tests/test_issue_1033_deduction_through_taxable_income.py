@@ -200,7 +200,7 @@ class TestGoldenNoSmithManoeuvreIsByteExact:
         # moved it to 9_709_753.139463063 -- a change on main, NOT this PR
         # (this PR touches zero existing files the golden household reads).
         results = _golden_run(golden_household_config())
-        assert results[-1].total_assets == pytest.approx(10_830_487.451331832)
+        assert results[-1].total_assets == pytest.approx(11_621_510.459504452)
 
 
 # ============================================================================

@@ -543,6 +543,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ws.p_rrsp_actual + ws.s_rrsp_actual + ws.sp_rrsp_actual
         + ws.p_tfsa_actual + ws.sp_tfsa_actual + ws.non_reg_alloc
         + ws.resp_alloc + ws.fhsa_actual
+        # Issue #576: the EAP/PSE proceeds reinvested by the RESP rule are a
+        # contribution too. Their matching inflow appears in `available` below;
+        # the map is empty when no study-year withdrawal occurred (DP#32).
+        + sum(ws.resp_reinvestment.values())
     )
     # Borrowed money that was invested this year is an INFLOW as well as an
     # outflow: it arrives from the lender and leaves for the brokerage in the
@@ -591,6 +595,13 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         available = (ctx.after_tax_income + ws.drawdown_net_delivered
                      + ws.cpp_income + ws.oas_income + ws.pension_income
                      + ctx.borrowed_investment + ctx.free_cash_invested
+                     # Issue #576: the EAP/PSE proceeds of a study-year RESP
+                     # withdrawal, reinvested by the RESP rule. The destination
+                     # contribution is already in `contributions` below, so the
+                     # matching inflow must be counted too (the same
+                     # inflow==outflow discipline as free_cash_invested).
+                     # Empty outside a study year with a withdrawal (DP#32).
+                     + sum(ws.resp_reinvestment.values())
                      # Issue #1001: the forced RRIF minimum's after-tax slice
                      # that funds the net spending target (priced in
                      # apply_retirement_income, split in apply_rrif_minimum).
@@ -670,6 +681,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         discretionary_compressed += seg_discretionary_compressed
         available = (ctx.after_tax_income + ws.drawdown_net_delivered
                      + ctx.borrowed_investment + ctx.free_cash_invested
+                     # Issue #576: the study-year withdrawal's reinvested
+                     # EAP/PSE is an inflow funding its own contribution (see
+                     # the retired branch above). 0.0 when none (DP#32).
+                     + sum(ws.resp_reinvestment.values())
                      # Issue #967: a mid-horizon mortgage's ORIGINATED
                      # principal is an INFLOW in the purchase year (the
                      # mortgage funds the purchase). 0.0 otherwise (DP#32).

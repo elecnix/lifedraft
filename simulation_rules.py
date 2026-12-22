@@ -133,10 +133,9 @@ import rules_tuition_credit   # noqa: F401
 # Ordering is declared as data, not left to emerge from dict/insertion order
 # (issue #584: "order matters and must be explicit"). Each rule's docstring
 # states what it depends on from an earlier rule in this sequence:
-#   contributions -> ledger -> deduction -> HELOC tracing
+#   contributions -> HELOC tracing
 #     -> registered growth -> non-reg growth -> LIRA/LIF -> RESP
-#     -> registered growth -> non-reg growth -> emergency-reserve growth
-#     -> LIRA/LIF -> RESP
+#     -> RRSP ledger -> RRSP deduction
 #     -> mortgage -> margin HELOC interest -> SM readvance -> SM interest
 #     -> SM investment growth -> HELOC interest servicing
 #     -> RRSP-refund paydown -> FHSA
@@ -180,8 +179,6 @@ RULE_ORDER: tuple = (
     # and every consumer runs later in the order.
     'retirement_income',
     'contributions',
-    'rrsp_ledger',
-    'rrsp_deduction',
     'heloc_tracing',
     # issue #850: trace the year-0 lump sum's two borrowings (the mortgage
     # advance, the drawn revolving margin) to purpose. Sits beside
@@ -201,6 +198,13 @@ RULE_ORDER: tuple = (
     'deposit_product_growth',
     'lira_lif',
     'resp',
+    # Issue #576: a study-year RESP withdrawal now reinvests its EAP/PSE
+    # proceeds through the #569 room-filling rule DURING the RESP rule. The
+    # ledger and deduction therefore run after it, so an RRSP slice of that
+    # withdrawal is recorded and claimed in the year it is contributed. No
+    # rule between contributions and here reads the ledger or the deduction.
+    'rrsp_ledger',
+    'rrsp_deduction',
     'mortgage',
     # issue #763: amortize closed-end consumer loans (car_loan/student_loan/
     # personal_loan) BEFORE solvency reads their payment as debt service.

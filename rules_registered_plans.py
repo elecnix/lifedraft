@@ -145,6 +145,86 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.new_lif_reference_rate = new_lif_reference_rate
     return fired
 
+def _reinvest_study_withdrawals(ws: YearWorkingState, ctx: RuleContext,
+                                amount: float) -> None:
+    """Put a study year's EAP/PSE proceeds through the #569 fill rule.
+
+    The RESP rule is the second caller of ``allocate_withdrawn_money`` -- the
+    SAME helper the year-0 ``resp_action``/free-cash path uses -- so a
+    withdrawal-for-school path and a transfer/collapse path are measured on
+    one surface. Room is read from the post-contribution working state and
+    written back there, which is why this rule runs before ``rrsp_ledger`` /
+    ``rrsp_deduction``: an RRSP slice must enter the same ledger and be
+    deductible in the year it is contributed.
+
+    No FHSA/RESP room is offered here: the annual FHSA contribution has not
+    been placed yet, and a study-year withdrawal must not silently refill the
+    RESP it is draining. The remaining waterfall (TFSA -> RRSP -> non-reg) is
+    unchanged. Every dollar is accounted for or the run fails (DP#32).
+    """
+    from strategy import FamilyState, StrategyEngine, allocate_withdrawn_money
+
+    if ctx.strategy is None:
+        raise ValueError(
+            "a study-year RESP withdrawal needs the declared allocation "
+            "strategy to reinvest its EAP/PSE proceeds (#576); "
+            "simulate_year_pure received strategy=None")
+
+    family_state = FamilyState(
+        primary_income=ctx.allocations.get('_primary_income', 0.0),
+        spouse_income=ctx.allocations.get('_spouse_income', 0.0),
+        primary_marginal_rate=ctx.primary_marginal_rate,
+        spouse_marginal_rate=ctx.spouse_marginal_rate,
+        primary_rrsp_room=ws.new_rrsp_room,
+        spouse_rrsp_room=ws.new_spouse_rrsp_room,
+        primary_tfsa_room=ws.new_tfsa_p_room,
+        spouse_tfsa_room=ws.new_tfsa_sp_room,
+        fhsa_room=0.0,
+        fhsa_lifetime_remaining=0.0,
+        resp_eligible_children=0,
+        resp_contribution_capacity=0.0,
+        annual_savings=0.0,
+        bracket_gap=ctx.primary_marginal_rate - ctx.spouse_marginal_rate,
+    )
+    allocation, _ = allocate_withdrawn_money(
+        StrategyEngine(ctx.strategy), family_state, amount)
+    if abs(allocation.total_allocated - amount) > 1e-6:
+        raise RuntimeError(
+            "the #569 room-filling rule left part of a study-year RESP "
+            f"withdrawal unallocated ({allocation.total_allocated!r} of "
+            f"{amount!r}); refusing to drop the difference (#576, DP#32)")
+
+    # Book the destination in the RESP audit map; the ledger and deduction
+    # rules (which run immediately after this rule) fold the RRSP/RRSP-spousal
+    # slices in, and the year-result/solvency seams read the whole map. The
+    # existing contribution fields are left to the `contributions` rule -- a
+    # second writer here would make their producer/consumer order ambiguous.
+    # Put the dollars on the balance sheet; ACB moves with a non-registered
+    # contribution (DP#19).
+    ws.new_rrsp_bal += allocation.primary_rrsp
+    ws.new_spousal_rrsp_bal += allocation.spousal_rrsp
+    ws.new_spouse_rrsp_bal += allocation.spouse_rrsp
+    ws.new_tfsa_p_bal += allocation.primary_tfsa
+    ws.new_tfsa_sp_bal += allocation.spouse_tfsa
+    ws.new_nonreg_bal += allocation.non_reg
+    ws.new_nonreg_acb += allocation.non_reg
+    ws.new_rrsp_room = max(
+        0.0, ws.new_rrsp_room - allocation.primary_rrsp
+        - allocation.spousal_rrsp)
+    ws.new_spouse_rrsp_room = max(
+        0.0, ws.new_spouse_rrsp_room - allocation.spouse_rrsp)
+    ws.new_tfsa_p_room = max(0.0, ws.new_tfsa_p_room - allocation.primary_tfsa)
+    ws.new_tfsa_sp_room = max(0.0, ws.new_tfsa_sp_room - allocation.spouse_tfsa)
+    ws.resp_reinvestment = {
+        'primary_rrsp': allocation.primary_rrsp,
+        'spousal_rrsp': allocation.spousal_rrsp,
+        'spouse_rrsp': allocation.spouse_rrsp,
+        'primary_tfsa': allocation.primary_tfsa,
+        'spouse_tfsa': allocation.spouse_tfsa,
+        'non_reg': allocation.non_reg,
+    }
+
+
 @rule('resp')
 def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """RESP: contribute, grow, then wind down as EAP/PSE across the study
@@ -172,6 +252,7 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     new_resp_qesi = []
     resp_eap_paid = 0.0
     resp_pse_paid = 0.0
+    resp_study_proceeds = 0.0
     resp_aip_tax = 0.0
     resp_aip_rrsp_transfer = 0.0
     fired = False
@@ -250,6 +331,7 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 bal -= (draw['pse'] + draw['eap'])
                 resp_pse_paid += draw['pse']
                 resp_eap_paid += draw['eap']
+                resp_study_proceeds += draw['pse'] + draw['eap']
                 fired = True
             elif bal > 1e-6 and (
                     has_aged_out
@@ -308,4 +390,6 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.resp_aip_rrsp_transfer = resp_aip_rrsp_transfer
     ws.new_resp_aip_rrsp_transferred = (
         ws.opening_resp_aip_rrsp_transferred + resp_aip_rrsp_transfer)
+    if resp_study_proceeds > 0:
+        _reinvest_study_withdrawals(ws, ctx, resp_study_proceeds)
     return fired

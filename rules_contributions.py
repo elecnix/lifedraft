@@ -100,9 +100,20 @@ def apply_rrsp_ledger(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # household without registered_contributions[]).
     deferred = ctx.allocations.get('_declared_rrsp_deferred', ())
     fired = False
+    # Issue #576: an RRSP/RRSP-spousal slice of a study-year RESP withdrawal
+    # was reinvested by the `resp` rule before this one. Fold it into the
+    # booked amount so the contribution enters the ledger and is deductible in
+    # its contribution year, without making `resp` a second writer of the
+    # contribution fields themselves.
+    resp_extra = {
+        'primary': ws.resp_reinvestment.get('primary_rrsp', 0.0),
+        'spousal': ws.resp_reinvestment.get('spousal_rrsp', 0.0),
+        'spouse': ws.resp_reinvestment.get('spouse_rrsp', 0.0),
+    }
     for role, booked in (('primary', ws.p_rrsp_actual),
                          ('spousal', ws.s_rrsp_actual),
                          ('spouse', ws.sp_rrsp_actual)):
+        booked += resp_extra[role]
         if booked <= 0:
             continue
         fired = True

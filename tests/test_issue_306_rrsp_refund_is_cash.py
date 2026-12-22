@@ -77,7 +77,8 @@ def _terminal(claim_year, tmp_path, *, heloc_balance=0.0):
     # The savings-flow strategy contributes nothing, so every RRSP deduction
     # comes from the declared position.
     with mock.patch('strategy.StrategyEngine.allocate',
-                    return_value=AllocationResult()):
+                    return_value=AllocationResult()), \
+         mock.patch('rules_registered_plans._reinvest_study_withdrawals'):
         results = FamilySimulation(cfg, adapter=CanadaAdapter(cfg),
                                    deduct_later=False).run()
     return results

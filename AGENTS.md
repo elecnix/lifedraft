@@ -120,7 +120,12 @@ count, not just the named lines.)
 
 ### The golden invariant
 
-The 46-year golden household's terminal `total_assets` is **`10830487.451331832`** (moved by #306,
+The 46-year golden household's terminal `total_assets` is **`11621510.459504452`** (moved by #576,
+which reinvests the EAP/PSE proceeds of each study-year RESP withdrawal through the #569
+declared room-filling rule — TFSA first when it has at least as much room, then RRSP, then
+non-registered — instead of letting those dollars leave the projection; the golden household's
+RESP children now keep their study-year withdrawals in the model, so terminal assets rose by
+roughly $791k. It previously read `10830487.451331832`, moved by #306,
 which gives the RRSP refund one home: it used to reach household money only by paying down a
 drawn personal HELOC, so the golden household, which draws none, never saw its refunds in any
 balance (about $125k of refunds over the horizon, $6k a year at first); the refund the paydown

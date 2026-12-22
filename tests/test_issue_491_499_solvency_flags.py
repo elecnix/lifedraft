@@ -24,6 +24,7 @@ from __future__ import annotations
 import copy
 import os
 import sys
+from unittest import mock
 
 import pytest
 
@@ -39,7 +40,7 @@ from simulation_state import SimState
 from year_result import YearResult
 
 from test_golden_trajectory_581 import (
-    PRIMARY_BIRTH, START_YEAR, golden_household_config, _run as _run_golden,
+    PRIMARY_BIRTH, START_YEAR, golden_household_config, _run as _run_golden_impl,
 )
 from test_issue_1001_drawdown_nets_rrif import (
     _household_with_large_rrif, _run as _run_1001,
@@ -47,6 +48,13 @@ from test_issue_1001_drawdown_nets_rrif import (
 from test_issue_386_sweep_row_honesty import (
     _SPEND, _couple_doc, _tightened_doc,
 )
+
+
+# Issue #576: these fixtures isolate the RRIF/solvency boundary; keep the
+# study-year RESP withdrawal's reinvestment out of that boundary.
+def _run_golden(cfg):
+    with mock.patch('rules_registered_plans._reinvest_study_withdrawals'):
+        return _run_golden_impl(cfg)
 
 
 # ── #491: the terminal-year divergence, on a synthetic household ────────────
