@@ -69,8 +69,8 @@ def carve_from_savings(savings: float, prepayments: List[Dict],
     """``(savings left to invest, cash redirected from savings)`` for the year.
 
     Money is redirected, never created: savings-funded loan repayments and
-declared contributions (#549) -- plus any break penalty a repayment costs --
-leave the savings the strategy would have allocated. The total is checked
+declared contributions (#549) -- plus a mortgage repayment's schedule-priced
+prepayment penalty -- leave the savings the strategy would have allocated. The total is checked
 ONCE across both lists, so two declarations cannot each fit inside the savings
 while their sum exceeds it. A shortfall raises, naming every declaration: it
 is never silently clamped (DP#32). A ``non_reg`` prepayment is funded by a sale

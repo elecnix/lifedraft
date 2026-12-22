@@ -225,9 +225,17 @@ def test_the_payment_increase_privilege_is_per_payment_and_separate():
         penalty_mode="three_months_interest",
         penalty_months_interest=3, penalty_rate_basis="contract",
         contract_rate=0.06, remaining_term_months=300)
-    # The annual allowance is exhausted, so only the per-payment room applies.
-    split = split_prepayment(terms, 1_000, regular_payment=644,
-                            lump_sum_used_ytd=10_000)
+    # A monthly increase uses the per-payment room, not the annual allowance.
+    split = split_prepayment(
+        terms, 500, regular_payment=644, lump_sum_used_ytd=0,
+        use_lump_sum_allowance=False)
+    assert split == {"lump_sum": 0.0, "payment_increase": 500.0,
+                     "excess": 0.0}
+    # Beyond that per-payment room it is penalized; the annual allowance is
+    # still untouched for a dated lump sum later in the year.
+    split = split_prepayment(
+        terms, 1_000, regular_payment=644, lump_sum_used_ytd=0,
+        use_lump_sum_allowance=False)
     assert split == {"lump_sum": 0.0, "payment_increase": 644.0,
                      "excess": 356.0}
 
@@ -310,7 +318,7 @@ def test_pure_pricing_refuses_negative_amounts_and_zero_excess_is_free():
                           5_000, 36) == 0.0
 
 
-def test_a_monthly_extra_uses_the_same_privilege_and_reports_its_penalty():
+def test_a_monthly_extra_over_its_increase_room_pays_each_month():
     from countries.canada.rate_model import (
         amortization_schedule, annual_summary, build_rate_path)
     from simulation import _mortgage_data_for
@@ -320,13 +328,15 @@ def test_a_monthly_extra_uses_the_same_privilege_and_reports_its_penalty():
         100_000, path, 25, 12, extra_payment=1_000,
         prepayment_privileges=_terms())
     assert schedule[0]["extra_payment"] == pytest.approx(1_000)
-    assert schedule[0]["extra_payment_penalty"] == 0.0
-    # The annual allowance is exhausted after ten such extras; the eleventh
-    # and twelfth pay three months' interest on their $1,000 excess.
+    # No payment-increase privilege is declared, so each of the twelve monthly
+    # extras is excess ($1,000 x 6% x 3/12 = $15), and the annual allowance is
+    # NOT consumed by the monthly mechanism.
+    assert all(e["extra_payment_penalty"] == pytest.approx(15.0)
+               for e in schedule)
     assert sum(e["extra_payment_penalty"] for e in schedule
-               ) == pytest.approx(30.0)
+               ) == pytest.approx(180.0)
     summary = annual_summary(schedule)[0]
-    assert summary["extra_payment_penalty"] == pytest.approx(30.0)
+    assert summary["extra_payment_penalty"] == pytest.approx(180.0)
     assert summary["total_payment"] == pytest.approx(
         sum(e["payment"] + e["extra_payment"] + e["extra_payment_penalty"]
             for e in schedule))

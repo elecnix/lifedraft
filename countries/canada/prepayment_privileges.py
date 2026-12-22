@@ -143,18 +143,20 @@ def split_prepayment(privileges: PrepaymentPrivileges,
                      requested: float,
                      *,
                      regular_payment: float,
-                     lump_sum_used_ytd: float) -> Dict[str, float]:
+                     lump_sum_used_ytd: float,
+                     use_lump_sum_allowance: bool = True) -> Dict[str, float]:
     """Split one payment's extra principal into free slices and penalized excess.
 
-    The annual lump-sum allowance is consumed first; the per-payment increase
-    privilege then covers up to ``multiplier * regular_payment``. The
-    increase privilege has no annual accumulator. A dated lump sum passes
-    ``regular_payment=0`` because the payment-increase privilege belongs to the
-    regular payment, not to an additional lump.
+    A dated lump sum consumes the annual lump-sum allowance. A monthly extra is
+    the payment-increase mechanism, so it uses only
+    ``multiplier * regular_payment`` at THAT payment and does not spend the
+    annual allowance: the two privileges are separate, and riding one must not
+    exhaust the other. Anything beyond the applicable room is penalized.
     """
     if requested < 0:
         raise ValueError("a prepayment cannot be negative")
-    remaining = max(0.0, privileges.annual_lump_sum_allowance - lump_sum_used_ytd)
+    remaining = (max(0.0, privileges.annual_lump_sum_allowance - lump_sum_used_ytd)
+                 if use_lump_sum_allowance else 0.0)
     lump_sum = min(requested, remaining)
     after_lump = requested - lump_sum
     increase_room = max(
@@ -195,7 +197,8 @@ def price_prepayment(privileges: PrepaymentPrivileges,
                      regular_payment: float,
                      lump_sum_used_ytd: float,
                      remaining_months: int,
-                     closes_loan: bool = False) -> Dict[str, float]:
+                     closes_loan: bool = False,
+                     use_lump_sum_allowance: bool = True) -> Dict[str, float]:
     """Free/penalized split and penalty for principal actually applied.
 
     A prepayment that repays the mortgage in full gets no annual privilege
@@ -214,7 +217,8 @@ def price_prepayment(privileges: PrepaymentPrivileges,
         split = split_prepayment(
             privileges, amount,
             regular_payment=regular_payment,
-            lump_sum_used_ytd=lump_sum_used_ytd)
+            lump_sum_used_ytd=lump_sum_used_ytd,
+            use_lump_sum_allowance=use_lump_sum_allowance)
         excess = split["excess"]
     return {
         "lump_sum": split["lump_sum"],

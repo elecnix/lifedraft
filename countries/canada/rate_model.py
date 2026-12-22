@@ -558,7 +558,8 @@ def amortization_schedule(principal: float, rate_path: RatePath,
                 lump_sum_used_ytd=lump_sum_used_ytd,
                 remaining_months=max(
                     0, prepayment_privileges.remaining_term_months - month),
-                closes_loan=closes_loan)
+                closes_loan=closes_loan,
+                use_lump_sum_allowance=False)
             lump_sum_used_ytd += priced['lump_sum']
             extra_free = priced['free']
             extra_excess = priced['excess']
