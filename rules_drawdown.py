@@ -80,35 +80,24 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if ctx.primary_retired and (
             ws.sm_interest_deduction + ws.federal_non_capital_loss_deducted
             > 0.0):
-        # Issue #570: the opening federal non-capital-loss dollars the
-        # ``sm_interest`` rule claimed this year join the current charge in
-        # the SAME disjoint routing. They are prior-year deductions being
-        # consumed, so they must reach the same taxable-income slices; leaving
-        # them out would make the ledger settle dollars the tax calculation
-        # never actually deducted.
-        _D = ws.sm_interest_deduction + ws.federal_non_capital_loss_deducted
+        # Issue #570: the CURRENT charge and an opening federal loss are two
+        # different tax species. The current charge may reduce the
+        # cpp+pension base, which `plan_drawdown_net` prices on COMBINED
+        # brackets. A federal-only s.111(1) loss may not: it is routed only
+        # against the prologue-taxed rental/loan slice, where it can be valued
+        # on the federal split. Reducing the combined draw base with it would
+        # shelter provincial tax too.
         from tax_calculator import bracket_ceiling
-        # Issue #1083: how much of D the PRIMARY's cpp+pension base can absorb
-        # (read BEFORE the floor below). The excess is the retiree's
-        # rental/loan slice's share -- routed further down.
-        _base_primary_pre = ws.drawdown_other_taxable_income_primary
         _current = ws.sm_interest_deduction
         _prior_loss = ws.federal_non_capital_loss_deducted
-        # Split the two deduction species: the CURRENT charge earns federal +
-        # provincial relief, while an opening s.111(1) loss is federal-only.
-        # Both are routed against the same bases, current first (the ledger's
-        # settlement order), but their prologue-slice savings are valued on
-        # different bracket sets.
+        _base_primary_pre = ws.drawdown_other_taxable_income_primary
         _current_in_base = min(_current, _base_primary_pre)
-        _prior_in_base = min(
-            _prior_loss, max(0.0, _base_primary_pre - _current_in_base))
-        _absorbed = _current_in_base + _prior_in_base
         _current_remainder = _current - _current_in_base
-        _prior_remainder = _prior_loss - _prior_in_base
+        _prior_remainder = _prior_loss
         ws.drawdown_other_taxable_income = max(
-            0.0, ws.drawdown_other_taxable_income - _D)
+            0.0, ws.drawdown_other_taxable_income - _current)
         ws.drawdown_other_taxable_income_primary = max(
-            0.0, ws.drawdown_other_taxable_income_primary - _D)
+            0.0, ws.drawdown_other_taxable_income_primary - _current)
         # Recompute the OAS-inclusive bracket-fill base consistently from the
         # reduced base (the headroom is bracket_target - bracket_fill_base, so a
         # lower base grows the room before the ceiling -- the deduction frees
@@ -143,9 +132,9 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # deduction crossing a bracket boundary is worth its actual marginal
         # dollars, never a flat top rate (the pre-#1033 mechanism that is NOT
         # returning here: the objective's side-credit fields stay gated off).
-        # Disjoint from the drawdown-base capture by construction
-        # (``_absorbed + _current_remainder + _prior_remainder == _D``): no
-        # dollar offsets two incomes or two bracket sets.
+        # Disjoint by construction: the current charge is split into the
+        # combined draw base and the prologue slice, while the federal loss is
+        # valued only on the prologue share left after the current remainder.
         # A remainder beyond this slice becomes a federal non-capital loss in
         # the ``sm_interest`` rule's dated ledger (issue #570), carried to a
         # later year instead of being silently forfeited.

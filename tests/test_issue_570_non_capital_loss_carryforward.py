@@ -457,10 +457,34 @@ class TestLaterRulesSeeTheFederalLoss:
         assert ws.new_federal_non_capital_losses == []
         # Valued on the FEDERAL split, never the combined/flat rate.
         assert ws.traced_borrowing_tax_savings == pytest.approx(
-            deduction_value(9_000.0, 1_000.0, federal))
+            deduction_value(10_000.0, 1_000.0, federal))
+        # The retirement-only routing field stays untouched in accumulation.
+        assert ws.federal_non_capital_loss_nondrawdown_tax_saving == 0.0
+
+    def test_prior_loss_does_not_reduce_combined_priced_draw_base(self):
+        """A federal-only s.111(1) loss may not shelter provincial tax on a
+        draw priced with combined brackets. It is therefore not subtracted from
+        the cpp+pension draw base; that base only takes the CURRENT charge."""
+        from test_issue_142_management_fee_deduction import _ctx
+
+        from rule_registry import YearWorkingState
+        from rules_drawdown import apply_retirement_drawdown
+
+        ws = YearWorkingState()
+        ws.sm_interest_deduction = 0.0
+        ws.federal_non_capital_loss_deducted = 3_290.0
+        ws.drawdown_other_taxable_income = 5_000.0
+        ws.drawdown_other_taxable_income_primary = 5_000.0
+        ws.drawdown_bracket_target_explicit = True
+        ws.drawdown_net_target = 0.0
+
+        apply_retirement_drawdown(ws, _ctx(SimulationConfig(), retired=True))
+        assert ws.drawdown_other_taxable_income_primary == 5_000.0
+        assert ws.drawdown_other_taxable_income == 5_000.0
+        assert ws.federal_non_capital_loss_nondrawdown_tax_saving == 0.0
 
 
-    def test_retirement_leaves_the_prior_loss_for_the_drawdown_routing(self):
+    def test_retirement_does_not_consume_prior_loss_against_combined_base(self):
         from dataclasses import replace
 
         from test_issue_142_management_fee_deduction import _ctx
@@ -473,13 +497,16 @@ class TestLaterRulesSeeTheFederalLoss:
         ws.opening_federal_non_capital_losses = [
             {"year": 2025, "amount": 1_000.0}]
         ws.drawdown_other_taxable_income_primary = 10_000.0
-        assert apply_sm_interest(ws, ctx)
-        assert ws.federal_non_capital_loss_deducted == 1_000.0
-        # The drawdown rule, not the accumulation side-credit, captures it.
+        # No prologue (rental/loan) income: the federal-only loss cannot be
+        # valued against the combined-priced cpp+pension base, so it stays.
+        assert not apply_sm_interest(ws, ctx)
+        assert ws.federal_non_capital_loss_deducted == 0.0
+        assert ws.new_federal_non_capital_losses == [
+            {"year": 2025, "amount": 1_000.0}]
         assert ws.traced_borrowing_tax_savings == 0.0
         assert ws.readvance_tax_savings == 0.0
 
-    def test_retirement_routing_uses_a_prior_loss_without_a_current_charge(self):
+    def test_prior_loss_does_not_reduce_the_combined_draw_base(self):
         from test_issue_142_management_fee_deduction import _ctx
 
         from rule_registry import YearWorkingState
@@ -493,8 +520,9 @@ class TestLaterRulesSeeTheFederalLoss:
         ws.drawdown_bracket_target_explicit = True
 
         apply_retirement_drawdown(ws, _ctx(SimulationConfig(), retired=True))
-        assert ws.drawdown_other_taxable_income_primary == pytest.approx(710.0)
-        assert ws.drawdown_other_taxable_income == pytest.approx(710.0)
+        assert ws.drawdown_other_taxable_income_primary == pytest.approx(4_000.0)
+        assert ws.drawdown_other_taxable_income == pytest.approx(4_000.0)
+        assert ws.federal_non_capital_loss_nondrawdown_tax_saving == 0.0
 
     def test_amt_receives_the_non_capital_loss_deduction(self, monkeypatch):
         from test_issue_142_management_fee_deduction import _ctx

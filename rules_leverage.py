@@ -347,6 +347,54 @@ def _non_capital_loss_tax_saving(ctx: RuleContext, prior_used: float,
     return deduction_value(residual, prior_used, federal)
 
 
+def _settle_federal_non_capital_loss(ctx: RuleContext,
+                                     ws: YearWorkingState,
+                                     current_deduction: float):
+    """Settle the federal loss ledger, separating the two tax species.
+
+    In accumulation the current charge and opening vintages both reduce the
+    primary's prologue income, current first. In retirement the CURRENT charge
+    may also reduce the cpp+pension base (priced with combined brackets), but a
+    federal-only opening loss may not: it is claimable only against prologue
+    income, whose value can be computed on the federal split. The loss stays in
+    the ledger when no such slice exists.
+    """
+    from countries.canada.non_capital_loss import (
+        NonCapitalLossSettlement, settle_year)
+
+    capacity = _non_capital_loss_income_capacity(ctx, ws)
+    if not ctx.primary_retired:
+        return settle_year(
+            ws.opening_federal_non_capital_losses, ctx.calendar_year,
+            current_deduction=current_deduction, taxable_income=capacity)
+
+    current_settlement = settle_year(
+        [], ctx.calendar_year, current_deduction=current_deduction,
+        taxable_income=capacity)
+    draw_base = max(0.0, ws.drawdown_other_taxable_income_primary)
+    current_primary_used = min(
+        max(0.0, current_deduction - draw_base),
+        max(0.0, ctx.primary_taxable_income))
+    prior_capacity = max(
+        0.0, ctx.primary_taxable_income - current_primary_used)
+    prior_settlement = settle_year(
+        ws.opening_federal_non_capital_losses, ctx.calendar_year,
+        current_deduction=0.0, taxable_income=prior_capacity)
+    closing = list(prior_settlement.closing)
+    if current_settlement.created > 0.0:
+        closing.append({
+            'year': ctx.calendar_year,
+            'amount': current_settlement.created,
+        })
+    return NonCapitalLossSettlement(
+        current_used=current_settlement.current_used,
+        prior_used=prior_settlement.prior_used,
+        created=current_settlement.created,
+        expired=prior_settlement.expired,
+        closing=closing,
+    )
+
+
 @rule('sm_interest')
 def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """The §20(1)(c)-qualifying, QC-carry-forward-limited deductible interest
@@ -478,13 +526,8 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # becomes a dated loss instead of vanishing, and an opening loss past its
     # twenty-year window is reported as expired (never silently dropped).
     # Quebec's Schedule L balance below remains a SEPARATE provincial ledger.
-    from countries.canada.non_capital_loss import settle_year
-    settlement = settle_year(
-        ws.opening_federal_non_capital_losses,
-        ctx.calendar_year,
-        current_deduction=total_deductible,
-        taxable_income=_non_capital_loss_income_capacity(ctx, ws),
-    )
+    settlement = _settle_federal_non_capital_loss(
+        ctx, ws, total_deductible)
     ws.new_federal_non_capital_losses = settlement.closing
     ws.federal_non_capital_loss_created = settlement.created
     ws.federal_non_capital_loss_deducted = settlement.prior_used
