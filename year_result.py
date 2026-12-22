@@ -645,6 +645,18 @@ class YearResult:
     capital_loss_offset_applied: float = 0.0
     capital_loss_offset_priced: float = 0.0
 
+    # Issue #570: federal non-capital losses from deductible charges that
+    # exceeded taxable income (ITA s.111(1)(a)). ``federal_non_capital_losses``
+    # is the dated closing ledger, ``created`` the current excess,
+    # ``deducted`` the opening vintage dollars used this year, and ``expired``
+    # the loss whose twenty-year forward window closed. All empty/0.0 for a
+    # household whose deductions always fit inside its income (the golden
+    # household). Quebec's Schedule L carry-forward is a separate mechanism.
+    federal_non_capital_losses: List[Dict] = field(default_factory=list)
+    federal_non_capital_loss_created: float = 0.0
+    federal_non_capital_loss_deducted: float = 0.0
+    federal_non_capital_loss_expired: float = 0.0
+
     # Issue #141: the superficial-loss window (ITA s.53(1)(c)/(f)),
     # evaluated at annual-step granularity -- see superficial_loss.py.
     # ``superficial_loss_denied`` is the raw dollars denied this step (a

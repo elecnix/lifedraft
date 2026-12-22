@@ -345,6 +345,12 @@ class YearWorkingState:
     opening_fhsa_lifetime_used: float = 0.0
     opening_fhsa_lifetime_limit: float = 0.0
     opening_qc_carry_forward: float = 0.0
+    # Issue #570: dated FEDERAL non-capital losses carried into the year
+    # ({'year', 'amount'} entries, ITA s.111(1)(a)). [] for a household whose
+    # deductions always fit inside its income. The ledger is forward-only;
+    # the three-year carryback needs pre-snapshot income the contract does not
+    # carry, so it is not fabricated here.
+    opening_federal_non_capital_losses: list = field(default_factory=list)
     opening_lira_balance: float = 0.0
     opening_lira_birth_year: int = 0
     opening_lira_jurisdiction: str = 'federal'
@@ -566,6 +572,17 @@ class YearWorkingState:
     deductible_proportion: float = 0.0
     qc_deductible: float = 0.0
     new_qc_carry_forward: float = 0.0
+    # Issue #570: the year's federal non-capital-loss settlement. ``created``
+    # is the current deduction's excess over available taxable income;
+    # ``deducted`` is the OPENING vintage dollars actually used this year (it
+    # joins ``sm_interest_deduction`` for the retirement routing and is passed
+    # to AMT as an s.111(1) carryover); ``expired`` is the loss whose twenty-
+    # year window closed, reported rather than silently dropped. ``new_...`` is
+    # the dated closing ledger written back to jurisdiction_state.
+    new_federal_non_capital_losses: list = field(default_factory=list)
+    federal_non_capital_loss_created: float = 0.0
+    federal_non_capital_loss_deducted: float = 0.0
+    federal_non_capital_loss_expired: float = 0.0
     # Issue #1033: the FEDERAL s.20(1)(c) investment-interest deduction
     # (``total_deductible`` -- the UNCAPPED sum across every purpose-traced
     # borrowing: the SM readvance line + the mortgage advance + the drawn
@@ -1172,6 +1189,9 @@ class YearWorkingState:
         ws.opening_fhsa_lifetime_used = fhsa0['lifetime_used']
         ws.opening_fhsa_lifetime_limit = fhsa0['lifetime_limit']
         ws.opening_qc_carry_forward = canada.get('qc_carry_forward', 0)
+        # Issue #570: the dated federal non-capital-loss ledger (forward-only).
+        ws.opening_federal_non_capital_losses = list(
+            canada.get('federal_non_capital_losses', []))
         lira0 = adult_lira_slot(canada, 0)
         ws.opening_lira_balance = lira0['balance']
         ws.opening_lira_birth_year = lira0['birth_year']

@@ -1,0 +1,323 @@
+"""Issue #570: federal non-capital losses from excess carrying charges.
+
+The current year's ``deduction_value(0, amount)`` remains 0: there is no current
+tax to save. The unused federal deduction instead becomes a dated non-capital
+loss under ITA s.111(1)(a), usable through year Y+20. Only prospective carry-
+forward is modelled: the input snapshot contains no pre-snapshot taxable-income
+history against which the three-year carryback could be settled.
+
+Quebec's Schedule L investment-expense carry-forward is a separate provincial
+mechanism. These tests never use it as a substitute for the federal loss ledger.
+
+All households are fabricated, round-numbered and role-named (DP#15).
+"""
+
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from countries.canada.adapter import CanadaAdapter
+from simulation import FamilySimulation
+from simulation_config import SimulationConfig
+from tax_calculator import deduction_value, default_tax_provider
+
+
+def _cfg(income_segments=None, projection_years=1):
+    """A working primary whose only deductible charge is drawn-margin interest."""
+    member = {
+        "role": "primary", "id": "p1", "birth_year": 1990,
+        "retirement_age": 65, "gross_income": 0,
+        "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
+    }
+    if income_segments is not None:
+        member["income_segments"] = income_segments
+    return {
+        "family": {"members": [member], "children": []},
+        "property": {
+            "house_value": 800_000, "mortgage_balance": 0,
+            "margin_available": 400_000, "heloc_rate": 0.055,
+            "mortgage_rate": 0.05, "ltv_max": 0.80,
+            "amortization_years": 25,
+        },
+        "assumptions": {
+            "start_year": 2026, "projection_years": projection_years,
+            "investment_return": 0.0, "salary_growth": 0.0,
+            "inflation": 0.0, "frozen_brackets": True,
+        },
+        "portfolio": {"accounts": {"non_reg": {
+            "balance": 0, "cost_basis": 0,
+            "composition": {"cdn_equity_pct": 0.6, "fixed_income_pct": 0.4},
+            # No Schedule L income: Quebec's own carry-forward engages, but it
+            # must not be reported as the federal non-capital loss.
+            "yield": {"eligible_dividends": 0.0, "interest": 0.0},
+        }}},
+        "accounts": {"rrsp_annual_max": 0},
+        "tax": {"province": "qc"},
+    }
+
+
+def _run(cfg_dict):
+    """Drive the real FamilySimulation fold, never a rebuilt engine state."""
+    cfg = SimulationConfig.from_dict(cfg_dict)
+    return FamilySimulation(
+        cfg, adapter=CanadaAdapter(cfg), use_readvanceable=False,
+        deduct_later=False, lump_sum=400_000,
+    ).run()
+
+
+def _segments(*annual_incomes):
+    """One calendar-year employment segment per supplied annual income."""
+    return [{
+        "kind": "employment", "amount": amount,
+        "from": f"{2026 + index}-01-01",
+        "to": f"{2027 + index}-01-01" if index + 1 < len(annual_incomes) else None,
+    } for index, amount in enumerate(annual_incomes)]
+
+
+class TestFederalLossReachesTheLiveFold:
+    def test_zero_income_year_preserves_the_full_excess_with_its_vintage(self):
+        rows = _run(_cfg())
+
+        charge = rows[0].margin_deductible_interest
+        assert rows[0].primary_income == 0.0
+        assert charge > 0.0
+        assert (rows[0].readvance_tax_savings
+                + rows[0].traced_borrowing_tax_savings) == 0.0
+        assert rows[0].federal_non_capital_loss_created == pytest.approx(charge)
+        assert rows[0].federal_non_capital_loss_deducted == 0.0
+        assert rows[0].federal_non_capital_losses == [
+            {"year": 2026, "amount": pytest.approx(charge)}
+        ]
+        # The provincial Schedule L remainder remains distinct and observable.
+        assert rows[0].sm_qc_carry_forward == pytest.approx(charge)
+
+    def test_next_year_consumes_the_loss_at_the_slices_actually_removed(self):
+        rows = _run(_cfg(_segments(0, 100_000), projection_years=2))
+        loss = rows[0].federal_non_capital_loss_created
+        row = rows[1]
+        current_charge = row.margin_deductible_interest
+        residual_income = row.primary_income - current_charge
+        assert 0 < loss < residual_income
+
+        assert row.federal_non_capital_loss_deducted == pytest.approx(loss)
+        assert row.federal_non_capital_loss_created == 0.0
+        assert row.federal_non_capital_losses == []
+
+        federal, quebec = default_tax_provider().get_split_brackets(
+            2026, province="qc")
+        expected_current = (
+            deduction_value(row.primary_income, current_charge, federal)
+            + deduction_value(row.primary_income, row.sm_qc_deductible, quebec)
+        )
+        expected_prior = deduction_value(residual_income, loss, federal)
+        actual = row.readvance_tax_savings + row.traced_borrowing_tax_savings
+        assert actual == pytest.approx(expected_current + expected_prior)
+        assert expected_prior > 0.0
+
+    def test_partial_use_keeps_the_same_vintage_until_a_later_year(self):
+        rows = _run(_cfg(
+            _segments(0, 30_000, 100_000), projection_years=3))
+        original = rows[0].federal_non_capital_loss_created
+        partial = rows[1]
+        residual_income = partial.primary_income - partial.margin_deductible_interest
+        expected_used = min(original, residual_income)
+        assert 0 < expected_used < original
+
+        assert partial.federal_non_capital_loss_deducted == pytest.approx(
+            expected_used)
+        assert partial.federal_non_capital_losses == [{
+            "year": 2026,
+            "amount": pytest.approx(original - expected_used),
+        }]
+        assert rows[2].federal_non_capital_loss_deducted == pytest.approx(
+            original - expected_used)
+        assert rows[2].federal_non_capital_losses == []
+
+
+class TestFederalLossLedger:
+    """Unit tests for the pure arithmetic; composition is tested above (DP#11)."""
+
+    def test_current_year_zero_saving_creates_a_loss_instead(self):
+        brackets = [{"min": 0.0, "max": None, "rate": 0.50}]
+        assert deduction_value(0, 3_290, brackets) == 0.0
+
+        from countries.canada.non_capital_loss import settle_year
+        settled = settle_year([], 2026, current_deduction=3_290,
+                              taxable_income=0)
+        assert settled.current_used == 0.0
+        assert settled.prior_used == 0.0
+        assert settled.created == 3_290
+        assert settled.expired == 0.0
+        assert settled.closing == [{"year": 2026, "amount": 3_290}]
+
+    def test_twentieth_forward_year_is_claimable(self):
+        from countries.canada.non_capital_loss import settle_year
+        settled = settle_year(
+            [{"year": 2026, "amount": 3_290}], 2046,
+            current_deduction=0, taxable_income=5_000)
+        assert settled.prior_used == 3_290
+        assert settled.expired == 0.0
+        assert settled.closing == []
+
+    def test_twenty_first_forward_year_expires_loudly_in_the_ledger(self):
+        from countries.canada.non_capital_loss import settle_year
+        settled = settle_year(
+            [{"year": 2026, "amount": 3_290}], 2047,
+            current_deduction=0, taxable_income=5_000)
+        assert settled.prior_used == 0.0
+        assert settled.expired == 3_290
+        assert settled.closing == []
+
+    def test_oldest_loss_is_used_first_and_current_excess_is_booked_last(self):
+        from countries.canada.non_capital_loss import settle_year
+        settled = settle_year(
+            [{"year": 2025, "amount": 2_000},
+             {"year": 2026, "amount": 3_000}],
+            2027, current_deduction=2_500, taxable_income=4_000)
+        assert settled.current_used == 2_500
+        assert settled.prior_used == 1_500
+        assert settled.created == 0.0
+        assert settled.closing == [
+            {"year": 2025, "amount": 500},
+            {"year": 2026, "amount": 3_000},
+        ]
+
+        no_room = settle_year(
+            settled.closing, 2028, current_deduction=5_000,
+            taxable_income=5_000)
+        assert no_room.prior_used == 0.0
+        assert no_room.created == 0.0
+        assert no_room.closing == settled.closing
+
+        new_loss = settle_year(
+            no_room.closing, 2029, current_deduction=6_000,
+            taxable_income=5_000)
+        assert new_loss.created == 1_000
+        assert new_loss.closing[-1] == {"year": 2029, "amount": 1_000}
+
+    @pytest.mark.parametrize("kwargs", [
+        {"current_deduction": -1, "taxable_income": 0},
+        {"current_deduction": 0, "taxable_income": -1},
+        {"current_deduction": 0, "taxable_income": 0,
+         "carryforward_years": -1},
+    ])
+    def test_negative_inputs_are_refused(self, kwargs):
+        from countries.canada.non_capital_loss import settle_year
+        with pytest.raises(ValueError, match="must be >= 0"):
+            settle_year([], 2026, **kwargs)
+
+    @pytest.mark.parametrize("opening", [
+        [{"amount": 100}],
+        [{"year": 2026}],
+        [{"year": "2026", "amount": 100}],
+        [{"year": 2026, "amount": "100"}],
+        [{"year": 2026, "amount": -100}],
+        [{"year": 2027, "amount": 100}],
+    ])
+    def test_malformed_or_impossible_vintages_are_refused(self, opening):
+        from countries.canada.non_capital_loss import settle_year
+        with pytest.raises(ValueError):
+            settle_year(opening, 2026, current_deduction=0,
+                        taxable_income=0)
+
+
+class TestLaterRulesSeeTheFederalLoss:
+    def test_retirement_charge_absorbed_by_routed_income_is_not_a_loss(self):
+        """No double capture: the retirement routing removes the charge from
+        ``drawdown_other_taxable_income_primary``, and the SAME field is in the
+        loss ledger's capacity. When that income absorbs the charge, no loss is
+        booked for it, so it cannot relieve tax again next year."""
+        from test_issue_1083_interest_routing import _retiree_with_rental_cfg
+        from test_issue_1083_interest_routing import _run as _run_retiree
+
+        rows = _run_retiree(_retiree_with_rental_cfg())
+        assert any(r.margin_deductible_interest > 0 for r in rows), (
+            "premise: the retiree must have a deductible margin charge")
+        for row in rows:
+            assert row.federal_non_capital_loss_created == 0.0, (
+                f"year {row.year}: a charge absorbed by cpp/pension + rental "
+                f"income was also booked as a loss")
+            assert row.federal_non_capital_loss_deducted == 0.0
+
+    def test_accumulation_uses_a_prior_loss_with_no_current_charge(self):
+        from dataclasses import replace
+
+        from test_issue_142_management_fee_deduction import _ctx
+
+        from rule_registry import YearWorkingState
+        from rules_leverage import apply_sm_interest
+
+        ctx = replace(_ctx(SimulationConfig(), taxable_income=10_000),
+                      year_brackets=None)
+        ws = YearWorkingState()
+        ws.opening_federal_non_capital_losses = [
+            {"year": 2025, "amount": 1_000.0}]
+        assert apply_sm_interest(ws, ctx)
+        assert ws.federal_non_capital_loss_deducted == 1_000.0
+        assert ws.new_federal_non_capital_losses == []
+        # Flat-rate fallback when a direct caller supplies no brackets.
+        assert ws.traced_borrowing_tax_savings == pytest.approx(400.0)
+
+    def test_retirement_leaves_the_prior_loss_for_the_drawdown_routing(self):
+        from dataclasses import replace
+
+        from test_issue_142_management_fee_deduction import _ctx
+
+        from rule_registry import YearWorkingState
+        from rules_leverage import apply_sm_interest
+
+        ctx = replace(_ctx(SimulationConfig(), retired=True), year_brackets=None)
+        ws = YearWorkingState()
+        ws.opening_federal_non_capital_losses = [
+            {"year": 2025, "amount": 1_000.0}]
+        ws.drawdown_other_taxable_income_primary = 10_000.0
+        assert apply_sm_interest(ws, ctx)
+        assert ws.federal_non_capital_loss_deducted == 1_000.0
+        # The drawdown rule, not the accumulation side-credit, captures it.
+        assert ws.traced_borrowing_tax_savings == 0.0
+        assert ws.readvance_tax_savings == 0.0
+
+    def test_retirement_routing_uses_a_prior_loss_without_a_current_charge(self):
+        from test_issue_142_management_fee_deduction import _ctx
+
+        from rule_registry import YearWorkingState
+        from rules_drawdown import apply_retirement_drawdown
+
+        ws = YearWorkingState()
+        ws.sm_interest_deduction = 0.0
+        ws.federal_non_capital_loss_deducted = 3_290.0
+        ws.drawdown_other_taxable_income = 4_000.0
+        ws.drawdown_other_taxable_income_primary = 4_000.0
+        ws.drawdown_bracket_target_explicit = True
+
+        apply_retirement_drawdown(ws, _ctx(SimulationConfig(), retired=True))
+        assert ws.drawdown_other_taxable_income_primary == pytest.approx(710.0)
+        assert ws.drawdown_other_taxable_income == pytest.approx(710.0)
+
+    def test_amt_receives_the_non_capital_loss_deduction(self, monkeypatch):
+        from test_issue_142_management_fee_deduction import _ctx
+
+        import countries.canada.amt as amt_module
+        from rule_registry import YearWorkingState
+        from rules_amt import apply_amt
+
+        captured = {}
+
+        def fake_total_tax_with_amt(**kwargs):
+            captured.update(kwargs)
+            return {
+                "amt_surcharge": 0.0, "minimum_amount": 0.0,
+                "adjusted_income": kwargs["taxable_income"],
+            }
+
+        monkeypatch.setattr(
+            amt_module, "total_tax_with_amt", fake_total_tax_with_amt)
+        ws = YearWorkingState()
+        ws.drawdown_taxable = 100_000.0
+        ws.federal_non_capital_loss_deducted = 3_290.0
+        apply_amt(ws, _ctx(SimulationConfig(), retired=True))
+
+        assert captured["non_capital_loss_deducted"] == 3_290.0

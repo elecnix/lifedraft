@@ -101,6 +101,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # exceed regular tax; with no opening credit there is nothing to recover).
     # The golden household hits this every one of its 46 years (DP#32).
     if realized_gain <= 0 and ws.sm_interest_deduction <= 0 \
+            and ws.federal_non_capital_loss_deducted <= 0 \
             and not ctx.amt_credit_opening and not ctx.qc_imr_credit_opening:
         return False
 
@@ -191,6 +192,11 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # computed as if the deduction never happened. 0.0 for a household
         # with no traced borrowing (the golden path) -> unchanged (DP#32).
         carrying_charges=ws.sm_interest_deduction,
+        # Issue #570: s.111(1)(a) non-capital-loss carryovers deducted this
+        # year are only HALF added back to the AMT base (s.127.52(1)(i)).
+        # Omitting them would compute a minimum tax as if the prior-year loss
+        # had never been deducted. 0.0 for a household with no such loss.
+        non_capital_loss_deducted=ws.federal_non_capital_loss_deducted,
         nonrefundable_credits=nr_credits,
         params=AMTParameters.for_year(year, provider),
     )

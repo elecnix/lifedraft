@@ -77,8 +77,16 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # provincial cap's release is #1035, out of scope here; (d) the leveraged
     # portfolio's DISTRIBUTED income still never ENTERS the base (the deferred
     # income-flowing half).
-    if ctx.primary_retired and ws.sm_interest_deduction > 0.0:
-        _D = ws.sm_interest_deduction
+    if ctx.primary_retired and (
+            ws.sm_interest_deduction + ws.federal_non_capital_loss_deducted
+            > 0.0):
+        # Issue #570: the opening federal non-capital-loss dollars the
+        # ``sm_interest`` rule claimed this year join the current charge in
+        # the SAME disjoint routing. They are prior-year deductions being
+        # consumed, so they must reach the same taxable-income slices; leaving
+        # them out would make the ledger settle dollars the tax calculation
+        # never actually deducted.
+        _D = ws.sm_interest_deduction + ws.federal_non_capital_loss_deducted
         from tax_calculator import bracket_ceiling
         # Issue #1083: how much of D the PRIMARY's cpp+pension base can absorb
         # (read BEFORE the floor below). The excess is the retiree's
@@ -126,8 +134,9 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # returning here: the objective's side-credit fields stay gated off).
         # Disjoint from the drawdown-base capture by construction
         # (``_absorbed + _remainder == _D``): no dollar offsets two incomes.
-        # A remainder beyond this slice is a non-capital loss / carry-forward
-        # (not modeled -- same follow-up family as Major 4's floor).
+        # A remainder beyond this slice becomes a federal non-capital loss in
+        # the ``sm_interest`` rule's dated ledger (issue #570), carried to a
+        # later year instead of being silently forfeited.
         if _remainder > 0.0 and ctx.primary_taxable_income > 0.0:
             from tax_calculator import deduction_value
             if ctx.year_brackets is not None:

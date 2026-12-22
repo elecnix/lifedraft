@@ -176,8 +176,12 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      RRSP balances/rooms that rules_contributions opens and resets.
     #  281/#576: the RESP rule's `resp_reinvestment` audit map, written by
     #      `resp` and read by `solvency` (the matching inflow).
-    assert total_fields == 281, (
-        f"expected 281 ws fields, got {total_fields} -- the scanner missed "
+    #  286: #570 added five fields for the federal non-capital-loss ledger --
+    #      opening_federal_non_capital_losses, new_federal_non_capital_losses
+    #      and the created/deducted/expired settlement figures, written by
+    #      sm_interest and read by retirement_drawdown / amt.
+    assert total_fields == 286, (
+        f"expected 286 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -236,8 +240,11 @@ def test_seam_inventory(inventory: _Inventory):
     #  63/#576: `resp` -> `rrsp_ledger` (the RRSP slice of a study-year
     #      withdrawal enters the ledger in its contribution year) and
     #      `resp` -> `solvency` (the reinvested EAP/PSE is the matching inflow).
-    assert len(seam_pairs) == 63, (
-        f"expected 63 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  64: #570 added sm_interest -> retirement_drawdown (the prior-year federal
+    #      non-capital-loss dollars claimed by sm_interest join the current charge
+    #      in the drawdown's taxable-income routing).
+    assert len(seam_pairs) == 64, (
+        f"expected 64 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 
