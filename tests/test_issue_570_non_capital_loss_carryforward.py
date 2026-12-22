@@ -201,6 +201,23 @@ class TestFederalLossLedger:
         assert new_loss.created == 1_000
         assert new_loss.closing[-1] == {"year": 2029, "amount": 1_000}
 
+    def test_cpp_pension_capacity_is_populated_before_charge_settlement(self):
+        """A retiree whose income is CPP+pension has no rental slice. The
+        cpp+pension field is written by retirement_income (first in RULE_ORDER)
+        before sm_interest reads it, so the charge is absorbed and no loss is
+        manufactured."""
+        from test_issue_1033_deduction_through_taxable_income import _retiree_cfg
+        from test_issue_1033_deduction_through_taxable_income import _run as _run_retiree
+
+        rows = _run_retiree(_retiree_cfg())
+        assert any(r.margin_deductible_interest > 0 for r in rows), (
+            "premise: the CPP+pension retiree must have a deductible charge")
+        assert any(r.cpp_income + r.pension_income > 0 for r in rows)
+        for row in rows:
+            assert row.federal_non_capital_loss_created == 0.0, (
+                f"year {row.year}: retirement_income must populate the "
+                f"cpp+pension capacity before sm_interest settles the charge")
+
     def test_no_capacity_does_not_consume_a_prior_loss(self):
         from countries.canada.non_capital_loss import settle_year
         opening = [{"year": 2025, "amount": 30_000.0}]
