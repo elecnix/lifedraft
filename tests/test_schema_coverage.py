@@ -1066,6 +1066,24 @@ if "mortgage" in _EXAMPLE_LIABILITY_KINDS:
     CONSUMED["liabilities[kind=mortgage].collateral"] = ("contract_liabilities.py", 'liab.get("collateral") == collateral_id')
     CONSUMED["liabilities[kind=mortgage].balance.amount"] = ("contract_principal.py", 'prop_cfg["mortgage_balance"] = mortgage["balance"]["amount"]')
     CONSUMED["liabilities[kind=mortgage].rate"] = ("contract_principal.py", 'prop_cfg["mortgage_rate"] = mortgage["rate"]')
+    # Issue #113: a closed mortgage's declared prepayment privileges price the
+    # free/penalized split and the excess penalty. The terms validator and the
+    # pure pricing functions are the consumers; the internal shape carries every
+    # leaf unchanged for the amortization schedule.
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.original_principal"] = (
+        "countries/canada/prepayment_privileges.py", "self.original_principal <= 0")
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.annual_lump_sum_pct"] = (
+        "countries/canada/prepayment_privileges.py", "self.annual_lump_sum_pct")
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.payment_increase_multiplier"] = (
+        "countries/canada/prepayment_privileges.py", "self.payment_increase_multiplier < 0")
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.penalty_mode"] = (
+        "countries/canada/prepayment_privileges.py", "self.penalty_mode not in PENALTY_MODES")
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.penalty_months_interest"] = (
+        "countries/canada/prepayment_privileges.py", "self.penalty_months_interest is None")
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.penalty_rate_basis"] = (
+        "countries/canada/prepayment_privileges.py", "self.penalty_rate_basis not in PENALTY_RATE_BASES")
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.standard_variable_rate"] = (
+        "countries/canada/prepayment_privileges.py", "self.standard_variable_rate is None")
     # mortgage's own rate_type is parsed but never read: the engine's rate path is built from
     # config.mortgage_rate alone (simulation.py) -- there is no "is this mortgage fixed or
     # variable" branch anywhere downstream of the mapping.

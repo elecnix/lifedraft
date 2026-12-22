@@ -102,6 +102,7 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
         # never carries them.
         deductible_mortgage_balance=prop.get('deductible_mortgage_balance', 0.0),
         deductible_mortgage_interest=prop.get('deductible_mortgage_interest', 0.0),
+        mortgage_prepayment_privileges=prop.get('prepayment_privileges'),
         ltv_max=prop.get('ltv_max', 0.80),
         amortization_years=prop.get('amortization_years', 13),
         margin_available=prop.get('margin_available', 0),
@@ -360,6 +361,10 @@ def config_to_dict(config: 'SimulationConfig') -> Dict:
             # rate) round-trips only when a deductible tranche exists.
             **({'deductible_mortgage_interest': config.deductible_mortgage_interest}
                if config.deductible_mortgage_interest else {}),
+            # Issue #113 (DP#24/DP#32): only re-emit when the contract
+            # declared prepayment terms; None round-trips to absent.
+            **({'prepayment_privileges': config.mortgage_prepayment_privileges}
+               if config.mortgage_prepayment_privileges is not None else {}),
             'ltv_max': config.ltv_max,
             'amortization_years': config.amortization_years,
             # Issue #99 (DP#24/DP#32, #663): the PRESENCE of this key is the

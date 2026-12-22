@@ -120,6 +120,7 @@ def _doc(structure_options=None, house_mortgage=HOUSE_MIN,
             prop["value"]["amount"] = HOUSE_VALUE
     for liab in doc["liabilities"]:
         if liab["kind"] == "mortgage":
+            liab.pop("prepayment_privileges", None)
             liab["balance"]["amount"] = house_mortgage
             liab["rate"] = HOUSE_RATE
             liab["amortization"]["payment_monthly"] = 3300

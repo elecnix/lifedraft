@@ -40,29 +40,37 @@ def check_loan_prepayments_runnable(prepayments: List[Dict], start_year: int,
                 f"applied (issue #513, DP#32).")
 
 
-def mortgage_lump_sums(prepayments: List[Dict], start_year: int) -> Dict[int, float]:
-    """``{month index: dollars}`` for the amortization schedule: every
-    prepayment aimed at the mortgage, at its date's month counted from January
-    of ``start_year`` (the schedule's own month 0)."""
-    lumps: Dict[int, float] = {}
+def mortgage_lump_sums(prepayments: List[Dict], start_year: int) -> Dict[int, List[Dict]]:
+    """``{month index: [prepayment, ...]}`` for the amortization schedule.
+
+    Each prepayment aimed at the mortgage travels with its own ``id`` and
+    ``amount`` so the schedule can price its penalty against the year's shared
+    allowance and report the penalty back per id (issue #113). Its month is
+    counted from January of ``start_year`` (the schedule's own month 0).
+    """
+    lumps: Dict[int, List[Dict]] = {}
     for pre in prepayments:
         if pre['target_kind'] != 'mortgage':
             continue
         on = date.fromisoformat(pre['on'])
         month = (on.year - start_year) * 12 + on.month - 1
-        lumps[month] = lumps.get(month, 0.0) + pre['amount']
+        lumps.setdefault(month, []).append({
+            'id': pre['id'], 'amount': pre['amount'], 'on': pre['on'],
+            'remaining_term_months': pre.get('remaining_term_months'),
+        })
     return lumps
 
 
 def carve_from_savings(savings: float, prepayments: List[Dict],
                        calendar_year: int,
-                       contributions: Optional[List[Dict]] = None
+                       contributions: Optional[List[Dict]] = None,
+                       *, mortgage_penalties: Optional[Dict[str, float]] = None
                        ) -> Tuple[float, float]:
     """``(savings left to invest, cash redirected from savings)`` for the year.
 
     Money is redirected, never created: savings-funded loan repayments and
-declared contributions (#549) -- plus any break penalty a repayment costs --
-leave the savings the strategy would have allocated. The total is checked
+declared contributions (#549) -- plus a mortgage repayment's schedule-priced
+prepayment penalty -- leave the savings the strategy would have allocated. The total is checked
 ONCE across both lists, so two declarations cannot each fit inside the savings
 while their sum exceeds it. A shortfall raises, naming every declaration: it
 is never silently clamped (DP#32). A ``non_reg`` prepayment is funded by a sale
@@ -77,7 +85,18 @@ anything from savings."""
                 f"only {PRICED_SOURCES} are priced (the contract boundary "
                 f"refuses the others, so this is a wiring bug)")
         if pre['source'] == 'savings':
-            total += pre['amount'] + pre['penalty']
+            penalty = 0.0
+            if pre['target_kind'] == 'mortgage':
+                if pre['amount'] > 0 and (mortgage_penalties is None
+                                          or pre['id'] not in mortgage_penalties):
+                    raise ValueError(
+                        f"mortgage prepayment {pre['id']!r} has no priced "
+                        f"penalty in {calendar_year}; the savings carve would "
+                        f"take the principal without the penalty the schedule "
+                        f"charged (issue #113, DP#32).")
+                penalty = (0.0 if mortgage_penalties is None
+                           else mortgage_penalties.get(pre['id'], 0.0))
+            total += pre['amount'] + penalty
             names.append(pre['id'])
     for entry in contributions or ():
         if entry['year'] != calendar_year:

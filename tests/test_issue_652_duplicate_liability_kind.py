@@ -53,7 +53,13 @@ import contract_schema
 
 def _load_doc():
     with open(contract_schema.EXAMPLE_PATH) as fh:
-        return _two_generation_subset(json.load(fh))
+        doc = _two_generation_subset(json.load(fh))
+    # Issue #113: the example illustrates a single mortgage's privilege block.
+    # This file constructs a multi-tranche charge, for which the engine refuses
+    # per-tranche privileges loudly, so the illustration is removed here.
+    for liab in doc["liabilities"]:
+        liab.pop("prepayment_privileges", None)
+    return doc
 
 
 def _liability(doc, kind):

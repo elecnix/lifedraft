@@ -202,18 +202,27 @@ def _mortgage_data_for(year: int, *, amort_annual: list, amort: list) -> Dict:
     # Fallback
     months = [m for m in amort if m['year'] == year + 1]
     if months:
+        penalties: Dict[str, float] = {}
+        for month in months:
+            for prepayment_id, penalty in month.get(
+                    'prepayment_penalties', {}).items():
+                penalties[prepayment_id] = penalties.get(prepayment_id, 0.0) + penalty
         return {
             'year': year + 1,
-            'total_payment': sum(m['payment'] for m in months),
+            'total_payment': sum(
+                m['payment'] + m.get('extra_payment', 0.0)
+                + m.get('extra_payment_penalty', 0.0) for m in months),
             'total_interest': sum(m['interest'] for m in months),
             'total_principal': sum(m['principal'] for m in months),
             'total_readvanced': sum(m['principal'] for m in months),
+            'prepayment_penalties': penalties,
             'end_balance': months[-1]['balance'],
             'heloc_end': months[-1].get('heloc_balance', 0),
         }
     return {
         'year': year + 1, 'total_payment': 0, 'total_interest': 0,
         'total_principal': 0, 'total_readvanced': 0,
+        'prepayment_penalties': {},
         'end_balance': 0, 'heloc_end': 0,
     }
 
@@ -1876,12 +1885,17 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         cfg.children, getattr(cfg, 'gifts', []), child_savings_after_tax,
         state.jurisdiction_state.get('canada', {}).get('child_accounts', []))
     adult_annual_savings = annual_savings - sum(child_savings) - sum(child_gifts)
-    # Issue #513: dollars the household repays against a loan's principal come
-    # out of the savings the strategy would have invested (DP#18: redirected,
-    # not created); the loan_prepayment rule lowers the loan by the same sum.
+    # Issue #513/#113: dollars the household repays against a loan's principal
+    # come out of the savings the strategy would have invested (DP#18:
+    # redirected, not created); the loan_prepayment rule lowers the loan by the
+    # same sum. The mortgage penalty is read from the schedule for THIS year,
+    # where the shared annual allowance and any full-repayment clause were
+    # already applied.
+    mort = _mortgage_data_for(year, amort_annual=ctx.amort_annual, amort=ctx.amort)
     adult_annual_savings, _ = carve_from_savings(
         adult_annual_savings, cfg.loan_prepayments, sim_year,
-        cfg.registered_contributions)
+        cfg.registered_contributions,
+        mortgage_penalties=mort.get('prepayment_penalties'))
     # Issue #859 (Part A): the LOAN-kind portion of that gift funding (a subset,
     # capped to the SAME room). It does not affect the carve or the child's
     # growth (both already use the total child_gifts) -- it is threaded onto the
@@ -2222,7 +2236,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # ── Rates for this year ──
     mortgage_rate = ctx.rate_path.get_rate(year)
     heloc_rate = ctx.heloc_path.get_heloc_rate(year, ctx.rate_path.rate_type)
-    mort = _mortgage_data_for(year, amort_annual=ctx.amort_annual, amort=ctx.amort)
+    # ``mort`` was read before the savings carve; it is the SAME schedule row
+    # the rules below consume (DP#9).
 
     # ── FHSA contribution from allocation strategy (issue #124) ──
     fhsa_contrib = alloc.fhsa if ctx.has_fhsa else 0.0
@@ -2737,6 +2752,7 @@ class FamilySimulation:
                 projection_months=self.config.projection_years * 12,
                 readvance_smith=self.use_readvanceable,
                 lump_sums=lumps,
+                prepayment_privileges=self.config.mortgage_prepayment_privileges,
             )
         return self._lazy_amort
     
@@ -3417,9 +3433,11 @@ class FamilySimulation:
                 cfg.children, getattr(cfg, 'gifts', []), child_savings_after_tax,
                 state.jurisdiction_state.get('canada', {}).get('child_accounts', []))
             adult_annual_savings = annual_savings - sum(child_savings) - sum(child_gifts)
-            # Issue #513: the same savings carve as simulate_year_pure's.
+            # Issue #513/#113: the same savings carve as simulate_year_pure's.
+            mort = self._get_mortgage_data(year)
             adult_annual_savings, _ = carve_from_savings(
-                adult_annual_savings, cfg.loan_prepayments, sim_year)
+                adult_annual_savings, cfg.loan_prepayments, sim_year,
+                mortgage_penalties=mort.get('prepayment_penalties'))
             # Issue #859 (Part A): the loan-kind subset of that funding, threaded
             # onto loan_funded_principal for the family balance sheet (DP#18).
             child_loans = child_loan_funded_for_year(
@@ -3563,7 +3581,8 @@ class FamilySimulation:
             # ── Rates and mortgage data ──
             mortgage_rate = self.rate_path.get_rate(year)
             heloc_rate = self.heloc_path.get_heloc_rate(year, self.rate_path.rate_type)
-            mort = self._get_mortgage_data(year)
+            # ``mort`` was read before the savings carve; it is the SAME
+            # schedule row the pure step below consumes (DP#9).
             
             # ── Pure simulation step (DP#26: same inputs -> same outputs) ──
             # DP#20: year-specific contribution limits

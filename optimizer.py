@@ -531,7 +531,9 @@ class Optimizer:
         # another balance (LTV overlay) or other prepayments (issue #513).
         own_schedule = (
             config.mortgage_balance != self.base_config.mortgage_balance
-            or config.loan_prepayments != self.base_config.loan_prepayments)
+            or config.loan_prepayments != self.base_config.loan_prepayments
+            or config.mortgage_prepayment_privileges
+            != self.base_config.mortgage_prepayment_privileges)
         if own_schedule:
             self._precompute_amortization(config)
 
@@ -586,6 +588,7 @@ class Optimizer:
             # Issue #513: the same dated lump sums FamilySimulation.amort applies.
             lump_sums=mortgage_lump_sums(
                 config.loan_prepayments, config.start_year),
+            prepayment_privileges=config.mortgage_prepayment_privileges,
         )
         self._amort = amort
         self._amort_annual = annual_summary(amort)

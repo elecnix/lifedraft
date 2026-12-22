@@ -785,6 +785,15 @@
       },
       "renewal_date": "2028-09-01",
       "term_start_date": "2023-09-01",
+      "prepayment_privileges": {
+        "original_principal": 350000,
+        "annual_lump_sum_pct": 0.10,
+        "payment_increase_multiplier": 1.0,
+        "penalty_mode": "three_months_interest",
+        "penalty_months_interest": 3,
+        "penalty_rate_basis": "standard_variable",
+        "standard_variable_rate": 0.065
+      },
       "collateral": "principal_residence"
     },
     {
