@@ -1539,6 +1539,55 @@ def _adult_maps(primary_income, spouse_income, p_loans, s_loans,
             employment_by_role, self_employment_by_role)
 
 
+def _state_after_allocation(state: FamilyState,
+                            alloc: AllocationResult) -> FamilyState:
+    """The same family state with every room ``alloc`` consumed subtracted.
+
+    Used when two allocations share one year's room (a borrowed lump sum and
+    the withdrawn cash reinvested after it, issue #569), so the second
+    allocation cannot promise room the first already used. Every amount is
+    floored at zero, matching the fold's own room clamping; the caller keeps
+    the original ``annual_savings`` (this helper changes ROOM only).
+    """
+    updates = {}
+    for name, consumed in (
+            ('primary_rrsp_room', alloc.primary_rrsp + alloc.spousal_rrsp),
+            ('spouse_rrsp_room', alloc.spouse_rrsp),
+            ('primary_tfsa_room', alloc.primary_tfsa),
+            ('spouse_tfsa_room', alloc.spouse_tfsa),
+            ('fhsa_room', alloc.fhsa),
+            ('fhsa_lifetime_remaining', alloc.fhsa)):
+        updates[name] = max(0.0, getattr(state, name) - consumed)
+    capacity = state.resp_contribution_capacity
+    updates['resp_contribution_capacity'] = (
+        None if capacity is None else max(0.0, capacity - alloc.resp))
+    return replace(state, **updates)
+
+
+def _allocate_free_cash(engine: StrategyEngine, state: FamilyState,
+                        amount: float) -> tuple:
+    """Reinvest withdrawn cash under the declared room-filling rule (#569).
+
+    Returns ``(allocation, state_after)``. The amount goes through the SAME
+    room waterfall that places a one-off investable lump; the rule is the
+    issue's declared one -- ``the proceeds fill the account with the most
+    room first``. TFSA room wins ties with RRSP room, so a withdrawal is not
+    silently turned into a deduction decision; the other plan follows, then
+    RESP/FHSA, and only the remainder lands in non-registered. Reusing the
+    waterfall (rather than inventing a second destination policy) is the
+    point: the engine does not decide TFSA-vs-RRSP from a hidden opinion.
+    The returned state has the consumed room subtracted, for a caller that
+    allocates more cash in the same year (the monthly year-0 pre-step).
+    """
+    rrsp_room = state.primary_rrsp_room + state.spouse_rrsp_room
+    tfsa_room = state.primary_tfsa_room + state.spouse_tfsa_room
+    if tfsa_room >= rrsp_room and tfsa_room > 0:
+        alloc = engine.fill_room_tfsa_first(amount, state)
+    else:
+        alloc = engine.fill_room(amount, state)
+    return alloc, _state_after_allocation(state, alloc)
+
+
 def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult, 'object']:
     """Pure annual step (DP#26/#583): ``(state, year, ctx) -> (YearResult, next_state)``.
 
@@ -1961,6 +2010,16 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # ── Allocate savings ──
     engine = StrategyEngine(ctx.strategy)
 
+    # Issue #569: withdrawn registered money is year-0 investable cash, and it
+    # goes through the SAME room-filling waterfall as a one-off lump. It is
+    # allocated BEFORE the year's savings and reserved against the room those
+    # later allocations see, so the same dollar cannot fill the same room
+    # twice. Zero free cash leaves the state untouched (DP#32).
+    free_cash_alloc = AllocationResult()
+    if ctx.free_cash > 0 and year == 0:
+        free_cash_alloc, family_state = _allocate_free_cash(
+            engine, family_state, ctx.free_cash)
+
     # Issue #679: the dollars of this year's contributions that came from
     # BORROWING (the year-0 leveraged lump sum: a HELOC margin draw + a
     # mortgage cash-out), not from the household's pay. Measured as what
@@ -2041,23 +2100,29 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     else:
         alloc = engine.allocate(family_state)
 
-    # Issue #914: the household's declared RESP action (EAP vs collapse)
-    # resolves to net proceeds that arrive as year-0 FREE CASH (booked as
-    # property.free_cash by apply_overlay, threaded as ctx.free_cash). Unlike
-    # the leveraged lump sum it is NOT borrowed -- it adds no HELOC debt and
-    # establishes no s.20(1)(c) deductibility, so it stays OUT of
-    # borrowed_investment / lump_non_reg above. It is invested at year 0 into
-    # the non-registered account (the one landing that never silently drops
-    # dollars to a registered-room cap downstream, and whose ACB the invested
-    # cash correctly establishes). free_cash_invested is the matching INFLOW
-    # the solvency identity needs so the contribution it funds is not read as a
-    # shortfall (the same inflow==outflow logic as borrowed_investment). 0.0 in
-    # every year but year 0, and in year 0 for a household with no free cash
-    # (DP#32 -- the absent path is byte-for-byte today's behaviour).
-    free_cash_invested = 0.0
+    # Issue #569: join the withdrawn cash's allocation to the year's own
+    # contributions. Its registered slices consumed room before the savings
+    # flow ran, and its non-registered slice is the strategy's explicit
+    # residual -- no dollar is credited as cash and left uninvested. The
+    # additions are guarded by the trigger itself so a household with no
+    # withdrawn cash keeps the exact same (including int-typed) allocations
+    # and byte-identical reports (DP#32).
     if ctx.free_cash > 0 and year == 0:
-        free_cash_invested = ctx.free_cash
-        alloc.non_reg += ctx.free_cash
+        alloc.primary_rrsp += free_cash_alloc.primary_rrsp
+        alloc.spousal_rrsp += free_cash_alloc.spousal_rrsp
+        alloc.spouse_rrsp += free_cash_alloc.spouse_rrsp
+        alloc.primary_tfsa += free_cash_alloc.primary_tfsa
+        alloc.spouse_tfsa += free_cash_alloc.spouse_tfsa
+        alloc.fhsa += free_cash_alloc.fhsa
+        alloc.resp += free_cash_alloc.resp
+        alloc.non_reg += free_cash_alloc.non_reg
+
+    # Issue #569: the household's declared RESP action arrives as year-0 free
+    # cash. Its contribution was booked above; this is only the matching
+    # solvency INFLOW, never a second contribution. Zero in every year but
+    # year 0 and for a household with no withdrawn cash (DP#32).
+    free_cash_invested = (
+        ctx.free_cash if year == 0 and ctx.free_cash > 0 else 0.0)
 
     # Issue #488: the declared one-off contributions join the allocation (they
     # fit the room they reserved above, so nothing is clamped) and arrive as
@@ -2938,10 +3003,10 @@ class FamilySimulation:
         # Issue #914: the year-0 allocation fires for a borrowed lump sum OR
         # for non-borrowed free cash (RESP-collapse/EAP proceeds) -- the monthly
         # path must consume free_cash the same way the yearly fold does, or the
-        # two time-steps diverge (DP#9). free_cash rides in as an extra non-reg
-        # contribution with no debt and no s.20(1)(c) tracing; when only free
-        # cash is present, fill_room(0) returns all zeros so borrowed_investment
-        # stays 0.
+        # two time-steps diverge (DP#9). Issue #569: free cash is now placed by
+        # the declared room-filling rule rather than forced to non-reg; only
+        # the borrowed lump sum counts in borrowed_investment, and free cash
+        # adds no debt or s.20(1)(c) tracing.
         if (self.lump_sum > 0 or self.free_cash > 0) and state is not None:
             # Issue #674: honour a dated income_segment covering the
             # lump-sum's own calendar year (start_year) the same way the
@@ -3001,6 +3066,15 @@ class FamilySimulation:
                 deployable_lump, lump_state,
                 deductible_non_reg_first=self.config.refinance_advance_deductible_non_reg,
             )
+            # Issue #569: the withdrawn cash is a second year-0 allocation and
+            # shares the SAME room as the borrowed lump. Reserve the lump's
+            # room first, then reinvest the proceeds through the declared
+            # room-filling rule; only its overflow reaches non-reg.
+            free_alloc = AllocationResult()
+            if self.free_cash > 0:
+                free_alloc, _ = _allocate_free_cash(
+                    engine, _state_after_allocation(lump_state, lump_alloc),
+                    self.free_cash)
             
             # Issue #286: the year-0 taxable income (employment + rental/loan
             # income - s.20(1)(c) interest - CCA) the lump's RRSP deduction is
@@ -3029,17 +3103,16 @@ class FamilySimulation:
                 tax_year=self.start_year, provider=self.tax_provider)
 
             # Apply lump sum as year-0 allocation via simulate_year_pure
-            lump_allocations = {
-                'primary_rrsp': lump_alloc.primary_rrsp,
-                'spousal_rrsp': lump_alloc.spousal_rrsp,
-                'spouse_rrsp': lump_alloc.spouse_rrsp,
-                'primary_tfsa': lump_alloc.primary_tfsa,
-                'spouse_tfsa': lump_alloc.spouse_tfsa,
-                'fhsa': lump_alloc.fhsa,
-                'resp': 0,
-                # Issue #914: borrowed non-reg + non-borrowed free cash. Only
-                # the borrowed portion feeds _lump_sum/_lump_non_reg below.
-                'non_reg': lump_alloc.non_reg + self.free_cash,
+            lump_allocations = lump_alloc.as_dict()
+            lump_allocations.pop('unused')
+            lump_allocations['resp'] = 0
+            if self.free_cash > 0:
+                for name in ('primary_rrsp', 'spousal_rrsp', 'spouse_rrsp',
+                             'primary_tfsa', 'spouse_tfsa', 'fhsa', 'non_reg'):
+                    lump_allocations[name] = (getattr(lump_alloc, name)
+                                              + getattr(free_alloc, name))
+                lump_allocations['resp'] = free_alloc.resp
+            lump_allocations.update({
                 '_primary_income': primary_income,
                 '_spouse_income': spouse_income,
                 # Issue #286: the RRSP deduction's taxable-income base for the
@@ -3060,7 +3133,7 @@ class FamilySimulation:
                 # lump-sum allocation, with no salary-funded savings mixed in.
                 '_lump_sum': self.lump_sum,
                 '_lump_non_reg': lump_alloc.non_reg,
-            }
+            })
             lump_return = self.return_model.return_for_year(0)
             result0, state = simulate_year_pure(
                 state=state,
@@ -3080,7 +3153,9 @@ class FamilySimulation:
                     primary_marginal_rate=primary_rate,
                     spouse_marginal_rate=spouse_rate,
                     resp_data=None,
-                    fhsa_contribution=lump_alloc.fhsa if self.has_fhsa else 0.0,
+                    fhsa_contribution=((lump_alloc.fhsa + free_alloc.fhsa)
+                                       if self.free_cash > 0 else lump_alloc.fhsa)
+                    if self.has_fhsa else 0.0,
                     fhsa_annual_limit=self.tax_provider.get_fhsa_limit(self.start_year) if self.has_fhsa else None,
                     rrsp_annual_limit=self.tax_provider.get_rrsp_limit(self.start_year),
                     tfsa_annual_limit=self.tax_provider.get_tfsa_limit(self.start_year),
@@ -3104,7 +3179,7 @@ class FamilySimulation:
                         + lump_alloc.spouse_tfsa + lump_alloc.fhsa + lump_alloc.non_reg
                     ),
                     # Issue #914: the non-borrowed free cash invested this year --
-                    # the inflow that funds its own non-reg contribution (no debt).
+                    # the inflow that funds its own contribution (no debt).
                     free_cash_invested=self.free_cash,
                     # Issue #137: surface the year-0 deployment-lag carry cost on
                     # the year-0 result (this is the monthly path's year-0 step).
