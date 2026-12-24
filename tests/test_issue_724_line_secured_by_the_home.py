@@ -4,6 +4,8 @@ Issue #723: a home sale dated before the projection starts is refused.
 Every expected amount is calculated by hand. See ``calculator_household``.
 """
 
+from types import SimpleNamespace
+
 import pytest
 
 from calculator_household import (
@@ -11,6 +13,8 @@ from calculator_household import (
     money, net_worth, run, sell_the_home,
 )
 from contract_errors import ContractAdaptationError
+from rule_registry import YearWorkingState
+from rules_superficial_loss import apply_superficial_loss
 
 TIME_STEPS = pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
 LIMIT = 50_000
@@ -111,6 +115,37 @@ def test_a_sale_that_brings_less_than_the_mortgage(time_step):
         HOME - costs - kept.mortgage_balance, abs=0.01)
     assert sold.total_debt == 0
     assert net_worth(sold) - net_worth(kept) == pytest.approx(HOME - costs, abs=0.01)
+
+
+@TIME_STEPS
+def test_a_sale_that_costs_more_than_it_brings_is_not_a_purchase(time_step):
+    """The investments lose a third of what they cost, and pay part of the bills.
+
+    Nothing is bought, so no loss is denied. Each year's loss waits a year.
+    """
+    doc = sell_the_home(household(loans=[home_loan()]))
+    next(p for p in doc['properties'] if p['kind'] == 'principal')['sale']['selling_costs'] = 640_000
+    for account in doc['accounts']:
+        account['balance'] = money(0 if account['kind'] == 'tfsa' else 600_000)
+        if account['kind'] == 'non_reg':
+            account['acb'] = 900_000
+    results = run(doc, time_step=time_step)
+    before, sold = results[SELL - 1], results[SELL]
+    assert sold.principal_sale_proceeds_invested < 0
+    assert before.superficial_loss_pended > 0 and sold.superficial_loss_pended > 0
+    assert sold.superficial_loss_denied == 0
+    assert sold.superficial_loss_released == before.superficial_loss_pended
+    assert results[SELL + 1].superficial_loss_released == sold.superficial_loss_pended
+
+
+def test_a_contribution_smaller_than_the_missing_money_is_still_a_purchase():
+    """The loss of 20,000 and the 7,000 from the year before are both denied."""
+    ws = YearWorkingState(non_reg_alloc=10_000, principal_sale_proceeds_invested=-30_000,
+                          solvency_realized_gain=-20_000)
+    ws.opening_superficial_loss_pending = [{'amount': 7_000, 'year': SELL - 1}]
+    apply_superficial_loss(ws, SimpleNamespace(
+        config=config(household()), calendar_year=SELL))
+    assert ws.superficial_loss_denied == 27_000
 
 
 @pytest.mark.parametrize('loans', [

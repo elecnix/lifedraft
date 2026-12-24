@@ -74,7 +74,8 @@ def _map_principal_sale(principal: Optional[Dict], mortgage: Optional[Dict],
     non-principal mortgage is not in the amortization schedule). The debt
     discharged at the principal's sale is the LIVE year-N balance the rule
     reads off `YearWorkingState` (`new_mortgage_balance` / `new_heloc_balance`
-    / `new_sm_heloc`), not a config-time snapshot -- carrying a snapshot here
+    / `new_sm_heloc`, and `new_credit_facility_balance` when the home secures the
+    separate line), not a config-time snapshot -- carrying a snapshot here
     would under-state the retired debt (the mortgage has amortized down) and
     break the conservation identity.
     """

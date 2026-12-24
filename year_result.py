@@ -291,7 +291,7 @@ class YearResult:
     # PRINCIPAL residence, the PRE-apportioned capital-gains tax (T, already
     # netted out of P_net), the pre-inclusion realized gain (for the AMT
     # base), and the secured debt discharged at the sale (mortgage + HELOC +
-    # SM-HELOC + the separate line it secures -- the debt leg of the
+    # SM-HELOC + the separate line the home secures -- the debt leg of the
     # net_assets conservation identity). The
     # principal's value is NOT in total_assets (it flows via house_value /
     # charge math), so the conservation identity is on NET_ASSETS

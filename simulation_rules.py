@@ -258,14 +258,16 @@ RULE_ORDER: tuple = (
     # sm_heloc (LTV/charge math), NOT via config.properties -- so Bite B's
     # `property_disposition` rule cannot sell it (the principal is excluded
     # from _map_owned_properties). This rule runs AFTER `mortgage` (to read
-    # the amortized `new_mortgage_balance`), AFTER `margin_heloc_interest` /
+    # the amortized `new_mortgage_balance`), AFTER `credit_facility_interest` (the
+    # sale repays the line with its interest) / `margin_heloc_interest` /
     # `sm_readvance` / `sm_investment_growth` / `heloc_interest_servicing`
     # (so the HELOC/SM interest, readvance, and growth rules have set their
     # `new_*` values, and the SM investment -- a real asset that STAYS --
     # has grown), and BEFORE `rrsp_refund_heloc_paydown` / `fhsa` /
     # `retirement_drawdown` / `property_disposition` / `solvency`. In the sale
     # year AND every subsequent year, it force-zeros the discharged secured
-    # debt (`new_mortgage_balance`, `new_heloc_balance`, `new_sm_heloc`) so
+    # debt (`new_mortgage_balance`, `new_heloc_balance`, `new_sm_heloc`, and
+    # `new_credit_facility_balance` when the home secures that line) so
     # the home + its mortgage + any HELOC/SM/separate line secured against it
     # leave the balance sheet; in the sale year it ALSO computes the PRE-apportioned
     # disposition gain (reusing estate.tax_on_capital_gain_at_death +

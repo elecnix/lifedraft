@@ -409,14 +409,15 @@ def _principal_disposition_for(
     before the sale year (the rule's pre-sale no-op -- the home is held,
     nothing is discharged, no proceeds). When ``cal_year`` is the sale year OR
     any year after it, the debt is discharged (the home + its mortgage + any
-    HELOC/SM leave the balance sheet from the sale year on); the
+    HELOC/SM/separate line it secures leave the balance sheet from then on); the
     proceeds, tax, and gain are priced ONCE, in the sale year only.
 
     The principal's value is NOT in ``total_assets`` (it flows via
     ``house_value`` / LTV / charge math, not via ``property_equities``), so
     the discharged debt is the LIVE year-N balance read off
     ``YearWorkingState`` (``new_mortgage_balance`` / ``new_heloc_balance`` /
-    ``new_sm_heloc``), not a config-time snapshot -- the principal's mortgage
+    ``new_sm_heloc``, and ``new_credit_facility_balance`` when the home secures
+    the separate line), not a config-time snapshot -- the principal's mortgage
     AMORTIZES in the engine (unlike a non-principal property's static
     ``secured_share``), so a snapshot would under-state the retired debt and
     break the conservation identity. The gain (``value_share - acb_share``)
@@ -441,8 +442,9 @@ def _principal_disposition_for(
         # Pre-sale: the home is held, nothing is discharged, no proceeds.
         return {'discharged_debt': 0.0, 'disposition_tax': 0.0,
                 'realized_gain': 0.0, 'p_net': 0.0}
-    # The home + its mortgage + any HELOC/SM secured against it leave the
-    # balance sheet from the sale year on. The discharged debt is the LIVE
+    # The home + its mortgage + any HELOC/SM/separate line secured against it
+    # leave the balance sheet from the sale year on (the caller adds the separate
+    # line to `heloc_balance`). The discharged debt is the LIVE
     # year-N balance (the mortgage amortizes; a config snapshot would be
     # wrong). The SM HELOC (readvance line) is secured against the same
     # charge and is discharged alongside the mortgage.
@@ -507,9 +509,10 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ``total_assets``), so Bite B's ``property_disposition`` rule cannot sell
     it -- the principal's sale is a separate disposition with its own rule.
     When the principal's declared ``sale`` reaches its sale calendar year,
-    the home + its mortgage + any HELOC/SM secured against it LEAVE the
-    balance sheet: this rule force-zeros ``new_mortgage_balance``,
-    ``new_heloc_balance``, and ``new_sm_heloc`` (the sale repaid them), and the net proceeds
+    the home + its mortgage + any HELOC/SM/separate line secured against it LEAVE
+    the balance sheet: this rule force-zeros ``new_mortgage_balance``,
+    ``new_heloc_balance``, ``new_sm_heloc``, and ``new_credit_facility_balance``
+    when the home secures it (the sale repaid them), and the net proceeds
     ``P_net = value_share - discharged_debt - selling_costs - T`` are
     INVESTED into the non-registered account POST-GROWTH (establishing fresh
     ACB), the realized gain is surfaced for reporting, and the disposition
@@ -549,7 +552,8 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     AFTER ``non_reg_growth`` -- so P_net does not compound in the sale year,
     and the year-N identity holds exactly) and BEFORE ``solvency`` (so the
     invested non-reg is on the balance sheet the waterfall reads). The rule
-    runs AFTER ``mortgage`` / ``margin_heloc_interest`` / ``sm_readvance`` /
+    runs AFTER ``mortgage`` / ``credit_facility_interest`` (the sale repays the
+    line with its interest) / ``margin_heloc_interest`` / ``sm_readvance`` /
     ``sm_investment_growth`` / ``heloc_interest_servicing`` so the
     HELOC/SM interest, readvance, and growth rules have set their ``new_*``
     values and the SM investment (a real asset that STAYS) has grown; it
@@ -609,8 +613,8 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         start_year=ctx.config.start_year)
     discharged_debt = figures['discharged_debt']
     # Force-zero the discharged secured debt: the home + its mortgage + any
-    # HELOC/SM secured against it leave the balance sheet from the sale year
-    # on. In the sale year, the schedule still has a balance left to repay.
+    # HELOC/SM/separate line secured against it leave the balance sheet from the
+    # sale year on. In the sale year, the schedule still has a balance left to repay.
     ws.new_mortgage_balance = 0.0
     ws.new_heloc_balance = 0.0
     ws.new_sm_heloc = 0.0

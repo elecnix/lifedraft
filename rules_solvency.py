@@ -801,7 +801,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         return False
 
     # Issue #689: the undrawn ROOM left on the credit facility, AFTER this
-    # year's interest capitalization above -- $0 whenever no line_of_credit
+    # year's interest (the `credit_facility_interest` rule) -- $0 whenever no line_of_credit
     # was declared (credit_facility_limit defaults to 0.0, DP#32) and
     # correctly shrinking in a later shock year if an earlier one already
     # drew part of it. A household that never declared this facility gets

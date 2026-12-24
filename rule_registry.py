@@ -1115,8 +1115,8 @@ class YearWorkingState:
 
     # ── principal_disposition rule (issue #956 bite E, DP#26) ──
     # A declared mid-horizon SALE of the PRINCIPAL residence settles in its
-    # sale year: the home + its mortgage + any HELOC/SM secured against it
-    # leave the balance sheet, and the net proceeds (gross value less the
+    # sale year: the home + its mortgage + any HELOC/SM/separate line secured
+    # against it leave the balance sheet, and the net proceeds (gross value less the
     # discharged debt, selling costs, and the PRE-apportioned disposition
     # tax) are invested into non-reg POST-GROWTH. The principal's value is
     # NOT in total_assets (it flows via house_value/LTV/charge math, not via
