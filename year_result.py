@@ -497,7 +497,7 @@ class YearResult:
     # zero, never an assumed-away one (DP#32).
     emergency_reserve_months_covered: float = 0.0
     # The account the reserve was set aside in, which decides its tax at death
-    # (#774): 'rrsp' is the primary's, 'fhsa' and 'fhsa_spouse' say whose FHSA.
+    # (#774): 'rrsp' is the primary's and 'rrsp_spouse' the spouse's, for example.
     # None when it is held outside every declared account.
     emergency_reserve_held_in: Optional[str] = None
 

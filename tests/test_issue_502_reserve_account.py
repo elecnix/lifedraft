@@ -135,7 +135,7 @@ def test_a_zero_month_reserve_in_the_wrong_kind_is_refused_at_load(tmp_path):
     ("p1_tfsa", "tfsa"),
     ("p2_tfsa", "tfsa_spouse"),   # #643: the spouse's TFSA is its own pot
     ("p1_rrsp", "rrsp"),
-    ("p2_fhsa", "fhsa"),
+    ("p2_fhsa", "fhsa_spouse"),   # #602: and so are their RRSP and FHSA
     ("joint_nonreg", "non_reg"),
 ])
 def test_a_reserve_in_a_hostable_account_still_loads(
@@ -158,6 +158,8 @@ def test_the_contracts_host_kinds_are_exactly_the_engines():
     ``SimState.initial``, and a host kind the contract refuses would make a
     working declaration unreachable."""
     # 'tfsa_spouse' is not a document kind -- it is the internal name #643
-    # gives the spouse's TFSA pot once the account's owner is resolved.
-    engine_kinds = simulation_state._RESERVE_HOST_KINDS - {"tfsa_spouse"}
+    # gives the spouse's TFSA pot once the account's owner is resolved. The
+    # RRSP and the FHSA have one too (#602).
+    engine_kinds = simulation_state._RESERVE_HOST_KINDS - {
+        "tfsa_spouse", "rrsp_spouse", "fhsa_spouse"}
     assert contract_assumptions._RESERVE_HOST_ACCOUNT_KINDS == engine_kinds
