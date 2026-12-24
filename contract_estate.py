@@ -48,8 +48,7 @@ _REGISTERED_KINDS = frozenset({"rrsp", "spousal_rrsp", "rrif", "lira", "lif",
 
 def _weighted_rolled_fraction(doc: Dict, person_id: Optional[str],
                               kinds, overrides: Dict[str, bool],
-                              default_rollover: bool,
-                              when_empty: float = 0.0) -> float:
+                              default_rollover: bool) -> float:
     """The balance-weighted fraction of ``person_id``'s accounts of ``kinds``
     that actually roll to the surviving spouse.
 
@@ -60,13 +59,14 @@ def _weighted_rolled_fraction(doc: Dict, person_id: Optional[str],
     end -- so it is folded in here, by balance, and the estate model consumes a
     FRACTION rather than a flag (see EstatePlan's docstring).
 
-    Returns ``when_empty`` when the person holds nothing of these kinds at the start.
-    An FHSA can be filled later, so it then follows the household's choice (#774).
+    An account can be empty at the start and filled later. When they all are, each
+    counts by the person's share of it, with its own override. With no such account
+    declared, the household's choice applies (#776).
     """
     if person_id is None:
         return 0.0
-    total = 0.0
-    rolled = 0.0
+    total = rolled = 0.0
+    shares = shares_rolled = 0.0
     for acc in doc.get("accounts", []):
         if acc["kind"] not in kinds:
             continue
@@ -75,14 +75,18 @@ def _weighted_rolled_fraction(doc: Dict, person_id: Optional[str],
             continue
         amount = acc["balance"]["amount"] * share
         total += amount
+        shares += share
         # DP#32: `in` (explicit presence), never `or`/truthiness -- an override
         # declaring `false` must not read as "no override".
         rolls = overrides[acc["id"]] if acc["id"] in overrides else default_rollover
         if rolls:
             rolled += amount
-    if total <= 0:
-        return when_empty
-    return rolled / total
+            shares_rolled += share
+    if total > 0:
+        return rolled / total
+    if shares > 0:
+        return shares_rolled / shares
+    return float(default_rollover)
 
 
 def _family_pre_designations(doc: Dict, couple: List[str],
@@ -301,8 +305,7 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
     registered_rolled = _weighted_rolled_fraction(
         doc, first_id, _REGISTERED_KINDS, overrides, default_rollover)
     fhsa_rolled = _weighted_rolled_fraction(
-        doc, first_id, {"fhsa"}, overrides, default_rollover,
-        when_empty=float(default_rollover))
+        doc, first_id, {"fhsa"}, overrides, default_rollover)
     non_reg_rolled = _weighted_rolled_fraction(
         doc, first_id, {"non_reg"}, overrides, default_rollover)
 
