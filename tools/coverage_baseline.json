@@ -40,7 +40,7 @@
     "countries/canada/cashout_optimizer.py": 5,
     "countries/canada/cca.py": 0,
     "countries/canada/claiming_age_optimizer.py": 9,
-    "countries/canada/cpp_estimator.py": 5,
+    "countries/canada/cpp_estimator.py": 4,
     "countries/canada/cpp_sharing.py": 9,
     "countries/canada/debt.py": 5,
     "countries/canada/earned_income.py": 0,
