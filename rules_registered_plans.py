@@ -15,9 +15,9 @@ from rule_registry import RuleContext, YearWorkingState, rule
 from rules_growth import _blended_pot_rate, _record_foreign_withholding_tax
 
 
-# The household has one LIF pot, which no longer knows who owns it. Until #602
-# brings the owner back, its forced minimum is the first adult's: everything
-# below takes the owner as given. Two older places assume the same owner, for a
+# The household's LIF is stored under its owner's id when one adult owns it, but
+# no rule reads that id yet: until a later step of #602, its forced minimum is
+# the first adult's, and everything below takes that as given. Two older places assume the same owner, for a
 # discretionary draw (retirement_transition._KEY_OWNER) and for the tax at death
 # (objective.py), so #602 has to change all three.
 _LIF_OWNER = 'primary'

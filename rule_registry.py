@@ -1200,8 +1200,8 @@ class YearWorkingState:
         ws.opening_deduct_later_first_claim_income = canada.get('deduct_later_first_claim_income', 0)
         ws.opening_deduct_later_total_deducted = canada.get('deduct_later_total_deducted', 0)
         ws.opening_heloc_rrsp_paydown = canada.get('heloc_rrsp_paydown', 0)
-        # Issue #700/#643/#704: the single-slot compute reads the primary's
-        # FHSA/LIRA/LIF (slot 0) from the per-adult store. The further owners'
+        # Issue #700/#643/#704: the single-slot compute reads the first
+        # owner's FHSA/LIRA/LIF (slot 0) from the per-adult store. The further owners'
         # FHSAs are carried whole and stepped by the same ``fhsa`` rule (#586).
         fhsa0 = adult_fhsa_slot(canada, 0)
         ws.opening_fhsa_balance = fhsa0['balance']
