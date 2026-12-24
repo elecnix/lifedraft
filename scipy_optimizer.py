@@ -112,6 +112,7 @@ class ScipyOptimizer(Optimizer):
         Returns:
             List with one ScipyResult containing optimal parameters
         """
+        self._check_runnable(self.base_config)
         objective = objective or MAX_NET_BENEFIT
         strategy = (strategies[0] if strategies else STRATEGY_BALANCED)
 

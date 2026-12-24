@@ -94,13 +94,15 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
                     + ws.solvency_realized_gain
                     + ws.heloc_servicing_realized_gain
                     + ws.loan_prepayment_realized_gain)
-    # Fast no-op: with no realized gain AND no minimum-tax credit carried in,
-    # neither a new minimum-tax assessment nor a recovery is possible (a year
+    # Fast no-op: with no realized gain, no deduction that is partly added back
+    # (carrying charges, prior losses, moving expenses) AND no minimum-tax
+    # credit carried in, neither a new minimum-tax assessment nor a recovery is possible (a year
     # with no gain has AMTI == regular taxable income, so the minimum cannot
     # exceed regular tax; with no opening credit there is nothing to recover).
     # The golden household hits this every one of its 46 years (DP#32).
     if realized_gain <= 0 and ws.sm_interest_deduction <= 0 \
             and ws.federal_non_capital_loss_deducted <= 0 \
+            and ctx.moving_expenses_deducted <= 0 \
             and not ctx.amt_credit_opening and not ctx.qc_imr_credit_opening:
         return False
 

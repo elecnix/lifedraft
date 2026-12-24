@@ -33,9 +33,9 @@ def claimed_moving_expenses(member: Dict[str, Any], sim_year: int) -> float:
     """The moving expenses this member DECLARES for calendar ``sim_year``.
 
     Reads ``member['moving_expenses']``, a list of ``{year, amount}`` records.
-    An absent block is zero. A year with no
-    matching record contributes zero rather than the previous year's amount:
-    the deduction is claimed in the year of the move, not every year after it.
+    An absent block is zero. A year with no matching record contributes zero
+    rather than the previous year's amount: the deduction is claimed in the
+    year of the move, not every year after it.
     """
     records = member.get('moving_expenses')
     if records is None:
@@ -87,8 +87,9 @@ def check_moving_expenses_runnable(members: List[Dict[str, Any]],
                 f"moving_expenses of the {role} is in {move['year']}, outside "
                 f"the projection {start_year}-{last_year}; it would never be "
                 f"deducted (issue #376, DP#32).")
-    if living_costs is None:
+    if living_costs is None or living_costs <= 0:
         raise ValueError(
-            "moving_expenses needs household_budget.living_costs: without it "
-            "the projection keeps no after-tax income, so the tax saved would "
-            "reach nothing (issue #376, DP#32).")
+            "moving_expenses needs household_budget.annual_living_costs above "
+            "0: without a budget the projection does not track after-tax "
+            "income every year, so the tax saved could reach nothing "
+            "(issue #376, DP#32).")
