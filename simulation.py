@@ -2046,7 +2046,12 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             deployable_lump, family_state,
             deductible_non_reg_first=ctx.config.refinance_advance_deductible_non_reg,
         )
-        annual_alloc = engine.allocate(family_state)
+        # Issue #584: the lump keeps its place first, and the year's savings see
+        # only the room it leaves. A saving with no room left follows the
+        # strategy's own path to the next account; allocated from the opening
+        # room, it would be dropped by the year step's clamp.
+        annual_alloc = engine.allocate(
+            _state_after_allocation(family_state, lump_alloc))
         lump_non_reg = lump_alloc.non_reg
         borrowed_investment = (
             lump_alloc.primary_rrsp + lump_alloc.spousal_rrsp + lump_alloc.spouse_rrsp

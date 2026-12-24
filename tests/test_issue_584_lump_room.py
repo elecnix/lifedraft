@@ -1,0 +1,182 @@
+"""Issue #584: the year's savings never claim room the year-0 lump sum filled.
+
+``simulate_year`` placed the lump sum, then allocated the year's savings from
+the room as it stood BEFORE the lump. The year step clamps each account to its
+real room and moves the overlap nowhere, so those savings were in no account at
+the end of the year.
+
+Every test drives ``FamilySimulation.run()``, or the optimizer that calls it
+(DP#11). Figures are fabricated round numbers (DP#4/DP#15).
+"""
+import copy
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import countries.canada  # noqa: F401 -- registers the Canada jurisdiction providers
+
+import optimize
+import simulation
+from countries.canada.rate_model import build_rate_path
+from simulation import FamilySimulation
+from simulation_config import SimulationConfig
+from strategy import AllocationStrategy
+from test_golden_trajectory_581 import golden_household_config
+from trajectory_invariants import assert_invariant
+
+LUMP = 50_000.0
+INCOME = 100_000.0
+SAVINGS = 12_000.0
+CHILD = {'name': 'child_a', 'birth_year': 2020}
+RESP_CEILING = 2_500.0
+PCTS = ('rrsp_pct', 'spousal_rrsp_pct', 'tfsa_pct', 'fhsa_pct', 'resp_pct', 'non_reg_pct')
+
+
+def _strategy(spousal_splitting=False, **pcts):
+    return AllocationStrategy(name='issue_584', spousal_splitting=spousal_splitting,
+                              **(dict.fromkeys(PCTS, 0.0) | pcts))
+
+
+def _config(*, primary=None, spouse=None, children=(), years=1, annual_return=0.0,
+            time_step='yearly', **extra):
+    def adult(role, room):
+        return {'role': role, 'birth_year': 1985, 'gross_income': 0.0,
+                'rrsp_room_accumulated': 0.0, 'tfsa_room_accumulated': 0.0} | room
+    members = [adult('primary', {'gross_income': INCOME} | (primary or {}))]
+    if spouse is not None:
+        members.append(adult('spouse', spouse))
+    # A one-dollar budget engages the solvency rule, the one that reports
+    # ``contributions_total``: what was booked after the room clamp.
+    return SimulationConfig(**({
+        'projection_years': years, 'start_year': 2026, 'time_step': time_step,
+        'savings_rate': SAVINGS / INCOME, 'living_costs': 1.0,
+        'investment_return': annual_return, 'non_reg_yield_rate': 0.0,
+        'house_value': 0.0, 'mortgage_balance': 0.0, 'mortgage_rate': 0.05,
+        'margin_available': 0.0, 'family_members': members,
+        'children': list(children)} | extra))
+
+
+def _first_year(strategy, *, lump_sum=LUMP, **config):
+    return FamilySimulation(_config(**config), strategy=strategy,
+                            use_readvanceable=False, lump_sum=lump_sum).run()[0]
+
+
+TFSA = _strategy(tfsa_pct=1.0)
+RRSP = _strategy(rrsp_pct=1.0)
+FHSA = _strategy(fhsa_pct=1.0)
+RESP = _strategy(resp_pct=1.0)
+
+
+@pytest.mark.parametrize('strategy, household, filled', [
+    pytest.param(TFSA, {'primary': {'tfsa_room_accumulated': LUMP}},
+                 {'primary_tfsa': LUMP}, id='tfsa'),
+    pytest.param(TFSA, {'primary': {'tfsa_room_accumulated': 25_000.0},
+                        'spouse': {'tfsa_room_accumulated': 25_000.0}},
+                 {'primary_tfsa': 25_000.0, 'spouse_tfsa': 25_000.0}, id='tfsa_couple'),
+    pytest.param(RRSP, {'primary': {'rrsp_room_accumulated': LUMP}},
+                 {'primary_rrsp': LUMP}, id='rrsp'),
+    # With no other target, 30% of the savings goes to the spouse's own RRSP.
+    pytest.param(_strategy(non_reg_pct=1.0),
+                 {'spouse': {'rrsp_room_accumulated': LUMP}},
+                 {'spouse_rrsp': LUMP}, id='rrsp_of_the_spouse'),
+    pytest.param(FHSA, {'primary': {'fhsa_room_accumulated': 8_000.0}},
+                 {'fhsa': 8_000.0}, id='fhsa'),
+])
+def test_savings_go_elsewhere_when_the_lump_filled_the_room(strategy, household, filled):
+    first = _first_year(strategy, **household)
+    assert first.contributions_total == pytest.approx(LUMP + SAVINGS)
+    placed = {k: v for k, v in first.contributions.items() if v}
+    assert placed == pytest.approx(
+        filled | {'non_reg': LUMP + SAVINGS - sum(filled.values())})
+
+
+def test_the_spousal_rrsp_shares_the_room_the_lump_used():
+    splitting = _strategy(spousal_splitting=True, rrsp_pct=0.5, spousal_rrsp_pct=0.5)
+    first = _first_year(splitting, primary={'rrsp_room_accumulated': LUMP}, spouse={})
+    assert first.contributions['primary_rrsp'] == pytest.approx(LUMP / 2)
+    assert first.contributions['spousal_rrsp'] == pytest.approx(LUMP / 2)
+    assert first.contributions['non_reg'] == pytest.approx(SAVINGS)
+    assert first.contributions_total == pytest.approx(LUMP + SAVINGS)
+
+
+def test_the_lump_and_the_savings_share_one_resp_ceiling():
+    first = _first_year(RESP, children=[CHILD])
+    assert first.contributions['resp'] == pytest.approx(RESP_CEILING)
+    assert first.contributions['non_reg'] == pytest.approx(
+        LUMP + SAVINGS - RESP_CEILING)
+    assert first.contributions_total == pytest.approx(LUMP + SAVINGS)
+
+
+@pytest.mark.parametrize('room, tfsa', [
+    pytest.param(LUMP + 20_000.0, LUMP + 6_000.0, id='room_for_all'),
+    pytest.param(LUMP + 6_000.0, LUMP + 6_000.0, id='room_for_the_savings_exactly'),
+    pytest.param(LUMP + 1_000.0, LUMP + 1_000.0, id='room_for_part_of_the_savings'),
+    pytest.param(LUMP, LUMP, id='filled_exactly'),
+    pytest.param(LUMP - 1_000.0, LUMP - 1_000.0, id='lump_larger_than_the_room'),
+    pytest.param(0.0, 0.0, id='no_room'),
+])
+def test_savings_use_only_the_room_the_lump_leaves(room, tfsa):
+    """One adult, so the strategy aims half of the 12,000 at the primary's TFSA."""
+    first = _first_year(TFSA, primary={'tfsa_room_accumulated': room})
+    assert first.contributions['primary_tfsa'] == pytest.approx(tfsa)
+    assert first.contributions['non_reg'] == pytest.approx(LUMP + SAVINGS - tfsa)
+    assert first.contributions_total == pytest.approx(LUMP + SAVINGS)
+
+
+def test_the_optimizer_scores_a_run_that_books_every_dollar(monkeypatch):
+    runs = []
+    real_run = simulation.FamilySimulation.run
+
+    def recording_run(self):
+        runs.append(real_run(self))
+        return runs[-1]
+
+    monkeypatch.setattr(simulation.FamilySimulation, 'run', recording_run)
+    config = _config(primary={'tfsa_room_accumulated': LUMP}, house_value=600_000.0,
+                     mortgage_balance=100_000.0, margin_available=LUMP)
+    evaluated = optimize.evaluate_strategy_with_simulation(
+        name='tfsa', strategy=TFSA, config=config, lump_sum=LUMP,
+        use_readvanceable=False,
+        rate_path=build_rate_path('flat', 0.05, 5, 'fixed', [0.05], projection_years=1))
+    assert runs, "non-vacuity: the optimizer must run the engine"
+    assert runs[0][0].contributions_total == pytest.approx(LUMP + SAVINGS)
+    assert evaluated['year_by_year'][0]['contributions']['non_reg'] == pytest.approx(SAVINGS)
+
+
+# ── The class of defect: every allocated dollar is booked or reported ───────
+
+def _golden(time_step, lump_sum):
+    d = copy.deepcopy(golden_household_config())
+    d['assumptions']['time_step'] = time_step
+    d['household_budget'] = {'annual_living_costs': 1.0}
+    cfg = SimulationConfig.from_dict(d)
+    cfg.living_costs = 1.0
+    return FamilySimulation(cfg, use_readvanceable=False, lump_sum=lump_sum).run()
+
+
+@pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
+@pytest.mark.parametrize('lump_sum', [0.0, 100_000.0])
+def test_the_golden_household_books_or_reports_every_allocated_dollar(time_step, lump_sum):
+    results = _golden(time_step, lump_sum)
+    assert all(r.solvency_engaged for r in results), "non-vacuity"
+    assert_invariant('contributions_booked_or_refused', results, {'start_year': 2026})
+
+
+@pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
+@pytest.mark.parametrize('strategy', [
+    pytest.param(s, id=i) for i, s in
+    (('tfsa', TFSA), ('rrsp', RRSP), ('fhsa', FHSA), ('resp', RESP))])
+def test_every_allocated_dollar_is_booked_or_reported_every_year(time_step, strategy):
+    config = _config(
+        years=10, annual_return=0.05, time_step=time_step, children=[CHILD],
+        primary={'tfsa_room_accumulated': 10_000.0, 'rrsp_room_accumulated': 10_000.0,
+                 'fhsa_room_accumulated': 8_000.0},
+        spouse={'tfsa_room_accumulated': 5_000.0, 'rrsp_room_accumulated': 5_000.0})
+    results = FamilySimulation(config, strategy=strategy, use_readvanceable=False,
+                               lump_sum=LUMP).run()
+    assert all(r.solvency_engaged for r in results), "non-vacuity"
+    assert_invariant('contributions_booked_or_refused', results, {'start_year': 2026})
