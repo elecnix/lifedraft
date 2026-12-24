@@ -66,6 +66,13 @@ def _income_scenario_cfg():
     ])
 
 
+def _short(doc):
+    """``doc`` over about ten years, to rank faster. Every declared option stays,
+    but nobody retires by then, so the withdrawal orders aren't searched."""
+    doc["decisions"]["horizon"]["until_age"] = 56
+    return doc
+
+
 def _structure_cfg():
     """Same (refinance option x structure) fixture as test_issue_687."""
     from test_issue_687_mortgage_structure import (
@@ -77,7 +84,7 @@ def _structure_cfg():
     doc = _two_gen_doc()
     doc["decisions"]["mortgage"]["structure_options"] = [
         ALL_MORTGAGE, READVANCEABLE, SPLIT_WITH_LINE]
-    return ic.to_internal_config(doc)
+    return ic.to_internal_config(_short(doc))
 
 
 def _property_funding_cfg():
@@ -90,7 +97,7 @@ def _property_funding_cfg():
         _add_rental,
         _cfg,
     )
-    base = _two_generation_subset(_load_example())
+    base = _short(_two_generation_subset(_load_example()))
     return _cfg(_add_rental(
         base, funding_options=[_ALL_CASH, _MORTGAGE_20, _MORTGAGE_50]))
 
@@ -103,7 +110,7 @@ def _borrow_to_invest_cfg():
         _btv_option("btv_50k", "Draw $50k", 50_000),
         _btv_option("btv_100k", "Draw $100k", 100_000),
     ]
-    return ic.to_internal_config(doc)
+    return ic.to_internal_config(_short(doc))
 
 
 # (dimension, cfg builder, dimension-specific kwargs). The kwargs ride
