@@ -167,6 +167,10 @@ def objective_cfg(config: SimulationConfig) -> Dict:
       - ``assumptions``: the RESP/capital-gains parameters compute_net_benefit
         prices.
       - ``family.members``: the members list (LSIF, CG-leg income).
+      - ``assumptions.start_year``, ``property.appreciation_rate``,
+        ``property.principal_sale`` and ``properties``: what the home is worth at
+        the end, whether it was sold before, and the depreciation claimed on each
+        rental (#765).
       - ``property.house_value`` and ``tax.province``/``tax.start_year``: the
         estate path's house FMV and year-versioned terminal brackets (DP#20).
         ``start_year`` (not the terminal calendar year -- ``YearResult.year``
@@ -181,9 +185,13 @@ def objective_cfg(config: SimulationConfig) -> Dict:
             'capital_gains_inclusion': config.capital_gains_inclusion,
             'resp_eap_taxable_portion': config.resp_eap_taxable_portion,
             'resp_eap_tax_rate': config.resp_eap_tax_rate,
+            'start_year': config.start_year,
         },
         'family': {'members': config.family_members},
-        'property': {'house_value': config.house_value},
+        'property': {'house_value': config.house_value,
+                     'appreciation_rate': config.appreciation_rate,
+                     'principal_sale': config.principal_sale},
+        'properties': config.properties,
         'tax': {'province': config.province, 'start_year': config.start_year},
         'estate': config.estate_data,
     }
