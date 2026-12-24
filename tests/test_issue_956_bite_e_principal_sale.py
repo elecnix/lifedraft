@@ -298,9 +298,7 @@ class ConservationIdentityHoldsExactly(unittest.TestCase):
     def test_secured_debt_zero_from_sale_year_on(self):
         """The home + its mortgage + any HELOC/SM secured against it leave the
         balance sheet from the sale year on: mortgage_balance and
-        heloc_balance are 0 in the sale year AND every subsequent year (the
-        amortization schedule's scheduled end_balance does not resurrect a
-        paid-off mortgage -- the rule force-zeros it every post-sale year)."""
+        heloc_balance are 0 in the sale year AND every subsequent year."""
         for i in range(_SALE_YEAR_INDEX, len(self.sell)):
             self.assertEqual(
                 self.sell[i].mortgage_balance, 0.0,
@@ -606,8 +604,7 @@ class ConservationHoldsAcrossBothLegs(unittest.TestCase):
         """The helper returns discharged_debt = (live balances, which are 0
         post-sale since the rule zeroed them last year) and no proceeds/tax/
         gain for a year AFTER the sale year (the sale settled once, in its
-        sale year; post-sale years only re-zero the debt so the amortization
-        schedule's scheduled balance does not resurrect a paid-off mortgage)."""
+        sale year; post-sale years have none left)."""
         sale = {
             'year': 2031, 'selling_costs': 30_000.0,
             'owner_roles': {'primary': 0.5, 'spouse': 0.5},
@@ -689,62 +686,25 @@ class RuleFiresAndIsRegistered(unittest.TestCase):
         self.assertIn('principal_disposition', RULE_ORDER)
 
     def test_rule_has_observable_effect(self):
-        """The rule changes the engine output: a sale household's sale-year
-        total_assets DIFFERS from the same household with the rule disabled.
-        Disabling the rule (monkey-patching RULES to a no-op) should leave the
-        sale household's sale-year total_assets WITHOUT the invested proceeds
-        -- a money-LOSING path the rule exists to prevent. This is the
-        output-depends-on-it test the spec requires (DP#18)."""
+        """With the rule, the sale repays the mortgage and invests the rest.
+        Without it, the debt would vanish unpaid, and the engine refuses the
+        run (DP#18, #708)."""
         import rule_registry
+        from trajectory_invariants import InvariantBreachedError
         base = _base_doc()
         sell = _run(_add_principal_sale(base, _SALE_2031))
-        n = _SALE_YEAR_INDEX
+        self.assertGreater(
+            sell[_SALE_YEAR_INDEX].principal_sale_proceeds_invested, 0.0)
+        self.assertEqual(sell[_SALE_YEAR_INDEX].mortgage_balance, 0.0)
         original = rule_registry.RULES['principal_disposition']
         try:
-            # Disable the rule -> the sale's proceeds are NOT invested and
-            # the mortgage/HELOC are NOT discharged (the amortization schedule
-            # keeps running); the household does NOT realize the home's value.
             rule_registry.RULES['principal_disposition'] = (
                 lambda ws, ctx: False)
-            sell_disabled = _run(_add_principal_sale(base, _SALE_2031))
+            with self.assertRaisesRegex(InvariantBreachedError,
+                                        'mortgage_conserves_principal'):
+                _run(_add_principal_sale(base, _SALE_2031))
         finally:
             rule_registry.RULES['principal_disposition'] = original
-        # With the rule: the sale-year total_assets includes the invested
-        # P_net (principal_sale_proceeds_invested > 0). Without the rule: no
-        # proceeds invested and the mortgage/HELOC stay (the household keeps
-        # the debt and never realizes the home's value).
-        self.assertGreater(
-            sell[n].principal_sale_proceeds_invested, 0.0,
-            "with the rule: the sale's net proceeds should be invested "
-            "(principal_sale_proceeds_invested > 0)")
-        self.assertEqual(
-            sell_disabled[n].principal_sale_proceeds_invested, 0.0,
-            "without the rule: no proceeds invested (the rule is what "
-            "invests them)")
-        # The sell household's sale-year NET_ASSETS is HIGHER with the rule
-        # (it realized the home's value less friction); without the rule the
-        # household keeps the off-sheet home AND the mortgage debt (the
-        # mortgage_balance stays > 0 without the rule).
-        # WITH the rule: the sale-year mortgage is DISCHARGED (0). WITHOUT the
-        # rule: the mortgage keeps amortizing (> 0). The rule is what
-        # discharges it -- the observable effect.
-        self.assertEqual(
-            sell[n].mortgage_balance, 0.0,
-            "with the rule: the sale-year mortgage is discharged (0)")
-        self.assertGreater(
-            sell_disabled[n].mortgage_balance, 0.0,
-            "without the rule: the mortgage keeps amortizing (the rule is "
-            "what discharges it at the sale)")
-        # The net_assets observable: WITH the rule the household realized the
-        # home's value (net_assets higher); WITHOUT the rule it did not.
-        sell_net = sell[n].total_assets - sell[n].total_debt
-        disabled_net = sell_disabled[n].total_assets - sell_disabled[n].total_debt
-        self.assertGreater(
-            sell_net, disabled_net,
-            "the rule has an observable effect: with it, the sale-year "
-            "net_assets is HIGHER (the home's value is realized less "
-            "friction); without it the household keeps the off-sheet home "
-            "AND the mortgage debt (net_assets lower)")
 
 
 # ──────────────────────────────────────────────────────────────────────────

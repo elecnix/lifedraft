@@ -73,9 +73,8 @@ key, and four checks decide a verdict from it: the estate check prices the
 deemed-disposition tax with it, ``check_rrif_minimum`` selects its
 year-versioned factor table by it, ``check_resp_winds_down`` compares an
 absolute ``wind_down_year`` against it, and ``check_mortgage_conserves_principal``
-compares it to the absolute ``principal_sale['year']`` to decide which years
-its ledger identity may exempt -- there a zero year skips the exemption and
-reports a false break. That last one decides only when a ``principal_sale`` is
+compares it to the absolute ``principal_sale['year']`` to find the year the sale
+repays the mortgage -- there a zero year never finds it and reports a false break. That last one decides only when a ``principal_sale`` is
 declared: with no disposition the year never decides, it only labels, so the
 check keeps running on the zero default rather than turning a real ledger test
 into a refusal. The question that finds them is not "who builds a tax
@@ -218,8 +217,8 @@ def run_path_ctx(config) -> Dict[str, Any]:
         # Issue #94: the run-path mortgage-conservation ledger identity needs
         # the OPENING mortgage balance (SimState.initial seeds it from the
         # config's mortgage_balance, which a cash-out refinance overlay has
-        # already sized) and the principal-sale declaration (so the check can
-        # exempt the disposition years rather than false-refuse a home sale).
+        # already sized) and the principal-sale declaration (so the check
+        # knows the year the sale repays it, and doesn't refuse a home sale).
         # Only supplied when a property is declared (mirroring how
         # 'total_secured_debt_within_charge_limit' no-ops on house_value == 0
         # -- a house_value of 0 means "no property declared", NOT "a $0
@@ -425,14 +424,10 @@ def check_mortgage_conserves_principal(results, ctx):
     year. Requires ``ctx['opening_mortgage_balance']``; a no-op without it.
 
     Discharge-aware (issue #94). A household that SELLS its principal
-    residence mid-horizon legitimately force-zeros the secured debt in the
-    sale year and every year after (``apply_principal_disposition``): the
-    balance drops to 0 and stays 0, NOT by amortization, while the
-    amortization *schedule* keeps producing a scheduled ``principal_paid``
-    (and ``principal_sale_discharged_debt`` reports the same scheduled
-    principal). A pure-ledger identity would read those post-sale years as a
-    conservation break and false-refuse a legitimate run -- so the check
-    skips every year from the sale on when ``ctx['principal_sale']`` is set.
+    residence mid-horizon repays the balance at the end of the sale year
+    (``apply_principal_disposition``), NOT by amortization. So when
+    ``ctx['principal_sale']`` is set, that year must end at 0 instead, and the
+    identity holds again in every later year: nothing owed, nothing paid (#708).
     Absence of the key (or a config with no principal sale -- the golden
     fixture) verifies the pure identity every year, exactly as before
     (byte-identical for every non-disposition household).
@@ -456,9 +451,9 @@ def check_mortgage_conserves_principal(results, ctx):
         start_year = ctx.get('start_year', 0)
     else:
         # With a sale the year DECIDES the verdict: `this_year` is compared to
-        # the absolute `principal_sale['year']` to decide which years the ledger
-        # identity may exempt. A zero year never reaches the sale year, so the
-        # exemption never fires and every post-sale year is reported as a break
+        # the absolute `principal_sale['year']` to find the year the sale
+        # repays the mortgage. A zero year never reaches it, so the repayment
+        # is reported as a break
         # -- the #553 defect with the opposite sign, a false refusal instead of
         # a silent pass, and the same cure (#553, DP#32).
         start_year = require_start_year(ctx, 'mortgage_conserves_principal')
@@ -466,12 +461,13 @@ def check_mortgage_conserves_principal(results, ctx):
     prev = opening
     for i, r in enumerate(results):
         this_year = start_year + i
-        # Issue #94: a principal disposition force-zeros the balance (and
-        # the schedule's principal continues to be booked straight to a paid-
-        # off mortgage) -- the ledged identity no longer holds BY DESIGN from
-        # the sale year on. Skip those years; they are verified by the
-        # disposition's own conservation (P_net + discharged_debt = V - costs).
-        if sale_year is not None and this_year >= sale_year:
+        # Issue #94: the sale repays the balance in its own year, on top of the
+        # year's principal, so nothing may be left at the end of it (#708).
+        if sale_year is not None and this_year == sale_year:
+            if abs(r.mortgage_balance) > tol:
+                violations.append(Violation(
+                    this_year, 'the home was sold but its mortgage was not repaid',
+                    r.mortgage_balance))
             prev = r.mortgage_balance
             continue
         expected = prev - r.mortgage_principal
