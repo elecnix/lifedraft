@@ -309,12 +309,8 @@ class DeploymentLagIntegrationTest(unittest.TestCase):
 
     def test_monthly_path_surfaces_year_0_carry(self):
         """Finding #2: the monthly fold's per-year loop must surface the year-0
-        deployment-lag carry on results[0], mirroring the yearly path. The
-        monthly path's pre-projection step computes a year-0 result0 that is
-        NOT appended (it only deploys the lump), so without threading the carry
-        into the per-year loop's simulate_year_pure call the first appended
-        result would carry deployment_lag_cost=0.0 even when a carry was
-        applied -- the cost would be paid but invisible. carry =
+        deployment-lag carry on results[0], mirroring the yearly path. Without
+        it the cost would be paid but invisible. carry =
         100_000 * (0.06 - 0.0) * (6/12) = 3_000 (investment_return, not the
         mortgage rate)."""
         results = _run_cashout(

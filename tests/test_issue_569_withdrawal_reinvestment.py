@@ -105,7 +105,6 @@ def test_monthly_fold_reinvests_in_tfsa_rather_than_cash():
     rows = _run(
         _config(tfsa_room=PROCEEDS, time_step='monthly'), 'tfsa_pct')
 
-    # The monthly lump-sum pre-step is not appended as a YearResult, so assert
-    # its observable year-0 balance rather than its contribution audit row.
+    assert rows[0].contributions['primary_tfsa'] == pytest.approx(PROCEEDS)
     assert rows[0].primary_tfsa > PROCEEDS
     assert rows[0].non_reg_balance == pytest.approx(0.0)

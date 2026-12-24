@@ -331,7 +331,7 @@ def _step_child_accounts(prior_accounts: list, child_savings: list,
     once by ``child_room_accrual_for_year`` (TFSA opens at 18; RRSP accrues 18%
     of the child's earned income) and passed in parallel by index. This mirrors
     the adult path (room decremented, then re-accrued) exactly (DP#9). When
-    absent (a direct unit-test caller / the year-0 pre-step), each accrual is
+    absent (a direct unit-test caller), each accrual is
     0.0 -- room is carried forward decrement-only, byte-identical to bite 2.
 
     A child with no savings AND no room yields an all-zero step -- the loop
@@ -2215,9 +2215,8 @@ class YearInputs:
     # ({'tfsa','fhsa','rrsp','non_reg': pct}). When provided, each child's OWN
     # income funds contributions into the child's OWN accounts, which grow this
     # year (see _step_child_accounts). None means "do not model children this
-    # call" -- the signal the year-0 lump-sum PRE-step (monthly path) and
-    # direct unit-test callers use so children are grown exactly ONCE per
-    # projection year, by the real per-year fold step, never double-counted.
+    # call" -- the signal direct unit-test callers use; both time steps pass
+    # the targets on every projection year.
     child_allocation_pcts: Optional[Dict[str, float]] = None
     # Epic #841 bite 3: per-child parent->child GIFT funding for this year
     # (aligned to config.children by index), already capped to each child's
@@ -2290,10 +2289,8 @@ def _carried_gis_countable_income(opening_canada: dict, year: int) -> Optional[f
 
     * ``year == 0``, whatever the state carries. The projection has no prior
       year at index 0. The gate is structural rather than "value is None"
-      because ``_run_monthly``'s year-0 lump-sum / free-cash PRE-step (#278)
-      calls ``simulate_year_pure(year=0)`` before the real year-0 step and so
-      hands it a state that already carries the pre-step's value; that value
-      is not a prior year and must not seed year-0 GIS.
+      so a caller that steps year 0 on a state already carrying a value cannot
+      seed year-0 GIS with it: whatever wrote that value was not a prior year.
     * the stored value is None at ``year > 0``: the state was never stepped
       (``_default_canada_state`` seeds None). Every engine fold threads the
       state ``simulate_year_pure`` returned, which always carries a float after
@@ -2692,10 +2689,9 @@ def simulate_year_pure(
     # A child is a first-class savings subject (#841): their OWN income funds
     # contributions into their OWN registered accounts, which grow this year
     # exactly as the adults' do. Gated on child_allocation_pcts being provided
-    # so children are grown ONCE per projection year, by the real per-year fold
-    # step -- the year-0 lump-sum PRE-step (monthly path) and direct unit-test
-    # callers pass None and leave the child accounts carried forward untouched
-    # (no double-count). When None, new_canada keeps the prior year's list by
+    # -- both time steps pass it on every projection year, while direct unit-test
+    # callers pass None and leave the child accounts carried forward untouched.
+    # When None, new_canada keeps the prior year's list by
     # reference (never mutated in place, like every other carried-forward nested
     # value here). This is bookkeeping, not a household aggregate: the child
     # balances are threaded but NOT summed into total_assets() -- the family

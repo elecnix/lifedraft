@@ -227,11 +227,10 @@ def test_year0_has_no_prior_year_on_every_fold(time_step, kw):
     assert results[1].gis_income > 0, "non-vacuity: GIS must start in year 1"
 
 
-def test_monthly_lump_sum_prestep_does_not_seed_year0_gis():
-    """_run_monthly runs a year-0 lump-sum PRE-step before the real year-0
-    step. That pre-step writes a countable income into the state it returns;
-    the real year-0 step must still see "no prior year", not the pre-step's
-    value (which would pay GIS in year 0)."""
+def test_monthly_lump_sum_does_not_seed_year0_gis():
+    """A monthly run that deploys a lump sum in year 0 still sees "no prior
+    year" there. It once ran an extra year-0 step whose countable income could
+    have paid GIS in year 0 (issue #278)."""
     cfg = SimulationConfig.from_dict(_retired_at_start_dict(time_step='monthly'))
     results = _sim(cfg, lump_sum=10_000.0).run()
     assert results[0].gis_income == 0.0

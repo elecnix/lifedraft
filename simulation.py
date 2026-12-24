@@ -2964,208 +2964,9 @@ class FamilySimulation:
         results = []
         state = self._state
         salary_growth = cfg.salary_growth
-        # Issue #674: looked up once, reused by both the year-0 lump-sum
-        # block and the per-year loop below.
+        # Issue #674: looked up once, reused by every year of the loop below.
         primary_member = next((m for m in cfg.family_members if m.get('role') == 'primary'), {})
         spouse_member = next((m for m in cfg.family_members if m.get('role') == 'spouse'), {})
-
-        # Process lump-sum at year 0 start (same as yearly path)
-        # Issue #914: the year-0 allocation fires for a borrowed lump sum OR
-        # for non-borrowed free cash (RESP-collapse/EAP proceeds) -- the monthly
-        # path must consume free_cash the same way the yearly fold does, or the
-        # two time-steps diverge (DP#9). Issue #569: free cash is now placed by
-        # the declared room-filling rule rather than forced to non-reg; only
-        # the borrowed lump sum counts in borrowed_investment, and free cash
-        # adds no debt or s.20(1)(c) tracing.
-        if (self.lump_sum > 0 or self.free_cash > 0) and state is not None:
-            # Issue #674: honour a dated income_segment covering the
-            # lump-sum's own calendar year (start_year) the same way the
-            # per-year loop below does -- a job-loss scenario whose window
-            # opens at year 0 must apply to the year-0 allocation too.
-            p_year = _member_year_income(self._primary_income, primary_member,
-                                         self.start_year, salary_growth, 0)
-            s_year = _member_year_income(self._spouse_income, spouse_member,
-                                         self.start_year, salary_growth, 0)
-            primary_income, primary_earned_income = p_year.income, p_year.earned
-            spouse_income, spouse_earned_income = s_year.income, s_year.earned
-            # Issue #530: the self-employment slice, so the year-0 lump's tax
-            # (below) prices the credits on the same real base the per-year loop
-            # does. Zero without a dated self_employment segment.
-            lump_p_self_emp, lump_s_self_emp = (
-                p_year.self_employment, s_year.self_employment)
-            primary_rate = marginal_rate(primary_income, self.brackets)
-            spouse_rate = marginal_rate(spouse_income, self.brackets) if spouse_income > 0 else 0
-            canada = state.jurisdiction_state.get('canada', {})
-            lump_state = FamilyState(
-                primary_income=primary_income,
-                spouse_income=spouse_income,
-                primary_marginal_rate=primary_rate,
-                spouse_marginal_rate=spouse_rate,
-                primary_rrsp_room=adult_rrsp_slot(canada, 0)[1],  # #700: per-adult own_room
-                spouse_rrsp_room=adult_rrsp_slot(canada, 1)[1],
-                primary_tfsa_room=adult_tfsa_slot(canada, 0)[1],  # #700: per-adult room
-                spouse_tfsa_room=adult_tfsa_slot(canada, 1)[1],
-                fhsa_room=adult_fhsa_total_room(canada) if self.has_fhsa else 0,  # #893: total household room
-                fhsa_lifetime_remaining=adult_fhsa_total_lifetime_remaining(canada) if self.has_fhsa else 0,
-                resp_eligible_children=0,
-                annual_savings=0,
-                bracket_gap=primary_rate - spouse_rate,
-            )
-            engine = StrategyEngine(self.strategy)
-            # Issue #792: honour a declared deductible-vs-registered advance
-            # split (None = today's registered-first internal optimization).
-            # Issue #137: a declared deployment lag's carry cost reduces the
-            # deployable principal at year 0 (the year-0-equivalent reduction).
-            # _lump_sum below stays the FULL borrowed lump so the year-0 purpose
-            # tracing is untouched; only the fill_room input is reduced. 0.0
-            # when no lag is declared (golden no-op). Finding #6: the carry is
-            # floored at zero before subtracting so a negative carry (parking
-            # earning more than the investment return) cannot inflate invested
-            # principal above the borrowed lump; the raw negative carry is still
-            # surfaced on the year-0 result for observability.
-            # Issue #139: the signed NET year-0 refinance-origination transaction
-            # cost/credit is subtracted (a net cost) at the SAME seam (reused,
-            # not reinvented). FLOORED at zero (max(..., 0.0)) so a net credit
-            # never inflates the deployable principal above the borrowed lump
-            # (DP#18 money conservation); the adapter routes any excess net
-            # credit as a year-0 savings cash flow instead. 0.0 when none
-            # declared (golden no-op, DP#32); installments and account_transfer_in
-            # flow as dated cash flows, not this seam.
-            deployable_lump = max(0.0, self.lump_sum - max(self.deployment_lag_cost, 0.0) - max(self.deployment_schedule_cost, 0.0) - max(self.transaction_cost_year0, 0.0))
-            lump_alloc = engine.fill_room(
-                deployable_lump, lump_state,
-                deductible_non_reg_first=self.config.refinance_advance_deductible_non_reg,
-            )
-            # Issue #569: the withdrawn cash is a second year-0 allocation and
-            # shares the SAME room as the borrowed lump. Reserve the lump's
-            # room first, then reinvest the proceeds through the declared
-            # room-filling rule; only its overflow reaches non-reg.
-            free_alloc = AllocationResult()
-            if self.free_cash > 0:
-                free_alloc, _ = _allocate_free_cash(
-                    engine, _state_after_allocation(lump_state, lump_alloc),
-                    self.free_cash)
-            
-            # Issue #286: the year-0 taxable income (employment + rental/loan
-            # income - s.20(1)(c) interest - CCA) the lump's RRSP deduction is
-            # valued against -- the same helpers, brackets and opening UCC the
-            # regular year-0 step below uses (DP#9: one spelling).
-            lump_brackets = self._get_year_brackets(self.start_year)
-            _lp_loan_inc, _ls_loan_inc, _lp_loan_ded, _ls_loan_ded = _private_loan_interest_for(
-                cfg, self.start_year, primary_member, spouse_member)
-            (_lp_rent_op, _ls_rent_op, _lp_rent_ded, _ls_rent_ded,
-             _lp_rent_cca, _ls_rent_cca, _) = _rental_income_for(
-                cfg, self.start_year, primary_member, spouse_member,
-                state.jurisdiction_state.get('canada', {}).get('rental_ucc', {}))
-            _l_extra_specs = _extra_adult_specs(
-                cfg, self.start_year, salary_growth, 0,
-                tax_year=self.start_year, provider=self.tax_provider)
-            (_l_income_by_role, _l_loan_by_role, _l_employment_by_role,
-             _l_self_employment_by_role) = _adult_maps(
-                primary_income, spouse_income,
-                (_lp_loan_inc + _lp_rent_op, _lp_loan_ded + _lp_rent_ded + _lp_rent_cca),
-                (_ls_loan_inc + _ls_rent_op, _ls_loan_ded + _ls_rent_ded + _ls_rent_cca),
-                lump_p_self_emp, lump_s_self_emp, _l_extra_specs)
-            lump_taxable = _income_tax_by_adult(
-                cfg, _l_income_by_role, _l_loan_by_role, lump_brackets,
-                employment_by_role=_l_employment_by_role,
-                self_employment_by_role=_l_self_employment_by_role,
-                tax_year=self.start_year, provider=self.tax_provider)
-
-            # Apply lump sum as year-0 allocation via simulate_year_pure
-            lump_allocations = lump_alloc.as_dict()
-            lump_allocations.pop('unused')
-            lump_allocations['resp'] = 0
-            if self.free_cash > 0:
-                for name in ('primary_rrsp', 'spousal_rrsp', 'spouse_rrsp',
-                             'primary_tfsa', 'spouse_tfsa', 'fhsa', 'non_reg'):
-                    lump_allocations[name] = (getattr(lump_alloc, name)
-                                              + getattr(free_alloc, name))
-                lump_allocations['resp'] = free_alloc.resp
-            lump_allocations.update({
-                '_primary_income': primary_income,
-                '_spouse_income': spouse_income,
-                # Issue #286: the RRSP deduction's taxable-income base for the
-                # lump's year-0 claim -- the SAME year-0 taxable income the
-                # regular year-0 step taxes (computed just above with the
-                # same helpers). The ledger's same-year cap stops the regular
-                # year-0 step from claiming this headroom a second time.
-                '_primary_taxable_income': lump_taxable['primary']['taxable_income'],
-                '_spouse_taxable_income': lump_taxable['spouse']['taxable_income'],
-                '_primary_earned_income': primary_earned_income,
-                '_spouse_earned_income': spouse_earned_income,
-                '_annual_savings': 0,
-                # Issue #850: this path's spelling of the same year-0 fact the
-                # yearly fold passes -- the borrowed lump's non-registered
-                # (income-producing, hence s.20(1)(c)-qualifying) portion, read
-                # off the SAME `fill_room` allocation. Here it is unambiguously
-                # the whole lump's non-reg share: this dict carries ONLY the
-                # lump-sum allocation, with no salary-funded savings mixed in.
-                '_lump_sum': self.lump_sum,
-                '_lump_non_reg': lump_alloc.non_reg,
-            })
-            lump_return = self.return_model.return_for_year(0)
-            result0, state = simulate_year_pure(
-                state=state,
-                year=0,
-                inputs=_build_year_inputs(
-                    calendar_year=self.start_year,  # issue #343: calendar year for date-computed gates
-                    allocations=lump_allocations,
-                    # Issue #513: this step only deploys the lump; the year's own
-                    # step below applies the year's loan prepayments, once.
-                    config=replace(cfg, loan_prepayments=[]),
-                    strategy=self.strategy,
-                    investment_return=lump_return,
-                    mortgage_rate=self.rate_path.get_rate(0),
-                    heloc_rate=self.heloc_path.get_heloc_rate(0, self.rate_path.rate_type),
-                    mortgage_data=self._get_mortgage_data(0),
-                    use_readvanceable=self.use_readvanceable,
-                    deduct_later=self.deduct_later,
-                    primary_marginal_rate=primary_rate,
-                    spouse_marginal_rate=spouse_rate,
-                    resp_data=None,
-                    fhsa_contribution=((lump_alloc.fhsa + free_alloc.fhsa)
-                                       if self.free_cash > 0 else lump_alloc.fhsa)
-                    if self.has_fhsa else 0.0,
-                    fhsa_annual_limit=self.tax_provider.get_fhsa_limit(self.start_year) if self.has_fhsa else None,
-                    rrsp_annual_limit=self.tax_provider.get_rrsp_limit(self.start_year),
-                    tfsa_annual_limit=self.tax_provider.get_tfsa_limit(self.start_year),
-                    non_reg_after_tax_return=self._get_non_reg_after_tax_return(
-                        0, primary_rate, lump_return),
-                    non_reg_after_tax_distribution_rate=_non_reg_after_tax_distribution_for(
-                        primary_rate,
-                        portfolio=self._portfolio,
-                        non_reg_yield_rate=self.config.non_reg_yield_rate,
-                        province=self.config.province),
-                    registered_wht_drag=_registered_wht_drag_for(self._portfolio),
-                    # Issue #679: every dollar of this lump is BORROWED (margin draw
-                    # + mortgage cash-out), so it is an inflow as well as an outflow.
-                    # The solvency rule is inert on this monthly path today (it never
-                    # receives living_costs, so it no-ops), but threading this now
-                    # means whoever wires the budget through here does not silently
-                    # reintroduce the false-ruin-on-leverage bug.
-                    borrowed_investment=(
-                        lump_alloc.primary_rrsp + lump_alloc.spousal_rrsp
-                        + lump_alloc.spouse_rrsp + lump_alloc.primary_tfsa
-                        + lump_alloc.spouse_tfsa + lump_alloc.fhsa + lump_alloc.non_reg
-                    ),
-                    # Issue #914: the non-borrowed free cash invested this year --
-                    # the inflow that funds its own contribution (no debt).
-                    free_cash_invested=self.free_cash,
-                    # Issue #137: surface the year-0 deployment-lag carry cost on
-                    # the year-0 result (this is the monthly path's year-0 step).
-                    deployment_lag_cost=self.deployment_lag_cost,
-                    # Issue #74: surface the year-0 staggered-deployment
-                    # schedule cost on the monthly path's year-0 step (mirrors
-                    # the yearly path's field).
-                    deployment_schedule_cost=self.deployment_schedule_cost,
-                    # Issue #139: surface the year-0 net refinance-origination
-                    # transaction cost/credit on the monthly path's year-0 step
-                    # too (mirrors the yearly path's field below).
-                    transaction_cost_year0=self.transaction_cost_year0,
-                ),
-            )
-            # Lump sum uses year 0 result; don't append to results (it's pre-projection)
 
         for year in range(cfg.projection_years):
             sim_year = self.start_year + year
@@ -3399,40 +3200,79 @@ class FamilySimulation:
                 cfg.children, getattr(cfg, 'gifts', []), child_savings_after_tax,
                 state.jurisdiction_state.get('canada', {}).get('child_accounts', []))
 
+            # Issue #534: the household's RESP ceiling for the YEAR, from each
+            # beneficiary's grant room (None without children).
+            _resp_split_weights = [
+                self.resp_calc.resp_split_weight(ch, sim_year)
+                for ch in self.resp_children
+            ]
+            _resp_ceiling = (
+                self.resp_calc.resp_household_ceiling(self.resp_children, sim_year)
+                if self.resp_children else None)
+
+            # What the year's allocations may use: every room at the opening of
+            # the year. The year-0 cash, the FHSA pass and the twelve months
+            # below all draw on this one budget.
+            _canada = state.jurisdiction_state.get('canada', {})
+            room_state = FamilyState(
+                primary_income=primary_income,
+                spouse_income=spouse_income,
+                primary_marginal_rate=primary_rate,
+                spouse_marginal_rate=spouse_rate,
+                primary_rrsp_room=adult_rrsp_slot(_canada, 0)[1],  # #700: per-adult own_room
+                spouse_rrsp_room=adult_rrsp_slot(_canada, 1)[1],
+                primary_tfsa_room=adult_tfsa_slot(_canada, 0)[1],  # #700: per-adult room
+                spouse_tfsa_room=adult_tfsa_slot(_canada, 1)[1],
+                fhsa_room=adult_fhsa_total_room(_canada) if self.has_fhsa else 0,  # #893: total household room
+                fhsa_lifetime_remaining=(
+                    adult_fhsa_total_lifetime_remaining(_canada) if self.has_fhsa else 0),
+                resp_eligible_children=sum(1 for c in self.resp_children if c.cesg_eligible(sim_year)),
+                resp_annual_match_cap=self.resp_calc.cesg_contribution_max(sim_year),  # #1046
+                resp_contribution_capacity=_resp_ceiling,
+                annual_savings=adult_annual_savings,
+                bracket_gap=primary_rate - spouse_rate,
+            )
+
+            # ── Year-0 cash: withdrawn registered money, then the borrowed lump ──
+            # Issue #278: placed here, inside the one real year 0, in the yearly
+            # path's order. It used to run a whole extra year-0 step, which grew
+            # every account and serviced every debt a second time. Each placement
+            # takes its room out of ``room_state``, so the savings allocated
+            # below cannot claim room the cash has already filled.
+            free_cash_alloc = lump_alloc = None
+            borrowed_investment = 0.0  # issue #679: the lump's own inflow
+            lump_non_reg = 0.0         # issue #850: its s.20(1)(c)-qualifying part
+            if year == 0 and self.free_cash > 0:
+                free_cash_alloc, room_state = _allocate_free_cash(
+                    StrategyEngine(self.strategy), room_state, self.free_cash)
+            if year == 0 and self.lump_sum > 0:
+                # The carry (#137), schedule (#74) and net origination (#139)
+                # costs reduce what is DEPLOYED, never the debt; each is floored
+                # at zero so a gain cannot invest money nobody borrowed (see
+                # simulate_year's identical seam).
+                deployable_lump = max(0.0, self.lump_sum - max(self.deployment_lag_cost, 0.0) - max(self.deployment_schedule_cost, 0.0) - max(self.transaction_cost_year0, 0.0))
+                lump_alloc = StrategyEngine(self.strategy).fill_room(
+                    deployable_lump, room_state,
+                    deductible_non_reg_first=cfg.refinance_advance_deductible_non_reg,
+                )
+                room_state = _state_after_allocation(room_state, lump_alloc)
+                borrowed_investment = lump_alloc.total_allocated
+                lump_non_reg = lump_alloc.non_reg
+
             # FHSA is an annual contribution — allocate it first from annual savings
             fhsa_contrib = 0.0
             if self.has_fhsa:
-                canada = state.jurisdiction_state.get('canada', {})
-                fhsa_state = FamilyState(
-                    primary_income=primary_income,
-                    spouse_income=spouse_income,
-                    primary_marginal_rate=primary_rate,
-                    spouse_marginal_rate=spouse_rate,
-                    primary_rrsp_room=adult_rrsp_slot(canada, 0)[1],  # #700: per-adult own_room
-                    spouse_rrsp_room=adult_rrsp_slot(canada, 1)[1],
-                    primary_tfsa_room=adult_tfsa_slot(canada, 0)[1],  # #700: per-adult room
-                    spouse_tfsa_room=adult_tfsa_slot(canada, 1)[1],
-                    fhsa_room=adult_fhsa_total_room(canada),  # #893: total household room
-                    fhsa_lifetime_remaining=adult_fhsa_total_lifetime_remaining(canada),
-                    resp_eligible_children=sum(1 for c in self.resp_children if c.cesg_eligible(sim_year)),
-                    resp_annual_match_cap=self.resp_calc.cesg_contribution_max(sim_year),  # #1046
-                    annual_savings=adult_annual_savings,
-                    bracket_gap=primary_rate - spouse_rate,
-                )
-                fhsa_engine = StrategyEngine(self.strategy)
-                fhsa_alloc = fhsa_engine.allocate(fhsa_state)
-                fhsa_contrib = fhsa_alloc.fhsa
+                # RESP capacity None: this pass has always sized the FHSA against
+                # the base-match ceiling, and only its FHSA amount is kept.
+                fhsa_contrib = StrategyEngine(self.strategy).allocate(
+                    replace(room_state, resp_contribution_capacity=None)).fhsa
 
             # Issue #534: the RESP ceiling is an ANNUAL figure, so each
             # month may consume one twelfth of it. Applied whole (as the old
             # base-match cap was) a monthly run could allocate twelve times
             # the annual capacity.
-            _resp_split_weights = [
-                self.resp_calc.resp_split_weight(ch, sim_year)
-                for ch in self.resp_children
-            ]
             _month_resp_ceiling = (
-                self.resp_calc.resp_household_ceiling(self.resp_children, sim_year) / 12.0
+                room_state.resp_contribution_capacity / 12.0
                 if self.resp_children else None)
 
             # Monthly savings after deducting annual FHSA contribution
@@ -3446,25 +3286,18 @@ class FamilySimulation:
                      'resp': 0, 'non_reg': 0}
             
             for month in range(12):
-                _canada = state.jurisdiction_state.get('canada', {})
-                month_state = FamilyState(
-                    primary_income=primary_income,
-                    spouse_income=spouse_income,
-                    primary_marginal_rate=primary_rate,
-                    spouse_marginal_rate=spouse_rate,
-                    primary_rrsp_room=adult_rrsp_slot(_canada, 0)[1] - accum['primary_rrsp'] - accum['spousal_rrsp'],  # #700
-                    spouse_rrsp_room=adult_rrsp_slot(_canada, 1)[1] - accum['spouse_rrsp'],
-                    primary_tfsa_room=adult_tfsa_slot(_canada, 0)[1] - accum['primary_tfsa'],  # #700
-                    spouse_tfsa_room=adult_tfsa_slot(_canada, 1)[1] - accum['spouse_tfsa'],
+                month_state = replace(
+                    room_state,
+                    primary_rrsp_room=room_state.primary_rrsp_room - accum['primary_rrsp'] - accum['spousal_rrsp'],
+                    spouse_rrsp_room=room_state.spouse_rrsp_room - accum['spouse_rrsp'],
+                    primary_tfsa_room=room_state.primary_tfsa_room - accum['primary_tfsa'],
+                    spouse_tfsa_room=room_state.spouse_tfsa_room - accum['spouse_tfsa'],
                     fhsa_room=0,  # FHSA already allocated annually
                     fhsa_lifetime_remaining=0,
-                    resp_eligible_children=sum(1 for c in self.resp_children if c.cesg_eligible(sim_year)),
-                    resp_annual_match_cap=self.resp_calc.cesg_contribution_max(sim_year),  # #1046
                     # Issue #534: one twelfth of each beneficiary's annual
                     # capacity, so twelve months cannot exceed the year.
                     resp_contribution_capacity=_month_resp_ceiling,
                     annual_savings=monthly_savings,
-                    bracket_gap=primary_rate - spouse_rate,
                 )
                 month_engine = StrategyEngine(self.strategy)
                 month_alloc = month_engine.allocate(month_state)
@@ -3476,7 +3309,14 @@ class FamilySimulation:
                 accum['resp'] += month_alloc.resp
                 accum['non_reg'] += month_alloc.non_reg
             accum['fhsa'] = fhsa_contrib
-            
+
+            # Issue #278: the year-0 cash joins the year's own contributions, so
+            # the single step below books, grants and grows both once.
+            for cash_alloc in (free_cash_alloc, lump_alloc):
+                if cash_alloc is not None:
+                    for name in accum:
+                        accum[name] += getattr(cash_alloc, name)
+
             # ── Build allocations dict for pure function ──
             allocations = {
                 'primary_rrsp': accum['primary_rrsp'],
@@ -3496,6 +3336,11 @@ class FamilySimulation:
                 '_primary_earned_income': primary_earned_income,
                 '_spouse_earned_income': spouse_earned_income,
                 '_annual_savings': annual_savings,
+                # Issue #850: how much was borrowed and invested this year, and
+                # how much of it reached an income-producing use (see
+                # simulate_year's identical keys).
+                '_lump_sum': self.lump_sum if year == 0 else 0.0,
+                '_lump_non_reg': lump_non_reg,
             }
             
             # ── Compute RESP CESG/QESI grants ──
@@ -3575,7 +3420,7 @@ class FamilySimulation:
                     primary_marginal_rate=primary_rate,
                     spouse_marginal_rate=spouse_rate,
                     resp_data=resp_data if resp_data else None,
-                    fhsa_contribution=fhsa_contrib,
+                    fhsa_contribution=accum['fhsa'] if self.has_fhsa else 0.0,
                     fhsa_annual_limit=self.tax_provider.get_fhsa_limit(sim_year) if self.has_fhsa else None,
                     rrsp_annual_limit=rrsp_limit,
                     tfsa_annual_limit=tfsa_limit,
@@ -3619,11 +3464,15 @@ class FamilySimulation:
                     # (mirrors the annual path, DP#9).
                     primary_taxable_income=primary_taxable_income,
                     spouse_taxable_income=spouse_taxable_income,
+                    # Issues #679/#914: the inflows that fund the year-0 cash's
+                    # own contributions, so the solvency identity does not read
+                    # them as a shortfall (see simulate_year's identical block).
+                    borrowed_investment=borrowed_investment,
+                    free_cash_invested=(
+                        self.free_cash if year == 0 and self.free_cash > 0 else 0.0),
                     # Epic #841 bite 2 / issue #812: model each child's OWN accounts
                     # this year (DP#9: same targets, same fold step as the yearly
-                    # path). The year-0 lump-sum PRE-step above passes no such
-                    # targets, so a child's accounts grow exactly ONCE per year --
-                    # here, in this real per-year step.
+                    # path).
                     child_allocation_pcts={
                         'tfsa': self.strategy.child_tfsa_pct,
                         'fhsa': self.strategy.child_fhsa_pct,
@@ -3637,28 +3486,13 @@ class FamilySimulation:
                     # Issue #899 (part a): each additional accumulating adult's OWN
                     # end-of-year RRSP/TFSA (empty for a two-adult household).
                     extra_adult_accounts=extra_adult_accounts,
-                    # Issue #137 (finding #2): surface the year-0 deployment-lag
-                    # carry cost on this per-year step's result, mirroring the yearly
-                    # path (simulate_year's `deployment_lag_cost=ctx
-                    # .deployment_lag_cost if year == 0 else 0.0`). The monthly path's
-                    # pre-projection step computes a year-0 result0 that is NOT
-                    # appended (it only deploys the lump), so without this the first
-                    # appended result would carry deployment_lag_cost=0.0 even when a
-                    # carry was applied -- the cost would be paid but invisible.
+                    # Issues #137/#74/#139: surface the year-0 carry, schedule and
+                    # net origination costs on the year-0 result (see
+                    # simulate_year's identical fields).
                     deployment_lag_cost=(
                         self.deployment_lag_cost if year == 0 else 0.0),
-                    # Issue #74: surface the year-0 staggered-deployment schedule
-                    # cost on this per-year step's result, mirroring the yearly
-                    # path. The monthly path's pre-projection step computes a
-                    # year-0 result0 that is NOT appended, so this per-year loop
-                    # is where the year-0 schedule cost must surface.
                     deployment_schedule_cost=(
                         self.deployment_schedule_cost if year == 0 else 0.0),
-                    # Issue #139: surface the year-0 net refinance-origination
-                    # transaction cost/credit on this per-year step's result,
-                    # mirroring the yearly path. The monthly path's pre-projection
-                    # step computes a year-0 result0 that is NOT appended, so this
-                    # per-year loop is where the year-0 net cost must surface.
                     transaction_cost_year0=(
                         self.transaction_cost_year0 if year == 0 else 0.0),
                 ),
