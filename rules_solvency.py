@@ -814,16 +814,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     non_reg_drawn = drawn.get('non_reg', 0.0)
     if non_reg_drawn > 0:
+        # A sale takes the cost of what was sold, not the amount received: the
+        # average cost of the rest doesn't change (CRA guide T4037).
+        ws.new_nonreg_acb -= ws.new_nonreg_acb * (non_reg_drawn / ws.new_nonreg_bal)
         ws.new_nonreg_bal -= non_reg_drawn
-        # DP#19 ACB bookkeeping mirrors the existing convention used
-        # elsewhere in this fold (apply_retirement_drawdown, above): cost
-        # basis is reduced dollar-for-dollar with the withdrawal amount,
-        # floored at 0 -- not a proportional ACB reduction. The *reported*
-        # realized_gain (liquidation_waterfall.capital_gains_cost, folded
-        # into ws.solvency_realized_loss below) is still computed honestly
-        # from the pre-withdrawal gain fraction; only the account's own
-        # go-forward ACB bookkeeping follows the pre-existing convention.
-        ws.new_nonreg_acb = max(0.0, ws.new_nonreg_acb - non_reg_drawn)
 
     tfsa_drawn = drawn.get('tfsa', 0.0)
     if tfsa_drawn > 0:
