@@ -234,9 +234,13 @@ def _plan_warnings(row: RankedRow) -> str:
 
 
 def _print_declared_plans(ranking: Ranking, strategies: List[Dict],
-                          not_possible: Sequence[Dict]) -> None:
+                          not_possible: Sequence[Dict], refused: Sequence[Dict]) -> None:
     """One line for each plan the household declared: its best rank, or why it has
     none. The table stops at --top-n and shortens labels, so it can hide one."""
+    # Every scenario is tried with every plan, so a plan without a rank was refused
+    # each time, unless there was no scenario at all.
+    unranked = ("the engine refused every loan it was tried with" if refused else
+                "there was no scenario to try it in")
     declared = {own['id']: own['label']
                 for plan in strategies for own in _declarations(plan)}
     if not declared and not not_possible:
@@ -247,7 +251,7 @@ def _print_declared_plans(ranking: Ranking, strategies: List[Dict],
         best = next((row for row in ranking.rows if plan_id in [
             own['id'] for own in _declared_as(_candidate(row.result))]), None)
         if best is None:
-            print(f"{name}: not ranked: the engine refused every loan it was tried with")
+            print(f"{name}: not ranked: {unranked}")
         else:
             print(f"{name}: rank {best.rank} of {len(ranking.rows)}, net benefit "
                   f"${best.result['net_benefit']:,.0f}: {best.result['label']}")
@@ -1131,8 +1135,9 @@ def export_csv(ranking: Ranking, path: str, refused: Sequence[Dict] = (),
             ])
         for search in refused:
             line = [""] * 24
-            line[1], line[7], line[-1] = (
-                search["label"], f"{search['ltv']:.3f}", search["reason"])
+            line[1], line[7], line[-2], line[-1] = (
+                search["label"], f"{search['ltv']:.3f}",
+                search.get("strategy_note", ""), search["reason"])
             writer.writerow(line)
         for plan in not_possible:
             line = [""] * 24
@@ -1193,7 +1198,7 @@ def export_html(ranking: Ranking, base_cfg: dict, path: str,
     page = report.render()
     left_out = [*refused, *not_possible]
     if left_out:
-        items = "".join(f"<li><strong>{escape(plan['label'])}</strong>: "
+        items = "".join(f"<li><strong>{escape(_refused_name(plan))}</strong>: "
                         f"{escape(plan['reason'])}</li>" for plan in left_out)
         head, heading, rest = page.partition("</h1>")
         page = (f"{head}{heading}\n  <div class=\"card\"><h2>Refused, not ranked</h2>"
@@ -1315,8 +1320,14 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
 
 
 # One loan times four built-in strategies, readvancing or not, deducting now or
-# later. The household's own plans are always listed, on top of these.
+# later. As many again for the household's own shares.
 _REFUSED_PLANS_SHOWN = 16
+
+
+def _refused_name(plan: Dict) -> str:
+    """The label of a plan left out, with the household's own name for it."""
+    note = plan.get('strategy_note')
+    return f"{plan['label']} ({note})" if note else plan['label']
 
 
 def _print_refused_plans(refused: Sequence[Dict]) -> None:
@@ -1326,12 +1337,14 @@ def _print_refused_plans(refused: Sequence[Dict]) -> None:
     labels = {}
     for plan in refused:
         own, others = labels.setdefault(plan['reason'], ([], []))
-        (own if plan.get('strategy_note') else others).append(plan['label'])
+        (own if plan.get('strategy_note') else others).append(_refused_name(plan))
     for reason, (own, others) in labels.items():
-        for label in others[:_REFUSED_PLANS_SHOWN] + own:
+        shown = others[:_REFUSED_PLANS_SHOWN] + own[:_REFUSED_PLANS_SHOWN]
+        for label in shown:
             print(f"  ⛔ Refused, not ranked: {label}")
-        if len(others) > _REFUSED_PLANS_SHOWN:
-            print(f"     ... and {len(others) - _REFUSED_PLANS_SHOWN} more plans, "
+        hidden = len(own) + len(others) - len(shown)
+        if hidden:
+            print(f"     ... and {hidden} more plans, "
                   f"for the same reason:")
         print(f"     {reason}")
 
@@ -1582,7 +1595,7 @@ def main():
         if refused and not results:
             _print_refused_plans(refused)
             _print_declared_plans(rank_results([], objective), anchors["strategy"],
-                                  anchors["strategy_not_possible"])
+                                  anchors["strategy_not_possible"], refused)
             sys.exit("Nothing to rank: the engine refused every plan, for the "
                      "reasons above.")
         ranking = rank_results(results, objective)
@@ -1591,7 +1604,8 @@ def main():
     print_results(ranking, title="SIMULATE — ALL COMBINATIONS", top_n=args.top_n,
                   refused=refused)
 
-    _print_declared_plans(ranking, anchors["strategy"], anchors["strategy_not_possible"])
+    _print_declared_plans(ranking, anchors["strategy"],
+                          anchors["strategy_not_possible"], refused)
 
     # ── 6b. Detailed analysis from enumerate_scenarios ──
     print_category_comparison(results)

@@ -148,6 +148,7 @@ def compare(tmp_path_factory):
             years = list(csv.DictReader(f))
         runs[key] = SimpleNamespace(
             doc=doc, launches=launches, printed=printed.getvalue(), csv=table, years=years,
+            ranked_csv=[row for row in table if row["rank"]],
             json=json.loads((out / "r.json").read_text()),
             html=(out / "r.html").read_text(encoding="utf-8") if html else None)
         return runs[key]
@@ -189,7 +190,10 @@ def test_declared_objective_orders_every_export(compare):
 
     assert rows[0]["label"] == best["label"]
     assert scores == sorted(scores, reverse=True)
-    assert [r["label"] for r in run.csv] == [r["label"] for r in rows]
+    assert [r["label"] for r in run.ranked_csv] == [r["label"] for r in rows]
+    left_out, = (r for r in run.csv if not r["rank"])
+    assert left_out["label"] == "Smith Manoeuvre + RRSP deduct-later"
+    assert left_out["refused"].startswith("not possible")
     assert {y["scenario_label"] for y in run.years} == {best["label"]}
     assert run.json["year_by_year"] == rows[0]["year_by_year"]
 
@@ -197,8 +201,8 @@ def test_declared_objective_orders_every_export(compare):
 def test_exports_name_the_objective_and_show_its_score(compare):
     run = compare(**_INCOME_FIRST)
     assert run.json["objective"] == _INCOME
-    assert {r["objective"] for r in run.csv} == {_INCOME}
-    for exported, row in zip(run.csv, run.json["results"]):
+    assert {r["objective"] for r in run.ranked_csv} == {_INCOME}
+    for exported, row in zip(run.ranked_csv, run.json["results"]):
         assert float(exported["objective_score"]) == pytest.approx(
             _score_from_exported_years(_INCOME, row))
 
@@ -274,7 +278,7 @@ def test_a_ruined_winner_is_flagged_beside_the_recommendation(compare):
     assert (f"⚠ The plan ranked first leaves obligations unpaid from year "
             f"{solvency['first_ruin_year']} of the projection, ${solvency['uncovered_shortfall']:,.0f} in all."
             ) in run.printed
-    assert [r["ruined"] for r in run.csv] == [
+    assert [r["ruined"] for r in run.ranked_csv] == [
         "yes" if r["ruined"] else "no" for r in run.json["results"]]
 
 
@@ -293,7 +297,7 @@ def test_search_report_flags_a_winner_that_leaves_bills_unpaid(compare):
 def test_an_unchecked_solvency_never_reads_as_a_pass(compare):
     run = compare(obligations=False)
     assert not run.json["results"][0]["solvency"]["engaged"]
-    assert {r["ruined"] for r in run.csv} == {"not checked"}
+    assert {r["ruined"] for r in run.ranked_csv} == {"not checked"}
     assert "Unpaid obligations were not checked" in run.printed
 
 

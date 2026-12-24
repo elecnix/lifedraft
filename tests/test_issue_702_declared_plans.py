@@ -40,7 +40,7 @@ def _declared(plan_id, label, shares, *, smith=False, later=False):
 @pytest.fixture
 def compare(tmp_path, monkeypatch):
     """Run the command on a document that declares these plans."""
-    def run(*plans, change=None, top_n=500, **options):
+    def run(*plans, change=None, top_n=500, refused=False, **options):
         doc = _doc(until_age=50, **options)
         if change is not None:
             change(doc)
@@ -63,10 +63,14 @@ def compare(tmp_path, monkeypatch):
         printed = io.StringIO()
         logging.disable(logging.WARNING)
         try:
-            with contextlib.redirect_stdout(printed):
+            with contextlib.redirect_stdout(printed), (
+                    pytest.raises(SystemExit, match="refused every plan") if refused
+                    else contextlib.nullcontext()):
                 simulate.main()
         finally:
             logging.disable(logging.NOTSET)
+        if refused:  # the command stops there, and exports nothing
+            return SimpleNamespace(printed=printed.getvalue())
         plans_run = [(row["label"], tuple(row["candidate"].strategy_alloc[name] for name in _SHARES))
                      for row in evaluated]
         return SimpleNamespace(
@@ -188,13 +192,27 @@ def test_each_declared_plan_has_its_line_whatever_the_table_shows(compare):
     assert run.rows[ranks[0] - 1]["label"] in line
 
 
-def test_a_declared_plan_refused_at_every_loan_says_so(compare, capsys):
-    run = compare(_declared("mine", "My own plan", _OWN))
-    others = [row for row in run.evaluated if not row["strategy_declared"]]
-    plan = next(row["candidate"].strategy_alloc for row in run.evaluated
-                if row["strategy_declared"])
-    simulate._print_declared_plans(rank_results(others, MAX_NET_BENEFIT), [plan], [])
-    assert '"My own plan" (mine): not ranked: the engine refused' in capsys.readouterr().out
+def test_a_declared_plan_refused_at_every_loan_says_so(compare):
+    def only_a_loan_above_the_charge(doc):
+        option, = doc["decisions"]["mortgage"]["refinance_options"]
+        option["cash_out"] = 600_000
+
+    run = compare(_declared("steady", "Steady", _OWN),
+                  _declared("staggered", "Staggered", _OWN, later=True),
+                  change=only_a_loan_above_the_charge, refused=True)
+    for plan in ('"Steady" (steady)', '"Staggered" (staggered)'):
+        assert f"{plan}: not ranked: the engine refused every loan" in run.printed
+    # They share a label, and the refused list still names each of them.
+    for name in ("Steady", "Staggered"):
+        assert any("Refused, not ranked" in line and f'(your plan: "{name}")' in line
+                   for line in run.printed.splitlines())
+
+
+def test_a_declared_plan_is_not_called_refused_when_nothing_was_tried(compare):
+    """No line of credit and no refinance to try: the engine refused nothing."""
+    run = compare(_declared("mine", "My own plan", _OWN), refinance=False)
+    assert not run.rows and not run.json["refused"]
+    assert '"My own plan" (mine): not ranked: there was no scenario' in run.printed
 
 
 def test_two_declared_plans_with_one_id_are_refused():
