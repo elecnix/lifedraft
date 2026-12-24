@@ -128,15 +128,7 @@ class TestSimulateRunMonteCarloSeed(unittest.TestCase):
         state_before = random.getstate()
         # Run with a different seed
         # We need a minimal results/anchors to avoid early return
-        results = [{'net_benefit': 1000, 'resp_cash_out': 0,
-                    'use_readvanceable': False, 'deduct_later': False,
-                    'label': 'test', 'cash_out': 0, 'primary_income': 100000,
-                    'spouse_income': 50000, 'mortgage_rate': 0.05,
-                    'ltv': 0.5, 'strategy_id': 'test'}]
-        anchors = {'strategy': [{'id': 'test', 'label': 'Test',
-                                 'rrsp_pct': 0.35, 'spousal_rrsp_pct': 0.10,
-                                 'tfsa_pct': 0.30, 'fhsa_pct': 0.0,
-                                 'resp_pct': 0.07, 'non_reg_pct': 0.18}]}
+        results, anchors = _simulate_row_and_anchors()
         base_cfg = _make_minimal_simulate_cfg()
         # Call with seed different from global
         run_monte_carlo(base_cfg, results, anchors, n_paths=3, seed=99)
@@ -148,15 +140,7 @@ class TestSimulateRunMonteCarloSeed(unittest.TestCase):
     def test_run_monte_carlo_reproducible_with_same_seed(self):
         """run_monte_carlo(base_cfg, results, anchors, seed=42) is reproducible."""
         from simulate import run_monte_carlo
-        results = [{'net_benefit': 1000, 'resp_cash_out': 0,
-                    'use_readvanceable': False, 'deduct_later': False,
-                    'label': 'test', 'cash_out': 0, 'primary_income': 100000,
-                    'spouse_income': 50000, 'mortgage_rate': 0.05,
-                    'ltv': 0.5, 'strategy_id': 'test'}]
-        anchors = {'strategy': [{'id': 'test', 'label': 'Test',
-                                 'rrsp_pct': 0.35, 'spousal_rrsp_pct': 0.10,
-                                 'tfsa_pct': 0.30, 'fhsa_pct': 0.0,
-                                 'resp_pct': 0.07, 'non_reg_pct': 0.18}]}
+        results, anchors = _simulate_row_and_anchors()
         base_cfg = _make_minimal_simulate_cfg()
         summary1 = run_monte_carlo(base_cfg, results, anchors, n_paths=3, seed=42)
         summary2 = run_monte_carlo(base_cfg, results, anchors, n_paths=3, seed=42)
@@ -173,15 +157,7 @@ class TestSimulateRunMonteCarloSeed(unittest.TestCase):
     def test_run_monte_carlo_different_seeds_different_results(self):
         """run_monte_carlo with seed=1 != seed=2."""
         from simulate import run_monte_carlo
-        results = [{'net_benefit': 1000, 'resp_cash_out': 0,
-                    'use_readvanceable': False, 'deduct_later': False,
-                    'label': 'test', 'cash_out': 0, 'primary_income': 100000,
-                    'spouse_income': 50000, 'mortgage_rate': 0.05,
-                    'ltv': 0.5, 'strategy_id': 'test'}]
-        anchors = {'strategy': [{'id': 'test', 'label': 'Test',
-                                 'rrsp_pct': 0.35, 'spousal_rrsp_pct': 0.10,
-                                 'tfsa_pct': 0.30, 'fhsa_pct': 0.0,
-                                 'resp_pct': 0.07, 'non_reg_pct': 0.18}]}
+        results, anchors = _simulate_row_and_anchors()
         base_cfg = _make_minimal_simulate_cfg()
         summary1 = run_monte_carlo(base_cfg, results, anchors, n_paths=10, seed=1)
         summary2 = run_monte_carlo(base_cfg, results, anchors, n_paths=10, seed=2)
@@ -450,6 +426,23 @@ def _make_minimal_simulate_cfg():
             {'role': 'spouse', 'gross_income': 50000},
         ]},
     }
+
+
+def _simulate_row_and_anchors():
+    """One result row that carries the plan it stands for, and its anchors."""
+    from scenario_overlay import ScenarioOverlay
+    from simulate import Candidate
+    strategy = {'id': 'test', 'label': 'Test',
+                'rrsp_pct': 0.35, 'spousal_rrsp_pct': 0.10,
+                'tfsa_pct': 0.30, 'fhsa_pct': 0.0,
+                'resp_pct': 0.07, 'non_reg_pct': 0.18}
+    overlay = ScenarioOverlay(
+        label='test', primary_income=100000, spouse_income=50000,
+        mortgage_rate=0.05, ltv=0.5)
+    row = {'net_benefit': 1000, 'resp_cash_out': 0, 'label': 'test',
+           'use_readvanceable': False, 'deduct_later': False,
+           'candidate': Candidate(overlay, strategy)}
+    return [row], {'strategy': [strategy]}
 
 
 def _make_minimal_risk_cfg():

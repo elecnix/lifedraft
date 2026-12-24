@@ -287,6 +287,33 @@ def resolve_return_rate(cfg: Dict, year: int = 0, default: float = 0.07) -> floa
     return ReturnEngine.return_for_year(model, year)
 
 
+def declared_mean_return(cfg: Dict, years: int) -> float:
+    """The mean annual return ``cfg`` declares: the centre for random returns.
+
+    A fixed model's mean is its rate. A stochastic or mean-reverting model
+    declares its mean, which year 0 of ``resolve_return_rate`` is not: for a
+    stochastic model that is one random draw. A variable or stressed model
+    declares a path, so its mean is the average over the ``years`` projected.
+
+    Raises ValueError when ``cfg`` declares no return at all (DP#32): a mean
+    nobody stated would centre every simulated path on an invented figure.
+    """
+    model_data = _materialize_return_model_data(cfg)
+    if not model_data:
+        raise ValueError(
+            "The household declares no investment return, so random returns have "
+            "no mean. Declare assumptions.return_model."
+        )
+    model = ReturnModel.from_dict(model_data)
+    if model.type == 'stochastic':
+        return model.mean
+    if model.type == 'mean_reverting':
+        return model.long_term_mean
+    if model.type == 'fixed':
+        return resolve_return_rate(cfg)
+    return sum(resolve_return_rate(cfg, year) for year in range(years)) / years
+
+
 def set_return_rate(cfg: Dict, rate: float) -> Dict:
     """DP#21/DP#9: the single place that writes an overridden/swept investment
     return rate into ``cfg``. Targets ``return_model`` -- the only key the
