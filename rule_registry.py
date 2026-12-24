@@ -793,8 +793,8 @@ class YearWorkingState:
     # "financial savings genuinely exhausted" rather than "the usual accounts
     # emptied while a LIF/FHSA sits and compounds". The principal residence is
     # NOT a drawable financial account and stays out of the sweep; the spouse's
-    # slot-1 LIRA/LIF/FHSA balances are not yet read into this two-slot
-    # WorkingState (the #901 follow-up), so this bite liquidates slot-0 + both
+    # slot-1 LIRA/LIF balances are not yet read into this two-slot WorkingState,
+    # and a second owner's FHSA is not yet drawn (#596), so this bite liquidates slot-0 + both
     # spouses' TFSA/RRSP/non-reg. Absent (the default) => the configured order
     # runs unchanged, byte-identical (DP#32). The LIF statutory maximum is
     # respected on the new path (see apply_retirement_drawdown), so #1002 (LIF

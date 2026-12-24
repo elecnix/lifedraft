@@ -211,8 +211,8 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # so there is no double-count).
     # The principal residence is NOT a drawable financial account and is absent
     # from the tail by construction (it is not a _DRAWDOWN_SOURCES token); the
-    # spouse's slot-1 LIRA/LIF/FHSA are not yet read into this two-slot
-    # WorkingState (#901 follow-up).
+    # spouse's slot-1 LIRA/LIF are not yet read into this two-slot WorkingState,
+    # and a second owner's FHSA is not yet drawn (#596).
     #
     # LIF statutory MAXIMUM (#1002): the residual tail appends 'lif' to the
     # order, so #1002's ``lif_discretionary_ceiling`` block below -- which caps

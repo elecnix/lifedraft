@@ -397,8 +397,9 @@ def rebuild_adult_tfsa(prior_adult_tfsa: dict, *, primary_balance: float,
 # representable once input_contract's dual-owner refusal is relaxed) lives in
 # slot 1 and is contributed to and grown by the ``fhsa`` rule through
 # step_further_fhsa_owners. A second LIRA/LIF's conversion mechanics are out of
-# scope (DEFERRED, tracked as the Step 4 follow-up). For a household with <=1 owner of each kind (the golden path) the
-# store reduces to a single entry, so the golden invariant is byte-identical.
+# scope (DEFERRED, tracked as the Step 4 follow-up). For a household with <=1
+# owner of each kind (the golden path) the store reduces to a single entry, so
+# the golden invariant is byte-identical.
 
 
 def adult_fhsa_slot(canada: dict, index: int) -> dict:

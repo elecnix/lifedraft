@@ -182,8 +182,12 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      sm_interest and read by retirement_drawdown / amt; plus the
     #      federal-only nondrawdown routing saving written by
     #      retirement_drawdown and read by solvency.
-    assert total_fields == 287, (
-        f"expected 287 ws fields, got {total_fields} -- the scanner missed "
+    #  290: #586 added three fields for the FHSAs after the first owner's --
+    #      opening_further_fhsa, read by fhsa and management_fee, and
+    #      new_further_fhsa and further_fhsa_actual, written by fhsa (solvency
+    #      reads the last one, so the cash check counts every owner).
+    assert total_fields == 290, (
+        f"expected 290 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
