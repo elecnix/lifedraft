@@ -68,7 +68,7 @@ def _retired(doc):
 def reports(tmp_path):
     """``run(...)`` -> (ranking rows, console text, the three rendered reports)."""
     def run(*, budget=None, flows=(), policies=(), purchase=False, until_age=50,
-            change=None, empty=False):
+            change=None, empty=False, first_scenario_budget=None):
         doc = _doc("yearly", 0.15, until_age, budget)
         doc["cash_flows"] = list(flows)
         doc["estate"]["life_insurance"] = list(policies)
@@ -81,7 +81,11 @@ def reports(tmp_path):
         cfg = input_contract.load_and_map(str(path))
         rows = []
         for scenario in discover_anchors(cfg)["income"]:
-            config = SimulationConfig.from_dict(_apply_income_scenario(cfg, scenario))
+            mapped = _apply_income_scenario(cfg, scenario)
+            if first_scenario_budget is not None and not rows:
+                mapped = {**mapped, "household_budget": {
+                    "living_costs": first_scenario_budget}}
+            config = SimulationConfig.from_dict(mapped)
             rows.append({
                 **evaluate_strategy_with_simulation(
                     "balanced", STRATEGY_BALANCED, config, RATES),
@@ -226,6 +230,23 @@ def test_a_ruin_in_one_scenario_does_not_hide_the_others(reports):
         for label in unchecked:
             assert f"{label}: NOT CHECKED" in text, (name, label)
     assert console.count(": NOT CHECKED") == 2 * len(unchecked)
+
+
+def test_a_fully_checked_scenario_keeps_its_caveat_beside_an_unchecked_one(reports):
+    rows, console, rendered = reports(first_scenario_budget=40_000)
+    assert rows[0]["runway"]["engaged"] and not rows[0]["runway"]["unengaged_reason"]
+    assert not rows[1]["runway"]["engaged"]
+    for name, text in {"console": console, **rendered}.items():
+        assert f"{rows[1]['label']}: NOT CHECKED" in text, name
+        assert "Runway UNDERSTATES reality where no cost was left out" in text, name
+
+
+def test_no_caveat_says_the_runway_is_longer_when_costs_are_missing(reports):
+    rows, console, rendered = reports(flows=[_flow(-9_000_000)])
+    assert all(row["runway"]["unengaged_reason"] for row in rows)
+    for name, text in {"console": console, **rendered}.items():
+        assert LIMIT in text, name
+        assert "Runway UNDERSTATES reality" not in text, name
 
 
 def test_scenarios_that_share_a_label_each_keep_their_note(reports):

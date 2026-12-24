@@ -24,6 +24,7 @@ import input_contract
 from _example_doc import minimal_example
 from countries.canada.adapter import CanadaAdapter
 from simulation import FamilySimulation, SimulationConfig
+from trajectory_invariants import check_cash_flow_solvency_identity
 
 START = 2026
 YEAR = 2028
@@ -212,6 +213,18 @@ def test_a_cost_paid_out_of_the_new_loan_is_not_spent_again(household, mode):
     assert after.solvency_shortfall == pytest.approx(before.solvency_shortfall, abs=0.01)
     assert after.solvency_spending_outflow == pytest.approx(
         before.solvency_spending_outflow)
+
+
+@MODES
+def test_the_identity_is_verified_in_a_year_checked_for_a_bill_alone(household, mode):
+    results = household(mode, tight=False, savings_rate=0.0, flows=[_flow(-200_000)])
+    checked = results[YEAR]
+    assert checked.living_costs == 0 and checked.solvency_covered > 0
+    years, context = list(results.values()), {"start_year": START}
+    assert check_cash_flow_solvency_identity(years, context) == []
+    checked.solvency_shortfall += 5_000
+    broken, = check_cash_flow_solvency_identity(years, context)
+    assert broken.year == YEAR
 
 
 @MODES

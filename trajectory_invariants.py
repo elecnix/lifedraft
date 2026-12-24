@@ -1212,9 +1212,8 @@ def check_cash_flow_solvency_identity(results, ctx):
     """The forced-liquidation waterfall must actually close the gap it
     computed, and the ``ruined`` flag must agree with whether it did.
 
-    Skips every year ``living_costs <= 0``, including the years that
-    simulation_rules.apply_solvency checked for another bill alone (#625).
-    In every other year, this checks, purely from
+    Skips the years that rules_solvency.apply_solvency didn't check. In every
+    other year, with or without living costs (#625), this checks, purely from
     ``YearResult``'s own reported fields (no re-derivation of contributions
     from allocations, which would duplicate ``apply_solvency``'s own
     arithmetic rather than independently checking its output):
@@ -1243,8 +1242,7 @@ def check_cash_flow_solvency_identity(results, ctx):
         # one that ran it and found the household solvent -- and this invariant
         # would then pass by reading its own default back (DP#32). If a caller
         # hands this check a result type without these fields, it must crash.
-        living_costs = r.living_costs
-        if living_costs <= 0:
+        if not r.solvency_engaged:
             continue
         year = start_year + i
         shortfall = r.solvency_shortfall

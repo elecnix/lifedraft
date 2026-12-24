@@ -208,6 +208,16 @@ def _unchecked_notes(rows: List[Dict], verdict: str, key: str) -> List[str]:
             for label, engaged, reason in _unchecked_by_scenario(rows, verdict, key)]
 
 
+def _rigid_spend_caveat(rows: List[Dict], notes: List[str]) -> Optional[str]:
+    """How the caveat on rigid spending starts, or None when every runway in the
+    table leaves costs out: that is the opposite bias, and its note says so."""
+    if any(row['runway'].get('engaged') and not row['runway'].get('unengaged_reason')
+           for row in rows):
+        return "Runway UNDERSTATES reality" + (
+            " where no cost was left out" if notes else "")
+    return None
+
+
 def _html_code(text: str) -> str:
     """Text as it was typed, with the field names it quotes in backticks as code."""
     return re.sub(r"`([^`]*)`", r"<code>\1</code>", html_text(text))
@@ -1179,8 +1189,9 @@ class TextReport(OutputReport):
                 lines.append(f"     {row['label'][:31]:<32} {runway_txt:<26} {stress_txt:>14}")
             notes = _unchecked_notes(results, 'runway', 'unengaged_reason')
             lines += [f"     {note}" for note in notes]
-            if not notes:
-                lines.append(f"     Runway UNDERSTATES reality: all spend treated as rigid (no")
+            caveat = _rigid_spend_caveat(runway_rows, notes)
+            if caveat:
+                lines.append(f"     {caveat}: all spend treated as rigid (no")
                 lines.append(f"     discretionary split in the contract yet) and contributions counted")
                 lines.append(f"     as committed -- see the model-fidelity section.")
         elif any('runway' in r for r in results):
@@ -2321,11 +2332,14 @@ class HtmlReport(OutputReport):
                 f"<tr><td>{html_text(row['label'])}</td><td><strong>{runway_txt}</strong></td>"
                 f"<td>{stress_txt}</td><td>{caveat_txt}</td></tr>")
         notes = _unchecked_notes(results, 'runway', 'unengaged_reason')
-        bias = "<br>".join(_html_code(note) for note in notes) or (
-            "Runway UNDERSTATES reality: all spend is treated as rigid (no "
-            "discretionary/non-discretionary split exists in the contract yet) and "
-            "contributions are counted as committed — a household in real distress "
-            "stops both, so the true runway is longer. See the model-fidelity section.")
+        bias = [_html_code(note) for note in notes]
+        caveat = _rigid_spend_caveat(runway_rows, notes)
+        if caveat:
+            bias.append(
+                f"{caveat}: all spend is treated as rigid (no "
+                "discretionary/non-discretionary split exists in the contract yet) and "
+                "contributions are counted as committed — a household in real distress "
+                "stops both, so the true runway is longer. See the model-fidelity section.")
         return f"""
   <div class="card">
     <h2>🛟 Runway — months to insolvency after the income shock (issue #758)</h2>
@@ -2336,7 +2350,7 @@ class HtmlReport(OutputReport):
       <thead><tr><th>Scenario</th><th>Runway</th><th>Stress begins</th><th>Caveats</th></tr></thead>
       <tbody>{"".join(rows_html)}</tbody>
     </table>
-    <p style="color:#666;font-size:0.9em;">{bias}</p>
+    <p style="color:#666;font-size:0.9em;">{"<br>".join(bias)}</p>
   </div>"""
 
 
@@ -2601,11 +2615,14 @@ class MarkdownReport(OutputReport):
                 ["Scenario", "Runway", "Stress begins", "Caveats"], rw_rows))
             parts.append("")
             notes = _unchecked_notes(results, 'runway', 'unengaged_reason')
-            parts += [f"- {_md_caveat(note)}" for note in notes] or [
-                "Runway UNDERSTATES reality: all spend is treated as rigid and "
-                "contributions are counted as committed — a household in real "
-                "distress stops both, so the true runway is longer. See the "
-                "model-fidelity section."]
+            parts += [f"- {_md_caveat(note)}" for note in notes]
+            caveat = _rigid_spend_caveat(runway_rows, notes)
+            if caveat:
+                parts += [""] * bool(notes) + [
+                    f"{caveat}: all spend is treated as rigid and "
+                    "contributions are counted as committed — a household in real "
+                    "distress stops both, so the true runway is longer. See the "
+                    "model-fidelity section."]
             parts.append("")
         elif any('runway' in r for r in results):
             parts.append("## Runway")
@@ -3912,8 +3929,9 @@ def _print_runway_report(winners: List[Dict]) -> None:
     notes = _unchecked_notes(winners, 'runway', 'unengaged_reason')
     for note in notes:
         print(f"  {note}")
-    if not notes:
-        print(f"  Runway UNDERSTATES reality: all spend treated as rigid (no")
+    caveat = _rigid_spend_caveat(with_runway, notes)
+    if caveat:
+        print(f"  {caveat}: all spend treated as rigid (no")
         print(f"  discretionary/non-discretionary split exists in the contract yet) and")
         print(f"  contributions are counted as committed -- a household in real distress")
         print(f"  stops both, so the true runway is longer. See the model-fidelity section.")
