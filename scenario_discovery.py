@@ -1279,7 +1279,8 @@ def _build_family_state(cfg: dict, deps: Optional[SimulationDeps] = None) -> Fam
         resp_annual_match_cap=resp_match_cap,
         resp_contribution_match_max=resp_contribution_match_max,
         annual_savings=annual_savings,
-        bracket_gap=primary_mtr - spouse_mtr
+        bracket_gap=primary_mtr - spouse_mtr,
+        has_spouse=bool(spouse),
     )
 
 

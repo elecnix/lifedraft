@@ -1597,6 +1597,7 @@ class HtmlReport(OutputReport):
             spouse_tfsa_room=spouse.opt_num('tfsa_room_accumulated', absent=0.0,
                                             reason=no_room_reason),
             bracket_gap=primary_income - spouse_income,
+            has_spouse=any(m.raw().get('role') == 'spouse' for m in member_rows),
             resp_eligible_children=len(child_rows),
         )
 

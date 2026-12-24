@@ -246,6 +246,7 @@ def _reinvest_study_withdrawals(ws: YearWorkingState, ctx: RuleContext,
         resp_contribution_capacity=0.0,
         annual_savings=0.0,
         bracket_gap=ctx.primary_marginal_rate - ctx.spouse_marginal_rate,
+        has_spouse=ctx.config.member_by_role('spouse') is not None,
     )
     allocation, _ = allocate_withdrawn_money(
         StrategyEngine(ctx.strategy), family_state, amount)
@@ -412,7 +413,11 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 )
                 transfer = collapse['rrsp_transfer']
                 primary_transfer = min(transfer, max(0.0, ws.new_rrsp_room))
-                spouse_transfer = transfer - primary_transfer
+                # The transfer is rounded to the cent, so it can be a fraction of a
+                # cent above the room. That part goes to nobody (#710).
+                spouse_transfer = min(transfer - primary_transfer,
+                                      max(0.0, ws.new_spouse_rrsp_room))
+                transfer = primary_transfer + spouse_transfer
                 ws.new_rrsp_bal += primary_transfer
                 ws.new_rrsp_room = max(0.0, ws.new_rrsp_room - primary_transfer)
                 ws.new_spouse_rrsp_bal += spouse_transfer
