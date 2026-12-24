@@ -15,6 +15,63 @@ from rule_registry import RuleContext, YearWorkingState, rule
 from rules_growth import _blended_pot_rate, _record_foreign_withholding_tax
 
 
+# The household has one LIF pot, which no longer knows who owns it. Until #602
+# brings the owner back, its forced minimum is the first adult's: everything
+# below takes the owner as given. Two older places assume the same owner, for a
+# discretionary draw (retirement_transition._KEY_OWNER) and for the tax at death
+# (objective.py), so #602 has to change all three.
+_LIF_OWNER = 'primary'
+
+
+def _lif_minimum_and_maximum(fund, calendar_year: int) -> tuple:
+    """One LIF's forced minimum, held to its statutory maximum, and that maximum."""
+    minimum = fund.minimum_withdrawal(calendar_year)
+    maximum = fund.maximum_withdrawal(calendar_year)
+    if minimum > maximum and maximum > 0:
+        minimum = maximum
+    return minimum, maximum
+
+
+def planned_lif_minimums(ws: YearWorkingState, ctx: RuleContext) -> dict:
+    """What ``apply_lira_lif`` will force out this year, by owner.
+
+    Rules that run before it need the figure (#601): the drawdown is sized, and
+    deductions are valued, knowing that this taxable cash arrives. It reads only
+    opening balances. Empty in a year with no open LIF, including the conversion
+    year, which takes no minimum.
+    """
+    planned = {}
+    if (ws.opening_lif_balance > 0 and ws.opening_lif_birth_year > 0
+            and not ws.opening_lira_balance > 0):
+        from canada_state_accessors import _get_lif_conversion_provider
+        fund = _get_lif_conversion_provider().make_lif_fund(
+            balance=ws.opening_lif_balance,
+            owner_birth_year=ws.opening_lif_birth_year,
+            reference_rate=ws.opening_lif_reference_rate,
+            jurisdiction=ws.opening_lif_jurisdiction,
+        )
+        planned[_LIF_OWNER], _ = _lif_minimum_and_maximum(fund, ctx.calendar_year)
+    return planned
+
+
+def lif_minimum_of(minimums: dict, role: str) -> float:
+    """What ``role``'s LIF forces out. A member with no LIF owes no minimum."""
+    return minimums[role] if role in minimums else 0.0
+
+
+def working_income_under_lif(ctx: RuleContext, role: str, lif_minimum: float) -> float:
+    """Income of a member who still works, that a LIF minimum is taxed on top of.
+
+    A LIF can open before retirement, so its minimum can land on a salary. The
+    retirement bases hold only pensions, which is why a RRIF, never forced on a
+    working member, does not need this.
+    """
+    retired = ctx.primary_retired if role == 'primary' else ctx.spouse_retired
+    if retired or not lif_minimum > 0:
+        return 0.0
+    return ctx.allocations[f'_{role}_taxable_income']
+
+
 @rule('lira_lif')
 def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """CRI/LIRA growth + conversion to LIF at the statutory age, and LIF
@@ -112,10 +169,8 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
             reference_rate=ws.opening_lif_reference_rate,
             jurisdiction=ws.opening_lif_jurisdiction,
         )
-        lif_withdrawal = fund.minimum_withdrawal(ctx.calendar_year)
-        max_withdrawal = fund.maximum_withdrawal(ctx.calendar_year)
-        if lif_withdrawal > max_withdrawal and max_withdrawal > 0:
-            lif_withdrawal = max_withdrawal
+        lif_withdrawal, max_withdrawal = _lif_minimum_and_maximum(
+            fund, ctx.calendar_year)
         # Issue #1002: record the statutory maximum (on the opening fund) so the
         # discretionary drawdown caps the residual at ``max - lif_withdrawal``.
         lif_maximum_withdrawal = max_withdrawal
@@ -137,6 +192,7 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
         fired = True
 
     ws.lif_withdrawal = lif_withdrawal
+    ws.forced_lif_by_owner = {_LIF_OWNER: lif_withdrawal}
     ws.lif_maximum_withdrawal = lif_maximum_withdrawal
     ws.new_lira_balance = new_lira_balance
     ws.new_lif_balance = new_lif_balance

@@ -53,7 +53,9 @@ _SHORT_WINNER = {"until_age": 88, "spending": 180_000, "objective": _INCOME}
 _SHORT_AMONG_FUNDED = {"until_age": 85, "spending": 190_000, "heloc": True}
 # No plan funds this: every one leaves obligations unpaid, and only some also
 # run short of retirement spending.
-_ALL_RUINED = {"until_age": 88, "spending": 230_000}
+# 232,000, up from 230,000 since issue #341: the Quebec deduction for workers
+# left enough more cash that the first-ranked plan no longer ran out at 230,000.
+_ALL_RUINED = {"until_age": 88, "spending": 232_000}
 # With a home-equity line, the best net benefit borrows to invest.
 _LEVERED = {"until_age": 56, "heloc": True}
 

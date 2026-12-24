@@ -199,6 +199,9 @@ def _deduction_base(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
     understatement, never an over-refund).
     """
     base = ctx.allocations[f'_{role}_taxable_income']
+    # Issue #601: the LIF minimum is its owner's taxable income too.
+    from rules_registered_plans import lif_minimum_of, planned_lif_minimums
+    base += lif_minimum_of(planned_lif_minimums(ws, ctx), role)
     if ws.any_retired:
         if role == 'primary':
             base += (ws.drawdown_bracket_fill_base_primary

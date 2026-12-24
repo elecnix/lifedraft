@@ -3012,6 +3012,10 @@ def simulate_year_pure(
         rrif_slice_netted=ws.rrif_slice_netted,
         rrif_slice_unfunded=ws.rrif_slice_unfunded,
         rrif_slice_covered=ws.rrif_slice_covered,
+        forced_rrif_withdrawal=ws.forced_rrif_total,
+        forced_withdrawal_tax=ws.forced_withdrawal_tax,
+        forced_withdrawal_to_spending=ws.rrif_after_tax_to_spending,
+        forced_withdrawal_reinvested=ws.forced_withdrawal_reinvested,
         retirement_income=retirement_income,
         employment_income=employment_income,
         # Issue #758: retirement-phase flag, for the runway metric to scope

@@ -472,6 +472,12 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     against the minimum in that case dropped the netted slice: the household
     received ``target - slice`` and the solvency waterfall force-sold assets
     for the rest, at the flat marginal rate.
+
+    Issue #601: the LIF minimum, already taken out of its account by
+    ``lira_lif``, is settled here too: one price, one spending slice and one
+    reinvestment for all forced cash. It stays out of ``drawdown_total`` and
+    ``drawdown_taxable``, because income and the minimum tax add
+    ``lif_withdrawal`` themselves.
     """
     # The discretionary RRSP draw counts toward the minimum only when the
     # target was NOT netted by it (no RRIF slice was assumed to arrive).
@@ -497,7 +503,8 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     forced_rrif_total = forced_primary + forced_spouse
     ws.forced_rrif_total = forced_rrif_total
-    if forced_rrif_total <= 0:
+    forced_total = forced_rrif_total + ws.lif_withdrawal
+    if forced_total <= 0:
         _settle_rrif_spending_slice(ws, ctx)
         return False
 
@@ -514,26 +521,35 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # path's `ws.oas_income -= plan.oas_clawback`). The after-income-tax proceeds
     # are reinvested in non-reg; the clawback is a real reduction in OAS income.
     from countries.canada.retirement_transition import price_forced_rrif_tax
+    from rules_registered_plans import (
+        lif_minimum_of, working_income_under_lif,
+    )
+    lif_p = lif_minimum_of(ws.forced_lif_by_owner, 'primary')
+    lif_s = lif_minimum_of(ws.forced_lif_by_owner, 'spouse')
     tax_p, claw_p = price_forced_rrif_tax(
-        other_taxable_income=ws.drawdown_other_taxable_income_primary,
+        other_taxable_income=(
+            ws.drawdown_other_taxable_income_primary
+            + working_income_under_lif(ctx, 'primary', lif_p)),
         oas_gross=ws.drawdown_oas_gross_primary,
         prior_taxable_draw=ws.drawdown_taxable_primary,
-        forced_taxable=forced_primary,
+        forced_taxable=forced_primary + lif_p,
         brackets=ctx.year_brackets,
         oas_clawback_threshold=ws.drawdown_oas_threshold,
         flat_rate=ws.retiree_marginal_rate)
     tax_s, claw_s = price_forced_rrif_tax(
-        other_taxable_income=ws.drawdown_other_taxable_income_spouse,
+        other_taxable_income=(
+            ws.drawdown_other_taxable_income_spouse
+            + working_income_under_lif(ctx, 'spouse', lif_s)),
         oas_gross=ws.drawdown_oas_gross_spouse,
         prior_taxable_draw=ws.drawdown_taxable_spouse,
-        forced_taxable=forced_spouse,
+        forced_taxable=forced_spouse + lif_s,
         brackets=ctx.year_brackets,
         oas_clawback_threshold=ws.drawdown_oas_threshold,
         flat_rate=ws.retiree_marginal_rate)
 
     income_tax = tax_p + tax_s
     oas_clawback = claw_p + claw_s
-    after_tax_cash = max(0.0, forced_rrif_total - income_tax)
+    after_tax_cash = max(0.0, forced_total - income_tax)
     # Issue #1001: the after-tax cash funds the net spending need FIRST (up to
     # the pre-RRIF shortfall priced in apply_retirement_income), and only the
     # EXCESS is reinvested into non-reg. The spending-funded slice flows to the
@@ -546,7 +562,11 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     to_spending = min(after_tax_cash, ws.drawdown_net_target_pre_rrif)
     reinvest = after_tax_cash - to_spending
     ws.rrif_after_tax_to_spending = to_spending
+    ws.forced_withdrawal_tax = income_tax
+    before = ws.new_nonreg_bal
     ws.new_nonreg_bal += reinvest
+    # Read from the account, so the yearly check sees what really arrived (#601).
+    ws.forced_withdrawal_reinvested = ws.new_nonreg_bal - before
     ws.new_nonreg_acb += reinvest
     if oas_clawback > 0:
         ws.oas_income -= oas_clawback

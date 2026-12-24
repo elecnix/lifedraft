@@ -552,6 +552,10 @@ _CODE_ANCHORS = {
     # primitive and the caveat no longer describes anything real.
     'superficial_loss_annual_window': (
         'superficial_loss.py', 'def classify_window('),
+    # Issue #601: the LIF has no owner until #602; delete the assumed one and
+    # the caveat no longer describes anything real.
+    'lif_taxed_as_the_first_adults': (
+        'rules_registered_plans.py', "_LIF_OWNER = 'primary'"),
     # unlabeled_dollar_basis is a config-shape gap, not a code path — it has
     # no anchor and is exempt below.
 }
