@@ -287,8 +287,37 @@ class QuebecTaxData:
             qc_solidarity_reduction_rate_low=0.03,
             qc_solidarity_reduction_rate_high=0.06,
             qc_solidarity_high_threshold=46595,
+            # ── Quebec senior assistance credit (soutien aux aînés, TP-1 line 463) ──
+            # Refundable, per person aged 70+ at year end. These were ABSENT for
+            # 2023 and 2024, so every field defaulted to 0.0 and the helper
+            # silently computed nothing for those years (issue #336).
+            # Source: Ministère des Finances du Québec, "Paramètres du régime
+            # d'imposition des particuliers pour l'année d'imposition 2024",
+            # tableau 3, "Montant pour le soutien des aînés" -- reduction
+            # threshold for a single person / for a couple, and the reduction
+            # rate. The table's footnote states the rate is "revalorisé chaque
+            # année", so it is NOT a plain indexation and must be stated per year.
+            qc_senior_assistance_max_per_person=2000,
+            qc_senior_assistance_threshold_single=27065,
+            qc_senior_assistance_threshold_couple=44015,
+            qc_senior_assistance_reduction_rate=0.0531,
             # ── Quebec health services fund (FSS) ──
             qc_fss_self_employed_rate=0.0165,  # 1.65% for 2024
+            # ── Quebec health services fund (FSS), INDIVIDUAL (Schedule F) ──
+            # A Quebec resident owes this on income OTHER THAN employment
+            # income. The engine charges it on self-employment income only; a
+            # retiree's pension and investment income is not yet charged.
+            # These were ABSENT for 2024, so every field
+            # defaulted to 0 and the function returned 0.0 for every base
+            # (issue #330) -- a loud absence that read as "nobody owes this".
+            # Source: Revenu Quebec, Schedule F 2024,
+            # TP-1.D.F-V(2024-12) -- exemption $17,630, first cap $150,
+            # second threshold $61,315, maximum $1,000, rate 1%.
+            qc_fss_individual_exemption=17630,
+            qc_fss_individual_first_cap=150,
+            qc_fss_individual_second_threshold=61315,
+            qc_fss_individual_max=1000,
+            qc_fss_individual_rate=0.01,
             # ── QPIP ──
             # Source: RQAP official rate page
             qpip_employee_rate=0.00494,         # 0.494% employee
@@ -348,6 +377,20 @@ class QuebecTaxData:
             qc_solidarity_reduction_rate_low=0.03,
             qc_solidarity_reduction_rate_high=0.06,
             qc_solidarity_high_threshold=42367,
+            # ── Quebec senior assistance credit (soutien aux aînés, TP-1 line 463) ──
+            # Refundable, per person aged 70+ at year end. These were ABSENT for
+            # 2023 and 2024, so every field defaulted to 0.0 and the helper
+            # silently computed nothing for those years (issue #336).
+            # Source: Ministère des Finances du Québec, "Paramètres du régime
+            # d'imposition des particuliers pour l'année d'imposition 2023",
+            # tableau 3, "Montant pour le soutien des aînés" -- reduction
+            # threshold for a single person / for a couple, and the reduction
+            # rate. The table's footnote states the rate is "revalorisé chaque
+            # année", so it is NOT a plain indexation and must be stated per year.
+            qc_senior_assistance_max_per_person=2000,
+            qc_senior_assistance_threshold_single=25755,
+            qc_senior_assistance_threshold_couple=41885,
+            qc_senior_assistance_reduction_rate=0.0516,
             # ── Quebec health services fund (FSS) ──
             qc_fss_self_employed_rate=0.0165,  # 1.65% for 2023
             # ── QPIP ──
