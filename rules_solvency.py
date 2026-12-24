@@ -729,6 +729,8 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # Issue #787: a sale paid for the OAS it took back out of its
                      # proceeds, so that part isn't missing from the year's cash.
                      + ws.oas_paid_by_sales
+                     # Issue #697: the drawdown is sized net of the GIS too.
+                     + ws.gis_income
                      + dated_cash_received  # Issue #625
                      + ctx.borrowed_investment + ctx.free_cash_invested
                      # Issue #576: the EAP/PSE proceeds of a study-year RESP
