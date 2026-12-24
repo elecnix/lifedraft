@@ -6,8 +6,8 @@ Per DP#10: this module owns HBP rules (ITA s.146.4).
 
 The HBP allows first-time home buyers to withdraw up to $60,000
 from their RRSP tax-free to purchase a qualifying home. The withdrawal
-must be repaid over a maximum of 15 years (starting the 3rd year
-after withdrawal). Failure to repay means the outstanding amount is
+must be repaid over a maximum of 15 years (starting the 2nd year
+after withdrawal, or the 5th for a 2022-2025 withdrawal). Failure to repay means the outstanding amount is
 included in income and taxed.
 
 HBP can be used simultaneously with FHSA (SCENARIO 10.1).

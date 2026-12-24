@@ -835,7 +835,7 @@ class TestHBPRepaymentRelief(unittest.TestCase):
     def test_non_relief_year_uses_standard_delay(self):
         """A 2026 withdrawal uses the standard 1-year delay: the SECOND year (#349)."""
         self.assertEqual(repayment_start_delay_for_year(2026), 1)
-        # ... and the delay really is one year less than the relief's three-years-more.
+        # ... and the relief delay is exactly three years longer than this one.
         self.assertEqual(
             repayment_start_delay_for_year(2024) - repayment_start_delay_for_year(2026), 3)
 
