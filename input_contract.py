@@ -104,6 +104,7 @@ from contract_property import _find_property, _map_owned_properties
 from contract_disability import validate_disability_event
 from contract_schema import load_contract_json, validate_contract
 from contract_contributions import map_registered_contributions
+from member_config import couple_members, extra_adult_members
 from contract_transfers import (
     map_cash_flows, map_equity_grants, map_installments, _map_first_home_purchases,
     _map_gifts, _map_private_loans, _map_zev_purchases,
@@ -309,7 +310,8 @@ def to_internal_config(doc: Dict) -> Dict:
                    # a declared member (DP#32 loud refusal on a typo).
                    "first_home_purchases": _map_first_home_purchases(
                        doc, {c["id"] for c in children},
-                       {m["id"] for m in members})},
+                       {m["id"] for m in couple_members(members)},
+                       {m["id"] for m in extra_adult_members(members)})},
         "accounts": accounts_cfg,
         # A dated zero-emission vehicle acquisition. Household-level, not
         # member-level: the incentive is paid on the vehicle, not to a person.

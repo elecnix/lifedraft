@@ -57,13 +57,24 @@ def adult_members(members: List[Dict]) -> List[Dict]:
     two-adult household there are no such extras, so this returns exactly
     ``[primary, spouse]`` -- byte-identical to the pre-#899 seam.
     """
+    return couple_members(members) + extra_adult_members(members)
+
+
+def couple_members(members: List[Dict]) -> List[Dict]:
+    """The primary, then the spouse if the household has one."""
     primary = find_member_by_role(members, 'primary')
     spouse = find_member_by_role(members, 'spouse')
-    couple = [m for m in (primary, spouse) if m is not None]
-    couple_ids = {id(m) for m in couple}
-    extras = [m for m in members
-              if m.get('role') != 'child' and id(m) not in couple_ids]
-    return couple + extras
+    return [m for m in (primary, spouse) if m is not None]
+
+
+def extra_adult_members(members: List[Dict]) -> List[Dict]:
+    """The adults who are neither the primary nor the spouse, in declared order.
+
+    Found by role, never by position (#664): without a spouse, the second adult
+    is one of them."""
+    couple_ids = {id(m) for m in couple_members(members)}
+    return [m for m in members
+            if m.get('role') != 'child' and id(m) not in couple_ids]
 
 
 def projection_span(*, horizon_age: Optional[int], start_year: int,

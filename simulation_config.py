@@ -30,7 +30,8 @@ from config_serde import config_fields_from_dict, config_to_dict
 # .adult_members keep their single spelling (DP#9 -- no shim, no re-export:
 # callers that used to import these from simulation_config now import them
 # from member_config directly).
-from member_config import find_member_by_role, adult_members
+from member_config import (
+    adult_members, couple_members, extra_adult_members, find_member_by_role)
 
 @dataclass
 class SimulationConfig:
@@ -813,6 +814,14 @@ class SimulationConfig:
         place instead of ~20 inline role lookups.
         """
         return adult_members(self.family_members)
+
+    def couple(self) -> List[Dict]:
+        """The primary, then the spouse if there is one."""
+        return couple_members(self.family_members)
+
+    def extra_adults(self) -> List[Dict]:
+        """The adults who are neither the primary nor the spouse (#664)."""
+        return extra_adult_members(self.family_members)
 
     @property
     def is_readvanceable(self) -> bool:

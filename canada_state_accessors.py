@@ -111,17 +111,22 @@ def _default_canada_state() -> dict:
         # {'own', 'own_room', 'spousal_as_annuitant'} -- the adult's own RRSP,
         # their own contribution room, and any spousal RRSP they are the
         # annuitant of (ITA s.146(8.3), contributed by their partner). Replaces
-        # the three hardcoded pots rrsp/spouse_rrsp/spousal_rrsp: it holds the
-        # same money for two adults but is not capped at two. Seeded empty;
-        # SimState.initial populates it.
+        # the three hardcoded pots rrsp/spouse_rrsp/spousal_rrsp. It holds the
+        # primary and the spouse only (#664). Seeded empty; SimState.initial
+        # populates it.
         'adult_rrsp': {},
 
         # TFSA accounts (issue #700/#643): per-adult store, one entry per adult
         # id in canonical adult order (primary first). Each entry is
         # {'balance', 'room'}. Replaces the two hardcoded pots
-        # tfsa_primary/tfsa_spouse: same money for two adults, not capped at two.
+        # tfsa_primary/tfsa_spouse, for the primary and the spouse only (#664).
         # Seeded empty; SimState.initial populates it.
         'adult_tfsa': {},
+
+        # Every other adult's accounts (issue #664), one entry per person id:
+        # {'rrsp_balance', 'rrsp_room', 'tfsa_balance', 'tfsa_room'}. They are not
+        # in the household's totals.
+        'extra_adult_accounts': {},
 
         # RESP (per-child balances and composition buckets, issue #578).
         # contributions/cesg/qesi are cost-basis-like (DP#19): they only
@@ -299,7 +304,7 @@ def adult_rrsp_slot(canada: dict, index: int):
     """The ``index``-th adult's RRSP entry (0=primary, 1=spouse) as the tuple
     ``(own, own_room, spousal_as_annuitant)``.
 
-    A missing slot -- a household with fewer adults than ``index+1`` -- reads as
+    A missing slot -- slot 1 in a household without a spouse -- reads as
     zeros, the same absence the old flat ``spouse_rrsp_*`` keys encoded via
     ``.get(key, 0)`` (DP#32: absence is a real zero here, not a fabricated one).
     """
@@ -328,9 +333,8 @@ def rebuild_adult_rrsp(prior_adult_rrsp: dict, *, primary_own: float,
     Writeback must not mutate the prior state's nested objects in place (see the
     writeback contract in ``build_year_result``): every entry here is a new dict.
     Slot 0 (primary) takes the primary scalars; slot 1 (spouse) takes the spouse
-    scalars and the spousal-annuitant balance; any further adults (not yet
-    driven by the two-slot compute -- admitted only at Step 8/#698) are carried
-    forward unchanged.
+    scalars and the spousal-annuitant balance. Any other adult's accounts are in
+    ``extra_adult_accounts`` (#664).
     """
     if len(prior_adult_rrsp) < 2 and (spouse_own or spousal_as_annuitant):
         raise ValueError(
@@ -345,7 +349,7 @@ def rebuild_adult_rrsp(prior_adult_rrsp: dict, *, primary_own: float,
             new_store[aid] = {'own': spouse_own, 'own_room': spouse_room,
                               'spousal_as_annuitant': spousal_as_annuitant}
         else:
-            new_store[aid] = dict(prior_adult_rrsp[aid])
+            raise ValueError(f'adult_rrsp holds the primary and the spouse only, not {aid!r} (#664)')
     return new_store
 
 
@@ -383,7 +387,7 @@ def rebuild_adult_tfsa(prior_adult_tfsa: dict, *, primary_balance: float,
         elif i == 1:
             new_store[aid] = {'balance': spouse_balance, 'room': spouse_room}
         else:
-            new_store[aid] = dict(prior_adult_tfsa[aid])
+            raise ValueError(f'adult_tfsa holds the primary and the spouse only, not {aid!r} (#664)')
     return new_store
 
 

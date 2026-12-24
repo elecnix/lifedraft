@@ -253,8 +253,8 @@ def _map_zev_purchases(doc: Dict) -> List[Dict[str, Any]]:
     return out
 
 
-def _map_first_home_purchases(doc: Dict, child_ids: set,
-                              adult_ids: set) -> List[Dict[str, Any]]:
+def _map_first_home_purchases(doc: Dict, child_ids: set, couple_ids: set,
+                              extra_adult_ids: set) -> List[Dict[str, Any]]:
     """Issues #704/#931: parse the ``first_home_purchases[]`` block into the
     internal config shape. Each entry declares a member becoming a FIRST-TIME HOME
     BUYER in a given year; the fold fires that member's own FHSA tax-free
@@ -265,14 +265,21 @@ def _map_first_home_purchases(doc: Dict, child_ids: set,
 
     The ``buyer`` must resolve to a declared CHILD or ADULT member (DP#32: an
     unresolvable reference is a typo, refused loudly, not a silently-dropped
-    no-op).
+    no-op). An adult beyond the couple is refused too: no step takes a down
+    payment from their accounts.
 
     Returns a list of ``{buyer, year}`` dicts (empty when none are declared -- the
     golden household)."""
-    valid = child_ids | adult_ids
+    valid = child_ids | couple_ids
     out: List[Dict[str, Any]] = []
     for purchase in doc.get("first_home_purchases", []):
         buyer = purchase["buyer"]
+        if buyer in extra_adult_ids:
+            raise ContractAdaptationError(
+                f"first_home_purchases declares buyer={buyer!r}, an adult who is "
+                f"neither the primary nor the spouse. The engine can't take a down "
+                f"payment from that person's own accounts yet. Remove "
+                f"the purchase to run the rest of the household.")
         if buyer not in valid:
             raise ContractAdaptationError(
                 f"first_home_purchases declares buyer={buyer!r}, but no member with "
@@ -280,7 +287,7 @@ def _map_first_home_purchases(doc: Dict, child_ids: set,
                 f"from their OWN FHSA/RRSP and must be a declared child or adult "
                 f"(issues #704/#931); a buyer that matches no member is a typo, "
                 f"refused rather than silently dropped (DP#32). "
-                f"Declared members: {sorted(valid)}."
+                f"Declared members: {sorted(valid | extra_adult_ids)}."
             )
         out.append({"buyer": buyer, "year": int(purchase["year"])})
     return out

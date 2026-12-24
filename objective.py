@@ -943,7 +943,7 @@ def _extra_adults_after_tax_networth(results: List[YearResult], cfg: Dict) -> fl
 
     The compute uncap (#899) gives an adult beyond the primary couple their OWN
     seeded/grown RRSP/TFSA, threaded through the fold on
-    ``jurisdiction_state['canada']['adult_rrsp'/'adult_tfsa']`` (slots >= 2) and
+    ``jurisdiction_state['canada']['extra_adult_accounts']`` and
     surfaced on the terminal ``YearResult.extra_adult_accounts``. Like the
     child-savers (bite 4), those balances are deliberately kept OUT of the
     two-slot ``total_assets`` so the golden two-adult household is byte-identical;
