@@ -300,7 +300,7 @@ from Example 1 still present (mortgage, property, `assumptions.resp`,
       "incomes": [
         { "id": "p1_job", "kind": "employment", "amount": 118000, "from": "2015-01-01", "to": null, "employer_rrsp_match": null }
       ],
-      "room": { "rrsp": null, "tfsa": { "contribution_room": 18000, "as_of": "2026-01-01" }, "fhsa": null, "resp": null }
+      "room": { "rrsp": null, "tfsa": { "contribution_room": 18000, "as_of": "2026-07-12" }, "fhsa": null, "resp": null }
     }
   ],
   "accounts": [
@@ -462,7 +462,7 @@ Copy-paste it whole; it runs as-is.
       "incomes": [
         { "id": "p1_job", "kind": "employment", "amount": 118000, "from": "2015-01-01", "to": null, "employer_rrsp_match": null }
       ],
-      "room": { "rrsp": null, "tfsa": { "contribution_room": 18000, "as_of": "2026-01-01" }, "fhsa": null, "resp": null }
+      "room": { "rrsp": null, "tfsa": { "contribution_room": 18000, "as_of": "2026-07-12" }, "fhsa": null, "resp": null }
     }
   ],
   "accounts": [
@@ -640,7 +640,7 @@ Copy-paste it whole; it runs as-is.
       "incomes": [
         { "id": "p1_job", "kind": "employment", "amount": 118000, "from": "2015-01-01", "to": null, "employer_rrsp_match": null }
       ],
-      "room": { "rrsp": null, "tfsa": { "contribution_room": 18000, "as_of": "2026-01-01" }, "fhsa": null, "resp": null }
+      "room": { "rrsp": null, "tfsa": { "contribution_room": 18000, "as_of": "2026-07-12" }, "fhsa": null, "resp": null }
     }
   ],
   "accounts": [
