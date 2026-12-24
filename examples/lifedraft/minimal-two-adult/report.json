@@ -201,19 +201,6 @@
         "summary": "#1034 closed the SM sleeve's UNTAXED terminal gain but left a residual pro-leverage bias: net_benefit prices the SM sleeve's deemed disposition via the estate path (split across two terminal returns, progressive terminal-YEAR indexed brackets) but the non-reg pot via its own flat marginal_rate on ONE household return against START-year brackets -- so an IDENTICAL dollar of accrued gain is worth roughly 5% more inside the SM sleeve than outside it (measured: a $700k/$500k pot scores ~$674k as the sleeve vs ~$664k as non-reg, a ~$10k gap on a $200k gain). The two pots use different bases, not one; the inconsistency is not conservatively biased -- it favours leverage"
       },
       {
-        "biased_figure": "any plan or ranking that assumes the declared RRSP contributions were made; the household's real-world contribution would either sit unsheltered or trigger the CRA's 1%-per-month excess-contribution tax (T1-OVP)",
-        "detail": "apply_contributions clamps each declared contribution to the room remaining (own first, spousal from the remainder of the contributor's pool). Before #170 the clipped slice was dropped by the bare min() with no record. Now the per-year refusals are on YearResult.rrsp_contribution_refused_own/_spousal/_spouse_own (#176), and the run-wide totals are recorded onto assumptions.rrsp_contribution_refused so this caveat fires identically in TXT/JSON/HTML. The optimizer rarely trips this (it ranks splits by net benefit and prefers fully-deployed ones); it bites when a household declares its contribution split manually.",
-        "direction": "unknown",
-        "findings": [
-          "first refused contribution in year 2",
-          "$0 of declared SPOUSAL RRSP contributions were refused (the contributor's pool was exhausted)",
-          "the refused amounts were NOT redirected -- they entered no account; a plan reading these contributions as made is wrong"
-        ],
-        "id": "rrsp_contribution_refused",
-        "issue": "#170",
-        "summary": "Declared RRSP contributions exceeded the contributor's room and the engine REFUSED the excess: the money booked $0 -- it entered no account, spilled nowhere, and stayed in no cash line. The output shows a plan whose contributions were not all made"
-      },
-      {
         "biased_figure": "rrsp_tax_savings (the RRSP refund) in the years after the carry, and any ranking that sums it",
         "detail": "apply_rrsp_deduction claims each contributor's undeducted contributions against their own taxable income, bracket-fill, down to the lowest taxed income (rrsp_ledger.claim_useful_deductions), and the ledger keeps the rest (YearResult.rrsp_deduction_carried_forward). The later claim is valued at that later year's projected taxable income, which may be higher or lower than the contribution year's. The deduction base is the prologue's taxable income plus, for a retired contributor, their CPP/pension/OAS and forced RRIF minimum; the discretionary drawdown is sized later in the fold and is outside it, so a carry can remain unclaimed for a retiree living on that drawdown (understating the refund). Net sign UNKNOWN.",
         "direction": "unknown",
@@ -272,8 +259,8 @@
     }
   ],
   "projection": {
-    "full_report_bytes": 15687554,
-    "full_report_digest": "sha256:6cadead2716164af0cbe0810daf78dcafbed543fa5c34f1a725d48fb3b376193",
+    "full_report_bytes": 15685870,
+    "full_report_digest": "sha256:36d8111b0045d42a59dae01acd73db133c0d6e9b3fb5414d015377b87791de89",
     "function": "tools/examples.py::project_report",
     "key_year_columns": [
       "year",
