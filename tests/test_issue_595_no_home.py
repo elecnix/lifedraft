@@ -286,13 +286,16 @@ def _load(tmp_path, doc):
     return input_contract.load_and_map(str(source))
 
 
-def test_a_grown_childs_mortgage_is_not_the_couples(tmp_path):
+@pytest.mark.parametrize("owner", ["ac", {"joint": [
+    {"person": "p1", "pct": 0.0}, {"person": "ac", "pct": 1.0}]}])
+def test_a_grown_childs_mortgage_is_not_the_couples(tmp_path, owner):
     """The child owns the flat and owes the mortgage on it."""
     doc = _add_accumulator_adult(_household(home=False, rental_mortgage=200_000))
     doc["properties"][0]["owner"] = "ac"
     debt, = (debt for debt in doc["liabilities"] if debt["kind"] == "mortgage")
-    debt["owner"] = "ac"
-    with pytest.raises(ContractAdaptationError, match=r"'mortgage_main' is owed by \['ac'\]"):
+    debt["owner"] = owner
+    with pytest.raises(ContractAdaptationError,
+                       match=r"'mortgage_main' is owed by \['ac'.*and not by \['p1', 'p2'\]"):
         _load(tmp_path, doc)
 
 
