@@ -109,22 +109,13 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     
     # Strategy allocation from discover_anchors
     if strategy_alloc is None:
-        anchors = discover_anchors(base_cfg)
-        if anchors['strategy']:
-            strategy_alloc = anchors['strategy'][0]
-        else:
-            strategy_alloc = {}
+        strategy_alloc = discover_anchors(base_cfg)['strategy'][0]
     
     # Strategy reflecting the overlay's SM and DL choices
     from strategy import AllocationStrategy
     strategy = AllocationStrategy(
         name=overlay.label[:30],
-        rrsp_pct=strategy_alloc.get('rrsp_pct', 0.35),
-        spousal_rrsp_pct=strategy_alloc.get('spousal_rrsp_pct', 0.10),
-        tfsa_pct=strategy_alloc.get('tfsa_pct', 0.30),
-        fhsa_pct=strategy_alloc.get('fhsa_pct', 0.0),
-        resp_pct=strategy_alloc.get('resp_pct', 0.07),
-        non_reg_pct=strategy_alloc.get('non_reg_pct', 0.18),
+        **AllocationStrategy.shares_of(strategy_alloc),
         prioritize_readvanceable=overlay.use_readvanceable,
         deduct_later=overlay.deduct_later,
     )
@@ -424,7 +415,7 @@ def build_all_overlays(base_cfg: dict, anchors: dict) -> List[Dict]:
 
     Returns a list of dicts, each with keys:
         overlay: ScenarioOverlay
-        strategy_alloc: dict with allocation percentages
+        strategy_alloc: the strategy anchor itself, with every share it states
     """
     house_value = base_cfg["property"]["house_value"]
     orig_mortgage = base_cfg["property"]["mortgage_balance"]
@@ -512,23 +503,9 @@ def build_all_overlays(base_cfg: dict, anchors: dict) -> List[Dict]:
                                     refinance_amortization_years=refinance_amortization_fallback(base_cfg),
                                 )
 
-                                strategy_alloc = {
-                                    "id": strat.get("id", "unknown"),
-                                    "label": strat.get("label", "Strategy"),
-                                    "rrsp_pct": strat.get("rrsp_pct", 0.35),
-                                    "spousal_rrsp_pct": strat.get("spousal_rrsp_pct", 0.10),
-                                    "tfsa_pct": strat.get("tfsa_pct", 0.30),
-                                    "fhsa_pct": strat.get("fhsa_pct", 0.0),
-                                    "resp_pct": strat.get("resp_pct", 0.07),
-                                    "non_reg_pct": strat.get("non_reg_pct", 0.18),
-                                    "child_fhsa_pct": strat.get("child_fhsa_pct", 0.0),
-                                    "child_tfsa_pct": strat.get("child_tfsa_pct", 0.0),
-                                    "child_rrsp_pct": strat.get("child_rrsp_pct", 0.0),
-                                }
-
                                 combinations.append({
                                     "overlay": overlay,
-                                    "strategy_alloc": strategy_alloc,
+                                    "strategy_alloc": strat,
                                 })
 
     return combinations
@@ -1206,12 +1183,7 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
         strategy = AllocationStrategy(
             name=sd["label"],
             strategy_type=StrategyType.CUSTOM,
-            rrsp_pct=sd["rrsp_pct"],
-            spousal_rrsp_pct=sd["spousal_rrsp_pct"],
-            tfsa_pct=sd["tfsa_pct"],
-            fhsa_pct=sd["fhsa_pct"],
-            resp_pct=sd["resp_pct"],
-            non_reg_pct=sd["non_reg_pct"],
+            **AllocationStrategy.shares_of(sd),
             prioritize_readvanceable=sd["prioritize_readvanceable"],
             deduct_later=sd["deduct_later"],
         )

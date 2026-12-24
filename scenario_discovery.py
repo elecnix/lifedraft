@@ -254,7 +254,7 @@ def discover_anchors(cfg: dict, force_retirement_ages: bool = False,
         # alongside the sweep rather than collapsing it to one point.
         result['strategy'] = annotate_declared_over_sweep(
             _discover_strategy_scenarios(cfg, deps),
-            _convert_strategy_scenarios(strategy_scenarios),
+            _convert_strategy_scenarios(strategy_scenarios, deps),
             key='id', ndigits=None,
         )
     else:
@@ -1122,25 +1122,18 @@ def _calculate_total_registered_room(cfg: dict) -> float:
     return total
 
 
-def _convert_strategy_scenarios(strategy_scenarios: List[dict]) -> List[dict]:
+def _convert_strategy_scenarios(strategy_scenarios: List[dict],
+                                deps: Optional[SimulationDeps] = None) -> List[dict]:
     """Convert scenarios.strategy format to standard format."""
+    share_names = _resolve_deps(deps).AllocationStrategy.share_names()
     result = []
     for scenario in strategy_scenarios:
         strategy_dict = {
             'id': scenario.get('id', 'unknown'),
             'label': scenario.get('label', 'Strategy'),
-            'rrsp_pct': scenario.get('rrsp_pct', 0.0),
-            'spousal_rrsp_pct': scenario.get('spousal_rrsp_pct', 0.0),
-            'tfsa_pct': scenario.get('tfsa_pct', 0.0),
-            'fhsa_pct': scenario.get('fhsa_pct', 0.0),
-            'resp_pct': scenario.get('resp_pct', 0.0),
-            'non_reg_pct': scenario.get('non_reg_pct', 0.0),
+            **{name: scenario.get(name, 0.0) for name in share_names},
             'prioritize_readvanceable': scenario.get('use_smith', False),
             'deduct_later': scenario.get('deduct_later', False),
-            'child_fhsa_pct': scenario.get('child_fhsa_pct', 0.0),
-            'child_tfsa_pct': scenario.get('child_tfsa_pct', 0.0),
-            'child_rrsp_pct': scenario.get('child_rrsp_pct', 0.0),
-            'child_non_reg_pct': scenario.get('child_non_reg_pct', 0.0),
         }
         result.append(strategy_dict)
     return result
@@ -1197,22 +1190,9 @@ def _discover_strategy_scenarios(cfg: dict, deps: Optional[SimulationDeps] = Non
         strategy_dict = {
             'id': strategy_name,
             'label': strategy.name,
-            'rrsp_pct': strategy.rrsp_pct,
-            'spousal_rrsp_pct': strategy.spousal_rrsp_pct,
-            'tfsa_pct': strategy.tfsa_pct,
-            'fhsa_pct': strategy.fhsa_pct,
-            'resp_pct': strategy.resp_pct,
-            'non_reg_pct': strategy.non_reg_pct,
+            **strategy.shares(),
             'prioritize_readvanceable': strategy.prioritize_readvanceable,
             'deduct_later': strategy.deduct_later,
-            # Issue #812 (#701 follow-up): these are now REAL AllocationStrategy
-            # dimensions, no longer hardcoded 0.0 placeholders. They carry the
-            # strategy's declared child-allocation targets (0.0 = the #701 room-
-            # priority default in StrategyEngine.allocate_child).
-            'child_tfsa_pct': strategy.child_tfsa_pct,
-            'child_fhsa_pct': strategy.child_fhsa_pct,
-            'child_rrsp_pct': strategy.child_rrsp_pct,
-            'child_non_reg_pct': strategy.child_non_reg_pct,
         }
         result.append(strategy_dict)
 

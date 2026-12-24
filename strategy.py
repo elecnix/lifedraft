@@ -31,7 +31,7 @@ Usage:
 """
 
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from typing import Dict, List, Optional, Tuple
 from enum import Enum
 
@@ -241,6 +241,26 @@ class AllocationStrategy:
         return (self.rrsp_pct + self.spousal_rrsp_pct + self.tfsa_pct +
                 self.fhsa_pct + self.resp_pct + self.non_reg_pct)
     
+    @classmethod
+    def share_names(cls) -> Tuple[str, ...]:
+        """The fields that say where savings go, the household's and a child's."""
+        return tuple(f.name for f in fields(cls) if f.name.endswith('_pct'))
+
+    def shares(self) -> Dict[str, float]:
+        """Every share of this strategy, by field name."""
+        return {name: getattr(self, name) for name in self.share_names()}
+
+    @classmethod
+    def shares_of(cls, plan: Dict) -> Dict[str, float]:
+        """Every share of a plan held as a dict. Raises when one is missing: an
+        invented share would rank another plan under this one's label (#607)."""
+        missing = [name for name in cls.share_names() if name not in plan]
+        if missing:
+            raise ValueError(
+                f"plan {plan.get('label', plan.get('id'))!r} doesn't state these "
+                f"shares of the savings: {', '.join(missing)}")
+        return {name: plan[name] for name in cls.share_names()}
+
     def validate(self) -> List[str]:
         """Check strategy configuration for issues. Returns list of warnings."""
         warnings = []
