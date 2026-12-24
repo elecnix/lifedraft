@@ -16,7 +16,7 @@ assumption was unmet, so a sold CCA-electing rental's recapture was taxed
 NOWHERE. This bite closes the sale-side clawback.
 
 The fix threads the rental's per-year OPENING UCC (the UCC immediately before
-the mid-year disposition -- the closing UCC of the prior year, already carried
+the disposition -- the closing UCC of the prior year, already carried
 in ``jurisdiction_state['canada']['rental_ucc']``) onto ``YearWorkingState`` so
 the ``property_disposition`` rule can call
 ``cca.recapture_on_disposition(p_gross, capital_cost, ucc_at_sale)`` and tax the
@@ -144,7 +144,7 @@ class CCARecaptureOnRentalSale(unittest.TestCase):
         the sale (the opening UCC at the sale year)."""
         results, legacy = _run(_rental_doc_with_sale(_SALE_2031))
         # The year before the sale carries the closing UCC the sale year opens
-        # on (the UCC immediately before the mid-year disposition).
+        # on (nothing is claimed in the sale year).
         pre_sale_ucc = results[_SALE_INDEX - 1].rental_ucc["couple_rental"]
         self.assertLess(
             pre_sale_ucc, _RENTAL_CCA["capital_cost"],

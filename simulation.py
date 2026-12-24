@@ -61,7 +61,7 @@ from loan_prepayment import (
     carve_from_savings, check_loan_prepayments_runnable, mortgage_lump_sums,
 )
 from owned_accounts import Group, Kind, OwnedAccounts
-from property_ownership import owned_during
+from property_ownership import owned_at_year_end, owned_during
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #681: the trajectory invariants are LIBRARY code, asserted from the
@@ -1311,8 +1311,12 @@ def _rental_income_for(
         # depreciates a declining UCC. The half-year rule is an acquisition-year
         # concern (a mid-projection purchase is #696); a rental declared with a
         # running UCC is an EXISTING property, so is_acquisition_year stays False.
+        # Nothing is claimed in the year of the sale: the sale empties the class,
+        # and then "You cannot claim CCA" (CRA guide T4036, "Column 7 - UCC after
+        # additions and dispositions", elecnix/lifedraft#759).
+        # https://www.canada.ca/en/revenue-agency/services/forms-publications/publications/t4036/rental-income.html
         cca = rental.get('cca')
-        if cca is not None:
+        if cca is not None and owned_at_year_end(prop, sim_year):
             prop_id = prop['id']
             opening = opening_ucc_by_prop.get(prop_id, cca['opening_ucc'])
             claim = cca_claim(opening, cca['rate'], effect.net_rental_income,

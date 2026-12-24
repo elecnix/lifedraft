@@ -122,10 +122,14 @@ def test_a_short_term_rental_is_reported_only_while_it_is_owned(time_step):
 def test_claimed_depreciation_is_taxed_once_in_the_year_of_the_sale():
     """4% a year of 200,000 for five years is 36,925.46, taxed as income.
 
-    There is no other gain. The engine also claims depreciation in 2031 itself,
-    which it shouldn't: elecnix/lifedraft#759. On the next dollar the two adults pay
-    from 36.12% to 47.46%, and the tax is the same as before #667. Nothing is
-    claimed later.
+    There is no other gain. Nothing is claimed in the year of the sale or later
+    (elecnix/lifedraft#759): "You cannot claim CCA when the amount in column 7 is"
+    negative, or positive with no property left in the class.
+    https://www.canada.ca/en/revenue-agency/services/forms-publications/publications/t4036/rental-income.html
+
+    Each adult adds 18,462.73 to 128,500 and to 107,500: the salary, half of the
+    rent, and the 500 of interest that the first pays the second. The rates are those of
+    ``test_issue_663_rental_interest_once``, with 25.75% in Quebec above 132,245.
     """
     rental = second_property('rental', bought=False, sold=True)
     rental['rental']['cca'] = {'capital_cost': 200_000, 'opening_ucc': 200_000,
@@ -133,10 +137,26 @@ def test_claimed_depreciation_is_taxed_once_in_the_year_of_the_sale():
     sold = run(household(rental))
     claimed = sum(sold[year].cca_claimed for year in range(START, SELL))
     assert claimed == pytest.approx(200_000 * (1 - 0.96 ** 5), abs=0.01)
-    assert claimed * 0.3612 < sold[SELL].sale_disposition_tax < claimed * 0.4746
-    assert sold[SELL].sale_disposition_tax == pytest.approx(16_269.22, abs=0.01)
+    first, second = 128_500 + claimed / 2, 107_500 + claimed / 2
+    federal = (1 - 0.165) * (0.26 * (first - 128_500) + 0.205 * (117_045 - 107_500)
+                             + 0.26 * (second - 117_045))
+    quebec = (0.24 * (132_245 - 128_500) + 0.2575 * (first - 132_245)
+              + 0.19 * (108_680 - 107_500) + 0.24 * (second - 108_680))
+    # The engine's combined rates are rounded to four decimals.
+    assert sold[SELL].sale_disposition_tax == pytest.approx(federal + quebec, abs=0.5)
+    assert sold[SELL].cca_claimed == 0
     for year in AFTER:
         assert sold[year].sale_disposition_tax == sold[year].cca_claimed == 0, year
+
+
+@TIME_STEPS
+def test_the_year_of_the_sale_is_taxed_as_without_depreciation(time_step):
+    def income_in_2031(**cca):
+        rental = second_property('rental', bought=False, sold=True)
+        rental['rental'].update(cca)
+        return run(household(rental), time_step=time_step)[SELL].after_tax_income
+    claimed = {'capital_cost': 200_000, 'opening_ucc': 200_000, 'rate': 0.04}
+    assert income_in_2031(cca=claimed) == pytest.approx(income_in_2031(), abs=0.01)
 
 
 def test_a_debt_owed_at_the_start_is_repaid_by_the_sale():

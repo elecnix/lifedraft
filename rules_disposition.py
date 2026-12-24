@@ -174,9 +174,8 @@ def _disposition_cca_recapture_tax(
     uses via ``cca['fmv_at_disposition']`` at death, so a mid-horizon sale and
     a deemed disposition share one property valuation). The UCC is the couple's
     OPENING UCC for the sale year (``opening_rental_ucc[prop_id]``, the closing
-    UCC of the prior year, threaded through ``jurisdiction_state``). The engine
-    also claims depreciation in the sale year, which it shouldn't:
-    elecnix/lifedraft#759. A property whose CCA ledger has no carried balance falls back to its declared ``opening_ucc`` (the
+    UCC of the prior year, threaded through ``jurisdiction_state``). Nothing is
+    claimed in the sale year (elecnix/lifedraft#759). A property whose CCA ledger has no carried balance falls back to its declared ``opening_ucc`` (the
     first-year case), mirroring ``objective._cca_recapture_for``'s fallback
     exactly (DP#9).
 
