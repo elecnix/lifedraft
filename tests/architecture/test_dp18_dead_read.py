@@ -92,28 +92,37 @@ sys.path.insert(0, str(REPO_ROOT))
 # AST (rather than hardcoding it) means a newly-added override dimension is
 # discovered here automatically and must then be probed or triaged below.
 
-def _declarable_dimensions() -> set[str]:
+def _keys_read(function: str, receiver: str) -> set[str]:
+    """Every 'X' that ``function`` reads as ``receiver.get('X')``."""
     src = (REPO_ROOT / "scenario_discovery.py").read_text()
     tree = ast.parse(src)
     fn = next(
         (n for n in ast.walk(tree)
-         if isinstance(n, ast.FunctionDef) and n.name == "discover_anchors"),
+         if isinstance(n, ast.FunctionDef) and n.name == function),
         None,
     )
-    assert fn is not None, "discover_anchors not found -- has it been renamed?"
-    dims: set[str] = set()
+    assert fn is not None, f"{function} not found -- has it been renamed?"
+    keys: set[str] = set()
     for node in ast.walk(fn):
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
             and node.func.attr == "get"
             and isinstance(node.func.value, ast.Name)
-            and node.func.value.id == "scenarios"
+            and node.func.value.id == receiver
             and node.args
             and isinstance(node.args[0], ast.Constant)
             and isinstance(node.args[0].value, str)
         ):
-            dims.add(node.args[0].value)
+            keys.add(node.args[0].value)
+    return keys
+
+
+def _declarable_dimensions() -> set[str]:
+    dims = _keys_read("discover_anchors", "scenarios")
+    # The savings plans have a key of their own, outside `scenarios` (#702).
+    if "strategies" in _keys_read("_discover_strategy_scenarios", "cfg"):
+        dims.add("strategy")
     assert dims, "no `scenarios.get('X')` override branches found -- the AST "
     "shape discover_anchors uses to declare a dimension has changed."
     return dims

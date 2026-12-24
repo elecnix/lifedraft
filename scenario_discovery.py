@@ -1177,19 +1177,28 @@ def _discover_strategy_scenarios(cfg: dict, deps: Optional[SimulationDeps] = Non
     ids = Counter(plan.id for plan in plans)
     names = Counter(plan.strategy.name for plan in plans if plan.origin != 'variant')
     declared_names = Counter(plan['name'] for plan in declared.values())
+    return [
+        _plan_anchor(plan, _plan_label(plan, ids, names, declared_names)) for plan in plans
+    ], [{'id': name, 'label': plan['name'], 'reason': reason}
+        for name, plan in impossible.items()]
 
-    def label(plan) -> str:
-        name = plan.strategy.name
-        if ids[plan.id] > 1 or names[name] > 1:
-            name = (f"{name} ({plan.origin}, {plan.id})" if declared_names[name] > 1
-                    else f"{name} ({plan.origin})")
-        if plan.origin == 'variant':
-            name = f"{name}, {plan.strategy.fhsa_pct:.0%} to the FHSA"
-        return name
 
-    return [{
+def _plan_label(plan, ids: Counter, names: Counter, declared_names: Counter) -> str:
+    """The plan's name, with its origin when another plan shares its id or name."""
+    name = plan.strategy.name
+    if ids[plan.id] > 1 or names[name] > 1:
+        same_origin = f", {plan.id}" if declared_names[name] > 1 else ""
+        name = f"{name} ({plan.origin}{same_origin})"
+    if plan.origin == 'variant':
+        name = f"{name}, {plan.strategy.fhsa_pct:.0%} to the FHSA"
+    return name
+
+
+def _plan_anchor(plan, label: str) -> dict:
+    """A discovered plan in the shape the grid reads."""
+    return {
         'id': plan.id,
-        'label': label(plan),
+        'label': label,
         'origin': plan.origin,
         'declarations': [
             {'id': name, 'label': own.name, 'deduct_later': own.deduct_later,
@@ -1198,9 +1207,7 @@ def _discover_strategy_scenarios(cfg: dict, deps: Optional[SimulationDeps] = Non
         **plan.strategy.shares(),
         'prioritize_readvanceable': plan.strategy.prioritize_readvanceable,
         'deduct_later': plan.strategy.deduct_later,
-    } for plan in plans], [
-        {'id': name, 'label': plan['name'], 'reason': reason}
-        for name, plan in impossible.items()]
+    }
 
 
 def _build_family_state(cfg: dict, deps: Optional[SimulationDeps] = None) -> FamilyState:

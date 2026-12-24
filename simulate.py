@@ -80,6 +80,32 @@ def _candidate(row: Dict) -> Candidate:
     return row['candidate']
 
 
+def _declarations(strategy_alloc: Dict) -> List[Dict]:
+    """The household's own plans with these shares. A plan built by hand has none."""
+    return strategy_alloc.get('declarations', [])
+
+
+def _declared_as(candidate: Candidate) -> List[Dict]:
+    """The household's own plans that this one is, options included."""
+    return [own for own in _declarations(candidate.strategy_alloc)
+            if own['prioritize_readvanceable'] == candidate.overlay.use_readvanceable
+            and own['deduct_later'] == candidate.overlay.deduct_later]
+
+
+def _declaration_note(candidate: Candidate) -> str:
+    """How a plan relates to the household's own, which it names: a built-in plan
+    with the same shares keeps its own label (#702)."""
+    def names(plans):
+        return ", ".join(f'"{own["label"]}"' for own in plans)
+
+    exact, same_shares = _declared_as(candidate), _declarations(candidate.strategy_alloc)
+    if exact:
+        return f"your plan: {names(exact)}"
+    if same_shares:
+        return f"your shares, with other options than you declared: {names(same_shares)}"
+    return ""
+
+
 def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: dict = None,
                      objective: ObjectiveFunction = MAX_NET_BENEFIT) -> Dict:
     """Evaluate a single overlay using the existing simulation modules.
@@ -164,15 +190,10 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     # Where the shares come from, then whether this row, with its readvance and
     # deduction choices, is a plan the household declared (#702). A plan built by
     # hand states neither, and says so.
+    result['candidate'] = candidate = Candidate(overlay, strategy_alloc)
     result['strategy_origin'] = strategy_alloc.get('origin', 'unknown')
-    declarations = strategy_alloc.get('declarations', [])
-    result['strategy_declared'] = any(
-        own['prioritize_readvanceable'] == overlay.use_readvanceable
-        and own['deduct_later'] == overlay.deduct_later for own in declarations)
-    result['strategy_note'] = (
-        "your plan" if result['strategy_declared'] else
-        "your shares, with other options than you declared" if declarations else "")
-    result['candidate'] = Candidate(overlay, strategy_alloc)
+    result['strategy_declared'] = bool(_declared_as(candidate))
+    result['strategy_note'] = _declaration_note(candidate)
 
     return result
 
@@ -212,10 +233,27 @@ def _plan_warnings(row: RankedRow) -> str:
     return f"  ⚠ {', '.join(warnings)}" if warnings else ""
 
 
-def _declaration_note(row: RankedRow) -> str:
-    """How the row relates to the plans the household declared, as a suffix."""
-    note = row.result.get('strategy_note')
-    return f"  ({note})" if note else ""
+def _print_declared_plans(ranking: Ranking, strategies: List[Dict],
+                          not_possible: Sequence[Dict]) -> None:
+    """One line for each plan the household declared: its best rank, or why it has
+    none. The table stops at --top-n and shortens labels, so it can hide one."""
+    declared = {own['id']: own['label']
+                for plan in strategies for own in _declarations(plan)}
+    if not declared and not not_possible:
+        return
+    print("  📌 YOUR PLANS")
+    for plan_id, label in declared.items():
+        name = f'     "{label}" ({plan_id})'
+        best = next((row for row in ranking.rows if plan_id in [
+            own['id'] for own in _declared_as(_candidate(row.result))]), None)
+        if best is None:
+            print(f"{name}: not ranked: the engine refused every loan it was tried with")
+        else:
+            print(f"{name}: rank {best.rank} of {len(ranking.rows)}, net benefit "
+                  f"${best.result['net_benefit']:,.0f}: {best.result['label']}")
+    for plan in not_possible:
+        print(f'     "{plan["label"]}" ({plan["id"]}): {plan["reason"]}')
+    print()
 
 
 def _print_top_plan_warning(ranking: Ranking) -> None:
@@ -284,7 +322,8 @@ def print_results(ranking: Ranking, title: str = "SCENARIO RESULTS", top_n: int 
               f"${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  "
               f"${debt:>9,.0f}  ${rrsp:>9,.0f}  ${tfsa:>8,.0f}  ${nonreg:>8,.0f}"
               + (f" {_format_score(row.score):>16}" if show_score else "")
-              + _declaration_note(row) + _plan_warnings(row))
+              + (f"  ({r['strategy_note']})" if r.get('strategy_note') else "")
+              + _plan_warnings(row))
     
     _print_top_plan_warning(ranking)
     _print_refused_plans(refused)
@@ -1045,9 +1084,11 @@ def print_resp_cashout_analysis(results: List[Dict], base_cfg: dict, n_mtr: floa
     print()
 
 
-def export_csv(ranking: Ranking, path: str, refused: Sequence[Dict] = ()):
+def export_csv(ranking: Ranking, path: str, refused: Sequence[Dict] = (),
+               not_possible: Sequence[Dict] = ()):
     """Export results to CSV. A refused search follows the ranked plans with its
-    reason, and its rank and figures stay empty."""
+    reason, and its rank and figures stay empty. So does a declared plan that
+    can't be ranked."""
     import csv
 
     with open(path, "w", newline="") as f:
@@ -1057,7 +1098,8 @@ def export_csv(ranking: Ranking, path: str, refused: Sequence[Dict] = ()):
             "use_readvanceable", "deduct_later", "ltv", "net_benefit",
             "future_value", "total_debt", "RRSP", "Spousal_RRSP", "TFSA",
             "Non_Reg", "RESP", "objective", "objective_score", "exhausted",
-            "ruined", "strategy_origin", "strategy_declared", "refused",
+            "ruined", "strategy_origin", "strategy_declared", "strategy_note",
+            "refused",
         ])
         for row in ranking.rows:
             r = row.result
@@ -1084,12 +1126,17 @@ def export_csv(ranking: Ranking, path: str, refused: Sequence[Dict] = ()):
                 _solvency_verdict(r),
                 r.get("strategy_origin", ""),
                 r.get("strategy_declared", ""),
+                r.get("strategy_note", ""),
                 "",
             ])
         for search in refused:
-            line = [""] * 23
+            line = [""] * 24
             line[1], line[7], line[-1] = (
                 search["label"], f"{search['ltv']:.3f}", search["reason"])
+            writer.writerow(line)
+        for plan in not_possible:
+            line = [""] * 24
+            line[1], line[2], line[-1] = plan["label"], plan["id"], plan["reason"]
             writer.writerow(line)
     print(f"  📁 CSV: {path}")
 
@@ -1138,15 +1185,16 @@ def export_json(ranking: Ranking, base_cfg: dict, path: str,
 
 
 def export_html(ranking: Ranking, base_cfg: dict, path: str,
-                refused: Sequence[Dict] = ()):
+                refused: Sequence[Dict] = (), not_possible: Sequence[Dict] = ()):
     """Export results to standalone HTML report."""
     from output_plugins import HtmlReport
 
     report = HtmlReport([row.result for row in ranking.rows], base_cfg, title="🏠 Refinance Scenario Analysis")
     page = report.render()
-    if refused:
-        items = "".join(f"<li><strong>{escape(search['label'])}</strong>: "
-                        f"{escape(search['reason'])}</li>" for search in refused)
+    left_out = [*refused, *not_possible]
+    if left_out:
+        items = "".join(f"<li><strong>{escape(plan['label'])}</strong>: "
+                        f"{escape(plan['reason'])}</li>" for plan in left_out)
         head, heading, rest = page.partition("</h1>")
         page = (f"{head}{heading}\n  <div class=\"card\"><h2>Refused, not ranked</h2>"
                 f"<ul>{items}</ul></div>{rest}")
@@ -1238,6 +1286,7 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
                     return row
 
                 current.append(evaluate_plan("Current mortgage"))
+                note = current[-1]['strategy_note']
                 ltv = found.optimal_params['ltv']
                 cash_out = ltv * config.house_value - config.mortgage_balance
                 if cash_out <= 0:
@@ -1253,7 +1302,7 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
                     if reason is None:
                         raise
                     refused.append({'label': f"{label} | {name}", 'ltv': ltv,
-                                    'reason': reason})
+                                    'reason': reason, 'strategy_note': note})
                     continue
                 row['search_converged'] = found.convergence
                 row['search_evaluations'] = found.n_evaluations
@@ -1265,7 +1314,8 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
     return current + refinanced, refused
 
 
-# One loan times four strategies, readvancing or not, deducting now or later.
+# One loan times four built-in strategies, readvancing or not, deducting now or
+# later. The household's own plans are always listed, on top of these.
 _REFUSED_PLANS_SHOWN = 16
 
 
@@ -1275,12 +1325,13 @@ def _print_refused_plans(refused: Sequence[Dict]) -> None:
     list is cut short here, and the exports have it all."""
     labels = {}
     for plan in refused:
-        labels.setdefault(plan['reason'], []).append(plan['label'])
-    for reason, plans in labels.items():
-        for label in plans[:_REFUSED_PLANS_SHOWN]:
+        own, others = labels.setdefault(plan['reason'], ([], []))
+        (own if plan.get('strategy_note') else others).append(plan['label'])
+    for reason, (own, others) in labels.items():
+        for label in others[:_REFUSED_PLANS_SHOWN] + own:
             print(f"  ⛔ Refused, not ranked: {label}")
-        if len(plans) > _REFUSED_PLANS_SHOWN:
-            print(f"     ... and {len(plans) - _REFUSED_PLANS_SHOWN} more plans, "
+        if len(others) > _REFUSED_PLANS_SHOWN:
+            print(f"     ... and {len(others) - _REFUSED_PLANS_SHOWN} more plans, "
                   f"for the same reason:")
         print(f"     {reason}")
 
@@ -1348,9 +1399,8 @@ def print_discovery(anchors: dict, cfg: dict = None):
 
     for key, items in anchors.items():
         if key == "strategy_not_possible":
-            for plan in items:
-                print(f"  ⛔ Your plan {plan['label']!r} is {plan['reason']}")
-        elif isinstance(items, list):
+            continue  # listed with the household's own plans, after the ranking
+        if isinstance(items, list):
             if items and isinstance(items[0], dict):
                 labels = [it.get("label", it.get("id", str(it))) for it in items]
                 print(f"  {key}: {len(items)} anchors → {', '.join(str(l) for l in labels[:6])}{'...' if len(labels) > 6 else ''}")
@@ -1524,12 +1574,15 @@ def main():
                 reason = refinance_refusal(error) if overlay.cash_out > 0 else None
                 if reason is None:
                     raise
-                refused.append({'label': overlay.label, 'ltv': overlay.ltv,
-                                'reason': reason})
+                refused.append({
+                    'label': overlay.label, 'ltv': overlay.ltv, 'reason': reason,
+                    'strategy_note': _declaration_note(Candidate(overlay, strategy_alloc))})
                 continue
             results.append(result)
         if refused and not results:
             _print_refused_plans(refused)
+            _print_declared_plans(rank_results([], objective), anchors["strategy"],
+                                  anchors["strategy_not_possible"])
             sys.exit("Nothing to rank: the engine refused every plan, for the "
                      "reasons above.")
         ranking = rank_results(results, objective)
@@ -1537,6 +1590,8 @@ def main():
     # ── 6. Print the ranking ──
     print_results(ranking, title="SIMULATE — ALL COMBINATIONS", top_n=args.top_n,
                   refused=refused)
+
+    _print_declared_plans(ranking, anchors["strategy"], anchors["strategy_not_possible"])
 
     # ── 6b. Detailed analysis from enumerate_scenarios ──
     print_category_comparison(results)
@@ -1592,7 +1647,7 @@ def main():
     if args.csv:
         from output_paths import output_path
         csv_path = output_path(args.csv) if args.csv != "_default" else output_path("simulate_results.csv")
-        export_csv(ranking, csv_path, refused)
+        export_csv(ranking, csv_path, refused, anchors["strategy_not_possible"])
     if args.json:
         from output_paths import output_path
         json_path = output_path(args.json) if not os.path.isabs(args.json) else args.json
@@ -1601,7 +1656,8 @@ def main():
     if args.html:
         from output_paths import output_path
         html_path = output_path(args.html) if not os.path.isabs(args.html) else args.html
-        export_html(ranking, base_cfg, html_path, refused)
+        export_html(ranking, base_cfg, html_path, refused,
+                    anchors["strategy_not_possible"])
 
     print(f"\n  ✅ Done. {len(results)} scenarios evaluated.\n")
 

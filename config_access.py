@@ -91,8 +91,9 @@ _INTERNAL_ROOT_ALLOWED_KEYS = {
     # (decisions.contribution_strategy[]), mapped into the shape
     # AllocationStrategy.from_dict reads and handed to the optimizer's
     # discover_strategies(custom_strategies=...) search space. Read by
-    # optimize.py, not by SimulationConfig itself -- the optimizer, not the
-    # simulator, is what ranks strategies (DP#22/DP#30).
+    # optimize.py and by scenario_discovery.py (#702), not by SimulationConfig
+    # itself -- the optimizer, not the simulator, is what ranks strategies
+    # (DP#22/DP#30).
     'strategies',
     # issue #763: closed-end consumer liabilities (car_loan/student_loan/
     # personal_loan) -- a first-class amortizing-debt list the engine

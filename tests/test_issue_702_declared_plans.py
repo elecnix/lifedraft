@@ -5,6 +5,7 @@ hand, under a key the loader never fills, so they passed while the plans written
 ``decisions.contribution_strategy`` were ignored.
 """
 import contextlib
+import csv
 import html
 import io
 import json
@@ -39,8 +40,10 @@ def _declared(plan_id, label, shares, *, smith=False, later=False):
 @pytest.fixture
 def compare(tmp_path, monkeypatch):
     """Run the command on a document that declares these plans."""
-    def run(*plans, **options):
+    def run(*plans, change=None, top_n=500, **options):
         doc = _doc(until_age=50, **options)
+        if change is not None:
+            change(doc)
         doc["decisions"]["contribution_strategy"] = list(plans)
         source = tmp_path / "input.json"
         source.write_text(json.dumps(doc))
@@ -54,8 +57,9 @@ def compare(tmp_path, monkeypatch):
         monkeypatch.setattr(simulate, "run_monte_carlo", lambda *args, **kwargs: [])
         monkeypatch.setattr(output_paths, "CACHE_DIR", str(tmp_path))
         monkeypatch.setattr(sys, "argv", [
-            "compare-scenarios", "--input", str(source), "--top-n", "500",
-            "--json", str(tmp_path / "r.json")])
+            "compare-scenarios", "--input", str(source), "--top-n", str(top_n),
+            "--json", str(tmp_path / "r.json"), "--csv", str(tmp_path / "r.csv"),
+            "--html", str(tmp_path / "r.html")])
         printed = io.StringIO()
         logging.disable(logging.WARNING)
         try:
@@ -68,7 +72,10 @@ def compare(tmp_path, monkeypatch):
         return SimpleNamespace(
             plans=plans_run, evaluated=evaluated, shares={shares for _, shares in plans_run},
             printed=printed.getvalue(),
-            rows=json.loads((tmp_path / "r.json").read_text())["results"])
+            csv=list(csv.DictReader(io.StringIO((tmp_path / "r.csv").read_text()))),
+            html=html.unescape((tmp_path / "r.html").read_text()),
+            json=(exported := json.loads((tmp_path / "r.json").read_text())),
+            rows=exported["results"])
     return run
 
 
@@ -112,6 +119,82 @@ def test_a_smith_plan_without_a_line_is_listed_as_not_possible(compare):
     assert any("Borrow to invest" in line and "not possible" in line
                for line in run.printed.splitlines())
     assert not any(row.get("strategy_declared") for row in run.rows)
+    _left_out_everywhere(run, "Borrow to invest", "not possible")
+
+
+def _left_out_everywhere(run, label, reason):
+    """The plan isn't ranked under any options, and every output says why."""
+    assert _OWN not in run.shares
+    listed, = run.json["metadata"]["strategy_not_possible"]
+    assert listed["label"] == label and listed["reason"].startswith(reason)
+    assert [row["refused"] for row in run.csv if row["label"] == label] == [listed["reason"]]
+    assert any(label in line and listed["reason"] in line
+               for line in run.printed.splitlines())
+    assert label in run.html and listed["reason"] in run.html
+
+
+def test_a_smith_plan_that_costs_more_than_it_earns_says_so(compare):
+    """The household has the line, so "not possible" would be wrong."""
+    run = compare(_declared("levered", "Borrow to invest", _OWN, smith=True),
+                  heloc=True, returns='{"type": "fixed", "rate": 0.01}')
+    _left_out_everywhere(run, "Borrow to invest", "not ranked: borrowing")
+
+
+def test_a_smith_plan_marks_only_the_rows_that_borrow(compare):
+    run = compare(_declared("levered", "Borrow to invest", _OWN, smith=True), heloc=True)
+    mine = [row for row in run.evaluated if row["strategy_id"] == "levered"]
+    assert {(row["use_readvanceable"], row["deduct_later"], row["strategy_declared"])
+            for row in mine} == {(True, False, True), (True, True, False),
+                                 (False, False, False), (False, True, False)}
+
+
+def test_a_declared_timing_is_ranked_even_where_discovery_would_skip_it(compare):
+    """Equal incomes and little RRSP room: nothing suggests spacing the deductions."""
+    def equal_incomes(doc):
+        for person in doc["people"]:
+            person["incomes"][0]["amount"] = 96_000
+            person["room"]["rrsp"]["contribution_room"] = 1_000
+
+    without = compare(change=equal_incomes)
+    assert not any(row["deduct_later"] for row in without.rows)
+    run = compare(_declared("mine", "My own plan", _OWN, later=True), change=equal_incomes)
+    marked = [row for row in run.rows if row["strategy_declared"]]
+    assert marked and all(row["deduct_later"] for row in marked)
+
+
+def test_two_declared_plans_with_the_same_shares_each_keep_their_name(compare):
+    """They are one entry in the grid, and differ only by their options."""
+    run = compare(_declared("steady", "Steady", _OWN),
+                  _declared("staggered", "Staggered", _OWN, later=True))
+    marked = {(row["deduct_later"], row["strategy_note"])
+              for row in run.rows if row["strategy_declared"]}
+    assert marked == {(False, 'your plan: "Steady"'), (True, 'your plan: "Staggered"')}
+    assert {row["strategy_note"] for row in run.csv} >= {note for _, note in marked}
+
+
+def test_two_declared_plans_with_one_name_are_told_apart(compare):
+    run = compare(_declared("first", "Mine", _OWN),
+                  _declared("second", "Mine", (0.2, 0.1, 0.5, 0.0, 0.1, 0.1)))
+    assert "Mine (declared, first)" in run.printed + run.html
+    assert "Mine (declared, second)" in run.printed + run.html
+
+
+def test_each_declared_plan_has_its_line_whatever_the_table_shows(compare):
+    run = compare(_declared("mine", "My own plan", _OWN), top_n=1)
+    line, = (line for line in run.printed.splitlines()
+             if line.startswith('     "My own plan" (mine): '))
+    ranks = [rank for rank, row in enumerate(run.rows, 1) if row["strategy_declared"]]
+    assert f"rank {ranks[0]} of {len(run.rows)}," in line
+    assert run.rows[ranks[0] - 1]["label"] in line
+
+
+def test_a_declared_plan_refused_at_every_loan_says_so(compare, capsys):
+    run = compare(_declared("mine", "My own plan", _OWN))
+    others = [row for row in run.evaluated if not row["strategy_declared"]]
+    plan = next(row["candidate"].strategy_alloc for row in run.evaluated
+                if row["strategy_declared"])
+    simulate._print_declared_plans(rank_results(others, MAX_NET_BENEFIT), [plan], [])
+    assert '"My own plan" (mine): not ranked: the engine refused' in capsys.readouterr().out
 
 
 def test_two_declared_plans_with_one_id_are_refused():
@@ -140,8 +223,8 @@ def test_an_fhsa_variant_of_a_declared_plan_is_not_the_declared_plan(tmp_path):
     plans = simulate.discover_anchors(cfg)["strategy"]
     assert any(plan["fhsa_pct"] > 0 for plan in plans)
     mine = [plan for plan in plans if plan["rrsp_pct"] == _OWN[0]]
-    assert {(plan["fhsa_pct"] > 0, plan["origin"]) for plan in mine} == {
-        (False, "declared"), (True, "variant")}
+    assert {(plan["fhsa_pct"] > 0, plan["origin"], bool(plan["declarations"]))
+            for plan in mine} == {(False, "declared", True), (True, "variant", False)}
 
 
 def test_the_report_shows_the_winners_own_shares(tmp_path, monkeypatch):
@@ -165,7 +248,7 @@ def test_the_report_shows_the_winners_own_shares(tmp_path, monkeypatch):
     monkeypatch.setattr(simulation.FamilySimulation, "run", spy)
     page = tmp_path / "r.html"
     simulate.export_html(rank_results([row], MAX_NET_BENEFIT), cfg, str(page))
-    assert all(shares == _OWN for shares in shown)
+    assert shown and all(shares == _OWN for shares in shown)
     scenario, = (line for line in page.read_text().splitlines()
                  if "<strong>Scenario:</strong>" in line)
     assert "My own plan" in html.unescape(scenario)

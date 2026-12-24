@@ -1515,10 +1515,11 @@ class HtmlReport(OutputReport):
         result = Fields(best_result, report=report, where='#1 scenario')
 
         # Try to get strategy from result (may have precomputed allocations).
-        # The row does not carry the allocation profile that produced it, so the
-        # plan shows the engine's 'balanced' profile -- a display-only stand-in,
-        # and the reason #226 must replace this section with the result's own
-        # year-by-year series.
+        # An optimize.py row does not carry the allocation profile that produced
+        # it, so its plan shows the engine's 'balanced' profile -- a display-only
+        # stand-in, and the reason #226 must replace this section with the
+        # result's own year-by-year series. A compare-scenarios row carries its
+        # candidate, whose own shares are shown (#702).
         strategy_id = result.opt_text('strategy_id', absent='balanced', reason=(
             'a swept result row does not record the allocation profile it was '
             'built from, so the plan shows the engine balanced profile'))

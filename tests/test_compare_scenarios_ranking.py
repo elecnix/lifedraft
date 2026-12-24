@@ -4,7 +4,8 @@ Every test drives ``simulate.main()`` on a contract document and reads what the
 command printed and exported, so the rows are the engine's own.
 
 The household is the shipped ``minimal-two-adult`` example without its children,
-which keeps the grid at 16 to 30 candidates, and each document projects only as
+which keeps the grid small. It declares two savings plans, ranked beside the
+built-in ones. Each document projects only as
 far as the behaviour it shows. All figures are fabricated round numbers (DP#4,
 DP#15).
 """
