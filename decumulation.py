@@ -166,9 +166,15 @@ def ranking_key(r: Dict, score: float):
     solvent plan are not comparable on terminal net worth, and ranking them
     side by side on a single score is exactly how a bankrupt plan wins.
 
-    Use with ``reverse=True``: the key is ``(not_exhausted, score)`` so a
-    non-exhausted trajectory (1) outranks an exhausted one (0), and within
-    each group the higher score ranks first. The numeric score itself is
+    Use with ``reverse=True``. Trajectories that did not run out come first,
+    the higher score first. Those that ran out come after them, the smallest
+    unmet spending first (``drawdown_shortfall['total_unmet']``), and only then
+    the higher score: once the assets are at 0 the score hardly tells such
+    plans apart, although one can pay for years of spending that another does
+    not (issue #685). The unmet spending is compared to the cent, so float
+    noise can't decide before the score does. It adds up each year's own
+    dollars, so with inflation a late year weighs more than an early one. The
+    numeric score itself is
     NOT mutated -- it remains the ledger fact the household is owed (DP#32:
     the figure is reported honestly, just no longer crowned the winner when
     the trajectory that produced it went bankrupt).
@@ -176,7 +182,18 @@ def ranking_key(r: Dict, score: float):
     A result dict that carries no ``'exhausted'`` flag (a synthetic/older
     row) is treated as not-exhausted, so this key is a safe drop-in for the
     bare ``key=lambda r: r.get('net_benefit', 0)`` it replaces.
+
+    Raises ``ValueError`` for a row that ran out and does not say by how much:
+    counting it as 0 would rank it first of its group (DP#32).
     """
     exhausted = bool(r is not None and isinstance(r, dict)
                      and r.get('exhausted', False))
-    return (0 if exhausted else 1, score)
+    if not exhausted:
+        return (1, 0.0, score)
+    summary = r.get('drawdown_shortfall')
+    if summary is None or summary.get('total_unmet') is None:
+        name = r['label'] if 'label' in r else r.get('strategy', 'unnamed row')
+        raise ValueError(
+            f"Cannot rank {name!r}: it runs out of money, and its "
+            f"'drawdown_shortfall' carries no 'total_unmet'.")
+    return (0, -round(summary['total_unmet'], 2), score)

@@ -108,6 +108,7 @@ def _runway_by_scenario(results: List[Dict], *,
 # that carries none -- while decumulation owns the shortfall accessors; all
 # three feed the console reports at the foot of this module (#232 slice 3).
 from decumulation import shortfall_of, summarize_drawdown_shortfall  # noqa: E402
+from ranking import ranking_basis  # noqa: E402
 from runway import absent_runway, format_runway as _format_runway_inline  # noqa: E402
 
 
@@ -944,6 +945,9 @@ class TextReport(OutputReport):
             for el in equity_lines:
                 lines.append(f"     {el}")
 
+        for sentence in ranking_basis(results):
+            lines.append(f"\n  ⚠ {sentence}")
+
         # Category bests
         cats = _category_bests(results, report=report)
         lines.append(f"\n  🏆 Best per category:")
@@ -1176,6 +1180,9 @@ class JsonReport(OutputReport):
             'total_scenarios': len(results),
         }
         
+        basis = ranking_basis(results)
+        if basis:
+            output['ranking_basis'] = basis
         return json.dumps(output, indent=self.indent, default=str)
 
 
@@ -1196,6 +1203,8 @@ class HtmlReport(OutputReport):
         cats = _category_bests(results, report=report)
         levels = _optimal_refi_level(results, report=report)
         resp = _resp_cashout_comparison(results, self.base_cfg, report=report)
+        basis = ''.join(f'<p class="ranking-basis">⚠ {sentence}</p>'
+                        for sentence in ranking_basis(results))
         
         return f"""<!DOCTYPE html>
 <html lang="en">
@@ -1292,6 +1301,8 @@ class HtmlReport(OutputReport):
   {self._render_model_fidelity(_objective_name(results, report=report))}
 
   {self._render_equity_grants()}
+
+  {basis}
 
   <div class="card">
     <h2>🏆 Best Per Category</h2>
@@ -2321,6 +2332,9 @@ class MarkdownReport(OutputReport):
             for el in equity_lines:
                 parts.append(f"- {el}")
             parts.append("")
+
+        for sentence in ranking_basis(results):
+            parts.extend([f"⚠ {sentence}", ""])
 
         # Best per category
         cats = _category_bests(results, report=report)

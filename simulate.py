@@ -49,7 +49,7 @@ from simulation_config import SimulationConfig
 from year_result import YearResult
 from objective import MAX_NET_BENEFIT, ObjectiveFunction
 from optimize import evaluate_strategy_with_simulation, resolve_objective
-from ranking import RankedRow, Ranking, rank_results
+from ranking import RankedRow, Ranking, rank_results, unchecked_bills_note
 from countries.canada.resp_rules import RESPCalculator
 from tax_calculator import marginal_rate
 
@@ -213,6 +213,8 @@ def _print_top_plan_warning(ranking: Ranking) -> None:
     """Say what the engine found wrong with the plan the report puts first."""
     if not ranking.rows:
         return
+    for sentence in ranking.basis:
+        print(f"  ⚠ {sentence}")
     top = ranking.rows[0]
     if top.exhausted:
         short = top.result['drawdown_shortfall']
@@ -223,8 +225,7 @@ def _print_top_plan_warning(ranking: Ranking) -> None:
         print(f"  ⚠ The plan ranked first leaves obligations unpaid from year "
               f"{solvency['first_ruin_year']} of the projection, ${solvency['uncovered_shortfall']:,.0f} in all.")
     if _solvency_verdict(top.result) == "not checked":
-        print("  Unpaid obligations were not checked. The check needs living costs, a "
-              "property purchase, a carrying cost or a dated expense in the document.")
+        print(f"  {unchecked_bills_note()}")
 
 
 def _top_baseline_rows(ranking: Ranking) -> List[RankedRow]:
@@ -1135,6 +1136,8 @@ def export_json(ranking: Ranking, base_cfg: dict, path: str,
         "results": clean,
         "refused": list(refused),
     }
+    if ranking.basis:
+        output["ranking_basis"] = ranking.basis
     with open(path, "w") as f:
         json.dump(output, f, indent=2, default=str)
     print(f"  📋 JSON: {path}")

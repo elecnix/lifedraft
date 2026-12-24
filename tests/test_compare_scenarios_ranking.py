@@ -252,6 +252,37 @@ def test_highest_score_does_not_rank_first_when_it_runs_short(compare):
     assert scores[0] == max(funded)
 
 
+def test_plans_that_run_short_rank_by_what_they_leave_unpaid(compare):
+    """A better score must not hide a plan that pays for less (#685)."""
+    run = compare(**_SHORT_WINNER)
+    short = [r for r in run.json["results"] if r["exhausted"]]
+    unmet = [r["drawdown_shortfall"]["total_unmet"] for r in short]
+    _shows(any(a["objective_score"] > b["objective_score"]
+               and a["drawdown_shortfall"]["total_unmet"]
+               > b["drawdown_shortfall"]["total_unmet"] for a in short for b in short),
+           "a plan with a better score that leaves more unpaid")
+    assert unmet == sorted(unmet), "a plan that leaves more unpaid ranks above another"
+
+
+@pytest.mark.parametrize("household, some_run_out", [
+    pytest.param(_SHORT_WINNER, True, id="some run out"),
+    pytest.param({}, False, id="none runs out")])
+def test_every_output_says_how_plans_that_run_out_are_ordered(compare, household, some_run_out):
+    run = compare(html=True, **household)
+    out = sum(r["exhausted"] for r in run.json["results"])
+    _shows(0 < out < len(run.json["results"]) if some_run_out else out == 0,
+           "the plans that run out that this test needs")
+    if some_run_out:
+        note = (f"{out} of these plans run out; they rank last, ordered by unpaid "
+                f"retirement spending, least first.")
+        assert run.json["ranking_basis"] == [note]
+        assert run.printed.count(note) == 1
+        assert run.html.count(note) == 1
+    else:
+        assert "ranking_basis" not in run.json
+        assert "unpaid retirement spending" not in run.printed + run.html
+
+
 def test_printed_table_says_what_goes_wrong_in_each_plan(compare):
     run = compare(**_SHORT_AMONG_FUNDED)
     rows = run.json["results"]
