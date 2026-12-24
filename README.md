@@ -143,15 +143,25 @@ Four layers, dependencies pointing inward:
 
 ```sh
 # install (uv)
-uv sync
+uv sync && source .venv/bin/activate
 # or: pip install -e .
 
-# describe your household in a JSON contract (see schema/example.json), then:
-python optimize.py    --input my_household.json --json report.json  # which strategy wins
-python voi.py         --input my_household.json                     # what's it worth to know
-python next_action.py --input my_household.json                     # what should I do next
-python provenance.py  --input my_household.json                     # where did this number come from
+# these run as they are, from the repository root, on an invented household:
+python optimize.py    --input examples/lifedraft/minimal-two-adult/input.json --json report.json  # which strategy wins
+python voi.py         --input examples/lifedraft/minimal-two-adult/input.json                     # what's it worth to know
+python next_action.py --input examples/lifedraft/minimal-two-adult/input.json                     # what should I do next
+python provenance.py  --input examples/lifedraft/minimal-two-adult/input.json                     # where did this number come from
 ```
+
+To run your own household, copy that `input.json` and edit the copy.
+
+That household is `schema/example.json` without the grandparents, great-grandparents, their
+accounts and the cottage, and without its life insurance, one-time transaction costs,
+prepayment privileges, refinance timing and advance split. `schema/example.json` is the larger
+example, with many more of the contract's fields, but the engine refuses it today
+([#72](https://github.com/elecnix/lifedraft/issues/72)): it does not yet model how an adult
+outside the primary couple draws down their money. The full list of fields is in
+`schema/input_schema.json` and `schema/defs/`.
 
 `docs/TUTORIAL.md` builds a household step by step — four small additions, re-running
 each time — if you learn better by doing than by reading schemas.

@@ -18,7 +18,7 @@ Split out of ``simulation_rules.py``; the rule bodies are unchanged.
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from rule_registry import RuleContext, YearWorkingState, rule
 
@@ -35,6 +35,10 @@ def apply_mortgage(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.mort = mort
     ws.principal_paid = principal_paid
     ws.new_mortgage_balance = new_mortgage_balance
+    # Issue #513: principal prepaid by a dated lump sum, already inside the
+    # schedule's balance but kept apart from the scheduled principal so the
+    # readvance is not re-drawn by money the household chose to repay.
+    ws.mortgage_prepayment = mort.get('total_prepayment', 0.0)
     return principal_paid > 0
 
 @rule('consumer_loans')
@@ -123,6 +127,156 @@ def apply_consumer_loans(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.consumer_loan_payment = total_payment
     ws.consumer_loan_interest = total_interest
     return total_payment > 0
+
+@rule('loan_prepayment')
+def apply_loan_prepayment(ws: YearWorkingState, ctx: RuleContext) -> bool:
+    """Repay declared loan principal (issue #513).
+
+    Each prepayment dated in this calendar year reduces its target's END-of-
+    year balance, so the interest saved follows from the lower balance in
+    every later year (the next year's opening balance is this one's end). It
+    runs after every rule that sets the year's balances -- the HELOC interest,
+    the RRSP-refund paydown, the consumer loans' amortization -- so a
+    prepayment is the last thing to touch the principal, and before
+    ``solvency``, which charges the cash repaid as an outflow.
+
+    * A HELOC or consumer-loan target is reduced here. A prepayment larger than
+      its balance in its year raises, naming it: the balance of a revolving line
+      moves with draws and capitalized interest, so the contract boundary can
+      only check the opening one (DP#32 -- never clamped).
+    * A MORTGAGE target is NOT reduced here: its lump sum is already in the
+      amortization schedule the ``mortgage`` rule read (payment kept, amortization
+      shortened -- see ``rate_model.amortization_schedule``), so this rule only
+      books the cash, once it has checked that the schedule really applied the
+      lump (:func:`_check_mortgage_lumps_applied`).
+    * ``source='savings'``: ``loan_prepayment.carve_from_savings`` already took
+      the dollars (plus any break penalty) out of this year's contributions, so
+      money is conserved.
+    * ``source='non_reg'``: sells the non-registered pot through the SAME
+      cost function the solvency waterfall uses (``capital_gains_cost``), so the
+      gain is taxed out of the proceeds; the realised gain is published on
+      ``ws.loan_prepayment_realized_gain`` for the AMT, capital-loss and
+      superficial-loss rules, exactly as the waterfall's is. The cost basis
+      falls pro rata to the share of the pot sold.
+
+    Returns True when principal was repaid, False when no prepayment is due or
+    every one due declares amount 0 (a real value: the 'do not prepay' arm).
+    """
+    from loan_prepayment import due_in_year
+
+    repaid = 0.0
+    cash = 0.0
+    penalties = 0.0
+    due = due_in_year(ctx.config.loan_prepayments, ctx.calendar_year)
+    _check_mortgage_lumps_applied(ws, ctx, due)
+    mort = getattr(ws, 'mort', None)
+    mortgage_penalties = {} if mort is None else mort.get(
+        'prepayment_penalties', {})
+    for pre in due:
+        amount = pre['amount']
+        kind = pre['target_kind']
+        if kind == 'heloc':
+            balance = ws.new_heloc_balance
+            where = f"HELOC {pre['target']!r}"
+        elif kind == 'consumer_loan':
+            ids = [loan['id'] for loan in ctx.config.consumer_loans]
+            idx = ids.index(pre['target'])
+            balance = ws.new_consumer_loan_balances[idx]
+            where = f"consumer loan {pre['target']!r}"
+        elif kind == 'mortgage':
+            balance = None  # checked against the schedule, before this loop
+            if amount > 0 and pre['id'] not in mortgage_penalties:
+                raise ValueError(
+                    f"loan prepayment {pre['id']!r} reached no priced mortgage "
+                    f"penalty in {ctx.calendar_year}; the schedule and the fold "
+                    f"disagree (issue #113, DP#32).")
+        else:
+            raise ValueError(
+                f"loan prepayment {pre['id']!r} has target_kind {kind!r}, which "
+                f"the fold has no balance to reduce for; the cash would leave "
+                f"against no debt (issue #513, DP#32).")
+        penalty = mortgage_penalties.get(pre['id'], 0.0) if kind == 'mortgage' else 0.0
+        if balance is not None:
+            if amount > balance + 1e-6:
+                raise ValueError(
+                    f"loan prepayment {pre['id']!r} repays {amount:,.2f} against "
+                    f"{where} in {ctx.calendar_year}, whose balance that year is "
+                    f"{balance:,.2f}. It is refused, not clamped to the balance "
+                    f"(issue #513, DP#32).")
+            if kind == 'heloc':
+                ws.new_heloc_balance = balance - amount
+            else:
+                ws.new_consumer_loan_balances[idx] = balance - amount
+        if pre['source'] == 'savings':
+            cash += amount + penalty
+        elif pre['source'] == 'non_reg':
+            _sell_non_reg_for(ws, ctx, pre, amount + penalty)
+        else:
+            raise ValueError(
+                f"loan prepayment {pre['id']!r} has source {pre['source']!r}, "
+                f"which this rule cannot take the money from (issue #513, "
+                f"DP#32).")
+        repaid += amount
+        penalties += penalty
+    ws.loan_prepayment_applied = repaid
+    ws.loan_prepayment_cash = cash
+    ws.loan_prepayment_penalty = penalties
+    return repaid > 0
+
+
+def _check_mortgage_lumps_applied(ws: YearWorkingState, ctx: RuleContext,
+                                  due: List[Dict[str, Any]]) -> None:
+    """Refuse a mortgage prepayment that retired no debt (issue #513).
+
+    The schedule raises on a lump larger than the balance left in its month, but
+    it ends at the payoff month and so never reads a lump dated later, and it
+    knows nothing of a sale of the home, which discharges the mortgage outside
+    it. In both cases the cash would leave the household against no debt."""
+    names = [p['id'] for p in due if p['target_kind'] == 'mortgage']
+    declared = sum(p['amount'] for p in due if p['target_kind'] == 'mortgage')
+    applied = ws.mortgage_prepayment if ws.opening_mortgage_balance > 0 else 0.0
+    if declared > applied + 1e-6:
+        raise ValueError(
+            f"loan prepayment(s) {names} repay {declared:,.2f} on the mortgage in "
+            f"{ctx.calendar_year}, but only {applied:,.2f} reached it: the "
+            f"mortgage is already paid off or discharged by then. It is refused, "
+            f"not charged to cash for nothing (issue #513, DP#32).")
+
+
+def _sell_non_reg_for(ws: YearWorkingState, ctx: RuleContext, pre: Dict[str, Any],
+                      net_needed: float) -> None:
+    """Sell the non-registered pot for ``net_needed`` dollars after tax, through
+    the liquidation waterfall's own cost function (issue #513, DP#9)."""
+    if net_needed <= 0:
+        return
+    from liquidation_waterfall import (
+        LiquidationSource, capital_gains_cost, run_waterfall,
+    )
+    from rules_solvency import _still_locked
+
+    balance, acb = ws.new_nonreg_bal, ws.new_nonreg_acb
+    gain_frac = (balance - acb) / balance if balance > 0 else 0.0
+    available = max(0.0, balance - _still_locked(ctx, 'non_reg'))
+    result = run_waterfall(net_needed, [LiquidationSource(
+        'non_reg', available,
+        capital_gains_cost(gain_frac, ctx.config.capital_gains_inclusion,
+                           ctx.primary_marginal_rate))])
+    if result.ruined:
+        raise ValueError(
+            f"loan prepayment {pre['id']!r} needs {net_needed:,.2f} after tax "
+            f"from the non-registered pot in {ctx.calendar_year}, which can "
+            f"deliver only {result.covered:,.2f} (available {available:,.2f}). "
+            f"It is refused, not clamped (issue #513, DP#32).")
+    step = result.steps[0]
+    ws.new_nonreg_bal = balance - step.gross_drawn
+    ws.new_nonreg_acb = acb - acb * (step.gross_drawn / balance)
+    ws.loan_prepayment_tax += step.tax
+    ws.loan_prepayment_realized_gain += step.realized_gain
+    # The slice that is taxable income this year. A loss is not: it reaches the
+    # carry-forward pool through the signed gain above.
+    ws.loan_prepayment_taxable += (max(0.0, step.realized_gain)
+                                   * ctx.config.capital_gains_inclusion)
+
 
 # Issue #759: the date-scheduled payment math for a fixed-term installment
 # plan, as a module-level pure function (DP#3) so it has ONE spelling --

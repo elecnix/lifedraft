@@ -233,6 +233,21 @@ class RuleContext:
     # household's pre-retirement years price the gain at the lowest bracket).
     primary_taxable_income: float = 0.0
     spouse_taxable_income: float = 0.0
+    # Issue #437: the after-tax rate at which the non-reg pot DISTRIBUTES
+    # currently-taxed income (interest/dividends/foreign) that is reinvested
+    # in-place -- the part of the after-tax distribution that is new cost
+    # (s.49/DRIP: securities purchased with reinvested distributions are
+    # acquired at that cost). Threaded from YearInputs by name and accreted to
+    # the non-reg ACB by the growth rule. Shared, like non_reg_after_tax_
+    # return; defaulted so hand-built contexts (direct-unit-test pattern) stay
+    # a strict no-op -- no distribution rate, no accretion.
+    non_reg_after_tax_distribution_rate: Optional[float] = None
+    # Issue #576: the declared allocation strategy for the room-filling rule
+    # (#569). Static scenario data, threaded explicitly through the fold; None
+    # is refused only when a study-year RESP withdrawal actually needs it.
+    # Placed with the defaulted fields so a direct rule unit test can keep
+    # constructing a context without it; the live fold always supplies it.
+    strategy: object = None
 
     @classmethod
     def from_year_inputs(cls, inputs: "YearInputs", *, year: int,
@@ -300,6 +315,10 @@ class YearWorkingState:
     opening_resp_contributions: list = field(default_factory=list)
     opening_resp_cesg: list = field(default_factory=list)
     opening_resp_qesi: list = field(default_factory=list)
+    # Issue #568: cumulative AIP transferred to RRSPs in prior simulated
+    # years. The $50,000 allowance in CRA Form T1172 is lifetime, so a second
+    # collapse sees only what earlier collapses left.
+    opening_resp_aip_rrsp_transferred: float = 0.0
     # Issue #968: the per-property rental UCC at the START of this year (the
     # closing UCC threaded from the prior year -- the UCC immediately before a
     # mid-year disposition). The prologue computes the year's CLOSING UCC in
@@ -325,7 +344,15 @@ class YearWorkingState:
     opening_fhsa_room: float = 0.0
     opening_fhsa_lifetime_used: float = 0.0
     opening_fhsa_lifetime_limit: float = 0.0
+    # Issue #586: the FHSA entries of the owners after the first, by adult id.
+    opening_further_fhsa: dict = field(default_factory=dict)
     opening_qc_carry_forward: float = 0.0
+    # Issue #570: dated FEDERAL non-capital losses carried into the year
+    # ({'year', 'amount'} entries, ITA s.111(1)(a)). [] for a household whose
+    # deductions always fit inside its income. The ledger is forward-only;
+    # the three-year carryback needs pre-snapshot income the contract does not
+    # carry, so it is not fabricated here.
+    opening_federal_non_capital_losses: list = field(default_factory=list)
     opening_lira_balance: float = 0.0
     opening_lira_birth_year: int = 0
     opening_lira_jurisdiction: str = 'federal'
@@ -348,6 +375,9 @@ class YearWorkingState:
     # 0.0 for a household with no taken product (DP#32). Read by
     # apply_deposit_product_growth, which grows it at its rate_schedule.
     opening_deposit_product_balance: float = 0.0
+    # Issue #498: SimState.non_reg_cash_share, a fixed composition the fold
+    # carries unchanged. 0.0 for a household with no cash account (DP#13).
+    non_reg_cash_share: float = 0.0
     # Issue #689: the revolving credit facility's DRAWN balance (universal,
     # SimState top-level, same reasoning as opening_heloc_balance -- this is
     # a distinct facility from the mortgage-paired HELOC, never merged with
@@ -462,6 +492,8 @@ class YearWorkingState:
     deduct_later_first_claim_income: float = 0.0
     deduct_later_total_deducted: float = 0.0
     deduction_advantage_vs_now: float = 0.0
+    # Issue #488: see YearResult.rrsp_deduction_base (None = not recorded).
+    rrsp_deduction_base: object = None
 
     # ── heloc_tracing rule ──
     new_tracing: dict = None
@@ -472,6 +504,14 @@ class YearWorkingState:
     # plus its declared shift; the SM sleeve (sm_investment_growth) grows at
     # exactly this. Written by non_reg_growth on every path.
     taxable_after_tax_rate: float = 0.0
+
+    # ── growth rules: foreign withholding cost (issue #81) ──
+    # The dollar cost of the registered pots' declared international-equity
+    # withholding, accumulated by the growth rules at the moment they subtract
+    # the drag from each pot's rate. Surfaced on YearResult so the expense is
+    # visible rather than implicit in a lower net return. 0.0 when no foreign
+    # registered holdings are declared (DP#32).
+    foreign_withholding_tax: float = 0.0
 
     # ── lira_lif rule ──
     lif_withdrawal: float = 0.0
@@ -499,6 +539,18 @@ class YearWorkingState:
     resp_eap_paid: float = 0.0
     resp_pse_paid: float = 0.0
     resp_aip_tax: float = 0.0
+    # Issue #576: the EAP/PSE proceeds of a study-year withdrawal, by the
+    # destination the #569 room-filling rule selected. The same dollars leave
+    # ``new_resp_balances`` and enter these accounts; the audit map lets the
+    # YearResult report the contribution and apply_solvency count the matching
+    # inflow without inventing a second allocation. Empty when no study-year
+    # withdrawal occurs (the golden path, DP#32).
+    resp_reinvestment: dict = field(default_factory=dict)
+    # Issue #568: this year's AIP amount transferred to an RRSP (primary's
+    # room first, then the spouse's) and the cumulative lifetime total written
+    # back to jurisdiction_state for the next year's collapse.
+    resp_aip_rrsp_transfer: float = 0.0
+    new_resp_aip_rrsp_transferred: float = 0.0
 
     # ── mortgage rule ──
     mort: dict = field(default_factory=dict)
@@ -522,6 +574,17 @@ class YearWorkingState:
     deductible_proportion: float = 0.0
     qc_deductible: float = 0.0
     new_qc_carry_forward: float = 0.0
+    # Issue #570: the year's federal non-capital-loss settlement. ``created``
+    # is the current deduction's excess over available taxable income;
+    # ``deducted`` is the OPENING vintage dollars actually used this year (it
+    # joins ``sm_interest_deduction`` for the retirement routing and is passed
+    # to AMT as an s.111(1) carryover); ``expired`` is the loss whose twenty-
+    # year window closed, reported rather than silently dropped. ``new_...`` is
+    # the dated closing ledger written back to jurisdiction_state.
+    new_federal_non_capital_losses: list = field(default_factory=list)
+    federal_non_capital_loss_created: float = 0.0
+    federal_non_capital_loss_deducted: float = 0.0
+    federal_non_capital_loss_expired: float = 0.0
     # Issue #1033: the FEDERAL s.20(1)(c) investment-interest deduction
     # (``total_deductible`` -- the UNCAPPED sum across every purpose-traced
     # borrowing: the SM readvance line + the mortgage advance + the drawn
@@ -549,6 +612,12 @@ class YearWorkingState:
     # primary is retired AND the deduction exceeds the drawdown base; 0.0 for
     # the golden household (no borrowing) -> byte-exact.
     sm_interest_nondrawdown_tax_saving: float = 0.0
+    # Issue #570: the FEDERAL saving from an opening loss vintage routed
+    # against the retiree's rental/private-loan income. Separate from the
+    # current-charge field above because a s.111(1) loss relieves federal tax
+    # only -- valuing it on the combined federal+provincial brackets would
+    # invent a provincial credit. Booked as cash by apply_solvency.
+    federal_non_capital_loss_nondrawdown_tax_saving: float = 0.0
 
     # ── management_fee rule (issue #142, ITA s.20(1)(e)) ──
     # The year's total management-fee cash outflow (rate x opening pot
@@ -631,9 +700,14 @@ class YearWorkingState:
     fhsa_lifetime_remaining: float = 0.0
     fhsa_actual: float = 0.0
     # Issue #893: the household FHSA contribution slot 0 could NOT absorb (over
-    # its own room/lifetime) -- spilled into the further owners' FHSAs at the
-    # per-adult writeback (rebuild_adult_fhsa). 0 for a one-owner household.
+    # its own room/lifetime) -- offered to the further owners' FHSAs by the same
+    # rule. 0 for a one-owner household.
     fhsa_overflow: float = 0.0
+    # Issue #586: what the further owners' FHSAs took this year, and their
+    # entries at the end of it. Stepped in the rule, before the cash check, so
+    # the check, the totals and the carried state all read one computation.
+    further_fhsa_actual: float = 0.0
+    new_further_fhsa: dict = field(default_factory=dict)
     new_fhsa_bal: float = 0.0
     new_fhsa_room: float = 0.0
     new_fhsa_lifetime_used: float = 0.0
@@ -719,8 +793,8 @@ class YearWorkingState:
     # "financial savings genuinely exhausted" rather than "the usual accounts
     # emptied while a LIF/FHSA sits and compounds". The principal residence is
     # NOT a drawable financial account and stays out of the sweep; the spouse's
-    # slot-1 LIRA/LIF/FHSA balances are not yet read into this two-slot
-    # WorkingState (the #901 follow-up), so this bite liquidates slot-0 + both
+    # slot-1 LIRA/LIF balances are not yet read into this two-slot WorkingState,
+    # and a second owner's FHSA is not yet drawn (#596), so this bite liquidates slot-0 + both
     # spouses' TFSA/RRSP/non-reg. Absent (the default) => the configured order
     # runs unchanged, byte-identical (DP#32). The LIF statutory maximum is
     # respected on the new path (see apply_retirement_drawdown), so #1002 (LIF
@@ -756,6 +830,18 @@ class YearWorkingState:
     forced_rrif_after_tax: float = 0.0
     drawdown_net_target_pre_rrif: float = 0.0
     rrif_after_tax_to_spending: float = 0.0
+    # Issue #491: the forced-RRIF slice netted out of the drawdown target
+    # (min(forced_rrif_after_tax, drawdown_net_target_pre_rrif)), and the part
+    # of it apply_rrif_minimum did NOT deliver to spending. Set in
+    # rules_drawdown._settle_rrif_spending_slice; threaded onto YearResult.
+    rrif_slice_netted: float = 0.0
+    rrif_slice_unfunded: float = 0.0
+    # Issue #537: the part of ``rrif_slice_unfunded`` that the remaining drawable
+    # balance delivers when it is liquidated for the slice (after tax), priced
+    # by the solvency waterfall's own sources. ``unfunded - covered`` is what the
+    # household went without, and that is what ``drawdown_shortfall`` books.
+    # 0.0 in a year where nothing was left to liquidate.
+    rrif_slice_covered: float = 0.0
     # Issue #825: per-spouse taxable draw the discretionary drawdown recognized
     # this year (set in apply_retirement_drawdown), so the forced RRIF minimum
     # re-brackets its own forced slice on top of it — 0.0 when no discretionary
@@ -827,6 +913,23 @@ class YearWorkingState:
     consumer_loan_payment: float = 0.0
     consumer_loan_interest: float = 0.0
     new_consumer_loan_balances: list = field(default_factory=list)
+    # Issue #513: dollars of loan principal repaid this year by declared
+    # prepayments, all funded from savings (the only source priced). Written
+    # by apply_loan_prepayment; apply_solvency charges them as an outflow.
+    loan_prepayment_applied: float = 0.0
+    # ... of which cash taken from savings (principal + any break penalty);
+    # solvency charges it as an outflow. A non_reg sale funds the rest.
+    loan_prepayment_cash: float = 0.0
+    loan_prepayment_penalty: float = 0.0
+    # The non_reg sale's tax (paid out of the proceeds) and signed realised gain,
+    # published for the AMT / capital-loss / superficial-loss rules.
+    loan_prepayment_tax: float = 0.0
+    loan_prepayment_realized_gain: float = 0.0
+    # The included slice of that gain, which apply_amt adds to the year's
+    # taxable income (the tax itself was paid out of the sale's proceeds).
+    loan_prepayment_taxable: float = 0.0
+    # Principal prepaid on the mortgage by a schedule lump sum (issue #513).
+    mortgage_prepayment: float = 0.0
     # Issue #967: mid-horizon mortgages originated by properties'
     # `purchase.financing` -- the year's total payment (folded into
     # apply_solvency's debt-service term, the same NON-COMPRESSIBLE channel as
@@ -913,6 +1016,18 @@ class YearWorkingState:
     new_primary_tuition_carryforward: float = 0.0
     new_spouse_tuition_carryforward: float = 0.0
     new_child_tuition_carryforwards: list = field(default_factory=list)
+
+    # ── credits rule (issue #525, DP#26) ──
+    # The tax reduction each member's DECLARED credits produced this year
+    # (medical expenses + donations through the engine's non-refundable credit
+    # rules, floored at the tax tuition left; the Quebec solidarity credit as
+    # the declared refundable amount, unfloored). apply_solvency adds these to
+    # `available` -- a non-refundable credit raises after-tax income, and a
+    # refundable one is cash the household actually receives. Both stay 0.0
+    # for a household that declares no `credits` block (the golden path), so
+    # this is a strict no-op there (DP#32).
+    credits_applied_primary: float = 0.0
+    credits_applied_spouse: float = 0.0
 
     # ── capital_loss rule (issue #140, DP#26) ──
     # The year's net capital position settled against the carry-forward pool
@@ -1054,6 +1169,8 @@ class YearWorkingState:
         ws.opening_resp_contributions = canada.get('resp_contributions', [])
         ws.opening_resp_cesg = canada.get('resp_cesg', [])
         ws.opening_resp_qesi = canada.get('resp_qesi', [])
+        ws.opening_resp_aip_rrsp_transferred = canada.get(
+            'resp_aip_rrsp_transferred', 0.0)
         # Issue #968: the opening rental UCC ledger (the UCC immediately before a
         # mid-year disposition). See the field's docstring above.
         ws.opening_rental_ucc = canada.get('rental_ucc', {})
@@ -1077,14 +1194,19 @@ class YearWorkingState:
         ws.opening_deduct_later_total_deducted = canada.get('deduct_later_total_deducted', 0)
         ws.opening_heloc_rrsp_paydown = canada.get('heloc_rrsp_paydown', 0)
         # Issue #700/#643/#704: the single-slot compute reads the primary's
-        # FHSA/LIRA/LIF (slot 0) from the per-adult store. A second adult's
-        # FHSA (slot 1) is grown by the writeback's growth pass, not here.
+        # FHSA/LIRA/LIF (slot 0) from the per-adult store. The further owners'
+        # FHSAs are carried whole and stepped by the same ``fhsa`` rule (#586).
         fhsa0 = adult_fhsa_slot(canada, 0)
         ws.opening_fhsa_balance = fhsa0['balance']
         ws.opening_fhsa_room = fhsa0['room']
         ws.opening_fhsa_lifetime_used = fhsa0['lifetime_used']
         ws.opening_fhsa_lifetime_limit = fhsa0['lifetime_limit']
+        ws.opening_further_fhsa = dict(
+            list(canada.get('adult_fhsa', {}).items())[1:])
         ws.opening_qc_carry_forward = canada.get('qc_carry_forward', 0)
+        # Issue #570: the dated federal non-capital-loss ledger (forward-only).
+        ws.opening_federal_non_capital_losses = list(
+            canada.get('federal_non_capital_losses', []))
         lira0 = adult_lira_slot(canada, 0)
         ws.opening_lira_balance = lira0['balance']
         ws.opening_lira_birth_year = lira0['birth_year']
@@ -1104,6 +1226,7 @@ class YearWorkingState:
         # issue #936: carry the deposit-product balance into the fold (grown by
         # apply_deposit_product_growth). 0.0 for a household with no taken product.
         ws.opening_deposit_product_balance = state.deposit_product_balance
+        ws.non_reg_cash_share = state.non_reg_cash_share
         ws.opening_credit_facility_balance = state.credit_facility_balance
         # issue #763: carry each consumer loan's opening balance into the
         # fold (parallel to ctx.config.consumer_loans by index).

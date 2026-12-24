@@ -398,12 +398,8 @@ class ScheduleIntegrationTest(unittest.TestCase):
 
     def test_monthly_path_surfaces_year_0_cost(self):
         """The monthly fold's per-year loop must surface the year-0 schedule
-        cost on results[0], mirroring the yearly path. The monthly path's
-        pre-projection step computes a year-0 result0 that is NOT appended
-        (it only deploys the lump), so without threading the cost into the
-        per-year loop's simulate_year_pure call the first appended result
-        would carry deployment_schedule_cost=0.0 even when a cost was
-        applied -- the cost would be paid but invisible. cost =
+        cost on results[0], mirroring the yearly path. Without it the cost
+        would be paid but invisible. cost =
         100_000 * (0.06 - 0.0) * 3/2 = 9_000."""
         results = _run_cashout(
             deployment_schedule_years=4, parking_rate=0.0,

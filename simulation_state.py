@@ -32,6 +32,7 @@ import dataclasses
 import logging
 import math
 from dataclasses import dataclass, field, replace
+from datetime import date as _date
 from typing import Dict, List, Optional, Tuple
 from copy import deepcopy
 
@@ -330,7 +331,7 @@ def _step_child_accounts(prior_accounts: list, child_savings: list,
     once by ``child_room_accrual_for_year`` (TFSA opens at 18; RRSP accrues 18%
     of the child's earned income) and passed in parallel by index. This mirrors
     the adult path (room decremented, then re-accrued) exactly (DP#9). When
-    absent (a direct unit-test caller / the year-0 pre-step), each accrual is
+    absent (a direct unit-test caller), each accrual is
     0.0 -- room is carried forward decrement-only, byte-identical to bite 2.
 
     A child with no savings AND no room yields an all-zero step -- the loop
@@ -779,6 +780,39 @@ def _host_account_balance(held_in: str, canada_state: dict, non_reg_balance: flo
     return entries[index][bal_field] if index < len(entries) else 0.0
 
 
+def _non_reg_cash_share(cash: dict, reserve_opening: float,
+                        non_reg_after_carve: float) -> float:
+    """Issue #498: the share of the opening non_reg pot held in cash accounts.
+
+    ``cash`` is ``SimulationConfig.account_non_reg_cash``: empty when no account
+    declares nature 'cash', which gives a share of exactly 0.0 (DP#13). A
+    reserve held in a cash account (``reserve_host_balance`` present) was
+    carved from that cash, so it leaves the cash balance as well as the pot; a
+    reserve held anywhere else does not touch the cash. An empty pot that is
+    all cash stays cash when money arrives in it; an empty mixed pot has no
+    cash to weigh.
+
+    A cash balance larger than the pot it belongs to cannot come from a
+    contract (the pot is the sum of the same accounts), so it is refused
+    rather than turned into a share above 1 (DP#32). The cent of slack only
+    absorbs float summation order.
+    """
+    if not cash:
+        return 0.0
+    cash_after_carve = cash['balance']
+    if 'reserve_host_balance' in cash:
+        cash_after_carve -= reserve_opening
+    if cash_after_carve > non_reg_after_carve + 0.01:
+        raise ValueError(
+            f"SimulationConfig.account_non_reg_cash declares ${cash_after_carve:,.2f} "
+            f"of cash in the non_reg pot, but the pot opens at "
+            f"${non_reg_after_carve:,.2f}. The cash accounts are part of that "
+            f"pot, so this config was not built from one contract (#498, DP#32).")
+    if non_reg_after_carve > 0:
+        return min(1.0, cash_after_carve / non_reg_after_carve)
+    return 1.0 if cash['all_cash'] else 0.0
+
+
 def _carve_from_canada(held_in: str, canada_state: dict, amount: float) -> None:
     """Subtract the reserve sleeve from its Canada-side host account, in
     place on the freshly-built ``canada_state`` dict (never on a shared
@@ -901,6 +935,15 @@ class SimState:
     # at the rate its rate_schedule prescribes, on the portion up to any
     # rate_eligible_cap, net of interest tax.
     deposit_product_balance: float = 0.0
+
+    # Issue #498: the share of non_reg_balance held in cash accounts (those
+    # declaring nature 'cash'), fixed at the opening split after the reserve
+    # carve and carried unchanged by the fold: money that later enters or
+    # leaves the pot keeps the declared mix, the same fixed-composition model
+    # DP#27 applies to the invested part. apply_non_reg_growth grows this share
+    # at the cash accounts' after-tax interest rate. 0.0 for a household with
+    # no cash account, so the pot grows exactly as before (DP#13).
+    non_reg_cash_share: float = 0.0
 
     # Issue #689: the revolving credit facility's DRAWN balance -- a
     # facility DISTINCT from heloc_balance above (see SimulationConfig.
@@ -1268,9 +1311,8 @@ class SimState:
         # (whichever adult owns it) into one pot, and it lands here keyed by the
         # primary id. A SECOND adult's FHSA is now representable (#704 --
         # input_contract's dual-owner refusal relaxed); when BOTH adults own one
-        # the spouse's gets slot 1 and compounds independently (rebuild's growth
-        # pass), while attribution of the sole-spouse-FHSA case to its true owner
-        # and per-adult FHSA contributions are DEFERRED (Step 4 follow-up).
+        # the spouse's gets slot 1 and the ``fhsa`` rule steps it on its own (#893,
+        # #586). Attributing a sole FHSA owned by the spouse to them is DEFERRED.
         def _member_fhsa(m: dict, key: str):
             """Explicit presence, never `or` (DP#32): a real 0 is not absence."""
             if key in m:
@@ -1402,6 +1444,12 @@ class SimState:
             # (a typo, an unsupported kind) still fails loudly, inside
             # _host_account_balance -- that is an unanswerable question.
             available = _host_account_balance(held_in, canada_state, non_reg_opening_balance)
+            # Issue #498: a reserve held in a cash account is carved from that
+            # account alone. The engine pools it with the household's invested
+            # non_reg accounts, but the reserve cannot borrow from them.
+            if 'reserve_host_balance' in config.account_non_reg_cash:
+                available = min(available,
+                                 config.account_non_reg_cash['reserve_host_balance'])
             # A household cannot hold more cash in an account than that
             # account contains. Falling short of the declared target is a
             # real, reportable fact ("you are N months short"), not an error.
@@ -1428,6 +1476,9 @@ class SimState:
                         non_reg_after_carve / non_reg_opening_balance)
             else:
                 _carve_from_canada(held_in, canada_state, reserve_opening)
+
+        non_reg_cash_share = _non_reg_cash_share(
+            config.account_non_reg_cash, reserve_opening, non_reg_after_carve)
 
         # Issue #936: carve the TAKEN deposit product's fund_amount out of its
         # funding_source (money-conserving, capability #5). Absent product
@@ -1485,6 +1536,7 @@ class SimState:
             non_reg_acb=non_reg_acb_after_carve,
             emergency_reserve_balance=reserve_opening,
             deposit_product_balance=deposit_product_opening,
+            non_reg_cash_share=non_reg_cash_share,
             # issue #763: seed each consumer loan's opening balance from the
             # contract's declared balance (a fact), parallel to
             # config.consumer_loans by index. The fold amortizes it from here.
@@ -1620,7 +1672,103 @@ def margin_draw_for_lump_sum(lump_sum: float, margin_available: float) -> float:
 # Issue #286: a seeded ledger entry predates the projection -- its
 # contribution year is -1 (the 0-based projection year before year 0), so it
 # is claimed first (FIFO) and never mistaken for a year-0 contribution.
+#
+# Issue #522: -1 is now only the convention for a contribution whose DATE IS
+# UNKNOWN. A dated declaration gets the projection index of the year the money
+# actually arrived (``_undeducted_seed_year``), because the ledger's ``year``
+# is reported on every claim and telling a reader that an August contribution
+# was made "the year before the projection started" is the false statement
+# #522 was filed for.
 UNDEDUCTED_SEED_YEAR = -1
+
+
+def _undeducted_seed_year(config: SimulationConfig, member: dict) -> int:
+    """The ledger's contribution-year label for one seeded opening position.
+
+    Dated: the projection index of the calendar year the contribution was made
+    in (negative when it predates the projection -- truthful, and still claimed
+    first because the seed sits at the head of the ledger). Undated: the #286
+    ``UNDEDUCTED_SEED_YEAR`` convention, unchanged.
+
+    The date is parsed rather than sliced, so a hand-built config carrying
+    something that is not a date fails HERE, loudly -- never becomes an
+    arbitrary integer that a report would then print (DP#32).
+    """
+    contributed_on = member.get('rrsp_undeducted_contributed_on')
+    if contributed_on is None:
+        return UNDEDUCTED_SEED_YEAR
+    return _date.fromisoformat(contributed_on).year - config.start_year
+
+
+def _undeducted_seed_entries(config: SimulationConfig, member: dict,
+                             amount: float, role: str) -> list:
+    """The seeded ledger entries for one declared undeducted position (DP#3).
+
+    Issue #522: a DATED contribution that is first deductible after the
+    projection's first year carries ``claimable_from``, so no policy path can
+    claim it in a year before its own date. The adapter guarantees the date is
+    on or before ``as_of``, and the projection starts at the ``as_of`` year, so
+    this gate is inert for every contract-loaded run; it is here because the
+    engine must not depend on an invariant enforced three modules away (a
+    hand-built or rewound config would otherwise claim money before it
+    arrived).
+
+    Issue #531: when the household declared ``deduction_schedule``, the position
+    becomes one entry PER declared slice, each carrying ``claim_in`` -- the one
+    projection year ``claim_scheduled`` claims it whole in, exactly as a
+    scheduled ``registered_contributions[]`` slice is claimed (#495). No policy
+    path may then take that slice early or late (``_is_claimable`` refuses an
+    entry carrying ``claim_in``). The sum is re-checked HERE, and a slice
+    outside the projection is refused, because the engine must not depend on the
+    adapter having validated what it is asked to fold (DP#32).
+
+    Without a schedule the single entry is the #286/#522 shape, unchanged.
+    """
+    base = {
+        'year': _undeducted_seed_year(config, member),
+        'role': role, 'deducted': False, 'deduction_year': None,
+        'deduction_marginal_rate': None,
+    }
+    claims = member.get('rrsp_undeducted_claims')
+    if claims:
+        total = sum(c['amount'] for c in claims)
+        if abs(total - amount) > 0.005:
+            raise ValueError(
+                f"the {role} opening undeducted RRSP position of ${amount:,.2f} "
+                f"declares a deduction_schedule summing to ${total:,.2f}; the "
+                f"slices must account for the whole position, and a difference "
+                f"is refused rather than topped up or trimmed (issue #531, "
+                f"DP#32).")
+        last_year = config.start_year + config.projection_years - 1
+        entries = []
+        for c in claims:
+            claim_in = c['year'] - config.start_year
+            # ``claim_in`` must be an INTEGER projection index: claim_scheduled
+            # matches it against an integer year, so a fractional one would
+            # never match, and the slice would sit unclaimed forever without a
+            # word -- the silent no-op DP#32 forbids.
+            if not isinstance(claim_in, int):
+                raise ValueError(
+                    f"the {role} opening undeducted RRSP position schedules a "
+                    f"claim in {c['year']!r}, which is not an integer year; "
+                    f"claim_scheduled matches integer projection years, so "
+                    f"that slice would never be claimed (issue #531, DP#32).")
+            if not 0 <= claim_in < config.projection_years:
+                raise ValueError(
+                    f"the {role} opening undeducted RRSP position schedules a "
+                    f"claim in {c['year']}, outside the projection "
+                    f"{config.start_year}-{last_year}; that slice would never "
+                    f"be claimed (issue #531, DP#32).")
+            entries.append({**base, 'amount': c['amount'],
+                            'claim_in': claim_in})
+        return entries
+    entry = {**base, 'amount': amount}
+    first_year = member.get('rrsp_undeducted_first_deduction_year')
+    if first_year is not None:
+        claimable_from = first_year - config.start_year
+        if claimable_from > 0:
+            entry['claimable_from'] = claimable_from
+    return [entry]
 
 
 def _seed_undeducted_rrsp_ledger(config: SimulationConfig) -> list:
@@ -1648,11 +1796,8 @@ def _seed_undeducted_rrsp_ledger(config: SimulationConfig) -> list:
                 f"({amount}); undeducted contributions are a non-negative "
                 f"amount (issue #286).")
         if amount > 0:
-            ledger.append({
-                'year': UNDEDUCTED_SEED_YEAR, 'amount': amount, 'role': role,
-                'deducted': False, 'deduction_year': None,
-                'deduction_marginal_rate': None,
-            })
+            ledger.extend(_undeducted_seed_entries(
+                config, member, amount, role))
     for extra in config.adults():
         if (extra.get('role') not in ('primary', 'spouse')
                 and 'rrsp_undeducted_contributions' in extra):
@@ -1894,6 +2039,12 @@ class YearInputs:
 
     allocations: Dict[str, float]
     config: SimulationConfig
+    # Issue #576: the declared allocation strategy, so a study-year RESP
+    # withdrawal can reuse the SAME room-filling rule as #569. Static per-run
+    # scenario data, never an evolving balance (DP#26). None is only valid for
+    # a caller that produces no RESP withdrawal; the RESP rule refuses loudly
+    # rather than silently choosing a destination.
+    strategy: object = None
     investment_return: Optional[float] = None
     mortgage_rate: float = 0.05
     heloc_rate: float = 0.05
@@ -1916,6 +2067,14 @@ class YearInputs:
     # None (or an absent kind) preserves the flat gross rate exactly -- the
     # no-op a household with no registered composition relies on (golden).
     registered_wht_drag: Optional[Dict[str, float]] = None
+    # Issue #437: the after-tax rate at which the non-reg pot DISTRIBUTES
+    # currently-taxed income (interest/dividends/foreign) that is reinvested
+    # in-place -- the part of the after-tax distribution that is new cost
+    # (s.49/DRIP: securities purchased with reinvested distributions are
+    # acquired at that cost). Threaded to the growth rule, which accretes it
+    # to the non-reg ACB. None -> no accretion (hand-built callers; golden
+    # byte-identical when no distribution yield is declared).
+    non_reg_after_tax_distribution_rate: Optional[float] = None
     # Issue #294: retirement transition. When a member crosses retirement_age,
     # the engine passes the family's government income (already computed from
     # member data + clawback) and a NET drawdown target; the pure step executes
@@ -2055,9 +2214,8 @@ class YearInputs:
     # ({'tfsa','fhsa','rrsp','non_reg': pct}). When provided, each child's OWN
     # income funds contributions into the child's OWN accounts, which grow this
     # year (see _step_child_accounts). None means "do not model children this
-    # call" -- the signal the year-0 lump-sum PRE-step (monthly path) and
-    # direct unit-test callers use so children are grown exactly ONCE per
-    # projection year, by the real per-year fold step, never double-counted.
+    # call" -- the signal direct unit-test callers use; both time steps pass
+    # the targets on every projection year.
     child_allocation_pcts: Optional[Dict[str, float]] = None
     # Epic #841 bite 3: per-child parent->child GIFT funding for this year
     # (aligned to config.children by index), already capped to each child's
@@ -2130,10 +2288,8 @@ def _carried_gis_countable_income(opening_canada: dict, year: int) -> Optional[f
 
     * ``year == 0``, whatever the state carries. The projection has no prior
       year at index 0. The gate is structural rather than "value is None"
-      because ``_run_monthly``'s year-0 lump-sum / free-cash PRE-step (#278)
-      calls ``simulate_year_pure(year=0)`` before the real year-0 step and so
-      hands it a state that already carries the pre-step's value; that value
-      is not a prior year and must not seed year-0 GIS.
+      so a caller that steps year 0 on a state already carrying a value cannot
+      seed year-0 GIS with it: whatever wrote that value was not a prior year.
     * the stored value is None at ``year > 0``: the state was never stepped
       (``_default_canada_state`` seeds None). Every engine fold threads the
       state ``simulate_year_pure`` returned, which always carries a float after
@@ -2199,6 +2355,11 @@ def simulate_year_pure(
     The non_reg_after_tax_return parameter provides the blended after-tax return
     for non-reg investments, computed from portfolio composition and marginal
     tax rate by the caller. When None, falls back to investment_return (flat rate).
+    The non_reg_after_tax_distribution_rate parameter is the after-tax,
+    currently-taxed component of that distribution (interest/dividends/foreign
+    income net of tax, capital-gains yield and return of capital excluded); the
+    growth rule accretes it to the non-reg ACB each year (issue #437). When
+    None, no ACB accretion.
 
     #576: Smith-Manoeuvre investments (``sm_investment_balance``) are
     non-registered/taxable by construction and use this SAME rate to grow
@@ -2240,7 +2401,6 @@ def simulate_year_pure(
     spouse_marginal_rate = inputs.spouse_marginal_rate
     rrsp_annual_limit = inputs.rrsp_annual_limit
     tfsa_annual_limit = inputs.tfsa_annual_limit
-    fhsa_annual_limit = inputs.fhsa_annual_limit
     cpp_income = inputs.cpp_income
     oas_income = inputs.oas_income
     pension_income = inputs.pension_income
@@ -2434,6 +2594,8 @@ def simulate_year_pure(
         'resp_contributions': ws.new_resp_contributions,
         'resp_cesg': ws.new_resp_cesg,
         'resp_qesi': ws.new_resp_qesi,
+        # Issue #568: the lifetime AIP-to-RRSP allowance is consumed once.
+        'resp_aip_rrsp_transferred': ws.new_resp_aip_rrsp_transferred,
         'readvance_heloc_balance': ws.new_sm_heloc,
         'sm_investment_balance': ws.new_sm_investment,
         'sm_investment_cost_basis': ws.new_sm_cost_basis,
@@ -2447,6 +2609,10 @@ def simulate_year_pure(
         'advance_tracing': ws.new_advance_tracing,
         'margin_tracing': ws.new_margin_tracing,
         'qc_carry_forward': ws.new_qc_carry_forward,
+        # Issue #570: the dated FEDERAL non-capital-loss ledger. Separate from
+        # Quebec's Schedule L carry-forward above; [] for a household whose
+        # deductions always fit inside its income (the golden path).
+        'federal_non_capital_losses': ws.new_federal_non_capital_losses,
         'spousal_contribution_years': ws.opening_spousal_contribution_years + ([year] if ws.sp_rrsp_actual > 0 else []),
         'rrsp_ledger': ws.new_ledger.contributions,
         'rrsp_deduction_carry_forward': ws.new_ledger.undeducted_total(),
@@ -2473,21 +2639,16 @@ def simulate_year_pure(
         'superficial_loss_pending': ws.new_superficial_loss_pending,
         # Issue #700/#643/#704: write the single-slot WorkingState scalars back
         # into FRESH per-adult FHSA/LIRA/LIF stores carrying the prior ids/order.
-        # A second adult's FHSA (slot 1) compounds at the same investment_return
-        # the compute grew slot 0 by; a second LIRA/LIF is carried unchanged
-        # (2-owner conversion mechanics DEFERRED, Step 4 follow-up).
+        # The further owners' FHSAs were stepped by the ``fhsa`` rule (#586); a
+        # second LIRA/LIF is carried unchanged (2-owner conversion mechanics
+        # DEFERRED, Step 4 follow-up).
         'adult_fhsa': rebuild_adult_fhsa(
             _prior_c.get('adult_fhsa', {}),
             balance=ws.new_fhsa_bal,
             room=ws.new_fhsa_room,
             lifetime_used=ws.new_fhsa_lifetime_used,
             lifetime_limit=ws.opening_fhsa_lifetime_limit,
-            growth=investment_return,
-            # Issue #893: the household FHSA budget slot 0 could not absorb spills
-            # into each further owner's OWN FHSA (capped to its own room/lifetime,
-            # room re-accruing the annual limit). 0 for a one-owner household.
-            overflow=ws.fhsa_overflow,
-            annual_limit=fhsa_annual_limit,
+            further=ws.new_further_fhsa,
         ),
         # DP#16/issue #230: CRI/LIRA and LIF state after growth and conversion
         'adult_lira': rebuild_adult_lira(
@@ -2521,10 +2682,9 @@ def simulate_year_pure(
     # A child is a first-class savings subject (#841): their OWN income funds
     # contributions into their OWN registered accounts, which grow this year
     # exactly as the adults' do. Gated on child_allocation_pcts being provided
-    # so children are grown ONCE per projection year, by the real per-year fold
-    # step -- the year-0 lump-sum PRE-step (monthly path) and direct unit-test
-    # callers pass None and leave the child accounts carried forward untouched
-    # (no double-count). When None, new_canada keeps the prior year's list by
+    # -- both time steps pass it on every projection year, while direct unit-test
+    # callers pass None and leave the child accounts carried forward untouched.
+    # When None, new_canada keeps the prior year's list by
     # reference (never mutated in place, like every other carried-forward nested
     # value here). This is bookkeeping, not a household aggregate: the child
     # balances are threaded but NOT summed into total_assets() -- the family
@@ -2649,6 +2809,8 @@ def simulate_year_pure(
         # by apply_deposit_product_growth at its rate_schedule, net of interest
         # tax. 0.0 for a household with no taken product (DP#32).
         deposit_product_balance=ws.new_deposit_product_balance,
+        # Issue #498: a fixed composition, carried unchanged (see SimState).
+        non_reg_cash_share=ws.non_reg_cash_share,
         credit_facility_balance=ws.new_credit_facility_balance,
         # issue #763: carry each consumer loan's end-of-year balance
         # forward into the next fold step (amortized by apply_consumer_loans).
@@ -2690,7 +2852,8 @@ def simulate_year_pure(
     property_equity_total = sum(
         _property_equity_for_year(prop, cal_year, config.start_year)
         for prop in config.properties)
-    total_assets = total_rrsp + total_tfsa + resp_total + ws.new_nonreg_bal + ws.new_fhsa_bal + (ws.new_sm_investment if use_readvanceable else 0) + ws.new_lira_balance + ws.new_lif_balance + ws.new_emergency_reserve + ws.new_deposit_product_balance + property_equity_total
+    total_fhsa = ws.new_fhsa_bal + sum(e['balance'] for e in ws.new_further_fhsa.values())
+    total_assets = total_rrsp + total_tfsa + resp_total + ws.new_nonreg_bal + total_fhsa + (ws.new_sm_investment if use_readvanceable else 0) + ws.new_lira_balance + ws.new_lif_balance + ws.new_emergency_reserve + ws.new_deposit_product_balance + property_equity_total
     total_heloc_all = ws.new_sm_heloc + ws.new_heloc_balance
     # Issue #689: the credit facility is a SEPARATE liability from the HELOC
     # (never merged -- see SimulationConfig.credit_facility_limit's
@@ -2724,6 +2887,17 @@ def simulate_year_pure(
     # employment_income / retirement_income / total_family_income: computed
     # above, next to the issue #277 GIS-countable carry, from the same ws.
 
+    # Issue #576: a study-year RESP withdrawal books its reinvested EAP/PSE in
+    # the same contribution audit the ordinary allocations use. Empty when no
+    # withdrawal occurred, so the no-withdrawal dict is byte-identical.
+    reported_contributions = {
+        k: v for k, v in allocations.items() if not k.startswith('_')}
+    if ws.resp_reinvestment:
+        reported_contributions = dict(reported_contributions)
+        for account, amount in ws.resp_reinvestment.items():
+            reported_contributions[account] = (
+                reported_contributions.get(account, 0.0) + amount)
+
     result = YearResult(
         year=year + 1,
         mortgage_rate=mortgage_rate,
@@ -2732,7 +2906,7 @@ def simulate_year_pure(
         spouse_income=allocations.get('_spouse_income', 0),
         total_family_income=total_family_income,
         annual_savings=allocations.get('_annual_savings', 0),
-        contributions={k: v for k, v in allocations.items() if not k.startswith('_')},
+        contributions=reported_contributions,
         # Issue #170: the declared-but-refused RRSP contributions (over-room
         # slices the clamp declined) travel on every year's output, so a
         # household whose manual split exceeds room SEES the refusal instead
@@ -2751,6 +2925,7 @@ def simulate_year_pure(
         resp_eap_paid=ws.resp_eap_paid,
         resp_pse_paid=ws.resp_pse_paid,
         resp_aip_tax=ws.resp_aip_tax,
+        resp_aip_rrsp_transfer=ws.resp_aip_rrsp_transfer,
         non_reg_balance=ws.new_nonreg_bal,
         non_reg_acb=ws.new_nonreg_acb,
         non_reg_unrealized_gains=ws.new_nonreg_bal - ws.new_nonreg_acb,
@@ -2770,7 +2945,8 @@ def simulate_year_pure(
                                 + ws.solvency_realized_gain
                                 + ws.sale_realized_gain
                                 + ws.principal_sale_realized_gain
-                                + ws.heloc_servicing_realized_gain),
+                                + ws.heloc_servicing_realized_gain
+                                + ws.loan_prepayment_realized_gain),
         # Issue #956 bite B (sale-core): the net proceeds invested into non-reg
         # this year from declared property SALES, and the disposition tax those
         # sales crystallized (already netted out of the proceeds). Surfaced for
@@ -2833,6 +3009,9 @@ def simulate_year_pure(
         drawdown_net_target=ws.drawdown_net_target,
         drawdown_net_delivered=ws.drawdown_net_delivered,
         drawdown_shortfall=ws.drawdown_shortfall,
+        rrif_slice_netted=ws.rrif_slice_netted,
+        rrif_slice_unfunded=ws.rrif_slice_unfunded,
+        rrif_slice_covered=ws.rrif_slice_covered,
         retirement_income=retirement_income,
         employment_income=employment_income,
         # Issue #758: retirement-phase flag, for the runway metric to scope
@@ -2867,12 +3046,18 @@ def simulate_year_pure(
         rrsp_deduction_carried_forward=ws.rrsp_deduction_carried_forward,
         deduction_claims=ws.deduction_claims,
         deduction_advantage_vs_now=ws.deduction_advantage_vs_now,
+        rrsp_deduction_base=ws.rrsp_deduction_base,
         readvance_interest=ws.readvance_interest,
         readvance_tax_savings=ws.readvance_tax_savings,
+        # Issue #81: the growth rules accumulated this year's dollar cost as
+        # they subtracted each registered pot's declared withholding drag.
+        foreign_withholding_tax=ws.foreign_withholding_tax,
         # Issue #1083: the deduction's statutory saving on the retired
         # primary's prologue-taxed rental/loan slice (0.0 in accumulation and
         # whenever the deduction fits inside the drawdown base).
         sm_interest_nondrawdown_tax_saving=ws.sm_interest_nondrawdown_tax_saving,
+        federal_non_capital_loss_nondrawdown_tax_saving=(
+            ws.federal_non_capital_loss_nondrawdown_tax_saving),
         sm_qc_deductible=ws.qc_deductible,
         sm_qc_carry_forward=ws.new_qc_carry_forward,
         sm_deductible_proportion=ws.deductible_proportion,
@@ -2884,7 +3069,7 @@ def simulate_year_pure(
         traced_borrowing_tax_savings=ws.traced_borrowing_tax_savings,
         mortgage_payment=ws.mort.get('total_payment', 0),
         mortgage_interest=ws.mort.get('total_interest', 0),
-        mortgage_principal=ws.principal_paid,
+        mortgage_principal=ws.principal_paid + ws.mortgage_prepayment,
         # issue #681: what the charge ACTUALLY allowed, not what the mortgage
         # happened to pay down. These used to be the same number
         # (``ws.principal_paid``) because the readvance was unbounded; they
@@ -2947,6 +3132,9 @@ def simulate_year_pure(
         consumer_loan_balance=consumer_loan_balance,
         consumer_loan_payment=ws.consumer_loan_payment,
         consumer_loan_interest=ws.consumer_loan_interest,
+        loan_prepayment=ws.loan_prepayment_applied,
+        loan_prepayment_penalty=ws.loan_prepayment_penalty,
+        loan_prepayment_tax=ws.loan_prepayment_tax,
         # Issue #759: fixed-term installment obligations -- the remaining-
         # payment balance (a reporting figure, NOT in total_debt above) and
         # this year's payment (the installment half of the solvency
@@ -2987,6 +3175,20 @@ def simulate_year_pure(
         capital_loss_carryforward=ws.new_capital_loss_carryforward,
         capital_loss_offset_applied=ws.capital_loss_offset_applied,
         capital_loss_offset_priced=ws.cg_loss_offset_used,
+        # Issue #570: the federal non-capital-loss ledger and this year's
+        # creation/use/expiry, surfaced for transparency (DP#32). The
+        # golden household's deductions fit inside its income -> all empty/0.0.
+        federal_non_capital_losses=ws.new_federal_non_capital_losses,
+        federal_non_capital_loss_created=(
+            ws.federal_non_capital_loss_created),
+        federal_non_capital_loss_deducted=(
+            ws.federal_non_capital_loss_deducted),
+        federal_non_capital_loss_expired=(
+            ws.federal_non_capital_loss_expired),
+        # At the projection horizon this is loss still UNUSED: no later year
+        # exists to deduct it, so the closing ledger is carried out explicitly.
+        federal_non_capital_loss_carryforward=sum(
+            entry['amount'] for entry in ws.new_federal_non_capital_losses),
         # Issue #141: the superficial-loss window surfaced for transparency
         # (raw dollars denied this step, the equal-sized s.53(1)(f) ACB
         # deferral, and the pended/released splits of the annualized

@@ -31,7 +31,7 @@ Usage:
 """
 
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Tuple
 from enum import Enum
 
@@ -63,6 +63,26 @@ def _resp_match_max(state: 'FamilyState') -> float:
     if getattr(state, 'resp_contribution_match_max', 0) > 0:
         return state.resp_contribution_match_max
     return _cesg_contribution_match_max()
+
+
+def _resp_allocation_ceiling(state: 'FamilyState') -> float:
+    """Largest RESP contribution the rules allow this year (issue #534).
+
+    ``FamilyState.resp_contribution_capacity`` is the sum of each beneficiary's
+    allocation capacity, computed by the jurisdiction from CESG *room*: base
+    match ($2,500), or $5,000 once unused room exists, so a stated share can
+    fund the catch-up. Before #534 the ceiling was the base match alone, which
+    made every ``resp_pct`` above saturation produce the same dollars.
+
+    None means the caller supplied no capacity (a bare ``StrategyEngine`` unit
+    test, or a strategy-discovery snapshot). Only then does the historical
+    base-match ceiling apply -- DP#13: a default is a fallback for ABSENT
+    input, never a way to coerce a supplied one (0.0 is a real capacity).
+    """
+    if state.resp_contribution_capacity is not None:
+        return state.resp_contribution_capacity
+    return min(state.resp_annual_match_cap,
+               _resp_match_max(state)) * state.resp_eligible_children
 
 
 # =============================================================================
@@ -327,6 +347,11 @@ class FamilyState:
     # (get_cesg_contribution_max). 0 means "use the Canada package value" — the
     # literal is not hardcoded here, see _cesg_contribution_match_max().
     resp_contribution_match_max: float = 0.0
+    # Issue #534: total dollars the beneficiaries may be allocated this year,
+    # computed from CESG room by the jurisdiction (base match, or base + one
+    # match of catch-up when unused room exists; floored per beneficiary at
+    # the base match). None = not supplied -> the legacy base-match ceiling.
+    resp_contribution_capacity: Optional[float] = None
     
     # Family totals
     annual_savings: float = 0.0   # DP#13: personal data — set from input
@@ -385,12 +410,11 @@ class StrategyEngine:
         remaining = savings
         
         # Step 1: RESP (only for eligible children)
-        resp_amount = min(
-            s.resp_pct * savings,
-            s.resp_pct * state.annual_savings,  # Cap at strategy %
-            state.resp_annual_match_cap * state.resp_eligible_children,
-            _resp_match_max(state) * state.resp_eligible_children,  # CESG-matched contribution per child
-        )
+        # Issue #534: capped by the rule's capacity (CESG room + annual grant
+        # cap + lifetime limit), not by a constant that ignores room. The old
+        # min() also listed `s.resp_pct * savings` and
+        # `s.resp_pct * state.annual_savings` -- the same expression twice.
+        resp_amount = min(s.resp_pct * savings, _resp_allocation_ceiling(state))
         resp_amount = max(0, min(resp_amount, remaining))
         result.resp = resp_amount
         remaining -= resp_amount
@@ -578,6 +602,38 @@ class StrategyEngine:
         result.unused = max(0.0, remaining)
         return result
 
+    def fill_room_tfsa_first(self, lump_sum: float,
+                             state: FamilyState) -> AllocationResult:
+        """Fill TFSA room before RRSP room, then the rest of the waterfall.
+
+        Issue #569: withdrawn registered money is tax-free cash looking for a
+        home. When its TFSA room is at least its RRSP room, placing the TFSA
+        slice first keeps growth tax-free and avoids turning a withdrawal into
+        a deduction decision the household did not make. The remainder is
+        handed to :meth:`fill_room` (with TFSA room zeroed), so RESP match,
+        FHSA room and the non-registered residual keep their one existing
+        spelling.
+        """
+        result = AllocationResult()
+        remaining = lump_sum
+
+        primary = min(state.primary_tfsa_room, max(0.0, remaining))
+        result.primary_tfsa = primary
+        remaining -= primary
+
+        spouse = min(state.spouse_tfsa_room, max(0.0, remaining))
+        result.spouse_tfsa = spouse
+        remaining -= spouse
+
+        tail = self.fill_room(
+            remaining,
+            replace(state, primary_tfsa_room=0.0, spouse_tfsa_room=0.0),
+        )
+        for name in ('primary_rrsp', 'spousal_rrsp', 'spouse_rrsp',
+                     'fhsa', 'resp', 'non_reg', 'unused'):
+            setattr(result, name, getattr(tail, name))
+        return result
+
     def fill_room(self, lump_sum: float, state: FamilyState,
                  deductible_non_reg_first: Optional[float] = None) -> AllocationResult:
         """Allocate a lump sum to fill registered accounts in priority order.
@@ -675,8 +731,10 @@ class StrategyEngine:
         result.spouse_tfsa = a_tfsa
         remaining -= a_tfsa
         
-        # Step 6: RESP (just enough for matching)
-        resp_match = _resp_match_max(state) * state.resp_eligible_children  # CESG-matched contribution per child
+        # Step 6: RESP (just enough for matching, or for the catch-up)
+        # Issue #534: the ceiling is the rule's capacity, so a lump sum can
+        # fund the $5,000 that captures a year's accumulated room.
+        resp_match = _resp_allocation_ceiling(state)
         resp_amount = min(resp_match, remaining)
         result.resp = resp_amount
         remaining -= resp_amount
@@ -781,6 +839,64 @@ class StrategyEngine:
                 )
         
         return results
+
+
+def state_after_allocation(state: FamilyState,
+                           alloc: AllocationResult) -> FamilyState:
+    """The same family state with every room ``alloc`` consumed subtracted.
+
+    Used when two allocations share one year's room: withdrawn registered money,
+    a borrowed lump sum placed after it and the year's savings after both (issues
+    #569/#278/#584), or the RESP withdrawals of a study year (issue #576). The
+    second allocation then cannot promise room the first already used. Every
+    amount is floored at zero,
+    matching the fold's own room clamping; the caller keeps the original
+    ``annual_savings`` (this helper changes ROOM only).
+    """
+    updates = {}
+    for name, consumed in (
+            ('primary_rrsp_room', alloc.primary_rrsp + alloc.spousal_rrsp),
+            ('spouse_rrsp_room', alloc.spouse_rrsp),
+            ('primary_tfsa_room', alloc.primary_tfsa),
+            ('spouse_tfsa_room', alloc.spouse_tfsa),
+            ('fhsa_room', alloc.fhsa),
+            ('fhsa_lifetime_remaining', alloc.fhsa)):
+        updates[name] = max(0.0, getattr(state, name) - consumed)
+    capacity = state.resp_contribution_capacity
+    if capacity is None:
+        # Issue #576 review: the fallback ceiling _resp_allocation_ceiling
+        # derives from state is still real room. Recording None here would let
+        # the second allocation in the same year promise that same ceiling
+        # again, so materialize the ceiling before subtracting this allocation.
+        capacity = _resp_allocation_ceiling(state)
+    updates['resp_contribution_capacity'] = max(0.0, capacity - alloc.resp)
+    return replace(state, **updates)
+
+
+def allocate_withdrawn_money(engine: StrategyEngine, state: FamilyState,
+                             amount: float) -> tuple[AllocationResult, FamilyState]:
+    """Reinvest withdrawn registered money under the declared fill rule.
+
+    Issue #569: the amount goes through the SAME room waterfall that places a
+    one-off investable lump; the rule is the issue's declared one -- the
+    proceeds fill the account with the most room first. TFSA room wins ties
+    with RRSP room, so a withdrawal is not silently turned into a deduction
+    decision; the other plan follows, then RESP/FHSA, and only the remainder
+    lands in non-registered. Reusing the waterfall (rather than inventing a
+    second destination policy) is the point.
+
+    Issue #576 calls this SAME helper for the EAP/PSE proceeds of a study-year
+    RESP withdrawal, so both withdrawal paths are measured on one surface. The
+    returned state has the consumed room subtracted, for a caller that
+    allocates more cash in the same year.
+    """
+    rrsp_room = state.primary_rrsp_room + state.spouse_rrsp_room
+    tfsa_room = state.primary_tfsa_room + state.spouse_tfsa_room
+    if tfsa_room >= rrsp_room and tfsa_room > 0:
+        alloc = engine.fill_room_tfsa_first(amount, state)
+    else:
+        alloc = engine.fill_room(amount, state)
+    return alloc, state_after_allocation(state, alloc)
 
 
 def create_strategy_from_config(cfg: Dict) -> AllocationStrategy:

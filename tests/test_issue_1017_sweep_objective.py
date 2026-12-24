@@ -184,6 +184,7 @@ def _fake_optimization_factory(table):
             "label": f"winner-under-{objective.name}",
             "objective_score": 1.0,
             "net_benefit": 1.0,
+            "after_tax_estate": 1.0,  # issue #517: every real result carries it
             "drawdown_shortfall": {
                 "engaged": True, "exhausted": True,
                 "first_shortfall_year": fsfy, "first_shortfall_gap": 1000.0,

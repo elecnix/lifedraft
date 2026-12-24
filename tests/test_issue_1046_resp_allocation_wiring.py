@@ -418,6 +418,9 @@ class TestIntegrationRespAllocationAndLifetime:
         # subscriber's marginal rate + 20% penalty.
         cfg = _winddown_config()
         cfg['accounts']['resp_used_for_education'] = False
+        # Issue #568: this test isolates CESG/earnings composition by observing
+        # the AIP tax, so it must not let an RRSP transfer absorb those earnings.
+        cfg['family']['members'][0]['rrsp_room_accumulated'] = 0
         results = _run(cfg)
 
         # When the RESP collapses (first year, child is 18), the AIP tax

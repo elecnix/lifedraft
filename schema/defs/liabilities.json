@@ -43,6 +43,37 @@
       "description": "Issue #1075: a lender cash-back incentive on a kind=mortgage liability. Modelled as an UPFRONT cash inflow at origination plus a CONTINGENT clawback charge if the mortgage is fully prepaid before the retention term elapses. Kept as a small, documented contingent item — the schema records the terms so the clawback can be priced later, while the engine's only present effect is the origination inflow (the year-0 mortgage amortizes on a fixed schedule the engine cannot early-break, so the clawback event cannot arise yet; pricing it is the optimizer half of #1075). The inflow may be CONDITIONAL on the house tranche amount (min_house_amount) — the sweep's question is whether FORGOING the incentive by putting the house mortgage below the threshold improves the outcome."
     },
 
+    "prepayment_privileges": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["original_principal", "annual_lump_sum_pct", "payment_increase_multiplier", "penalty_mode"],
+      "properties": {
+        "original_principal": { "type": "number", "exclusiveMinimum": 0, "description": "Issue #113: the mortgage's ORIGINAL principal. The annual lump-sum allowance is a percentage of THIS fixed base, not of the declining balance, so a 10% privilege on a $500,000 mortgage is $50,000 every year until the contract ends." },
+        "annual_lump_sum_pct": { "$ref": "#/$defs/percent0to1", "description": "Issue #113: fraction of original_principal that may be prepaid penalty-free in each calendar year (0.10 = 10%/year). Declare 0 when the contract grants no annual lump-sum room." },
+        "payment_increase_multiplier": { "type": "number", "minimum": 0, "description": "Issue #113: how many regular payments may be added at each regular payment without a penalty (1.0 = one extra payment's worth per payment; 0.0 = no increase privilege). This room is per payment and separate from the annual lump-sum allowance." },
+        "penalty_mode": { "type": "string", "enum": ["three_months_interest", "ird"], "description": "Issue #113: how the contract prices principal above the privileges. 'three_months_interest' is the usual closed variable-rate charge; 'ird' is the interest-rate differential on the remaining term. Exactly the rate data that mode needs is required below; a rate the mode does not use is refused rather than silently ignored." },
+        "penalty_months_interest": { "type": "number", "exclusiveMinimum": 0, "description": "Required for penalty_mode='three_months_interest': months of interest charged on the excess (normally 3)." },
+        "penalty_rate_basis": { "type": "string", "enum": ["contract", "standard_variable"], "description": "Required for penalty_mode='three_months_interest': price the penalty at the borrower's contract rate or at the lender's standard variable rate in vigour. The standard rate is NOT derived from the discounted contract rate (DP#32)." },
+        "standard_variable_rate": { "$ref": "#/$defs/percent0to1", "description": "Required when penalty_rate_basis='standard_variable': the lender's standard variable rate used to price the penalty." },
+        "ird_comparison_rate": { "$ref": "#/$defs/percent0to1", "description": "Required for penalty_mode='ird': the current comparison rate for the remaining term. IRD = excess x max(contract_rate - comparison_rate, 0) x remaining_months / 12, with remaining_months derived from renewal_date." }
+      },
+      "allOf": [
+        { "if": { "properties": { "penalty_mode": { "const": "three_months_interest" } }, "required": ["penalty_mode"] },
+          "then": { "required": ["penalty_months_interest", "penalty_rate_basis"],
+                    "not": { "required": ["ird_comparison_rate"] } } },
+        { "if": { "properties": { "penalty_mode": { "const": "three_months_interest" }, "penalty_rate_basis": { "const": "standard_variable" } }, "required": ["penalty_mode", "penalty_rate_basis"] },
+          "then": { "required": ["standard_variable_rate"] } },
+        { "if": { "properties": { "penalty_mode": { "const": "three_months_interest" }, "penalty_rate_basis": { "const": "contract" } }, "required": ["penalty_mode", "penalty_rate_basis"] },
+          "then": { "not": { "required": ["standard_variable_rate"] } } },
+        { "if": { "properties": { "penalty_mode": { "const": "ird" } }, "required": ["penalty_mode"] },
+          "then": { "required": ["ird_comparison_rate"],
+                    "allOf": [{ "not": { "required": ["penalty_months_interest"] } },
+                              { "not": { "required": ["penalty_rate_basis"] } },
+                              { "not": { "required": ["standard_variable_rate"] } }] } }
+      ],
+      "description": "Issue #113: a CLOSED mortgage's declared prepayment privileges and the penalty on principal above them. Absent means the contract declares no privilege terms; an open term pays no penalty. A closed fixed-rate prepayment with neither declared privileges nor a declared IRD comparison rate remains refused at load because its break cost cannot be priced."
+    },
+
     "liability": {
       "type": "object",
       "additionalProperties": false,
@@ -70,7 +101,8 @@
         "capitalize_interest": { "type": "boolean", "description": "Required only for kind=heloc: whether unpaid interest is added to the balance rather than paid in cash." },
         "deductible": { "type": "boolean", "description": "Issue #1075: optional, permitted only on kind=mortgage. Whether THIS tranche's interest is deductible under ITA s.20(1)(c) — the funds were borrowed for an income-producing non-registered investment, not for the house. Absent means false (non-deductible, DP#32: absence is not an opinion, and a plain home mortgage is the ordinary case). The adapter sums the balances of every deductible tranche into property.deductible_mortgage_balance, and their exact annual interest (each balance × its own rate) into property.deductible_mortgage_interest — the true s.20(1)(c) interest base for the #850 pricing, which must NOT be derived from the blended mortgage_rate (that equals the own-rate sum only when every tranche shares one rate); the pricing itself is the optimizer half of #1075." },
         "cash_back": { "$ref": "#/$defs/cash_back", "description": "Issue #1075: optional, permitted only on kind=mortgage. A lender cash-back incentive paid at origination (e.g. $1,200 for a $600k+ house tranche) and clawed back pro-rata if the mortgage is fully prepaid before term_years elapse. The adapter credits the declared amount as an origination_cash_back cash-flow in the projection's first year (positive to the household, non-taxable — a lender rebate, not income); the clawback-on-early-full-prepayment pricing is the optimizer half of #1075 (the year-0 mortgage here amortizes on a fixed schedule the engine cannot early-break)." },
-        "open": { "type": "boolean", "description": "Issue #651: whether the mortgage TERM is open — repayable or refinanceable at any time with NO prepayment penalty. Optional and permitted only on kind=mortgage; absent means CLOSED (the default), which triggers a break penalty of max(3 months' interest, IRD) on an early break (countries/canada/ird_penalty.compute_breakage_penalty). Openness is ORTHOGONAL to rate_type: a term can be open-fixed, open-variable, closed-fixed or closed-variable, so this is a separate axis from fixed/variable and NOT derivable from it. When true, the break penalty is a DECLARED zero (DP#32) — not the accidental zero of an unpriced or mis-typed term. A revolving line (heloc/line_of_credit) has no term to break, so `open` is forbidden there (see allOf below)." }
+        "open": { "type": "boolean", "description": "Issue #651: whether the mortgage TERM is open — repayable or refinanceable at any time with NO prepayment penalty. Optional and permitted only on kind=mortgage; absent means CLOSED (the default), which triggers a break penalty of max(3 months' interest, IRD) on an early break (countries/canada/ird_penalty.compute_breakage_penalty). Openness is ORTHOGONAL to rate_type: a term can be open-fixed, open-variable, closed-fixed or closed-variable, so this is a separate axis from fixed/variable and NOT derivable from it. When true, the break penalty is a DECLARED zero (DP#32) — not the accidental zero of an unpriced or mis-typed term. A revolving line (heloc/line_of_credit) has no term to break, so `open` is forbidden there (see allOf below)." },
+        "prepayment_privileges": { "$ref": "#/$defs/prepayment_privileges", "description": "Issue #113: optional, permitted only on kind=mortgage. Declares the annual lump-sum privilege, the per-payment increase privilege, and how principal above them is penalized. The engine consumes it in the amortization schedule, where a dated prepayment can use the year's remaining allowance and a future full repayment is known to close the loan." }
       },
       "allOf": [
         { "if": { "properties": { "kind": { "enum": ["heloc", "line_of_credit"] } } },
@@ -84,7 +116,7 @@
           "then": { "required": ["amortization"] } },
         { "if": { "properties": { "kind": { "const": "mortgage" } } },
           "then": { "required": ["renewal_date", "term_start_date"] },
-          "else": { "allOf": [{ "not": { "required": ["renewal_date"] } }, { "not": { "required": ["term_start_date"] } }, { "not": { "required": ["open"] } }, { "not": { "required": ["deductible"] } }, { "not": { "required": ["cash_back"] } }] } }
+          "else": { "allOf": [{ "not": { "required": ["renewal_date"] } }, { "not": { "required": ["term_start_date"] } }, { "not": { "required": ["open"] } }, { "not": { "required": ["deductible"] } }, { "not": { "required": ["cash_back"] } }, { "not": { "required": ["prepayment_privileges"] } }] } }
       ]
     },
 

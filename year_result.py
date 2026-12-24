@@ -8,7 +8,7 @@ behaviour and no dependencies on anything else in the config layer.
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 @dataclass
 class YearResult:
@@ -57,6 +57,9 @@ class YearResult:
     resp_eap_paid: float = 0.0
     resp_pse_paid: float = 0.0
     resp_aip_tax: float = 0.0
+    # Issue #568: the slice of an unused plan's AIP moved to an RRSP instead
+    # of being taxed immediately. It remains taxable when withdrawn.
+    resp_aip_rrsp_transfer: float = 0.0
 
     # Debt
     mortgage_balance: float = 0.0
@@ -85,8 +88,21 @@ class YearResult:
     # >= 0 always; > 0 exactly when spreading the deduction keeps slices in
     # higher brackets year over year instead of wasting room on low brackets.
     deduction_advantage_vs_now: float = 0.0
+    # Issue #488: the income path the best deduction schedule is solved
+    # against -- {'primary': base, 'spouse': base, 'brackets': [...]}, each
+    # base the taxable income the year's RRSP deduction is valued against
+    # (rules_contributions._deduction_base) and the brackets those deductions
+    # are valued with. Recorded ONLY when the household declares
+    # registered_contributions[]; None otherwise (not computed, never a zero).
+    rrsp_deduction_base: Optional[Dict] = None
     readvance_interest: float = 0.0
     readvance_tax_savings: float = 0.0
+    # Issue #81: the foreign withholding tax withheld this year, in dollars.
+    # It is ALREADY absent from the grown balances (the growth rule subtracts
+    # the drag before compounding); this field makes the cost identifiable
+    # instead of leaving it implicit in a slightly lower net return. 0.0 when
+    # the household declares no foreign registered holdings (DP#32).
+    foreign_withholding_tax: float = 0.0
     # Issue #1083: the s.20(1)(c) deduction's statutory (bracket-fill) tax
     # saving on the retired primary's PROLOGUE-taxed slice (rental/loan
     # income), for the share of the deduction the cpp+pension drawdown base
@@ -96,6 +112,11 @@ class YearResult:
     # objective side-credit (``readvance_tax_savings``) stays 0 in retirement
     # -- this is the taxable-income routing, not its return.
     sm_interest_nondrawdown_tax_saving: float = 0.0
+    # Issue #570: the federal-only saving from routing an opening
+    # non-capital-loss vintage against the retiree's rental/loan income. The
+    # current-charge field above keeps its combined federal+provincial value;
+    # this one must never include the provincial rate.
+    federal_non_capital_loss_nondrawdown_tax_saving: float = 0.0
     sm_qc_deductible: float = 0.0
     sm_qc_carry_forward: float = 0.0
     sm_deductible_proportion: float = 0.0  # From HELOC tracing
@@ -365,6 +386,24 @@ class YearResult:
     # fact rather than something only observable by re-deriving target -
     # delivered from two other fields.
     drawdown_shortfall: float = 0.0
+    # Issue #491: the forced-RRIF after-tax slice netted out of
+    # ``drawdown_net_target`` (#1001): spending the drawdown was told the
+    # forced minimum would fund. 0.0 in a year with no netting.
+    rrif_slice_netted: float = 0.0
+    # Issue #491: the part of ``rrif_slice_netted`` that never reached spending. The
+    # drawdown is sized to ``target - slice``, so when the slice falls short
+    # the household is short by this much even though delivered == target.
+    # Issue #537: that gap is not all unmet spending -- the remaining drawable
+    # balance can be liquidated for part of it, and ``rrif_slice_covered`` is
+    # the after-tax proceeds that liquidation delivers. So in an exhausted year
+    # ``drawdown_shortfall`` is ``(target - delivered) + rrif_slice_unfunded
+    # - rrif_slice_covered``, and a year whose balance cannot cover the slice
+    # bears only the difference.
+    rrif_slice_unfunded: float = 0.0
+    # Issue #537: the part of ``rrif_slice_unfunded`` that the remaining drawable
+    # balance delivers when liquidated for the slice, after tax. 0.0 when
+    # nothing was left to liquidate.
+    rrif_slice_covered: float = 0.0
     retirement_income: float = 0.0    # CPP + OAS + pension + drawdown (total)
     employment_income: float = 0.0    # Family employment income (post-retirement stop)
     # Issue #758: True when any member is past retirement_age this year (the
@@ -476,6 +515,13 @@ class YearResult:
     consumer_loan_balance: float = 0.0
     consumer_loan_payment: float = 0.0
     consumer_loan_interest: float = 0.0
+    # Issue #513: principal repaid this year by declared prepayments (funded from
+    # savings, so contributions_total is lower by the same dollars). 0.0 when none.
+    loan_prepayment: float = 0.0
+    # ... the break penalty a closed-term mortgage prepayment cost, and the tax a
+    # non_reg sale paid out of its proceeds (both 0.0 when none).
+    loan_prepayment_penalty: float = 0.0
+    loan_prepayment_tax: float = 0.0
 
     # Issue #759: fixed-term, zero-interest installment obligations. The
     # remaining-payment balance (the sum of monthly payments + final balloon
@@ -603,6 +649,24 @@ class YearResult:
     capital_loss_carryforward: float = 0.0
     capital_loss_offset_applied: float = 0.0
     capital_loss_offset_priced: float = 0.0
+
+    # Issue #570: federal non-capital losses from deductible charges that
+    # exceeded taxable income (ITA s.111(1)(a)). ``federal_non_capital_losses``
+    # is the dated closing ledger, ``created`` the current excess,
+    # ``deducted`` the opening vintage dollars used this year, and ``expired``
+    # the loss whose twenty-year forward window closed. All empty/0.0 for a
+    # household whose deductions always fit inside its income (the golden
+    # household). ``carryforward`` is the closing ledger total: at the projection
+    # horizon it is loss still unused because no later year exists to consume it.
+    # Quebec's Schedule L carry-forward is a separate mechanism.
+    federal_non_capital_losses: List[Dict] = field(default_factory=list)
+    federal_non_capital_loss_created: float = 0.0
+    federal_non_capital_loss_deducted: float = 0.0
+    federal_non_capital_loss_expired: float = 0.0
+    # Sum of the dated closing ledger. At the projection horizon this is the
+    # loss still UNUSED: the model stops before a year that could deduct it, so
+    # it is carried out explicitly rather than deducted or silently dropped.
+    federal_non_capital_loss_carryforward: float = 0.0
 
     # Issue #141: the superficial-loss window (ITA s.53(1)(c)/(f)),
     # evaluated at annual-step granularity -- see superficial_loss.py.

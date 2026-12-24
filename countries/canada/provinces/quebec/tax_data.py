@@ -20,6 +20,14 @@ References:
 """
 
 from tax_data import TaxYearData, TaxBracket
+from countries.canada.federal_tax_data import CPP_CONTRIBUTIONS_2027
+
+# QPP contribution figures for 2027 (#589). The two plans share the ceilings,
+# the exemption and the 4% second rate, but Quebec sets its own base rate.
+# CRA T4127, January 2027, tables 8.3 and 8.6, row "QPP (QC)":
+# https://www.canada.ca/content/dam/cra-arc/formspubs/pub/t4127-jan/cpp-qpp-ttl-01-27e.csv
+# https://www.canada.ca/content/dam/cra-arc/formspubs/pub/t4127-jan/cpp-qpp-scnd-addntl-01-27e.csv
+QPP_CONTRIBUTIONS_2027 = {**CPP_CONTRIBUTIONS_2027, "qpp_rate": 0.0630}
 
 
 class QuebecTaxData:
@@ -58,10 +66,13 @@ class QuebecTaxData:
             basic_personal_amount=cls.BASIC_PERSONAL_AMOUNT_2026,
             cpp_max_pensionable=74600,   # YMPE 2026
             cpp_rate=0.0595,
-            cpp2_max_pensionable=81900,  # DP#20: CPP2 YAMPE 2026
+            cpp2_max_pensionable=85000,  # DP#20: CPP2 YAMPE 2026 (Retraite Québec, below)
             cpp2_rate=0.04,
             cpp_max_benefit_65=18092,
-            qpp_rate=0.0640,            # DP#52: QPP rate 6.40% (higher than CPP 5.95%)
+            # Retraite Québec, 2026: $74,600 and $85,000 ceilings, 6.3% and 4%.
+            # https://www.retraitequebec.gouv.qc.ca/en/programmes/regime_rentes/travail_cotisations/Pages/revenus-de-travail-admissibles-et-cotisations.aspx
+            qpp_rate=0.0630,            # DP#52: QPP rate 6.30% (higher than CPP 5.95%)
+            cpp_published_ahead={2027: QPP_CONTRIBUTIONS_2027},
             qpp_max_benefit_65=17334,   # DP#52: QPP max benefit at 65 (2026)
             qpp_survivor_flat_rate=6498, # DP#52: QPP survivor flat-rate (annual, 2026)
             oas_annual_max=8908,
@@ -159,7 +170,8 @@ class QuebecTaxData:
             ],
             provincial_abatement=cls.ABATEMENT,
             basic_personal_amount=cls.BASIC_PERSONAL_AMOUNT_2025,
-            cpp_max_pensionable=68500,
+            # https://www.retraitequebec.gouv.qc.ca/en/programmes/regime_rentes/travail_cotisations/Pages/revenus-de-travail-admissibles-et-cotisations.aspx
+            cpp_max_pensionable=71300,   # YMPE 2025
             cpp_rate=0.0595,
             cpp2_max_pensionable=81200,  # DP#20: CPP2 YAMPE 2025
             cpp2_rate=0.04,
