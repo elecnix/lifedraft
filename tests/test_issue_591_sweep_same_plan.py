@@ -182,19 +182,37 @@ def test_simulates_the_plan_it_names(evaluated, run, under_test, changes):
 
 @pytest.mark.parametrize("run, under_test", TESTS_OF_A_PLAN)
 def test_break_even_and_every_scenario_keep_their_own_plan(evaluated, run, under_test):
-    """With two plans, each is tested as itself. The mortgage-rate sweep also
-    searches a break-even rate for each one."""
+    """With two plans, each is tested as itself, in every field. The
+    mortgage-rate sweep also searches a break-even rate for each one."""
     household = _household()
-    chosen = _row(household)
-    other = simulate.evaluate_overlay(
-        household, _chosen_overlay(label="Other plan", retirement_age=67),
-        strategy_alloc=FIRST_STRATEGY)
+    plans = {
+        "Chosen plan": (_chosen_overlay(**FULL_OVERLAY), CHOSEN_STRATEGY),
+        "Other plan": (_chosen_overlay(
+            **{**FULL_OVERLAY, "retirement_age": 67, "draw_fraction": 0.25,
+               "label": "Other plan"}), FIRST_STRATEGY),
+    }
+    rows = [simulate.evaluate_overlay(household, overlay, strategy_alloc=strategy)
+            for overlay, strategy in plans.values()]
     evaluated.clear()
 
-    run(household, [chosen, other])
+    run(household, rows)
 
-    simulated = {(o.label, o.retirement_age, s["id"]) for o, s, _ in evaluated}
-    assert simulated == {("Chosen plan", 70, "chosen"), ("Other plan", 67, "first")}
+    assert {overlay.label for overlay, _, _ in evaluated} == set(plans)
+    if under_test == "mortgage_rate":
+        # One swept rate per plan, and the rest from the break-even searches.
+        assert len(evaluated) > len(plans)
+    for overlay, strategy, _ in evaluated:
+        chosen, chosen_strategy = plans[overlay.label]
+        assert _differences(chosen, overlay, under_test) == {}
+        assert strategy == chosen_strategy
+
+
+def test_return_sweep_rows_name_the_return_and_the_plan():
+    household = _household()
+    (swept,) = simulate.run_sensitivity(
+        household, [_row(household)], ANCHORS, return_range=[0.04])
+    assert swept["label"] == "r=4% | Chosen plan"
+    assert swept["sensitivity_return"] == 0.04
 
 
 @pytest.mark.parametrize("run", [
@@ -246,14 +264,22 @@ def test_monte_carlo_mean_is_the_declared_return(evaluated, return_model, mean):
     assert centre == pytest.approx(mean)
 
 
-def test_monte_carlo_draws_are_centred_on_the_declared_return(evaluated):
+def test_monte_carlo_draws_are_centred_on_the_declared_return(monkeypatch):
+    """At the default 15% volatility. Only the draws are under test here, so
+    the engine is left out to afford enough of them."""
     household = _household()
     row = _row(household)
-    evaluated.clear()
-    simulate.run_monte_carlo(household, [row], ANCHORS, n_paths=40, return_sigma=0.01)
-    draws = [overlay.investment_return for overlay, _, _ in evaluated]
-    # 40 draws at 1% volatility: the standard error is 0.16 points.
-    assert math.fsum(draws) / len(draws) == pytest.approx(DECLARED_RETURN, abs=0.005)
+    draws = []
+
+    def record(base_cfg, overlay, strategy_alloc=None):
+        draws.append(overlay.investment_return)
+        return {"net_benefit": 0.0}
+
+    monkeypatch.setattr(simulate, "evaluate_overlay", record)
+    simulate.run_monte_carlo(household, [row], ANCHORS, n_paths=5000)
+    # The standard error is 0.23 points. A lognormal without its volatility
+    # correction would sit 1.2 points too high.
+    assert math.fsum(draws) / len(draws) == pytest.approx(DECLARED_RETURN, abs=0.006)
 
 
 def test_monte_carlo_mean_is_the_plans_own_return_when_it_sets_one(evaluated):
@@ -270,35 +296,53 @@ def test_monte_carlo_refuses_a_household_without_a_declared_return():
         simulate.run_monte_carlo(household, [row], ANCHORS, n_paths=1)
 
 
+@pytest.mark.parametrize("missing", [{}, {"candidate": None}], ids=["absent", "null"])
 @pytest.mark.parametrize("run, under_test", TESTS_OF_A_PLAN)
-def test_row_without_its_candidate_raises(run, under_test):
+def test_row_without_its_candidate_raises(run, under_test, missing):
     """A row that can't say which plan it came from is refused, even though it
     names a strategy: the first strategy never stands in for it."""
     household = _household()
     bare = {"label": "Bare row", "net_benefit": 1000.0, "resp_cash_out": 0,
             "strategy_id": "chosen", "cash_out": 0.0, "mortgage_rate": DECLARED_RATE,
-            "retirement_age": 70}
+            "retirement_age": 70, **missing}
     with pytest.raises(ValueError, match="Bare row.*candidate"):
         run(household, [bare])
 
 
-def test_optimize_rows_carry_the_plan_the_optimizer_scored():
+def _optimize_rows(household, use_readvanceable, deduct_later):
+    return simulate.run_scipy_optimization(
+        household, {"strategy": [FIRST_STRATEGY, CHOSEN_STRATEGY],
+                    "sm_options": [use_readvanceable],
+                    "deduct_later_options": [deduct_later]})
+
+
+@pytest.mark.parametrize("refinances, loan", [
+    pytest.param(False, {}, id="keeps-its-loan"),
+    # A paid-off house: any LTV the optimizer picks above 0 is a new loan.
+    pytest.param(True, {"mortgage_balance": 0, "mortgage_rate": 0.04,
+                        "refinance_amortization_years": 20}, id="refinances"),
+])
+def test_optimize_rows_carry_the_plan_the_optimizer_scored(refinances, loan):
     """Rows from ``--optimize`` name a real plan too: the household it derives
     has the loan the optimizer scored."""
     household = _household()
-    rows, scipy_results = simulate.run_scipy_optimization(
-        household, {"strategy": [FIRST_STRATEGY, CHOSEN_STRATEGY],
-                    "sm_options": [True], "deduct_later_options": [True]})
+    household["property"].update(loan)
+    rows, scipy_results = _optimize_rows(household, True, True)
     assert [r["strategy_id"] for r in rows] == ["first", "chosen"]
     base = SimulationConfig.from_dict(household)
     for row, scored in zip(rows, scipy_results):
         candidate = row["candidate"]
+        overlay = candidate.overlay
+        assert bool(overlay.cash_out > 0) is refinances
         assert candidate.strategy_alloc["id"] == row["strategy_id"]
-        assert candidate.overlay.use_readvanceable is True
-        assert candidate.overlay.deduct_later is True
         expected = apply_ltv_overlay(base, scored.optimal_params["ltv"])
-        derived = SimulationConfig.from_dict(
-            build_overlay_config(household, candidate.overlay))
+        # The optimizer searches the LTV alone and draws nothing on the line.
+        assert overlay == ScenarioOverlay(
+            label=row["label"], cash_out=expected.cash_out,
+            mortgage_rate=expected.mortgage_rate, use_readvanceable=True,
+            deduct_later=True, ltv=expected.ltv_max if refinances else None,
+            refinance_amortization_years=base.refinance_amortization_years)
+        derived = SimulationConfig.from_dict(build_overlay_config(household, overlay))
         for name in ("mortgage_balance", "mortgage_rate", "cash_out",
                      "margin_available", "amortization_years"):
             assert getattr(derived, name) == pytest.approx(getattr(expected, name)), name
@@ -306,9 +350,7 @@ def test_optimize_rows_carry_the_plan_the_optimizer_scored():
 
 def test_optimize_rows_are_swept_as_themselves(evaluated):
     household = _household()
-    rows, _ = simulate.run_scipy_optimization(
-        household, {"strategy": [FIRST_STRATEGY, CHOSEN_STRATEGY],
-                    "sm_options": [False], "deduct_later_options": [False]})
+    rows, _ = _optimize_rows(household, False, False)
     chosen = [r for r in rows if r["label"].startswith("Chosen")]
     evaluated.clear()
     _return_sweep(household, chosen)

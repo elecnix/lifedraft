@@ -65,7 +65,7 @@ class Candidate:
 def _candidate(row: Dict) -> Candidate:
     """The plan ``row`` was evaluated from. Raises if the row has none (DP#32):
     testing another plan under this row's label would be a wrong answer."""
-    if 'candidate' not in row:
+    if row.get('candidate') is None:
         raise ValueError(
             f"Result row {row.get('label')!r} carries no candidate, so the plan "
             f"it was evaluated from is unknown and can't be tested. Build the "
@@ -1017,8 +1017,8 @@ def export_json(results: List[Dict], base_cfg: dict, path: str, **metadata):
     """Export results to JSON."""
     sorted_results = sorted(results, key=lambda r: r.get("net_benefit", 0), reverse=True)
 
-    # Strip non-serializable entries. The candidate is the plan as an object;
-    # its label, strategy_id and choices are already columns of the row.
+    # Strip non-serializable entries, including the candidate: it is the plan
+    # as an object, for the sweeps to start from, not a column to report.
     clean = []
     for r in sorted_results:
         entry = {k: v for k, v in r.items() if k != 'candidate' and isinstance(v, (int, float, str, bool, list, dict, type(None)))}

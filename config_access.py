@@ -293,7 +293,8 @@ def declared_mean_return(cfg: Dict, years: int) -> float:
     A fixed model's mean is its rate. A stochastic or mean-reverting model
     declares its mean, which year 0 of ``resolve_return_rate`` is not: for a
     stochastic model that is one random draw. A variable or stressed model
-    declares a path, so its mean is the average over the ``years`` projected.
+    declares a path, so its mean is the arithmetic average over the ``years``
+    projected.
 
     Raises ValueError when ``cfg`` declares no return at all (DP#32): a mean
     nobody stated would centre every simulated path on an invented figure.
