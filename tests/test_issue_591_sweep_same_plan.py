@@ -225,8 +225,11 @@ def test_break_even_and_every_scenario_keep_their_own_plan(evaluated, run, under
     # On the household itself: one that already has the plan applied would book
     # its cash-out twice. Only Monte Carlo changes it, to set the drawn returns.
     # The next test of the same rows needs the plans intact.
-    declared = {**household, "return_model": None}
-    assert all({**h, "return_model": None} == declared for h in evaluated.households)
+    if run is _monte_carlo:
+        declared = {**household, "return_model": None}
+        assert all({**h, "return_model": None} == declared for h in evaluated.households)
+    else:
+        assert all(h is household for h in evaluated.households)
     assert plans == before
 
 

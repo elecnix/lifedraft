@@ -19,9 +19,9 @@ YEARS = 12
 
 @pytest.fixture
 def paths(monkeypatch):
-    """``run(...)`` gives the yearly returns that the engine reads on each path.
-    The engine itself is left out, to afford many paths."""
-    def run(**options):
+    """``run(...)`` gives the yearly returns of each path's household, once the
+    plan is applied. The engine is left out, to afford many paths."""
+    def run(plan_return=None, **options):
         household = _household()
         drawn = []
 
@@ -31,7 +31,7 @@ def paths(monkeypatch):
             return {"net_benefit": 0.0}
 
         with monkeypatch.context() as patch:
-            row = _row(household)
+            row = _row(household, investment_return=plan_return)
             patch.setattr(simulate, "evaluate_overlay", record)
             simulate.run_monte_carlo(household, _ranked([row]), **options)
         return drawn
@@ -70,7 +70,33 @@ def test_zero_volatility_gives_exactly_the_plans_own_figure(paths):
     assert {summary[p] for p in ("p10", "p50", "p90")} == {row["net_benefit"]}
 
 
-def test_the_engine_gives_each_path_its_own_outcome():
+def test_a_plan_with_its_own_return_varies_around_it(paths):
+    """The plan's return is the mean of the draws. It must not replace them."""
+    drawn = [rate for path in paths(plan_return=0.03, n_paths=500) for rate in path]
+    assert len(set(drawn)) == 500 * YEARS
+    assert statistics.fmean(drawn) == pytest.approx(0.03, abs=0.006)
+
+
+def test_the_engine_uses_the_return_of_every_year(monkeypatch):
     household = _household()
-    summary, = simulate.run_monte_carlo(household, _ranked([_row(household)]), n_paths=10)
-    assert summary["p10"] < summary["p50"] < summary["p90"]
+    row = _row(household)
+    evaluate = simulate.evaluate_overlay
+    calls = []
+
+    def spy(base_cfg, overlay, strategy_alloc=None):
+        calls.append((base_cfg, overlay, strategy_alloc))
+        return evaluate(base_cfg, overlay, strategy_alloc=strategy_alloc)
+
+    monkeypatch.setattr(simulate, "evaluate_overlay", spy)
+    summary, = simulate.run_monte_carlo(household, _ranked([row]), n_paths=1)
+    (path, overlay, strategy), = calls
+
+    def outcome(rates):
+        changed = {**path, "return_model": {**path["return_model"], "rates": rates}}
+        return evaluate(changed, overlay, strategy_alloc=strategy)["net_benefit"]
+
+    drawn = path["return_model"]["rates"]
+    assert summary["p50"] == outcome(drawn)
+    # The same returns in another order, then the first one held for every year.
+    assert summary["p50"] != pytest.approx(outcome(drawn[::-1]))
+    assert summary["p50"] != pytest.approx(outcome(drawn[:1] * YEARS))
