@@ -1,10 +1,13 @@
-"""``compare-scenarios`` for a household that owns no home (issue #595).
+"""``compare-scenarios`` for a household with no home, or no mortgage (issue #595).
 
-The household is the small one of ``test_compare_scenarios_ranking`` without its
-home and the debts secured on it. All figures are fabricated round numbers.
+Each household is the small one of ``test_compare_scenarios_ranking`` with its
+property and debts changed, and the command runs as a person runs it, in its own
+process. All figures are fabricated round numbers.
 """
+import copy
 import csv
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,52 +15,224 @@ from types import SimpleNamespace
 
 import pytest
 
+import input_contract
+import simulate
+from contract_errors import ContractAdaptationError
+from output_plugins import HtmlReport
+from report_fields import MissingReportField
+from scenario_discovery import discover_anchors
 from test_compare_scenarios_ranking import _doc
 
-_ROOT = Path(__file__).resolve().parent.parent
+_NO_HOME = "The household doesn't own its home."
+_REFINANCES = [
+    {"id": "stay", "label": "Keep things as they are", "cash_out": 0, "amortization_years": 20},
+    {"id": "borrow", "label": "Take out $50k", "cash_out": 50_000, "amortization_years": 20},
+]
+
+
+def _household(*, home=True, mortgage=False, rental_mortgage=None, refinances=_REFINANCES,
+               heloc=False):
+    doc = _doc(until_age=50, heloc=heloc)
+    house, = doc["properties"]
+    loan, = (debt for debt in doc["liabilities"] if debt["kind"] == "mortgage")
+    if not home:
+        doc["properties"] = []
+    if not mortgage:
+        doc["liabilities"].remove(loan)
+    if rental_mortgage is not None:
+        doc["properties"].append({**copy.deepcopy(house), "id": "rental", "kind": "rental",
+                                  "value": {"amount": 400_000, "as_of": "2026-06-30"},
+                                  "acb": 400_000, "designated_principal_residence_years": []})
+        doc["liabilities"].append({**loan, "collateral": "rental", "balance": {
+            "amount": rental_mortgage, "as_of": "2026-06-30"}})
+    doc["decisions"]["mortgage"]["refinance_options"] = refinances
+    return doc
 
 
 def _renter():
-    doc = _doc(until_age=50)
-    doc["properties"] = []
-    doc["liabilities"] = [debt for debt in doc["liabilities"]
-                          if debt["kind"] not in ("mortgage", "heloc")]
-    doc["decisions"]["mortgage"]["refinance_options"] = [
-        {"id": "stay", "label": "No refinance", "cash_out": 0, "amortization_years": 20},
-        {"id": "borrow", "label": "Cash out $50k", "cash_out": 50_000,
-         "amortization_years": 20},
-    ]
+    doc = _household(home=False)
+    doc["decisions"]["mortgage"]["structure_options"] = [
+        {"id": "whole", "label": "All in one loan", "revolving_share": 0.0}]
     return doc
+
+
+def _landlord():
+    """Rents the home it lives in and owes a mortgage on a property it lets."""
+    return _household(home=False, rental_mortgage=200_000)
+
+
+_HOUSEHOLDS = {
+    "renter": _renter,
+    "renter_no_option": lambda: _household(home=False, refinances=[]),
+    "landlord": _landlord,
+    "outright": _household,
+    "outright_no_option": lambda: _household(refinances=[]),
+    "outright_with_line": lambda: _household(heloc=True),
+    "mortgaged_no_option": lambda: _household(mortgage=True, refinances=[]),
+}
 
 
 @pytest.fixture(scope="module")
 def command(tmp_path_factory):
-    """Run the command as a person does, once per set of flags."""
+    """Run the command once per household and flags."""
     runs = {}
 
-    def run(*flags):
-        if flags not in runs:
-            out = tmp_path_factory.mktemp("no_home")
+    def run(household, *flags):
+        key = (household, flags)
+        if key not in runs:
+            out = tmp_path_factory.mktemp(household)
             source = out / "input.json"
-            source.write_text(json.dumps(_renter()))
-            runs[flags] = SimpleNamespace(out=out, process=subprocess.run(
-                [sys.executable, str(_ROOT / "simulate.py"), "--input", str(source),
-                 "--csv", str(out / "r.csv"), "--json", str(out / "r.json"), *flags],
-                cwd=_ROOT, capture_output=True, text=True, stdin=subprocess.DEVNULL))
-        return runs[flags]
+            source.write_text(json.dumps(_HOUSEHOLDS[household]()))
+            process = subprocess.run(
+                [sys.executable, simulate.__file__, "--input", str(source),
+                 "--csv", str(out / "r.csv"), "--json", str(out / "r.json"),
+                 "--html", str(out / "r.html"), *flags],
+                cwd=out, env={**os.environ, "HOME": str(out)}, stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=300)
+            assert process.returncode == 0, process.stderr[-1500:]
+            with open(out / "r.csv", newline="") as f:
+                table = list(csv.DictReader(f))
+            runs[key] = SimpleNamespace(
+                printed=process.stdout, csv=table, labels=[row["label"] for row in table],
+                rows=json.loads((out / "r.json").read_text())["results"],
+                html=(out / "r.html").read_text(encoding="utf-8"),
+                cfg=input_contract.load_and_map(str(source)))
+        return runs[key]
 
     return run
 
 
-def _ranked(run):
-    assert run.process.returncode == 0, run.process.stderr
-    with open(run.out / "r.csv", newline="") as f:
-        return list(csv.DictReader(f))
-
+# ── a household with no home ────────────────────────────────────────────────
 
 def test_command_ranks_plans_without_a_home(command):
-    assert len(_ranked(command())) > 1
+    assert len(command("renter").csv) > 1
 
 
 def test_optimize_command_ranks_plans_without_a_home(command):
-    assert len(_ranked(command("--optimize"))) > 1
+    searched = command("renter", "--optimize")
+    assert "This household doesn't own its home,\n     so there is nothing to search." in (
+        searched.printed)
+    assert len(searched.labels) > 1
+    assert searched.labels == command("renter").labels
+
+
+def test_no_output_shows_a_home_the_household_does_not_own(command):
+    run = command("renter")
+    assert _NO_HOME in run.printed
+    for figure in ("House:", "Mortgage: $", "LTV:", "OPTIMAL REFINANCE LEVEL"):
+        assert figure not in run.printed
+    table = run.printed.split("ALL COMBINATIONS", 1)[1]
+    plan, = (line for line in table.splitlines() if line.startswith("  1   "))
+    assert "—" in plan and "%" not in plan
+
+    assert {row["ltv"] for row in run.csv} == {""}
+    assert {(row["ltv"], row["mortgage_rate"]) for row in run.rows} == {(None, None)}
+
+    assert _NO_HOME in run.html
+    for figure in ("House Value", "Current Mortgage", "Current Loan-to-Value",
+                   "Margin Available", "Refinance Cash-Out", "Min Loan-to-Value",
+                   "Existing HELOC Margin", "Optimal Refinance Level", "<td>0.0%</td>"):
+        assert figure not in run.html
+    assert "<td>—</td>" in run.html
+
+
+def test_options_that_need_a_home_are_named_and_not_ranked(command):
+    run = command("renter")
+    assert ("Refinance options not offered, because there is no home to refinance: "
+            "Keep things as they are, Take out $50k\n") in run.printed
+    assert ("Mortgage structure options not offered, because there is no home to "
+            "secure it: All in one loan\n") in run.printed
+    assert ("Renewal options not offered, because there is no mortgage to renew: "
+            "5-year fixed\n") in run.printed
+    assert "DECLARED CANDIDATES REPLACED" not in run.printed
+    for label in run.labels:
+        assert not any(word in label for word in ("Keep things", "Take out", "Renewal", "None"))
+    assert {(row["cash_out"], row["use_readvanceable"]) for row in run.csv} == {("0.0", "False")}
+
+
+def test_mortgage_rate_sweep_says_there_is_no_rate_to_vary(command):
+    run = command("renter", "--mortgage-sensitivity")
+    assert "--mortgage-sensitivity has no rate to vary" in run.printed
+    assert "MORTGAGE-RATE SENSITIVITY" not in run.printed
+
+
+# ── a household that rents its home and owes a mortgage on another property ──
+
+def test_a_mortgage_on_another_property_is_stated_and_repaid(command):
+    run = command("landlord", "--mortgage-sensitivity")
+    statement = f"{_NO_HOME} It owes $200,000 on the mortgage of another property."
+    assert statement in run.printed and statement in run.html
+    assert "MORTGAGE-RATE SENSITIVITY" in run.printed
+    assert "Renewal options not offered" not in run.printed
+    assert all("Renewal: 5-year fixed" in label for label in run.labels)
+    for row in run.rows:
+        assert (row["ltv"], row["mortgage_rate"]) == (None, 0.045)
+        assert 0 < row["year_by_year"][0]["mortgage_balance"] < 200_000
+    assert run.rows[0]["total_debt"] > command("renter").rows[0]["total_debt"]
+
+
+def test_a_mortgage_that_nothing_secures_stops_the_command(tmp_path):
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps(_household(home=False, mortgage=True)))
+    done = subprocess.run([sys.executable, simulate.__file__, "--input", str(source)],
+                          cwd=tmp_path, capture_output=True, text=True, timeout=300)
+    assert done.returncode == 1
+    assert "declares a $340,000 mortgage, but the household owns no property" in done.stderr
+    assert "Traceback" not in done.stderr
+
+
+def test_a_home_declared_at_zero_is_refused(tmp_path):
+    doc = _household()
+    doc["properties"][0]["value"]["amount"] = 0
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps(doc))
+    with pytest.raises(ContractAdaptationError, match="principal_residence.* declared at \\$0"):
+        input_contract.load_and_map(str(source))
+
+
+# ── a home with no mortgage ─────────────────────────────────────────────────
+
+def test_command_ranks_plans_for_a_home_with_no_mortgage(command):
+    run = command("outright")
+    assert "House:    $650,000 | Mortgage: $0 | LTV: 0.0%" in run.printed
+    assert "New loan:" not in run.printed, "the document declares a renewal rate"
+    assert {(row["cash_out"], round(row["ltv"], 4)) for row in run.rows} == {
+        (0, 0.0), (50_000, 0.0769)}
+
+
+def test_optimize_command_searches_a_home_with_no_mortgage(command):
+    run = command("outright", "--optimize")
+    assert "Continuous loan-to-value search" in run.printed
+    assert "New loan: priced at 5.00%, a placeholder" in run.printed
+    assert {row["ltv"] for row in run.rows if "Current mortgage" in row["label"]} == {0.0}
+    assert any("| Refinance to " in label for label in run.labels)
+
+
+def test_a_line_with_no_mortgage_is_priced_at_its_own_rate(command):
+    run = command("outright_with_line", "--mc", "1")
+    assert "After-tax HELOC: 5.45%" in run.printed
+
+
+# ── doing nothing is always a plan ──────────────────────────────────────────
+
+@pytest.mark.parametrize("household", [
+    "renter_no_option", "outright_no_option", "mortgaged_no_option"])
+def test_doing_nothing_is_ranked_when_no_refinance_is_declared(command, household):
+    run = command(household)
+    assert run.csv, "no plan was ranked"
+    assert {float(row["cash_out"]) for row in run.csv} == {0.0}
+
+
+def test_declared_and_discovered_refinances_are_kept_as_they_are(command):
+    for household in ("outright", "outright_with_line"):
+        cfg = command(household, *(("--mc", "1") if "line" in household else ())).cfg
+        assert simulate._discover_plans(cfg) == discover_anchors(cfg)
+
+
+# ── the report of a household with a home ───────────────────────────────────
+
+def test_report_refuses_a_home_row_with_no_loan_to_value(command):
+    run = command("outright")
+    row = {key: value for key, value in run.rows[0].items() if key != "ltv"}
+    with pytest.raises(MissingReportField, match="ltv"):
+        HtmlReport([row], run.cfg).render()

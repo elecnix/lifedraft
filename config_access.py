@@ -375,6 +375,34 @@ def has_readvanceable_facility(cfg: Dict) -> bool:
     return 'margin_available' in cfg.get('property', {})
 
 
+def owns_home(cfg: Dict) -> bool:
+    """Whether the household owns the home it lives in (issue #595).
+
+    The one test for it. The loader writes ``house_value`` 0 when the document
+    has no principal residence, and a config built without a property has no
+    value at all. Without a home there is no refinance and no loan-to-value, so
+    ask this before computing either instead of letting the 0 flow into them.
+    """
+    prop = cfg.get('property')
+    if prop is None or 'house_value' not in prop:
+        return False
+    return prop['house_value'] > 0
+
+
+def mortgage_owed(cfg: Dict) -> float:
+    """The balance of the household's mortgage, 0 when it has none.
+
+    The loader leaves ``mortgage_balance`` out when the document declares no
+    mortgage, and the schema requires a balance on every one it declares, so an
+    absent key means there is no mortgage. A household that rents its home can
+    owe one, on another property.
+    """
+    prop = cfg.get('property')
+    if prop is None or 'mortgage_balance' not in prop:
+        return 0.0
+    return prop['mortgage_balance']
+
+
 def resolve_heloc_rate(cfg: Dict, default: Optional[float] = None) -> Optional[float]:
     """Issues #654/#656/#677: the HELOC's own rate, resolved in the ONE
     precedence order every consumer must use -- never a value aliased from
