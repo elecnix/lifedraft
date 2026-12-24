@@ -1053,6 +1053,50 @@ def check_invested_capital_equals_new_debt(results, ctx):
 
 
 # ============================================================================
+# Contribution conservation (issue #584): what the strategy allocated is what the
+# accounts received, or the run says what it refused.
+# ============================================================================
+
+@invariant('contributions_booked_or_refused')
+def check_contributions_booked_or_refused(results, ctx):
+    """Every allocated contribution dollar is booked or reported as refused.
+
+    ``contributions`` is what the prologue ALLOCATED. ``contributions_total`` is
+    what the year step BOOKED after clamping each account to its real room. A
+    gap that no ``rrsp_contribution_refused_*`` field reports is money that left
+    the household and reached no account, which is how #584 lost savings.
+
+    ``contributions_total`` exists only in a year the solvency rule ran
+    (``solvency_engaged``); in any other year it is an uncomputed zero, so the
+    check skips the year rather than read that zero as a booking.
+
+    Two limits. ``contributions_total`` counts only the first owner's FHSA, so a
+    household with two FHSA owners fails here although both accounts received
+    their money (#586). And the check compares dollars, not ceilings: a
+    contribution above the RESP ceiling is booked, so it passes.
+    """
+    tol = ctx.get('tolerance', 0.01)
+    start_year = ctx.get('start_year', 0)
+    violations = []
+    for i, r in enumerate(results):
+        if not r.solvency_engaged:
+            continue
+        allocated = sum(r.contributions.values())
+        refused = (r.rrsp_contribution_refused_own
+                   + r.rrsp_contribution_refused_spousal
+                   + r.rrsp_contribution_refused_spouse_own)
+        gap = allocated - r.contributions_total - refused
+        if abs(gap) > tol:
+            violations.append(Violation(
+                start_year + i,
+                f'${allocated:,.2f} was allocated, ${r.contributions_total:,.2f} '
+                f'booked and ${refused:,.2f} reported as refused; '
+                f'${gap:+,.2f} is unaccounted for',
+                gap))
+    return violations
+
+
+# ============================================================================
 # HELOC margin-interest conservation (issue #1069; DP#18's "assert the
 # relation directly, every year, in the fold"). Every dollar of margin
 # interest charged on the drawn HELOC is either capitalized into the balance
