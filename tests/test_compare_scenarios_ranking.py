@@ -344,12 +344,15 @@ def test_leverage_warning_follows_the_objective_winner(compare):
 
 
 def test_leverage_summary_compares_with_the_best_ranked_plan_without_it(compare):
-    run = compare(**_LEVERED)
+    run = compare(objective="max_after_tax_estate", **_LEVERED)
     rows = run.json["results"]
     _shows(rows[0]["use_readvanceable"], "a winner that borrows to invest")
     assert run.launches == [500]
-    unlevered = next(r for r in rows if not r["use_readvanceable"])
-    assert (f"Best no-SM scenario net benefit: ${unlevered['net_benefit']:>10,.0f}"
+    unlevered = [r for r in rows if not r["use_readvanceable"]]
+    best = unlevered[0]["net_benefit"]
+    _shows(best < max(r["net_benefit"] for r in unlevered) - 1,
+           "a plan without borrowing that ranks first with less net benefit than another")
+    assert (f"Best no-SM scenario net benefit: ${best:>10,.0f}"
             in run.printed)
 
 
