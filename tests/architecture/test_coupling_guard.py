@@ -195,8 +195,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      reads it through owned_accounts.lif_room_left, which this scan doesn't see.
     #  295: #648 removed solvency_engaged, because the check runs every year, and
     #      added assumed_replacement_rate, written by retirement_income for the reports.
-    assert total_fields == 295, (
-        f"expected 295 ws fields, got {total_fields} -- the scanner missed "
+    #  297: #711 added first_home_withdrawal, written by first_home_withdrawal and read by
+    #      solvency, and adult_hbp, the Home Buyers' Plans carried from year to year.
+    assert total_fields == 297, (
+        f"expected 297 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -265,8 +267,9 @@ def test_seam_inventory(inventory: _Inventory):
     #      the RRIF minimum: taxed, spent or reinvested).
     #  66: #601 added property_disposition -> solvency (a sale that costs more
     #      than it brings in uses forced cash, which then can't pay a shortfall).
-    assert len(seam_pairs) == 66, (
-        f"expected 66 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    # 67: #711 added first_home_withdrawal -> solvency (ws.first_home_withdrawal).
+    assert len(seam_pairs) == 67, (
+        f"expected 67 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

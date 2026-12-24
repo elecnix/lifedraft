@@ -440,6 +440,9 @@ class YearResult:
     # an amount nor a share. None when it was declared, or when that income is 0.
     retirement_spending_target: float = 0.0
     assumed_replacement_rate: Optional[float] = None
+    # Issue #711: what left the ``fhsa`` and the ``rrsp`` this year, without tax, for an
+    # adult's first home. Empty in every other year.
+    first_home_withdrawal: Dict[str, float] = field(default_factory=dict)
     # Issue #761: the spending figure actually CHARGED in the cash-flow
     # identity's `required` term this year. Equals `living_costs` in every
     # year except a working-life income-shock year where the household

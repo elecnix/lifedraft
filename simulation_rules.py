@@ -120,6 +120,7 @@ import rules_credits          # noqa: F401
 import rules_debt             # noqa: F401
 import rules_disposition      # noqa: F401
 import rules_drawdown         # noqa: F401
+import rules_first_home       # noqa: F401
 import rules_growth           # noqa: F401
 import rules_leverage         # noqa: F401
 import rules_management_fee   # noqa: F401
@@ -334,6 +335,9 @@ RULE_ORDER: tuple = (
     # no-op for a household that declares no credits block (the golden path,
     # DP#32).
     'credits',
+    # Issue #711: the FHSA and Home Buyers' Plan money for a first home. Just before
+    # 'solvency', which charges the price of the home and pays it from this money.
+    'first_home_withdrawal',
     'solvency',
     # Issue #141: ITA s.53(1)(c) superficial-loss anti-avoidance. Runs AFTER
     # 'solvency' (whose forced-liquidation waterfall is one of the two

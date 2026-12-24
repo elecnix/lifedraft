@@ -52,9 +52,8 @@ def _last_resort_accounts(ws: YearWorkingState, ctx: 'RuleContext',
                           kind: Kind) -> List[Account]:
     """Issue #720: the couple's accounts of ``kind`` that the check may cash last.
 
-    An FHSA is left alone in the year its owner buys a first home. It then comes out
-    tax-free toward the price, but only after this check (#711), and cashing it here
-    would charge tax on it for nothing."""
+    An FHSA is left alone in the year its owner buys a first home: it comes out
+    tax-free toward the price (#711), never with tax here."""
     buyers = {p['buyer'] for p in ctx.config.first_home_purchases
               if kind is Kind.FHSA and p['year'] == ctx.calendar_year}
     return [account for account in accounts_in_progress(ws, ctx.config).each(Group.COUPLE, kind)
@@ -771,6 +770,15 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.solvency_contributions = contributions
 
     shortfall = required - available
+    home_cash = sum(ws.first_home_withdrawal.values())
+    if shortfall > 0 and home_cash > 0:
+        # Issue #711: the money withdrawn for a first home pays its price before any
+        # reserve, credit or sale. It arrived this year at book value, so no gain.
+        paid = min(shortfall, home_cash, purchase_outflow,
+                   max(0.0, ws.new_nonreg_bal))
+        ws.new_nonreg_bal -= paid
+        ws.new_nonreg_acb -= paid
+        shortfall -= paid
     if shortfall > 0 and ws.forced_withdrawal_reinvested > 0:
         # Issues #601 and #639: apply_rrif_minimum gave the forced RRIF and LIF
         # cash to the retirement spending target first, which `available` already

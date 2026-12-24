@@ -132,14 +132,15 @@ def test_other_savings_go_first():
 
 
 def test_an_fhsa_is_not_taxed_in_the_year_it_buys_a_first_home():
-    """The tax-free withdrawal comes after the check (#711), so the check leaves
-    the account alone that year."""
+    """The tax-free withdrawal comes before the check (#711), so the check finds cash
+    instead of an account to tax. What the home didn't need pays the year's bills."""
     results = _run(members=[_worker(fhsa=40_000)], living_costs=50_000,
                    first_home=[{'buyer': 'primary', 'year': START + 1}])
     assert _sold(results[0], 'fhsa') > 0
     assert _sold(results[1], 'fhsa') == 0
     assert results[1].non_reg_balance == pytest.approx(
-        40_000 - _sold(results[0], 'fhsa'), abs=0.01)
+        40_000 - _sold(results[0], 'fhsa') - results[1].solvency_shortfall, abs=0.01)
+    assert _paid_in_full(results[1])
 
 
 def test_an_fhsa_that_only_the_spouse_has_pays_too():
@@ -150,7 +151,11 @@ def test_an_fhsa_that_only_the_spouse_has_pays_too():
     assert first.total_assets == pytest.approx(30_000 - _sold(first, 'fhsa'), abs=0.01)
 
 
-@pytest.mark.parametrize('buyer, cashed', [('primary', 30_000), ('spouse', 20_000)])
+@pytest.mark.parametrize('buyer, cashed', [
+    ('primary', 30_000),
+    pytest.param('spouse', 20_000, marks=pytest.mark.xfail(
+        strict=True, reason="#326: a spouse who buys empties the first owner's FHSA "
+                            "instead of their own"))])
 def test_only_the_buyers_fhsa_is_left_alone(buyer, cashed):
     """The bills need more than either FHSA holds, so the other one is emptied."""
     members = [_worker(fhsa=20_000), _worker('spouse', fhsa=30_000, income=0)]

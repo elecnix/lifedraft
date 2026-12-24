@@ -79,6 +79,7 @@ ENTRY_MODULES: Tuple[str, ...] = (
     "rules_debt",
     "rules_disposition",
     "rules_drawdown",
+    "rules_first_home",
     "rules_growth",
     "rules_leverage",
     "rules_registered_plans",

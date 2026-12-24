@@ -1134,6 +1134,12 @@ class YearWorkingState:
     # identity's debt leg). Surfaced on YearResult; NOT added to the year's
     # ordinary income-tax base (computed once, here).
     principal_sale_proceeds_invested: float = 0.0
+
+    # Issue #711: what left the ``fhsa`` and the ``rrsp`` this year for a first home, and
+    # each adult's Home Buyers' Plan
+    # (``{buyer id: {'slot': 0 or 1, ...}}``), carried from year to year.
+    first_home_withdrawal: Dict[str, float] = field(default_factory=dict)
+    adult_hbp: dict = field(default_factory=dict)
     principal_sale_disposition_tax: float = 0.0
     principal_sale_realized_gain: float = 0.0
     principal_sale_discharged_debt: float = 0.0
@@ -1205,6 +1211,7 @@ class YearWorkingState:
         # FHSAs are carried whole and stepped by the same ``fhsa`` rule (#586).
         fhsa0 = adult_fhsa_slot(canada, 0)
         ws.single_account_owners = single_account_owners(state)
+        ws.adult_hbp = dict(canada.get('adult_hbp', {}))
         ws.opening_fhsa_balance = fhsa0['balance']
         ws.opening_fhsa_room = fhsa0['room']
         ws.opening_fhsa_lifetime_used = fhsa0['lifetime_used']
