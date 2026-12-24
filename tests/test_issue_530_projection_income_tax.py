@@ -70,6 +70,13 @@ def _total_tax(income: float, employment: float = 0.0,
     )
 
 
+def _worker_deduction_saving(income: float) -> float:
+    """Quebec tax the deduction for workers removes (issue #341)."""
+    base = _total_tax(income, employment=income)['breakdown']['qc_taxable_income']
+    return (quebec_tax(income, YEAR, PROVIDER)
+            - quebec_tax(base, YEAR, PROVIDER))
+
+
 def _loop_tax(income: float, employment: float = 0.0,
               self_employment: float = 0.0) -> float:
     """The tax the projection's per-adult loop charges one adult."""
@@ -171,11 +178,13 @@ def test_gap_against_the_old_bracket_only_tax_is_exactly_the_credits(income):
     ``combined_before_quebec_credits`` is literally
     ``federal_before_abatement - abatement - credits + provincial``.
     """
+    result = _total_tax(income, employment=income)
+    # Issue #341: Quebec's brackets apply to income net of the deduction for
+    # workers, so both sides use that base.
     brackets_only = (
         federal_tax_before_abatement(income, YEAR, PROVINCE, PROVIDER)
         - quebec_abatement_amount(income, YEAR, PROVINCE, PROVIDER)
-        + quebec_tax(income, YEAR, PROVIDER))
-    result = _total_tax(income, employment=income)
+        + quebec_tax(result['breakdown']['qc_taxable_income'], YEAR, PROVIDER))
     credits = result['non_refundable_credits']['total']
 
     assert brackets_only - _loop_tax(income, employment=income) == pytest.approx(
@@ -200,7 +209,8 @@ def test_gap_against_the_combined_bracket_table_is_about_the_personal_amount(inc
     new = _loop_tax(income, employment=income)
     credits = _total_tax(income, employment=income)['non_refundable_credits']['total']
 
-    assert old - new == pytest.approx(credits, abs=5.0)
+    assert old - new == pytest.approx(
+        credits + _worker_deduction_saving(income), abs=5.0)
     # The personal amount alone, in 2026 Quebec dollars: > $2,000 per adult.
     assert new < old - 2_000
 
@@ -226,8 +236,10 @@ def test_engine_gap_is_the_credits_not_a_guess():
                ['non_refundable_credits']['total'])
 
     assert results[0].after_tax_income > brackets_only_after_tax
+    saving = (_worker_deduction_saving(PRIMARY_INCOME)
+              + _worker_deduction_saving(SPOUSE_INCOME))
     assert (results[0].after_tax_income - brackets_only_after_tax
-            == pytest.approx(credits, abs=10.0))
+            == pytest.approx(credits + saving, abs=10.0))
 
 
 # ---------------------------------------------------------------------------
@@ -302,11 +314,12 @@ def test_the_fix_reaches_the_trajectory_where_the_identity_engages():
     $27,290.65 over 46 years. Issue #306 later moved the absolute figure to
     10,015,463.607122667 by booking the RRSP refund as TFSA and non-registered cash;
     issue #576 moves it to 10,716,126.736362115 by keeping study-year RESP
-    withdrawals in the projection. The mechanism under test (the corrected tax
+    withdrawals in the projection; issue #341 to 10,719,410.9534867 by deducting
+    the Quebec deduction for workers. The mechanism under test (the corrected tax
     reaching the trajectory) is unchanged.
     """
     cfg = golden_household_config()
     cfg['household_budget'] = {'living_costs': 60_000}
     results = _run(cfg)
 
-    assert results[-1].total_assets == 10_716_126.736362115
+    assert results[-1].total_assets == 10_719_410.9534867

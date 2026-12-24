@@ -110,7 +110,11 @@ _SPENDS = (230_000, 235_000, 250_000)
 # retire on, so the edge moved from 240,000 to 249,000 for the cash-share
 # variant. The terminal year there leaves $5,914.71 of its RRIF slice unfunded,
 # and liquidating what remains covers $5,127.82 of it.
-_PARTIAL_SPEND = 249_000
+#
+# Issue #341 (the Quebec deduction for workers) leaves a little more again, and
+# the edge moved to 249,250: that terminal year leaves $5,830.19 of the slice
+# unfunded and liquidating what remains covers $453.84 of it.
+_PARTIAL_SPEND = 249_250
 
 
 def _truncated_at_first_ruin(spend: int, with_cash: bool):

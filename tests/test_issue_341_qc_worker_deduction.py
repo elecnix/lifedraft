@@ -35,6 +35,19 @@ from countries.canada.tax_calc import compute_total_tax
 PUBLISHED_CAP = {2023: 1_315.0, 2024: 1_380.0, 2025: 1_420.0, 2026: 1_450.0}
 RATE = 0.06
 
+import simulation_rules  # noqa: F401 -- populates RULES
+from countries.canada.amt import QuebecIMRParameters, compute_quebec_imr
+from countries.canada.tax_calc import quebec_tax
+from rule_registry import RULES, YearWorkingState
+from tax_data import TaxDataProvider, default_tax_provider
+from test_issue_710_wire_amt import _amt_ctx
+
+
+def _working_couple_ctx():
+    return _amt_ctx(primary_retired=False, spouse_retired=False,
+                    primary_income_pre=100_000.0, spouse_income_pre=80_000.0)
+
+
 
 class TestTheLaw:
     @pytest.mark.parametrize("year,cap", sorted(PUBLISHED_CAP.items()))
@@ -159,3 +172,36 @@ class TestTheQuebecSlice:
         with_deduction = quebec_tax(27_500.0 - 1_380.0, 2024)
         without = quebec_tax(27_500.0, 2024)
         assert without - with_deduction == pytest.approx(193.20, abs=0.01)
+
+
+class TestTheQuebecMinimumTaxUsesTheSameQuebecBase:
+    """The IMR is measured against regular Quebec tax, so a worker's regular tax
+    there takes the deduction too -- once per working adult, each capped."""
+
+    def test_two_workers_each_lower_the_regular_quebec_tax(self):
+        ws = YearWorkingState(year=0)
+        ws.drawdown_realized_capital_gain = 1_600_000.0
+        ws.drawdown_taxable = 800_000.0
+        ws.new_nonreg_bal = 1_000_000.0
+        ws.new_nonreg_acb = 500_000.0
+
+        assert RULES['amt'](ws, _working_couple_ctx()) is True
+
+        provider = default_tax_provider()
+        base = 100_000.0 + 80_000.0 + 800_000.0 - 2 * 1450.0
+        imr = compute_quebec_imr(
+            regular_qc_tax=quebec_tax(base, 2026, provider),
+            adjusted_income=1_780_000.0,
+            params=QuebecIMRParameters.for_year(2026, provider))
+        assert ws.qc_imr_surcharge == pytest.approx(imr['imr_surcharge'], abs=0.01)
+
+
+class TestACachedRecordKeepsTheDeduction:
+
+    def test_the_rate_and_cap_are_read(self):
+        record = TaxDataProvider()._parse_cached({
+            'year': 2026, 'country': 'canada', 'province': 'quebec',
+            'qc_worker_deduction_rate': 0.06, 'qc_worker_deduction_max': 1450,
+        })
+        assert record.qc_worker_deduction_rate == 0.06
+        assert record.qc_worker_deduction_max == 1450

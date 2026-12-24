@@ -755,8 +755,8 @@ def compute_total_tax(taxable_income: float,
     # reduces QUEBEC TAXABLE INCOME only. It therefore lands HERE, on the
     # provincial slice, and not on `taxable_income` itself -- which is what keeps
     # federal taxable income, federal tax and the abatement byte-identical. The
-    # deduction is also passed to every Quebec income test below, because those
-    # tests read net income, which the deduction reduces too.
+    # solidarity credit's income test below reads the reduced figure too,
+    # because it tests net income.
     from countries.canada.provinces.quebec.quebec_credits import (
         quebec_worker_deduction)
     qc_worker_deduction_amount = 0.0

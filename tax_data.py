@@ -268,6 +268,7 @@ class TaxYearData:
     # federal tax does not move. The rate is statute and fixed; the maximum is
     # indexed every year since 2009, rounded to $5, so it is year-versioned data.
     # Source: Finances Québec "Dépenses fiscales", fiche 110906, Tableau C.42.
+    # https://www.budget.finances.gouv.qc.ca/budget/outils/depenses-fiscales/fiches/fiche-110906.asp
     qc_worker_deduction_rate: float = 0.0
     qc_worker_deduction_max: float = 0.0
     # ── Quebec tuition tax credit (TP-1 Schedule T, issue #783) ──
@@ -1102,6 +1103,8 @@ class TaxDataProvider:
             qc_age_credit_reduction_rate=data.get("qc_age_credit_reduction_rate", 0),
             qc_non_refundable_credit_rate=data.get("qc_non_refundable_credit_rate", 0),
             qc_tuition_credit_rate=data.get("qc_tuition_credit_rate", 0),
+            qc_worker_deduction_rate=data.get("qc_worker_deduction_rate", 0),
+            qc_worker_deduction_max=data.get("qc_worker_deduction_max", 0),
             qc_work_premium_max_single=data.get("qc_work_premium_max_single", 0),
             qc_work_premium_max_couple=data.get("qc_work_premium_max_couple", 0),
             qc_work_premium_excluded_single=data.get("qc_work_premium_excluded_single", 0),
