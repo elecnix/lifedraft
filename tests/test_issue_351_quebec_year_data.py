@@ -36,12 +36,9 @@ for 2024.
 
 ## What is NOT fixed
 
-The employer-side HSF rates (`qc_fss_employer_*`), the charitable-donation top
-bracket (`qc_charitable_donation_rate_top` / `_top_threshold`), and
-`qc_work_premium_growth_rate` / `_excluded_single` / `_excluded_couple` are
-still 0.0 for these years. Without the last three the **work premium still
-computes to $0 for 2023 and 2024**: the maximums and thresholds above are data
-it cannot use yet.
+The employer-side HSF rates (`qc_fss_employer_*`) and the charitable-donation top
+bracket (`qc_charitable_donation_rate_top` / `_top_threshold`) are still 0.0 for
+these years. The rest of the work premium's parameters come from #356.
 """
 import pytest
 
