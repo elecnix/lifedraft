@@ -747,6 +747,18 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.solvency_contributions = contributions
 
     shortfall = required - available
+    if not ws.any_retired and shortfall > 0 and ws.forced_withdrawal_reinvested > 0:
+        # Issue #601: a LIF opened early forces cash out while everybody still
+        # works. No retirement spending target exists yet, so apply_rrif_minimum
+        # put all of it in non-reg. This is where the year's need is known: the
+        # cash pays it first, before any reserve, credit or sale. It arrived this
+        # year at book value, so taking it back realizes no gain.
+        paid = min(shortfall, ws.forced_withdrawal_reinvested)
+        ws.new_nonreg_bal -= paid
+        ws.new_nonreg_acb -= paid
+        ws.forced_withdrawal_reinvested -= paid
+        ws.rrif_after_tax_to_spending += paid
+        shortfall -= paid
     if shortfall <= 1e-9:
         return False
 

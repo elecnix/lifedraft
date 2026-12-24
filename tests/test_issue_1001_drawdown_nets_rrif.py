@@ -223,6 +223,7 @@ def test_golden_terminal_rose_above_pre_fix_value():
         if ws.rrif_after_tax_to_spending > 0:
             ws.new_nonreg_bal += ws.rrif_after_tax_to_spending
             ws.new_nonreg_acb += ws.rrif_after_tax_to_spending
+            ws.forced_withdrawal_reinvested += ws.rrif_after_tax_to_spending
             ws.rrif_after_tax_to_spending = 0.0
         return result
 

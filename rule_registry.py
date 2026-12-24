@@ -515,6 +515,9 @@ class YearWorkingState:
 
     # ── lira_lif rule ──
     lif_withdrawal: float = 0.0
+    # Issue #601: the forced minimum above, by the member who owns the LIF and
+    # is taxed on it. Read by rrif_minimum, which settles all forced cash.
+    forced_lif_by_owner: Dict[str, float] = field(default_factory=dict)
     # Issue #1002: the LIF statutory MAXIMUM withdrawal for the year (computed
     # on the opening/converted LIF balance, the same fund the forced-minimum
     # path builds in apply_lira_lif). The discretionary drawdown (apply_retirement_drawdown)
@@ -830,6 +833,10 @@ class YearWorkingState:
     forced_rrif_after_tax: float = 0.0
     drawdown_net_target_pre_rrif: float = 0.0
     rrif_after_tax_to_spending: float = 0.0
+    # Issue #601: where the year's forced cash (RRIF and LIF minimums) went,
+    # besides the spending slice above. Threaded onto YearResult.
+    forced_withdrawal_tax: float = 0.0
+    forced_withdrawal_reinvested: float = 0.0
     # Issue #491: the forced-RRIF slice netted out of the drawdown target
     # (min(forced_rrif_after_tax, drawdown_net_target_pre_rrif)), and the part
     # of it apply_rrif_minimum did NOT deliver to spending. Set in

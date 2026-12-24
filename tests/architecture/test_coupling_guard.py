@@ -186,13 +186,20 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      opening_further_fhsa, read by fhsa and management_fee, and
     #      new_further_fhsa and further_fhsa_actual, written by fhsa (solvency
     #      reads the last one, so the cash check counts every owner).
-    assert total_fields == 290, (
-        f"expected 290 ws fields, got {total_fields} -- the scanner missed "
+    #  293: #601 added forced_lif_by_owner, written by lira_lif and read by
+    #      rrif_minimum, and forced_withdrawal_tax and
+    #      forced_withdrawal_reinvested, written by rrif_minimum for the yearly
+    #      check on forced cash.
+    assert total_fields == 293, (
+        f"expected 293 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
-    assert multi_module_writers == 30, (
-        f"expected 30 multi-module-writer fields, got {multi_module_writers}"
+    #  32: #601 made `solvency` a second writer of rrif_after_tax_to_spending and
+    #      forced_withdrawal_reinvested. Before anyone retires, only that rule
+    #      knows the year's need, so it moves the LIF cash from reinvested to spent.
+    assert multi_module_writers == 32, (
+        f"expected 32 multi-module-writer fields, got {multi_module_writers}"
     )
 
 
@@ -249,8 +256,10 @@ def test_seam_inventory(inventory: _Inventory):
     #  64: #570 added sm_interest -> retirement_drawdown (the prior-year federal
     #      non-capital-loss dollars claimed by sm_interest join the current charge
     #      in the drawdown's taxable-income routing).
-    assert len(seam_pairs) == 64, (
-        f"expected 64 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  65: #601 added lira_lif -> rrif_minimum (the LIF minimum is settled with
+    #      the RRIF minimum: taxed, spent or reinvested).
+    assert len(seam_pairs) == 65, (
+        f"expected 65 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 
