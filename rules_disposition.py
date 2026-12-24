@@ -19,8 +19,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from rule_registry import RuleContext, YearWorkingState, rule
 from datetime import date as _date
+
+from rule_registry import RuleContext, YearWorkingState, rule
 
 
 # Issue #956 bite B (sale-core, DP#10/#26): the pure disposition arithmetic a
@@ -92,7 +93,6 @@ def _parse_iso_date(value: Any):
     malformed one must not silently become 1970-01-01 (which would make every
     holding period enormous and silently disapply the rule).
     """
-    from datetime import date as _date
     if not isinstance(value, str) or len(value) < 10:
         return None
     try:

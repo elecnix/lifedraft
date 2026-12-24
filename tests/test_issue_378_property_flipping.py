@@ -31,13 +31,10 @@ long sale can carry an event and a short one can omit it, so the field's
 absence cannot manufacture a flip. That is what makes ``null`` a safe default
 for an optional assertion — and why this file tests both directions of it.
 
-**The honest limit.** A sale declared with ``year`` alone has no day to measure
-against, so the rule is *not evaluated* and the gain stays on the capital-gains
-path. That understates tax for a genuine flip declared imprecisely. The
-alternative — inferring a flip from a year — would overstate it for the far
-more common long-held sale, silently and indistinguishably. This is a decision
-about which error to commit, and it is asserted in the tests below rather than
-left to the reader.
+**The honest limit.** With no acquisition declared (neither ``acquired_on``
+nor a ``purchase``) there is no holding period, so the gain stays on the
+capital-gains path. With one declared, a holding period that cannot answer
+"fewer than 365 days?" is refused at load rather than read as "no".
 
 The s.12(14) loss denial is **not** implemented: this change only re-prices a
 *gain*. A flipped property that produced a loss is still modelled as carrying
@@ -45,11 +42,19 @@ that loss forward, which overstates the household's position. That is a real
 known gap, deliberately left out of the issue's stated scope, and it is the
 first thing to add when this work continues.
 """
+import copy
+
 import pytest
 
 from rules_disposition import (
     FLIPPING_EXEMPTION_EVENTS, _disposition_gain_tax, is_flipping_disposition,
 )
+import contract_schema
+import input_contract
+from contract_errors import ContractAdaptationError
+from simulation import FamilySimulation
+from simulation_config import SimulationConfig
+from test_input_contract import _load_example, _two_generation_subset
 
 # The issue's worked example: a $150,000 gain on a home bought 2024-01-01 and
 # sold 2024-08-15. 2024-01-01 -> 2024-08-15 is 226 days, well under 365.
@@ -410,3 +415,99 @@ class TestTheEndToEndWiringActuallyFlips:
         tax = _disposition_gain_tax(150_000.0, entry, 2024, _BRACKETS,
                                     60_000.0, 0.0)
         assert tax > 16_000.0
+
+
+# -- From the contract to the simulated year -------------------------------
+#
+# A $150,000 gain realized in 2026 on the shipped two-adult household: a
+# property worth $450,000 with an ACB of $300,000.
+
+_SALE_DATE = '2026-08-15'
+
+
+def _document(kind='recreational', sale=None, **fields):
+    doc = _two_generation_subset(_load_example())
+    home = next(p for p in doc['properties'] if p['kind'] == 'principal')
+    sale = {'date': _SALE_DATE} if sale is None else sale
+    if kind == 'principal':
+        home.update(sale=sale, acb=home['value']['amount'] - 150_000,
+                    designated_principal_residence_years=[
+                        {'from': '2026-01-01', 'to': None}],
+                    **fields)
+    else:
+        doc['properties'].append({
+            'id': 'cot', 'kind': kind, 'owner': copy.deepcopy(home['owner']),
+            'value': {'amount': 450_000, 'as_of': home['value'].get('as_of')},
+            'acb': 300_000, 'designated_principal_residence_years': [],
+            'sale': sale, **fields})
+    return doc
+
+
+def _disposition_tax(doc, kind='recreational'):
+    contract_schema.validate_contract(doc)
+    config = SimulationConfig.from_dict(input_contract.to_internal_config(doc))
+    first_year = FamilySimulation(config).run()[0]
+    if kind == 'principal':
+        return first_year.principal_sale_disposition_tax
+    return first_year.sale_disposition_tax
+
+
+class TestTheRuleReachesNonPrincipalSales:
+    @pytest.mark.parametrize('kind', ['recreational', 'vacant_land'])
+    def test_a_short_held_property_is_taxed_as_business_income(self, kind):
+        flipped = _disposition_tax(_document(kind, acquired_on='2026-01-01'))
+        capital = _disposition_tax(_document(kind))
+        assert capital > 0
+        # Full inclusion instead of half: far more than the capital-gains tax.
+        assert flipped > 1.5 * capital
+
+    def test_an_exemption_event_keeps_it_a_capital_gain(self):
+        exempt = _disposition_tax(_document(
+            sale={'date': _SALE_DATE, 'flipping_exemption_event': 'insolvency'},
+            acquired_on='2026-01-01'))
+        assert exempt == pytest.approx(_disposition_tax(_document()))
+
+
+class TestADatedPurchaseIsTheAcquisitionDate:
+    _BOUGHT = {'date': '2026-01-15', 'closing_costs': 0}
+
+    def test_a_cottage_bought_and_sold_within_the_year_is_a_flip(self):
+        flipped = _disposition_tax(_document(purchase=dict(self._BOUGHT)))
+        exempt = _disposition_tax(_document(
+            sale={'date': _SALE_DATE, 'flipping_exemption_event': 'insolvency'},
+            purchase=dict(self._BOUGHT)))
+        assert flipped > 1.5 * exempt > 0
+
+    def test_a_home_bought_and_sold_within_the_year_loses_the_exemption(self):
+        doc = _document('principal', purchase=dict(self._BOUGHT))
+        assert _disposition_tax(doc, 'principal') > 0
+
+
+class TestAnUnusableHoldingPeriodIsRefused:
+    @pytest.mark.parametrize('kind', ['principal', 'recreational'])
+    @pytest.mark.parametrize('sale, fields, message', [
+        ({'year': 2026}, {'acquired_on': '2026-06-01'}, 'sale.date'),
+        ({'year': 2027}, {'acquired_on': '2026-06-01'}, 'sale.date'),
+        ({'date': '2026-02-30'}, {'acquired_on': '2026-01-01'}, 'not a real date'),
+        ({'date': _SALE_DATE}, {'acquired_on': '2026-02-30'}, 'not a real date'),
+        ({'date': _SALE_DATE}, {'acquired_on': '2027-01-01'}, 'after the sale'),
+        ({'year': 2025}, {'acquired_on': '2026-01-01'}, 'after the sale'),
+        ({'date': _SALE_DATE}, {'acquired_on': '2026-01-01',
+                                'purchase': {'date': '2026-02-01',
+                                             'closing_costs': 0}}, 'disagree'),
+    ])
+    def test_it_is_refused_at_load(self, kind, sale, fields, message):
+        with pytest.raises(ContractAdaptationError, match=message):
+            input_contract.to_internal_config(
+                _document(kind, sale=dict(sale), **fields))
+
+    @pytest.mark.parametrize('sale, fields', [
+        # Held a year or more whichever day of the sale year it was sold.
+        ({'year': 2028}, {'acquired_on': '2026-06-01'}),
+        # No acquisition declared: nothing to measure, as before.
+        ({'year': 2026}, {}),
+        # A disposition before the rule existed.
+        ({'year': 2022}, {'acquired_on': '2022-01-01'}),
+    ])
+    def test_an_unambiguous_year_only_sale_still_loads(self, sale, fields):
+        input_contract.to_internal_config(_document(sale=dict(sale), **fields))
