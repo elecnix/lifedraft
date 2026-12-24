@@ -23,7 +23,10 @@ from dataclasses import MISSING, fields
 import pytest
 
 import simulate
+from objective import MAX_NET_BENEFIT
+from ranking import rank_results
 from scenario_overlay import ScenarioOverlay, apply_ltv_overlay, build_overlay_config
+from scipy_optimizer import ScipyOptimizer
 from simulation_config import SimulationConfig
 
 DECLARED_RETURN = 0.06
@@ -39,7 +42,6 @@ CHOSEN_STRATEGY = {
     "tfsa_pct": 0.2, "fhsa_pct": 0.0, "resp_pct": 0.0, "non_reg_pct": 0.0,
     "prioritize_readvanceable": False, "deduct_later": False,
 }
-ANCHORS = {"strategy": [FIRST_STRATEGY, CHOSEN_STRATEGY]}
 
 
 def _household():
@@ -101,6 +103,10 @@ FULL_OVERLAY = dict(
 )
 
 
+def _ranked(rows):
+    return rank_results(rows, MAX_NET_BENEFIT)
+
+
 def _row(household, **changes):
     return simulate.evaluate_overlay(
         household, _chosen_overlay(**changes), strategy_alloc=CHOSEN_STRATEGY)
@@ -117,8 +123,8 @@ def evaluated(monkeypatch):
     calls.households = []
     real = simulate.evaluate_overlay
 
-    def spy(base_cfg, overlay, strategy_alloc=None):
-        result = real(base_cfg, overlay, strategy_alloc=strategy_alloc)
+    def spy(base_cfg, overlay, strategy_alloc=None, **options):
+        result = real(base_cfg, overlay, strategy_alloc=strategy_alloc, **options)
         calls.append((overlay, strategy_alloc, result))
         calls.households.append(base_cfg)
         return result
@@ -128,15 +134,15 @@ def evaluated(monkeypatch):
 
 
 def _return_sweep(household, rows):
-    simulate.run_sensitivity(household, rows, ANCHORS, return_range=[0.04])
+    simulate.run_sensitivity(household, _ranked(rows), return_range=[0.04])
 
 
 def _rate_sweep(household, rows):
-    simulate.run_mortgage_sensitivity(household, rows, ANCHORS, rate_range=[0.07])
+    simulate.run_mortgage_sensitivity(household, _ranked(rows), rate_range=[0.07])
 
 
 def _monte_carlo(household, rows):
-    simulate.run_monte_carlo(household, rows, ANCHORS, n_paths=2)
+    simulate.run_monte_carlo(household, _ranked(rows), n_paths=2)
 
 
 TESTS_OF_A_PLAN = [
@@ -224,7 +230,7 @@ def test_break_even_and_every_scenario_keep_their_own_plan(evaluated, run, under
 def test_return_sweep_tests_the_returns_it_names():
     household = _household()
     swept = simulate.run_sensitivity(
-        household, [_row(household)], ANCHORS, return_range=[0.04, 0.08])
+        household, _ranked([_row(household)]), return_range=[0.04, 0.08])
     assert [r["label"] for r in swept] == ["r=4% | Chosen plan", "r=8% | Chosen plan"]
     assert [r["sensitivity_return"] for r in swept] == [0.04, 0.08]
     assert [r["candidate"].overlay.investment_return for r in swept] == [0.04, 0.08]
@@ -233,11 +239,11 @@ def test_return_sweep_tests_the_returns_it_names():
 
 @pytest.mark.parametrize("run", [
     pytest.param(lambda h, r: simulate.run_sensitivity(
-        h, r, ANCHORS, return_range=[DECLARED_RETURN]), id="return-sweep"),
+        h, _ranked(r), return_range=[DECLARED_RETURN]), id="return-sweep"),
     pytest.param(lambda h, r: simulate.run_mortgage_sensitivity(
-        h, r, ANCHORS, rate_range=[DECLARED_RATE]), id="mortgage-rate-sweep"),
+        h, _ranked(r), rate_range=[DECLARED_RATE]), id="mortgage-rate-sweep"),
     pytest.param(lambda h, r: simulate.run_monte_carlo(
-        h, r, ANCHORS, n_paths=1, return_sigma=0.0), id="monte-carlo"),
+        h, _ranked(r), n_paths=1, return_sigma=0.0), id="monte-carlo"),
 ])
 def test_own_value_gives_back_the_plans_own_figure(evaluated, run):
     household = _household()
@@ -253,7 +259,7 @@ def test_own_value_gives_back_the_plans_own_figure(evaluated, run):
 def _monte_carlo_centre(evaluated, household, row):
     """The return every path uses once the volatility is zero."""
     evaluated.clear()
-    simulate.run_monte_carlo(household, [row], ANCHORS, n_paths=1, return_sigma=0.0)
+    simulate.run_monte_carlo(household, _ranked([row]), n_paths=1, return_sigma=0.0)
     (overlay, _, _), = evaluated
     return overlay.investment_return
 
@@ -292,7 +298,7 @@ def test_monte_carlo_draws_are_centred_on_the_declared_return(monkeypatch):
         return {"net_benefit": 0.0}
 
     monkeypatch.setattr(simulate, "evaluate_overlay", record)
-    simulate.run_monte_carlo(household, [row], ANCHORS, n_paths=5000)
+    simulate.run_monte_carlo(household, _ranked([row]), n_paths=5000)
     # The standard error is 0.23 points. A lognormal without its volatility
     # correction would sit 1.2 points too high.
     assert math.fsum(draws) / len(draws) == pytest.approx(DECLARED_RETURN, abs=0.006)
@@ -309,7 +315,7 @@ def test_monte_carlo_refuses_a_household_without_a_declared_return():
     row = _row(household)
     del household["return_model"]
     with pytest.raises(ValueError, match="no investment return"):
-        simulate.run_monte_carlo(household, [row], ANCHORS, n_paths=1)
+        simulate.run_monte_carlo(household, _ranked([row]), n_paths=1)
 
 
 @pytest.mark.parametrize("missing", [{}, {"candidate": None}], ids=["absent", "null"])
@@ -320,7 +326,8 @@ def test_row_without_its_candidate_raises(run, under_test, missing):
     household = _household()
     bare = {"label": "Bare row", "net_benefit": 1000.0, "resp_cash_out": 0,
             "strategy_id": "chosen", "cash_out": 0.0, "mortgage_rate": DECLARED_RATE,
-            "retirement_age": 70, **missing}
+            "retirement_age": 70, "objective_name": MAX_NET_BENEFIT.name,
+            "objective_score": 1000.0, "exhausted": False, **missing}
     with pytest.raises(ValueError, match="Bare row.*candidate"):
         run(household, [bare])
 
@@ -329,7 +336,7 @@ def _optimize_rows(household, use_readvanceable, deduct_later):
     return simulate.run_scipy_optimization(
         household, {"strategy": [FIRST_STRATEGY, CHOSEN_STRATEGY],
                     "sm_options": [use_readvanceable],
-                    "deduct_later_options": [deduct_later]})
+                    "deduct_later_options": [deduct_later]}, MAX_NET_BENEFIT)
 
 
 @pytest.mark.parametrize("refinances, loan", [
@@ -338,36 +345,57 @@ def _optimize_rows(household, use_readvanceable, deduct_later):
     pytest.param(True, {"mortgage_balance": 0, "mortgage_rate": 0.04,
                         "refinance_amortization_years": 20}, id="refinances"),
 ])
-def test_optimize_rows_carry_the_plan_the_optimizer_scored(refinances, loan):
-    """Rows from ``--optimize`` name a real plan too: the household it derives
-    has the loan the optimizer scored."""
+def test_optimize_rows_carry_the_plan_the_optimizer_scored(monkeypatch, refinances, loan):
+    """Rows from ``--optimize`` name a real plan too: the current mortgage of
+    each strategy, and the loan the optimizer scored for it."""
     household = _household()
     household["property"].update(loan)
-    rows, scipy_results = _optimize_rows(household, True, True)
-    assert [r["strategy_id"] for r in rows] == ["first", "chosen"]
+    scored = []
+    real = ScipyOptimizer.optimize
+
+    def record(self, *args, **kwargs):
+        found = real(self, *args, **kwargs)
+        scored.extend(found)
+        return found
+
+    monkeypatch.setattr(ScipyOptimizer, "optimize", record)
+    rows, refused = _optimize_rows(household, True, True)
+    assert refused == []
+    current, refinanced = rows[:2], rows[2:]
+    assert [r["strategy_id"] for r in current] == ["first", "chosen"]
     base = SimulationConfig.from_dict(household)
-    for row, scored in zip(rows, scipy_results):
+    # A search that ends without a loan ended on the current mortgage.
+    borrowed = {
+        strategy: found for strategy, found in zip(("first", "chosen"), scored)
+        if apply_ltv_overlay(base, found.optimal_params["ltv"]).cash_out > 0}
+    assert bool(borrowed) is refinances
+    assert [r["strategy_id"] for r in refinanced] == list(borrowed)
+    loans = [(row, base, {}) for row in current]
+    for row, found in zip(refinanced, borrowed.values()):
+        expected = apply_ltv_overlay(base, found.optimal_params["ltv"])
+        loans.append((row, expected, {
+            "cash_out": expected.cash_out, "ltv": expected.ltv_max,
+            "refinance_amortization_years": base.refinance_amortization_years}))
+    for row, expected, refinance in loans:
         candidate = row["candidate"]
-        overlay = candidate.overlay
-        assert bool(overlay.cash_out > 0) is refinances
         assert candidate.strategy_alloc["id"] == row["strategy_id"]
-        expected = apply_ltv_overlay(base, scored.optimal_params["ltv"])
         # The optimizer searches the LTV alone and draws nothing on the line.
-        assert overlay == ScenarioOverlay(
-            label=row["label"], cash_out=expected.cash_out,
-            mortgage_rate=expected.mortgage_rate, use_readvanceable=True,
-            deduct_later=True, ltv=expected.ltv_max if refinances else None,
-            refinance_amortization_years=base.refinance_amortization_years)
-        derived = SimulationConfig.from_dict(build_overlay_config(household, overlay))
+        assert candidate.overlay == ScenarioOverlay(
+            label=row["label"], mortgage_rate=expected.mortgage_rate,
+            use_readvanceable=True, deduct_later=True, **refinance)
+        derived = SimulationConfig.from_dict(
+            build_overlay_config(household, candidate.overlay))
         for name in ("mortgage_balance", "mortgage_rate", "cash_out",
                      "margin_available", "amortization_years"):
             assert getattr(derived, name) == pytest.approx(getattr(expected, name)), name
+    for row, found in zip(refinanced, borrowed.values()):
+        assert row["net_benefit"] == pytest.approx(found.score, rel=1e-9)
 
 
 def test_optimize_rows_carry_their_own_choices():
     rows, _ = simulate.run_scipy_optimization(
         _household(), {"strategy": [CHOSEN_STRATEGY], "sm_options": [True, False],
-                       "deduct_later_options": [True, False]})
+                       "deduct_later_options": [True, False]}, MAX_NET_BENEFIT)
     choices = [(r["candidate"].overlay.use_readvanceable,
                 r["candidate"].overlay.deduct_later) for r in rows]
     assert choices == [(True, True), (True, False), (False, True), (False, False)]
@@ -388,18 +416,18 @@ def test_exports_name_the_strategy_and_leak_no_object(tmp_path):
     row = _row(household, ltv=0.25)
 
     csv_path = tmp_path / "rows.csv"
-    simulate.export_csv([row], str(csv_path))
+    simulate.export_csv(_ranked([row]), str(csv_path))
     with open(csv_path, newline="") as f:
         assert [r["strategy_id"] for r in csv.DictReader(f)] == ["chosen"]
 
     json_path = tmp_path / "rows.json"
-    simulate.export_json([row], household, str(json_path))
+    simulate.export_json(_ranked([row]), household, str(json_path))
     (exported,) = json.loads(json_path.read_text())["results"]
     assert exported["strategy_id"] == "chosen"
     assert set(row) - set(exported) == {"candidate"}
 
     html_path = tmp_path / "rows.html"
-    simulate.export_html([row], household, str(html_path))
+    simulate.export_html(_ranked([row]), household, str(html_path))
     for path in (csv_path, json_path, html_path):
         text = path.read_text()
         assert "ScenarioOverlay(" not in text and "Candidate(" not in text
