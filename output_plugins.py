@@ -269,6 +269,12 @@ class OutputReport:
 # Helper: extract common data from results
 # =============================================================================
 
+def _draw_fraction(result: Fields) -> float:
+    """How much of the room left on the line the ranked plan draws in year 0."""
+    return result.opt_num('draw_fraction', absent=0.0, reason=(
+        'a command that never sweeps the draw leaves the line undrawn, a real 0%'))
+
+
 def _sort_results(results: List[Dict], *, report: str = 'report') -> List[Dict]:
     # Issue #707: a trajectory that exhausted its assets before the horizon
     # sorts below one that did not -- a bankrupt plan is not comparable on
@@ -1594,9 +1600,12 @@ class HtmlReport(OutputReport):
         cash_out = result.num('cash_out')
         base = Fields(self.base_cfg, report=report, where='base_cfg')
         prop = base.opt_mapping('property', reason=NO_PROPERTY_REASON)
-        margin = prop.opt_num('margin_available', absent=0.0,
-                              reason=NO_PROPERTY_REASON)
-        total_cash = cash_out + margin
+        # Issue #726: the plan invests what it draws from the line, not all of
+        # the line. The refinance uses the same room first.
+        room = max(0.0, prop.opt_num('margin_available', absent=0.0,
+                                     reason=NO_PROPERTY_REASON) - cash_out)
+        line_draw = _draw_fraction(result) * room
+        total_cash = cash_out + line_draw
 
         # Get property details for sources & uses
         house_value = prop.opt_num('house_value', absent=0.0,
@@ -1705,7 +1714,7 @@ class HtmlReport(OutputReport):
             house_value=house_value,
             mortgage_balance=mortgage_balance,
             refinance_cash=cash_out,
-            margin_available=margin,
+            line_draw=line_draw,
             report=report,
         )
 
@@ -1716,7 +1725,7 @@ class HtmlReport(OutputReport):
                             initial_alloc, use_sm: bool, deduct_later: bool,
                             yearly_cashflow: List[Dict] = None,
                             house_value: float = 0, mortgage_balance: float = 0,
-                            refinance_cash: float = 0, margin_available: float = 0,
+                            refinance_cash: float = 0, line_draw: float = 0,
                             *, report: str = 'HTML report') -> str:
         """Generic plan renderer - jurisdictions can override for specific labels."""
         sm_label = "Enabled (readvanceable mortgage)" if use_sm else "Disabled"
@@ -1729,8 +1738,8 @@ class HtmlReport(OutputReport):
       <thead><tr><th>Source</th><th>Amount</th><th>Description</th></tr></thead>
       <tbody>
         <tr><td>Refinance Cash-Out (80% LTV)</td><td>${refinance_cash:,.0f}</td><td>Withdraw from increased mortgage principal</td></tr>
-        <tr><td>Existing HELOC Margin</td><td>${margin_available:,.0f}</td><td>Already available on readvanceable mortgage</td></tr>
-        <tr style="border-top: 2px solid #ddd;"><td><strong>Total Available</strong></td><td><strong>${refinance_cash + margin_available:,.0f}</strong></td><td>Ready to invest</td></tr>
+        <tr><td>Drawn From the Home-Equity Line</td><td>${line_draw:,.0f}</td><td>What this plan borrows from the line in year 1</td></tr>
+        <tr style="border-top: 2px solid #ddd;"><td><strong>Total Available</strong></td><td><strong>${refinance_cash + line_draw:,.0f}</strong></td><td>Ready to invest</td></tr>
       </tbody>
     </table>"""
 
@@ -1953,6 +1962,7 @@ class HtmlReport(OutputReport):
                 'income applies, not a $0 earner')),
             # The same DP#13 placeholder optimize.py's overlay carries (#655):
             # a swept LTV level is not a declared rate.
+            draw_fraction=_draw_fraction(result),
             mortgage_rate=result.opt_num('mortgage_rate', absent=0.05, reason=(
                 'a swept refinance level is not a declared mortgage rate, so '
                 'the mini-projection runs at the same 5% placeholder the '
@@ -1973,11 +1983,6 @@ class HtmlReport(OutputReport):
             renewal_rates=[overlay.mortgage_rate],
         )
 
-        base = Fields(self.base_cfg, report=report, where='base_cfg')
-        lump_sum = result.num('cash_out') + base.opt_mapping(
-            'property', reason=NO_PROPERTY_REASON
-        ).opt_num('margin_available', absent=0.0, reason=NO_PROPERTY_REASON)
-
         try:
             from simulation import FamilySimulation
             from countries.canada.adapter import CanadaAdapter
@@ -1992,7 +1997,7 @@ class HtmlReport(OutputReport):
             rate_path=rate_path,
             use_readvanceable=overlay.use_readvanceable,
             deduct_later=overlay.deduct_later,
-            lump_sum=lump_sum,
+            line_draw=temp_config.line_draw(overlay.draw_fraction),
         )
 
         year_results = sim.run()
@@ -3175,6 +3180,9 @@ def winners_by_structure_scenario(results: List[Dict]) -> List[Dict]:
             # off the row that produced it (None for a share-form structure)
             # -- and the cash-back verdict the split was scored under.
             'tranche_amounts': best.get('structure_tranche_amounts'),
+            # issue #726: what that split really borrows, and from where.
+            'structure_advance': best.get('structure_advance'),
+            'structure_line_draw': best.get('structure_line_draw'),
             'cash_back_amount': best.get('structure_cash_back_amount'),
             'cash_back_threshold': best.get('structure_cash_back_threshold'),
             'cash_back_credited': best.get('structure_cash_back_credited'),
@@ -3392,7 +3400,8 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
             print(f"\n  ℹ️  HOW THE REVOLVING SEGMENT IS MODELLED (#1075):")
             print(f"      The line AMOUNT is the swept variable -- each sweep point carries its own")
             print(f"      line, and the winning row's split is printed below. The #735 draw-")
-            print(f"      fraction ladder is pinned to undrawn: at cash-out $0 the line is standby")
+            print(f"      fraction ladder is pinned to undrawn: at cash-out $0 the line only takes over")
+            print(f"      the debt that a smaller mortgage leaves uncovered. The rest is standby")
             print(f"      liquidity, and drawing it is a separate decision this ranking does not")
             print(f"      make for the tranched form.")
     elif any(s is not None and s > 0 for s in shares) and basis_cash_out > 0:
@@ -3525,11 +3534,13 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
                                f"(house ${a['house']:,.0f} below the "
                                f"${thresh:,.0f} threshold)")
                 print(f"          {verdict}")
-            if basis_cash_out > 0:
-                line_draw = min(basis_cash_out, a['line'])
-                advance = basis_cash_out - line_draw
+            advance, line_draw = w['structure_advance'], w['structure_line_draw']
+            if advance + line_draw > 0:
                 print(f"          cash-out sourcing (#849): ${advance:,.0f} as a mortgage advance,"
                       f" ${line_draw:,.0f} drawn from the line")
+            if abs(advance + line_draw - basis_cash_out) >= 1:
+                print(f"          this split really borrows ${advance + line_draw:,.0f}, and "
+                      f"the refinance option ${basis_cash_out:,.0f} (#726)")
     print()
 
 

@@ -401,7 +401,7 @@ class Optimizer:
 
     def _build_context(self, config: SimulationConfig, strategy: AllocationStrategy,
                         use_readvanceable: bool, deduct_later: bool,
-                        lump_sum: float, state: SimState) -> SimulationContext:
+                        line_draw: float, state: SimState) -> SimulationContext:
         """Build the SimulationContext simulate_year needs (issue #627).
 
         This is the ONE constructor for "the year step's static inputs" on
@@ -482,7 +482,8 @@ class Optimizer:
             heloc_path=self.heloc_path,
             use_readvanceable=use_readvanceable,
             deduct_later=deduct_later,
-            lump_sum=lump_sum,
+            lump_sum=config.cash_out + line_draw,
+            line_draw=line_draw,
             # Issue #914: this optimizer path threads a borrowed lump_sum but no
             # non-borrowed free cash -- RESP-collapse proceeds reach the engine
             # via simulate.evaluate_overlay's free_cash= kwarg (the FamilySimula-
@@ -509,7 +510,7 @@ class Optimizer:
                         strategy: AllocationStrategy,
                         use_readvanceable: bool = False,
                         deduct_later: bool = False,
-                        lump_sum: float = 0.0) -> Tuple[List[YearResult], SimState]:
+                        *, line_draw: float) -> Tuple[List[YearResult], SimState]:
         """Run a full simulation by folding ``simulate_year`` (DP#26/#627).
 
         Issue #627: this used to be a second, thinner implementation of "the
@@ -550,9 +551,9 @@ class Optimizer:
             config.projection_years, 'annual')
         check_loan_prepayments_runnable(
             config.loan_prepayments, config.start_year, config.projection_years)
-        state = initial_state_for_run(config, lump_sum)
+        state = initial_state_for_run(config, line_draw)
         ctx = self._build_context(config, strategy, use_readvanceable, deduct_later,
-                                   lump_sum, state)
+                                   line_draw, state)
 
         results = []
         for year in range(config.projection_years):
@@ -788,7 +789,7 @@ class GridOptimizer(Optimizer):
                                     results, final_state = self._run_simulation(
                                         config, strategy,
                                         use_readvanceable=use_readvanceable, deduct_later=deduct_later,
-                                        lump_sum=config.margin_available * draw_fraction + config.cash_out,
+                                        line_draw=config.line_draw(draw_fraction),
                                     )
                                     # Issue #290: the SAME objective cfg run_optimization
                                     # builds -- members, province, start year, estate

@@ -16,10 +16,11 @@ import pytest
 
 import input_contract
 import optimizer
+from countries.canada.adapter import CanadaAdapter
 from countries.canada.strategies import STRATEGY_BALANCED
-from optimize import run_optimization
+from optimize import run_optimization, simulated_deduct_timing
 from optimizer import GridOptimizer
-from output_plugins import HtmlReport
+from output_plugins import HtmlReport, _print_structure_report_for_basis
 from property_structure import apply_sourcing_overlay, apply_structure_overlay
 from scenario_overlay import ScenarioOverlay, apply_overlay
 from scipy_optimizer import ScipyOptimizer
@@ -205,20 +206,117 @@ def test_a_structure_takes_its_part_of_the_refinance_from_the_line(runs, share, 
         assert mortgage + line == pytest.approx(_MORTGAGE + 83_000, abs=0.01)
 
 
-@pytest.mark.parametrize("line", [67_000, 100_000, 150_000])
-def test_a_structure_in_tranches_invests_what_it_newly_owes(runs, line):
-    """The tranches share the $490,000 the home secures after the refinance:
-    the house, the investment, and the line."""
-    cfg = apply_overlay(copy.deepcopy(_household()), _refinance(83_000))
+def _in_tranches(line, cash_out):
+    """The home secures the old mortgage, the refinance and the room left on the
+    line: $490,000. The line takes its part of it and the mortgage the rest."""
+    cfg = _household()
+    if cash_out:
+        cfg = apply_overlay(cfg, _refinance(cash_out))
+    house = min(_MORTGAGE, _MORTGAGE + _LINE - line)
     cfg["property"] = apply_structure_overlay(cfg["property"], {
         "id": "tranches", "label": "Tranches",
         "tranches": [{"kind": "house"}, {"kind": "investment", "deductible": True},
                      {"kind": "line"}],
         "revolving_rate": 0.0545, "revolving_rate_type": "variable",
-        "tranche_amounts": {"house": _MORTGAGE, "investment": 150_000 - line,
-                            "line": line}})
-    run_optimization(cfg, draw_fraction_options=[0.0], include_year_by_year=False)
+        "tranche_amounts": {"house": house, "line": line,
+                            "investment": _MORTGAGE + _LINE - line - house}})
+    return cfg
+
+
+@pytest.mark.parametrize("cash_out, line, mortgage, drawn, invested", [
+    (83_000, 50_000, 440_000, 0, 100_000),       # borrows $17,000 more than asked
+    (83_000, 67_000, 423_000, 0, 83_000),
+    (83_000, 100_000, 390_000, 33_000, 83_000),
+    (83_000, 190_000, 300_000, 123_000, 83_000),  # $40,000 replaces old debt
+    (0, 90_000, 400_000, 0, 60_000),
+    (0, 150_000, 340_000, 0, 0),
+    (0, 190_000, 300_000, 40_000, 0),
+])
+def test_a_structure_in_tranches_owes_what_it_borrowed(
+        runs, cash_out, line, mortgage, drawn, invested):
+    """The line lends what the mortgage doesn't cover, old debt first, and
+    everything borrowed on top of the old debt is invested."""
+    run_optimization(_in_tranches(line, cash_out), draw_fraction_options=[0.0],
+                     include_year_by_year=False)
     assert runs
     for run in runs:
+        assert run["mortgage"] == pytest.approx(mortgage, abs=0.01)
+        assert run["line"] == pytest.approx(drawn, abs=0.01)
+        assert run["invested"] == pytest.approx(invested, abs=0.01)
         assert run["invested"] == pytest.approx(
             run["mortgage"] + run["line"] - _MORTGAGE, abs=0.01)
+
+
+def test_interest_on_old_debt_moved_to_the_line_is_not_deductible(runs):
+    run_optimization(_in_tranches(190_000, 0), draw_fraction_options=[0.0],
+                     include_year_by_year=False)
+    assert runs
+    for run in runs:
+        assert run["line_trace"]["total_advances"] == pytest.approx(40_000)
+        assert run["line_trace"]["investment_advances"] == 0
+
+
+def test_the_deductible_part_of_the_mortgage_is_counted_once():
+    """The structure's own exact interest replaces the traced one."""
+    config = SimulationConfig.from_dict(_in_tranches(67_000, 83_000))
+    first, *_ = _simulate(config, line_draw=config.line_draw(0.0)).run()
+    assert config.deductible_mortgage_balance == 83_000
+    assert first.advance_deductible_balance == pytest.approx(83_000)
+
+
+def _simulate(config, **draw):
+    return FamilySimulation(config, adapter=CanadaAdapter(config),
+                            use_readvanceable=False, **draw)
+
+
+def _refinanced(cash_out=83_000):
+    return SimulationConfig.from_dict(apply_overlay(_household(), _refinance(cash_out)))
+
+
+def test_a_refinance_without_a_stated_draw_is_an_error():
+    with pytest.raises(ValueError, match="doesn't say what it draws from the line"):
+        _simulate(_refinanced())
+
+
+@pytest.mark.parametrize("draw", [-1, 67_001, 83_000 + 67_000])
+def test_a_draw_that_does_not_fit_the_room_is_an_error(draw):
+    with pytest.raises(ValueError, match="must be between"):
+        _simulate(_refinanced(), line_draw=draw)
+
+
+def test_a_draw_that_leaves_out_the_structure_part_is_an_error():
+    config = SimulationConfig.from_dict(_in_tranches(100_000, 83_000))
+    with pytest.raises(ValueError, match="must be between"):
+        _simulate(config, line_draw=0.0)
+
+
+def test_the_split_survives_a_saved_configuration():
+    config = SimulationConfig.from_dict(_in_tranches(100_000, 83_000))
+    again = SimulationConfig.from_dict(config.to_dict())
+    assert (again.cash_out, again.refinance_line_draw) == (50_000, 33_000)
+
+
+def test_the_deduction_timing_invests_only_what_it_owes(runs):
+    """#701: it invested the largest refinance and left the mortgage as it was."""
+    assert simulated_deduct_timing(_household()) is not None
+    assert runs
+    for run in runs:
+        assert run["mortgage"] > _MORTGAGE + 1
+        assert run["line"] == 0
+        assert run["invested"] == pytest.approx(run["mortgage"] - _MORTGAGE, abs=0.01)
+
+
+def test_the_report_says_what_a_split_really_borrows(capsys):
+    row = {"structure_basis_id": "refi", "structure_basis_label": "Borrow 83,000",
+           "structure_basis_cash_out": 83_000, "structure_basis_ltv": 423 / 651,
+           "structure_id": "tranches", "structure_label": "Tranches",
+           "structure_revolving_share": 50 / 490, "structure_readvanceable": False,
+           "structure_tranche_amounts": {"house": 340_000, "investment": 100_000,
+                                         "line": 50_000},
+           "structure_advance": 100_000, "structure_line_draw": 0,
+           "income_scenario_id": "stay", "income_scenario_label": "Stay",
+           "strategy": "Balanced", "deduct_later": False, "draw_fraction": 0.0,
+           "net_benefit": 1.0, "future_value": 1.0, "total_debt": 0.0}
+    _print_structure_report_for_basis([row])
+    printed = capsys.readouterr().out
+    assert "really borrows $100,000, and the refinance option $83,000" in printed

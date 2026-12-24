@@ -107,7 +107,8 @@ class SimulationContext:
     heloc_path: object
     use_readvanceable: bool
     deduct_later: bool
-    lump_sum: float
+    lump_sum: float   # borrowed and invested in year 0: cash_out + line_draw
+    line_draw: float  # issue #726: the part of it drawn from the line
     # Issue #914: non-borrowed year-0 cash (RESP-collapse/EAP proceeds booked as
     # property.free_cash by apply_overlay). Distinct from lump_sum -- it is NOT
     # borrowed, so it adds no HELOC debt and no s.20(1)(c) deductibility.
@@ -2010,8 +2011,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         # other one-time year-0 costs do. The full borrowed lump stays on the
         # debt side and the year-0 purpose tracing is untouched: _lump_sum
         # below still carries the FULL borrowed lump (so borrowing_purpose
-        # traces the full borrowing and margin_draw_for_lump_sum matches the
-        # draw booked by initial_state_for_run); only the fill_room input is
+        # traces the full borrowing, and its _line_draw part is the draw
+        # booked by initial_state_for_run); only the fill_room input is
         # reduced by the carry. 0.0 when no lag is declared (golden no-op).
         # Finding #6 (negative-carry solvency inflation): the carry is floored
         # at zero before subtracting -- a negative carry (parking earning more
@@ -2140,6 +2141,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         # how much of that reached an income-producing use. See `lump_non_reg`
         # above. Both are 0.0 in every year but year 0.
         '_lump_sum': ctx.lump_sum if year == 0 else 0.0,
+        '_line_draw': ctx.line_draw if year == 0 else 0.0,
         '_lump_non_reg': lump_non_reg,
     }
     if declared_deferred:
@@ -2396,7 +2398,7 @@ class FamilySimulation:
                  adapter: JurisdictionAdapter = None,
                  use_readvanceable: bool = None,
                  deduct_later: bool = None,
-                 lump_sum: float = 0.0,
+                 line_draw: float | None = None,
                  free_cash: float = 0.0,
                  return_model=None):
         
@@ -2444,7 +2446,7 @@ class FamilySimulation:
 
         # Issue #654/DP#32: a HELOC that will actually carry a balance --
         # via the SM readvance strategy, or an undrawn-margin year-0 draw
-        # (issue #577's margin_draw_for_lump_sum) -- must not silently
+        # (issue #577) -- must not silently
         # price that balance off an undeclared rate approximated from the
         # mortgage. The contract-driven path (input_contract.py) always
         # supplies heloc_rate when a HELOC liability exists (the schema
@@ -2452,10 +2454,13 @@ class FamilySimulation:
         # SimulationConfig/internal-shape config that declares a
         # HELOC-drawing scenario without ever stating its rate -- surface
         # it loudly rather than let a plausible-looking number hide it.
-        from simulation_state import margin_draw_for_lump_sum
+        from simulation_state import year0_line_draw
+        # Issue #726: the caller says what comes from the line, and the config
+        # says what the refinance added to the mortgage. Both are invested.
+        self.line_draw = year0_line_draw(config, line_draw)
         _will_draw_heloc = (
             self.use_readvanceable
-            or margin_draw_for_lump_sum(lump_sum, config.margin_available) > 0
+            or self.line_draw > 0
             # Issue #1039: a declared opening drawn balance carries interest
             # from year 0 -- it needs a declared rate just as much.
             or config.heloc_opening_balance > 0
@@ -2493,7 +2498,7 @@ class FamilySimulation:
             self.deduct_later = config.should_deduct_later
         else:
             self.deduct_later = deduct_later
-        self.lump_sum = lump_sum  # Refinance cash-out for year-0 allocation
+        self.lump_sum = config.cash_out + self.line_draw
         self.free_cash = free_cash  # Free cash (e.g., RESP proceeds) — invested without adding to HELOC debt
 
         # DP#21/#260: Pluggable return model — compose through data, not hardcoded
@@ -2626,7 +2631,7 @@ class FamilySimulation:
         # DPOptimizer) calls the same constructor, so they cannot disagree
         # about what "the opening state" is.
         from simulation_state import initial_state_for_run
-        self._state = initial_state_for_run(config, self.lump_sum)
+        self._state = initial_state_for_run(config, self.line_draw)
 
         # Issue #1000 (DP#32): a declared fhsa_room_accumulated activates the
         # FHSA store (initial_state_for_run builds it from that key directly),
@@ -2845,6 +2850,7 @@ class FamilySimulation:
             use_readvanceable=self.use_readvanceable,
             deduct_later=self.deduct_later,
             lump_sum=self.lump_sum,
+            line_draw=self.line_draw,
             deployment_lag_cost=self.deployment_lag_cost,
             deployment_schedule_cost=self.deployment_schedule_cost,
             transaction_cost_year0=self.transaction_cost_year0,
@@ -3325,6 +3331,7 @@ class FamilySimulation:
                 # how much of it reached an income-producing use (see
                 # simulate_year's identical keys).
                 '_lump_sum': self.lump_sum if year == 0 else 0.0,
+                '_line_draw': self.line_draw if year == 0 else 0.0,
                 '_lump_non_reg': lump_non_reg,
             }
             

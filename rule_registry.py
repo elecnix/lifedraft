@@ -150,7 +150,7 @@ class RuleContext:
     after_tax_income: float = 0.0
     # Issue #679: this year's contributions that were funded by BORROWING, not
     # by income -- the year-0 leveraged lump sum (a HELOC margin draw plus a
-    # mortgage cash-out; see simulation.margin_draw_for_lump_sum). The engine
+    # mortgage cash-out; see simulation_state.year0_line_draw). The engine
     # allocates it into RRSP/TFSA/non-reg exactly like a cash contribution, so
     # it lands in the identity's `contributions` term -- but no dollar of it
     # came out of the household's pay. Its financing is already booked as DEBT
@@ -646,6 +646,7 @@ class YearWorkingState:
     # which also carries salary-funded savings that were never borrowed and so
     # must not be traced to a borrowing.
     lump_sum: float = 0.0
+    line_draw: float = 0.0  # issue #726: the part of it drawn from the line
     lump_non_reg: float = 0.0
     advance_deductible_balance: float = 0.0
     advance_deductible_interest: float = 0.0
@@ -1288,6 +1289,7 @@ class YearWorkingState:
         # and how much of it reached an income-producing use -- can never
         # describe two different lump sums.
         ws.lump_sum = allocations.get('_lump_sum', 0.0)
+        ws.line_draw = allocations.get('_line_draw', 0.0)
         ws.lump_non_reg = allocations.get('_lump_non_reg', 0.0)
 
         return ws

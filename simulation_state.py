@@ -1072,7 +1072,7 @@ class SimState:
         tracked separately as mortgage principal is paid down (see
         jurisdiction_state['canada']['readvance_heloc_balance']), or (b) an
         explicit lump-sum draw the caller requests of *this* simulation run
-        (FamilySimulation(lump_sum=...), used by simulate.py/optimize.py's
+        (FamilySimulation(line_draw=...), used by simulate.py/optimize.py's
         cash-out and margin-draw strategies) — which FamilySimulation books
         onto heloc_balance itself once the money is actually invested,
         because SimState has no way to know about a draw that hasn't been
@@ -1194,7 +1194,7 @@ class SimState:
         # Issue #577: margin_available is undrawn room, not a balance owed.
         # See the docstring above — booking it here unconditionally is the
         # bug. Debt is only booked once a draw is actually decided (see
-        # FamilySimulation.__init__'s lump_sum handling).
+        # FamilySimulation.__init__'s line_draw handling).
         # Issue #1039: EXCEPT the declared OPENING DRAWN position --
         # liabilities[kind=heloc].balance.amount honoured as the true starting
         # heloc_balance, so a household already mid-strategy starts from its
@@ -1601,39 +1601,38 @@ class SimState:
         return self.total_assets() - self.total_debt()
 
 
-def margin_draw_for_lump_sum(lump_sum: float, margin_available: float) -> float:
-    """The portion of a year-0 lump sum that is a HELOC margin *draw* (#577).
+def year0_line_draw(config: SimulationConfig, line_draw: float | None) -> float:
+    """What a run draws from the home-equity line in year 0, checked against the
+    room left on it (issue #726).
 
-    DP#3: a pure function, so both engines that invest a year-0 lump sum --
-    ``FamilySimulation`` (simulate.py's path) and ``Optimizer._run_simulation``
-    (the Grid/Scipy optimizers' path) -- book the resulting debt from ONE rule
-    rather than each re-deriving it. Getting this wrong in either direction is
-    a money-conservation break (DP#18):
+    The caller says how much comes from the line. ``config.cash_out`` says how
+    much a refinance added to the mortgage. What is invested is their sum, so
+    nobody works out one from the other: #577 and #726 both came from that.
 
-      - Book the whole ``margin_available`` unconditionally and a household
-        that never drew a dollar carries phantom debt that compounds
-        unserviced forever (the #577 bug, when SimState.initial did this).
-      - Book nothing and an engine that DOES draw the margin invests borrowed
-        money it never records owing -- money from nowhere, which would make
-        every margin-drawing strategy look free to the optimizer's ranking.
-
-    The draw is capped at ``margin_available`` rather than being the whole
-    ``lump_sum``, because callers size the lump sum as
-    ``margin_available + cash_out`` (simulate.py, optimize.py,
-    scipy_optimizer.py): the cash-out half is a *mortgage* increase, already
-    booked once as mortgage debt (#257). Counting it here too would record the
-    same borrowed dollar as both HELOC and mortgage debt.
-
-    Args:
-        lump_sum: Year-0 lump sum the caller is investing (>= 0).
-        margin_available: The HELOC credit *limit* -- undrawn room.
-
-    Returns:
-        The drawn HELOC balance to book, in [0, margin_available].
+    Raises:
+        ValueError: the caller left ``line_draw`` out for a household that
+            borrows, or the draw is smaller than what its mortgage structure
+            takes from the line, or larger than the room left.
     """
-    if lump_sum <= 0 or margin_available <= 0:
+    if line_draw is None:
+        if config.cash_out or config.refinance_line_draw:
+            raise ValueError(
+                f"This household refinances (${config.cash_out:,.0f} on the mortgage, "
+                f"${config.refinance_line_draw:,.0f} from the line), but the run doesn't "
+                f"say what it draws from the line. Pass line_draw=config.line_draw(0.0) "
+                f"when it draws nothing more (#726).")
         return 0.0
-    return min(lump_sum, margin_available)
+    least, most = config.refinance_line_draw, config.margin_available
+    if not least - _CENT < line_draw < most + _CENT:
+        raise ValueError(
+            f"A draw of ${line_draw:,.2f} from the line must be between ${least:,.2f}, the "
+            f"part of the refinance taken from it, and ${most:,.2f}, the room left on it "
+            f"(#726). What a refinance adds to the mortgage goes in config.cash_out.")
+    return max(0.0, line_draw)
+
+
+#: A draw may differ from the room by less than a cent of rounding.
+_CENT = 0.01
 
 
 # Issue #286: a seeded ledger entry predates the projection -- its
@@ -1776,44 +1775,17 @@ def _seed_undeducted_rrsp_ledger(config: SimulationConfig) -> list:
     return ledger
 
 
-def initial_state_for_run(config: SimulationConfig, lump_sum: float = 0.0) -> 'SimState':
-    """Build the opening ``SimState`` for a run, including any year-0 margin draw.
+def initial_state_for_run(config: SimulationConfig, line_draw: float) -> 'SimState':
+    """Build the opening ``SimState`` of a run, with what it draws from the line.
 
-    Issue #583/DP#26: every engine entry point that starts a fold from
-    scratch -- ``FamilySimulation.__init__`` (simulate.py's path),
-    ``Optimizer._run_simulation`` (the Grid/Scipy/Monte-Carlo optimizers'
-    path), and ``DPOptimizer`` (the dynamic-programming path) -- used to call
-    ``SimState.initial(config)`` directly and then (in two of the three)
-    re-derive the ``margin_draw_for_lump_sum`` booking by hand. Three call
-    sites computing "the opening state" is exactly the shape that produced
-    #577: one of them booked the draw, one didn't, and nothing enforced that
-    they agreed. Routing all three through this single constructor makes
-    that class of divergence structurally impossible -- there is only one
-    place "the opening state for a lump sum" is computed, so there is
-    nothing left to drift.
-
-    A caller that never draws a lump sum (``lump_sum=0.0``, the default) gets
-    exactly ``SimState.initial(config)`` back -- ``margin_draw_for_lump_sum``
-    is a no-op at zero, so this is a pure consolidation, not a behaviour
-    change, for every existing caller that didn't already book a draw.
-
-    Args:
-        config: Simulation configuration.
-        lump_sum: Year-0 lump sum this run is investing (margin draw +
-            cash-out), if any. Defaults to 0.0 (no draw).
-
-    Returns:
-        The opening SimState, with heloc_balance set to the drawn portion
-        of lump_sum (capped at margin_available; see
-        margin_draw_for_lump_sum) PLUS any declared opening drawn position
-        (issue #1039: config.heloc_opening_balance, a fact the contract
-        carries -- margin_available has already been reduced by that draw
-        upstream, so the cap applies to the room that genuinely remains).
+    Issue #583/DP#26: ``FamilySimulation``, ``Optimizer._run_simulation`` and
+    ``DPOptimizer`` all start here, so they can't disagree on the opening debts.
+    The line opens with the balance the household declares (#1039) plus
+    ``line_draw``. A refinance is already in ``config.mortgage_balance``.
     """
     state = SimState.initial(config)
-    state.heloc_balance = (
-        config.heloc_opening_balance
-        + margin_draw_for_lump_sum(lump_sum, config.margin_available))
+    state.heloc_balance = (config.heloc_opening_balance
+                           + year0_line_draw(config, line_draw))
     return state
 
 
@@ -1859,7 +1831,7 @@ def _new_heloc_tracing(old_tracing: dict, **overrides) -> dict:
 def borrowing_purpose_tracings(
     lump_sum: float,
     lump_non_reg: float,
-    margin_available: float,
+    line_draw: float,
     mortgage_balance: float,
     opening_margin_tracing: dict | None = None,
 ) -> tuple:
@@ -1873,25 +1845,18 @@ def borrowing_purpose_tracings(
     balance is eroded by forced principal repayment) or as a dearer but
     interest-only draw on the revolving LINE (whose deductible balance is not).
     Before #850 the engine priced NEITHER leg's deduction: ``config.cash_out``'s
-    only consumers size the invested lump sum (``optimizer.py``,
-    ``scipy_optimizer.py``, ``simulate.py``: ``lump_sum = margin_available *
-    draw_fraction + cash_out``), and ``apply_margin_heloc_interest`` never
+    only consumers size the invested lump sum, and ``apply_margin_heloc_interest`` never
     deducted. So the ranking was decided by the rate gap and capitalization
     alone -- a confident number for a question nobody asked (DP#32).
 
     ## The two borrowings, and why the split is exactly this
 
-    The lump sum is funded by exactly two borrowings, and
-    ``margin_draw_for_lump_sum`` is ALREADY the one rule that says how much of
-    it is which (DP#9 -- this reuses it rather than re-deriving the split, so
-    the debt booked on the balance sheet and the debt traced for deductibility
-    can never disagree):
+    The lump sum is funded by exactly two borrowings, and the caller says how
+    much each one lent (#726):
 
-      - ``margin_draw = margin_draw_for_lump_sum(lump_sum, margin_available)``
-        -- the revolving draw, booked as ``SimState.heloc_balance``;
-      - ``advance = lump_sum - margin_draw`` -- the remainder, which is the
-        mortgage cash-out, already booked ONCE inside ``mortgage_balance`` by
-        ``apply_overlay``.
+      - ``line_draw`` -- the revolving draw, booked as ``SimState.heloc_balance``;
+      - ``advance = lump_sum - line_draw`` -- the mortgage cash-out, already
+        booked ONCE inside ``mortgage_balance``.
 
     The two sum to ``lump_sum`` by construction, so no borrowed dollar is
     traced twice (DP#18 -- the trap PR #852 hit from the other side).
@@ -1928,7 +1893,7 @@ def borrowing_purpose_tracings(
         lump_sum: the year-0 lump sum being invested (margin draw + cash-out).
         lump_non_reg: the portion ``fill_room`` allocated to NON-REGISTERED
             investment -- the only income-producing use.
-        margin_available: the revolving facility's undrawn room.
+        line_draw: the part of ``lump_sum`` drawn from the revolving line.
         mortgage_balance: the post-refinance mortgage balance (the advance's
             blended denominator).
 
@@ -1957,8 +1922,7 @@ def borrowing_purpose_tracings(
     if lump_sum <= 0:
         return advance_tracing, margin_tracing
 
-    # DP#9: the SAME rule that books the debt decides which borrowing it is.
-    margin_draw = margin_draw_for_lump_sum(lump_sum, margin_available)
+    margin_draw = line_draw
     advance = lump_sum - margin_draw
     investment_share = lump_non_reg / lump_sum
     registered_share = 1.0 - investment_share
