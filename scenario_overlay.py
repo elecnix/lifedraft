@@ -29,8 +29,10 @@ from charge_limits import (
     MissingRefinanceAmortizationError,
     OSFI_B20_CHARGE_LTV_MAX,
     cash_out_to_reach,
+    charge_limit,
     highest_refinance_ltv,
     refuse_refinance_over_charge,
+    round_within_charge,
 )
 from config_access import _dict_to_json, resolve_return_rate, set_return_rate
 from trajectory_invariants import InvariantBreachedError
@@ -444,6 +446,29 @@ def max_refinance_ltv(cfg: dict) -> float:
         ltv_max=prop.get('ltv_max', OSFI_B20_CHARGE_LTV_MAX),
         house_value=prop.get('house_value', 0),
         **_other_claims_on_the_charge(prop))
+
+
+def refinances_to_compare(cfg: dict, refinances: list) -> list:
+    """The refinances ``discover_anchors`` lists, each within the charge when only
+    its rounding took it over (#675). ``scenario_discovery`` rounds them without
+    knowing about the charge, which its layer can't import (DP#25). An amount the
+    household declared is never changed."""
+    if cfg.get('scenarios', {}).get('refinance'):
+        return refinances
+    if not any(r['cash_out'] > 0 for r in refinances):
+        return refinances  # nothing to fit, and maybe no home to read
+    prop = cfg['property']
+    house_value = prop['house_value']
+    # The key is absent when the household has no mortgage, as in apply_overlay.
+    mortgage = prop['mortgage_balance'] if 'mortgage_balance' in prop else 0
+    others = _other_claims_on_the_charge(prop)
+    most = (charge_limit(house_value, others['charge_ltv_limit']) - mortgage
+            - others['drawn'] - others['secured_credit_limit'])
+    return [{**r, 'cash_out': round_within_charge(
+                r['cash_out'], most=most,
+                exact=cash_out_to_reach(r['ltv'], house_value=house_value,
+                                        mortgage=mortgage))}
+            if r['cash_out'] > 0 else r for r in refinances]
 
 
 def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:

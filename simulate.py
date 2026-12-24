@@ -44,7 +44,8 @@ from scenario_discovery import discover_anchors
 import simulation_deps  # noqa: F401  (import side-effect: configures scenario_discovery)
 from config_access import declared_mean_return, has_readvanceable_facility
 from scenario_overlay import (ScenarioOverlay, build_overlay_config,
-                              refinance_amortization_fallback, refinance_refusal)
+                              refinance_amortization_fallback, refinance_refusal,
+                              refinances_to_compare)
 from simulation_config import SimulationConfig
 from year_result import YearResult
 from objective import MAX_NET_BENEFIT, ObjectiveFunction
@@ -307,7 +308,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
     }
     refi_levels = [
         (_refi_abbrevs.get(r['id'], r['label']), r['cash_out'])
-        for r in anchors['refinance']
+        for r in refinances_to_compare(base_cfg, anchors['refinance'])
     ]
     
     # Income scenarios from discover_anchors
@@ -432,7 +433,7 @@ def build_all_overlays(base_cfg: dict, anchors: dict) -> List[Dict]:
 
     income_list = anchors.get("income", [])
     mortgage_list = anchors.get("mortgage", [])
-    refinance_list = anchors.get("refinance", [])
+    refinance_list = refinances_to_compare(base_cfg, anchors.get("refinance", []))
     strategy_list = anchors.get("strategy", [])
     sm_options = anchors.get("sm_options", [False])
     dl_options = anchors.get("deduct_later_options", [False])

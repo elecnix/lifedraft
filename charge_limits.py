@@ -195,6 +195,16 @@ def cash_out_to_reach(ltv: float, *, house_value: float, mortgage: float) -> flo
     return cash_out if cash_out > _CHARGE_TOLERANCE else 0.0
 
 
+def round_within_charge(rounded: float, *, exact: float, most: float) -> float:
+    """A loan of ``exact`` dollars that was rounded to the nearest $1,000, or the
+    thousand below when only the rounding took it over ``most``, the largest loan
+    the charge allows (#675). A loan that is itself over it stays as it is, to be
+    refused."""
+    if rounded <= most + _CHARGE_TOLERANCE or exact > most + _CHARGE_TOLERANCE:
+        return rounded
+    return exact // 1000 * 1000
+
+
 def format_ltv(ltv: float) -> str:
     """80% or 79.2%: a decimal only when there is one to show."""
     return f"{ltv:.0%}" if abs(ltv - round(ltv, 2)) < 0.0005 else f"{ltv:.1%}"
