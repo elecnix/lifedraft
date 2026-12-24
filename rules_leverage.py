@@ -35,9 +35,9 @@ logger = logging.getLogger(__name__)
 
 def _credit_balance_with_interest(ws: YearWorkingState, ctx: RuleContext) -> float:
     """What is owed on the line of credit once this year's interest is added:
-    all that is known of it when the charge room is computed. ``solvency``, the
-    last rule of the year, books the same amount, then adds what a cash
-    shortfall draws (issue #741).
+    all that is known of it when the charge room is computed. ``solvency`` runs
+    later in the year: it books the same amount, then adds what a cash shortfall
+    draws (issue #741).
     """
     opening = ws.opening_credit_facility_balance
     rate = ctx.config.credit_facility_rate

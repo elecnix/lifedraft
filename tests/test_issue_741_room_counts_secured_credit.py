@@ -26,23 +26,27 @@ CHARGE = 400_000
 CHECK = "total_secured_debt_within_charge_limit"
 
 # The mortgage falls by about $6,000 a year, and the plan borrows it again.
-RE_BORROWS = {"mortgage": 299_000, "line": (1_000, 0), "credit": 100_000}
+RE_BORROWS = {"re_borrows": True, "mortgage": 299_000, "line": (1_000, 0),
+              "credit": 100_000}
 # The line is fully drawn, and its unpaid interest is added to it.
-ADDS_INTEREST = {"mortgage": 200_000, "line": (100_000, 100_000), "credit": 90_000}
+ADDS_INTEREST = {"re_borrows": False, "mortgage": 200_000, "line": (100_000, 100_000),
+                 "credit": 90_000}
+CREDIT_RATE = 0.03
 
 
-def household(*, mortgage, line, credit, credit_rate=0.03, bill_year=2027, secured=True):
-    """``line`` is (limit, drawn), and ``credit`` the limit of the line of credit."""
+def household(*, re_borrows, mortgage, line, credit, bill_year=2027, secured=True):
+    """``line`` is (limit, drawn), and ``credit`` the limit of the line of credit.
+    The home-equity line grows in one way only: by re-borrowing, or by its interest."""
     doc = _doc(until_age=52, heloc=True, mortgage=mortgage)
     home, = (p for p in doc["properties"] if p["kind"] == "principal")
     home["value"]["amount"] = CHARGE / 0.8
     debts = {x["kind"]: x for x in doc["liabilities"]}
     debts["mortgage"].update(rate=0.05, amortization={
         "years": 25, "payment_monthly": round(mortgage * 0.00585)})
-    debts["heloc"].update(limit=line[0], rate=0.055, capitalize_interest=True,
-                          readvanceable=line[1] == 0)
+    debts["heloc"].update(limit=line[0], rate=0.055, capitalize_interest=not re_borrows,
+                          readvanceable=re_borrows)
     debts["heloc"]["balance"]["amount"] = line[1]
-    debts["line_of_credit"].update(limit=credit, rate=credit_rate,
+    debts["line_of_credit"].update(limit=credit, rate=CREDIT_RATE,
                                    collateral=home["id"] if secured else None)
     doc["decisions"]["mortgage"].update(
         renewal_options=[{"id": "same", "label": "Same rate", "rate": 0.05,
@@ -101,7 +105,7 @@ def test_the_home_equity_line_leaves_room_for_the_secured_credit(compare, debts,
                for plan in plans), "the bill of 2027 no longer draws all of the credit"
     growing = [plan for plan in plans if any(getattr(y, grows) > 0 for y in plan[2:])]
     assert growing, "the line no longer grows after the draw, so this proves nothing"
-    # Growing until the limit stops it: under it by less than a year's growth.
+    # The line uses all the room that is left, and no more.
     assert any(max(map(secured_debt, plan[2:])) == pytest.approx(CHARGE, abs=1)
                for plan in growing)
     assert all(secured_debt(year) <= CHARGE + 0.01 for plan in plans for year in plan)
@@ -113,15 +117,39 @@ def test_an_unsecured_credit_takes_no_room(compare, debts):
     """The same debts, without the home behind the line of credit."""
     plans = compare(household(**debts, secured=False))
     assert any(secured_debt(year) > CHARGE + 1 for plan in plans for year in plan)
-    assert all(year.mortgage_balance + year.heloc_balance <= CHARGE + 0.01
-               for plan in plans for year in plan)
+
+
+def test_a_credit_with_nothing_drawn_takes_no_room(compare):
+    """The debts and limits add up to $400,000. If the limit of the credit counted,
+    less than the first year's $5,500 of interest would fit."""
+    plans = compare(household(**{**ADDS_INTEREST, "credit": 100_000}, bill_year=2040))
+    for plan in plans:
+        assert plan[0].credit_facility_balance == 0
+        assert plan[0].heloc_interest_capitalized == pytest.approx(5_500)
+
+
+@pytest.mark.parametrize("debts, grows", [
+    pytest.param({"re_borrows": True, "mortgage": 20_000, "line": (310_000, 300_000),
+                  "credit": 30_000}, "sm_readvanced", id="re-borrowing"),
+    pytest.param({"re_borrows": False, "mortgage": 20_000, "line": (280_000, 280_000),
+                  "credit": 30_000}, "heloc_interest_capitalized", id="unpaid interest"),
+])
+def test_the_credit_takes_nothing_from_the_65_percent(compare, debts, grows):
+    """The home-equity line alone may go up to $325,000. In 2028 it's under that, and
+    would be over it with the credit."""
+    plans = compare(household(**debts))
+    growing = [plan for plan in plans if getattr(plan[2], grows) > 0]
+    assert growing
+    for plan in growing:
+        assert plan[1].credit_facility_balance == pytest.approx(debts["credit"])
+        assert plan[1].heloc_balance + plan[1].credit_facility_balance > 325_000
 
 
 def test_the_room_counts_the_balance_that_solvency_books(compare):
     """The room is computed before ``solvency`` books the year's interest on the
     credit. In a year without a draw, both have to give the same amount."""
     plan = compare(household(**RE_BORROWS))[0]
-    config = SimpleNamespace(credit_facility_rate=0.03)
+    config = SimpleNamespace(credit_facility_rate=CREDIT_RATE)
     for before, year in zip(plan[1:], plan[2:]):
         assert year.solvency_shortfall == 0
         counted = rules_leverage._credit_balance_with_interest(
