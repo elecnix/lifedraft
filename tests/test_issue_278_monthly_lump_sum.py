@@ -49,7 +49,7 @@ CENT = 0.01
 
 
 def _config(time_step, *, tfsa_room=200_000.0, rrsp_room=0.0, savings_rate=SAVINGS_RATE,
-            annual_return=RETURN, margin=0.0, children=(), **extra):
+            annual_return=RETURN, margin=0.0, children=(), spouse=None, **extra):
     if annual_return == 0.0:
         # No yield either, or its tax would shrink a pot that earns nothing.
         extra['non_reg_yield_rate'] = 0.0
@@ -62,7 +62,7 @@ def _config(time_step, *, tfsa_room=200_000.0, rrsp_room=0.0, savings_rate=SAVIN
         family_members=[{
             'role': 'primary', 'gross_income': INCOME, 'birth_year': 1985,
             'rrsp_room_accumulated': rrsp_room,
-            'tfsa_room_accumulated': tfsa_room}],
+            'tfsa_room_accumulated': tfsa_room}] + ([spouse] if spouse else []),
         children=list(children), **extra)
 
 
@@ -238,6 +238,58 @@ def test_a_year0_cost_reduces_what_the_lump_deploys(time_step, field, declared, 
     first = _run(time_step, lump_sum=CASH, savings_rate=0.0, **declared)[0]
     assert getattr(first, field) == pytest.approx(amount)
     assert sum(first.contributions.values()) == pytest.approx(CASH - max(amount, 0.0))
+
+
+SPOUSE = {'role': 'spouse', 'gross_income': 40_000.0, 'birth_year': 1986,
+          'rrsp_room_accumulated': 5_000.0, 'tfsa_room_accumulated': 0.0}
+SPLITTING = AllocationStrategy(
+    name='issue_278_splitting', spousal_splitting=True, rrsp_pct=0.4,
+    spousal_rrsp_pct=0.4, tfsa_pct=0.0, fhsa_pct=0.0, resp_pct=0.0, non_reg_pct=0.2)
+
+
+@pytest.mark.parametrize('cash', CASH_KINDS)
+def test_a_couple_splits_the_cash_between_rrsps_as_in_the_yearly_path(cash):
+    """Room for the cash and the savings together, so no yearly room is claimed
+    twice and the two time steps must agree. Half the room, less than the cash,
+    is the primary's own share, so the rest of the cash goes spousal."""
+    kwargs = dict(rrsp_room=80_000.0, tfsa_room=0.0, spouse=SPOUSE,
+                  strategy=SPLITTING, **cash)
+    monthly, yearly = _run('monthly', **kwargs), _run('yearly', **kwargs)
+    cash_only = _run('monthly', savings_rate=0.0, **kwargs)
+    for name in ('primary_rrsp', 'spousal_rrsp'):
+        alone = cash_only[0].contributions[name]
+        assert alone > 0, "non-vacuity"
+        assert monthly[0].contributions[name] == pytest.approx(
+            yearly[0].contributions[name])
+        assert monthly[0].contributions[name] > alone
+    _assert_within_monthly_compounding(monthly, yearly)
+
+
+@pytest.mark.parametrize('cash', CASH_KINDS)
+def test_savings_never_reuse_the_rrsp_room_the_cash_filled(cash):
+    """RRSP room for the cash and nothing more. ``contributions_total`` is what
+    the step booked after its own room clamp, so a slice claimed twice shows."""
+    first = _run('monthly', rrsp_room=CASH - 5_000.0, tfsa_room=0.0, spouse=SPOUSE,
+                 strategy=SPLITTING, living_costs=1.0, **cash)[0]
+    savings = (INCOME + SPOUSE['gross_income']) * SAVINGS_RATE
+    assert first.contributions['spouse_rrsp'] == pytest.approx(5_000.0)
+    assert first.contributions['non_reg'] == pytest.approx(savings)
+    assert first.contributions_total == pytest.approx(CASH + savings)
+
+
+@pytest.mark.parametrize('declared, non_reg', [(None, 20_000.0), (25_000.0, 25_000.0)])
+def test_only_the_non_registered_part_of_the_lump_is_deductible(declared, non_reg):
+    """30,000 borrowed with 10,000 of TFSA room: the split, declared or not, sets
+    the deductible interest, and it is the same in both time steps."""
+    kwargs = dict(lump_sum=30_000.0, margin=30_000.0, tfsa_room=10_000.0,
+                  savings_rate=0.0, refinance_advance_deductible_non_reg=declared)
+    monthly, yearly = _run('monthly', **kwargs), _run('yearly', **kwargs)
+    whole = _run('monthly', **(kwargs | {'tfsa_room': 0.0}))
+    assert monthly[0].contributions['non_reg'] == pytest.approx(non_reg)
+    assert monthly[0].margin_deductible_interest == pytest.approx(
+        yearly[0].margin_deductible_interest)
+    assert monthly[0].margin_deductible_interest == pytest.approx(
+        whole[0].margin_deductible_interest * non_reg / 30_000.0)
 
 
 def test_the_lump_is_traced_as_borrowed_once():
