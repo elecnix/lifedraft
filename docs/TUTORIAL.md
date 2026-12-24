@@ -180,7 +180,7 @@ This is the floor. Save it as `ex1.json`:
     ],
     "mortgage": {
       "refinance_options": [
-        { "id": "no_refi", "label": "No refinance", "cash_out": 0, "ltv": 0.0, "amortization_years": 25 }
+        { "id": "no_refi", "label": "No refinance", "cash_out": 0, "amortization_years": 25 }
       ],
       "renewal_options": [
         { "id": "5yr_fixed", "label": "5-year fixed", "rate": 0.045, "type": "fixed", "term_years": 5 }
@@ -263,6 +263,12 @@ the schema forces you to get right:
   `self_employment`, `rental`, `investment`, `ei`, `other`) — `kind` is not
   decoration, it decides RRSP-room accrual and tax treatment. `from`/`to` are
   **dates** (DP#1), and `to: null` means *still ongoing*, not *unknown end*.
+  Only `employment` reaches the projection today. `rental`, `investment`, `ei`
+  and `other` are refused by name on a person
+  ([#620](https://github.com/elecnix/lifedraft/issues/620)): declare rent on the
+  property's `rental` block, and in a scenario an income override can
+  replace an employment income with EI for a period. `self_employment` is accepted but does not reach the projection yet
+  ([#599](https://github.com/elecnix/lifedraft/issues/599)).
 - An `account.holdings[].product` is a **key into `assumptions.products`**.
   If you name a product the registry does not define, the contract is
   refused. So adding a holding means also adding its product definition
@@ -371,7 +377,7 @@ from Example 1 still present (mortgage, property, `assumptions.resp`,
     ],
     "income": [ { "id": "stay", "label": "Stay", "overrides": [] } ],
     "mortgage": {
-      "refinance_options": [ { "id": "no_refi", "label": "No refinance", "cash_out": 0, "ltv": 0.0, "amortization_years": 25 } ],
+      "refinance_options": [ { "id": "no_refi", "label": "No refinance", "cash_out": 0, "amortization_years": 25 } ],
       "renewal_options": [ { "id": "5yr_fixed", "label": "5-year fixed", "rate": 0.045, "type": "fixed", "term_years": 5 } ]
     },
     "resp_action": [ { "id": "keep", "label": "Keep RESP", "cash_out": false } ],
@@ -533,7 +539,7 @@ Copy-paste it whole; it runs as-is.
     ],
     "income": [ { "id": "stay", "label": "Stay", "overrides": [] } ],
     "mortgage": {
-      "refinance_options": [ { "id": "no_refi", "label": "No refinance", "cash_out": 0, "ltv": 0.0, "amortization_years": 25 } ],
+      "refinance_options": [ { "id": "no_refi", "label": "No refinance", "cash_out": 0, "amortization_years": 25 } ],
       "renewal_options": [
         { "id": "5yr_fixed", "label": "5-year fixed", "rate": 0.045, "type": "fixed", "term_years": 5 },
         { "id": "3yr_fixed", "label": "3-year fixed", "rate": 0.042, "type": "fixed", "term_years": 3 }
@@ -722,8 +728,8 @@ Copy-paste it whole; it runs as-is.
     "income": [ { "id": "stay", "label": "Stay", "overrides": [] } ],
     "mortgage": {
       "refinance_options": [
-        { "id": "no_refi", "label": "No refinance", "cash_out": 0, "ltv": 0.0, "amortization_years": 25 },
-        { "id": "refi_50k", "label": "Refinance, cash out $50k", "cash_out": 50000, "ltv": 0.55, "amortization_years": 25, "advance_split": { "deductible_non_reg": 25000 } }
+        { "id": "no_refi", "label": "No refinance", "cash_out": 0, "amortization_years": 25 },
+        { "id": "refi_50k", "label": "Refinance, cash out $50k", "cash_out": 50000, "amortization_years": 25, "advance_split": { "deductible_non_reg": 25000 } }
       ],
       "renewal_options": [
         { "id": "5yr_fixed", "label": "5-year fixed", "rate": 0.045, "type": "fixed", "term_years": 5 },

@@ -14,7 +14,7 @@ strategy          AllocationStrategy, StrategyEngine, FamilyState, StrategyType,
 simulation        SimulationConfig, FamilySimulation.
 simulation_state  SimState, simulate_year_pure.
 tax_data          TaxDataProvider, TaxBracket, TaxYearData.
-return_model      ReturnModel, ReturnEngine, FixedReturn, StochasticReturn, build_return_model.
+return_model      ReturnModel, ReturnEngine, FixedReturn, StochasticReturn.
 optimizer         Optimizer, RankedScenario, RiskMeasures, OptimizerMode, build_optimizer.
 objective         ObjectiveFunction.
 stress_scenarios  StressPath, run_stress_test.
@@ -45,7 +45,7 @@ from simulation_state import (
 )
 from tax_data import TaxDataProvider, TaxBracket, TaxYearData
 from return_model import (
-    ReturnModel, ReturnEngine, FixedReturn, StochasticReturn, build_return_model,
+    ReturnModel, ReturnEngine, FixedReturn, StochasticReturn,
 )
 from optimizer import Optimizer, RankedScenario, RiskMeasures, OptimizerMode, build_optimizer
 from objective import ObjectiveFunction
@@ -77,7 +77,7 @@ __all__ = [
     # Tax data
     "TaxDataProvider", "TaxBracket", "TaxYearData",
     # Return model
-    "ReturnModel", "ReturnEngine", "FixedReturn", "StochasticReturn", "build_return_model",
+    "ReturnModel", "ReturnEngine", "FixedReturn", "StochasticReturn",
     # Optimizer
     "Optimizer", "RankedScenario", "RiskMeasures", "OptimizerMode", "build_optimizer",
     # Objective

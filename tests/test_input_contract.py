@@ -328,16 +328,16 @@ class AdapterTest(unittest.TestCase):
         couples / six adults, and the grandparents draw CPP/OAS/pension. Issue
         #899 (part a) uncaps the compute for ACCUMULATING extra adults, but these
         extra adults DECUMULATE (they draw benefits / are retired), which needs
-        the spending-target + mortality model tracked in #901. So the document
+        the spending-target + mortality model tracked in #72. So the document
         must still raise, never silently drop the retired people and produce a
-        plausible-but-wrong answer; #901 is the ticket that flips this test to a
+        plausible-but-wrong answer; #72 is the ticket that flips this test to a
         successful run (a retired-extra decumulation run)."""
         full_doc = _load_example()
         with self.assertRaises(contract_errors.ContractAdaptationError) as ctx:
             ic.to_internal_config(full_doc)
         msg = str(ctx.exception)
         self.assertIn("ADULT", msg)
-        self.assertIn("#901", msg)
+        self.assertIn("#72", msg)
         # The refused people are exactly the four grandparents -- the primary
         # couple (p1/p2) and their dependent children (ca/cb) are NOT refused.
         for adult in ("ggm", "ggf", "gf", "gm"):
@@ -422,7 +422,7 @@ class MultiGenerationBoundaryTest(unittest.TestCase):
         """An extra ADULT drawing CPP/OAS is still refused loudly -- issue #899
         (part a) admits ACCUMULATING extra adults, but a benefit-drawing adult
         DECUMULATES, and their spending target + mortality lifecycle is the
-        modeling gap tracked by #901 (the child seam would silently drop the
+        modeling gap tracked by #72 (the child seam would silently drop the
         benefits, and the accumulation-only compute has no drawdown for them)."""
         doc = copy.deepcopy(self.base)
         p1 = next(p for p in doc["people"] if p["id"] == "p1")
@@ -444,7 +444,7 @@ class MultiGenerationBoundaryTest(unittest.TestCase):
         msg = str(ctx.exception)
         self.assertIn("gp", msg)
         self.assertIn("ADULT", msg)
-        self.assertIn("#901", msg)
+        self.assertIn("#72", msg)
 
     def test_member_with_null_birth_date_is_loudly_refused(self):
         """DP#28/#32 (#100): a person admitted as a SIMULATED ADULT member
@@ -708,6 +708,17 @@ class AccountKindCoverageTest(unittest.TestCase):
         second["resp"]["contributions_total"] = 8000
         second["resp"]["cesg_received"] = 1600
         second["resp"]["qesi_received"] = 400
+        # Issue #295: a second RESP declares the same per-beneficiary history
+        # as every other RESP; these entries equal its altered account totals.
+        second["resp"]["beneficiary_history"] = [
+            {
+                "beneficiary": "ca",
+                "contributions": [{"year": 2025, "amount": 8000}],
+                "grants": [{"year": 2025, "cesg_received": 1600,
+                            "qesi_received": 400, "clb_received": 0}],
+            },
+            {"beneficiary": "cb", "contributions": [], "grants": []},
+        ]
         doc["accounts"].append(second)
         legacy = ic.to_internal_config(doc)
         comp = legacy["accounts"]["resp_composition"]

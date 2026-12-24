@@ -129,6 +129,25 @@ def _blended_pot_rate(ctx: 'RuleContext', kind: str, pot_total: float) -> float:
         gross -= wht_drag.get(kind, 0.0)
     return gross
 
+
+def _record_foreign_withholding_tax(ws: YearWorkingState, ctx: RuleContext,
+                                    kind: str, pre_growth_balance: float) -> None:
+    """Accumulate this pot's dollar withholding cost for the year (issue #81).
+
+    The growth rules subtract the drag rate before compounding; recording the
+    same ``balance x rate`` here makes the cost visible on ``YearResult``
+    instead of leaving it implicit in a slightly lower return. An absent kind
+    contributes nothing, and a declared 0.0 rate adds exactly zero (DP#32).
+    """
+    drag = ctx.registered_wht_drag
+    if not drag:
+        return
+    rate = drag.get(kind)
+    if rate is None:
+        return
+    ws.foreign_withholding_tax += pre_growth_balance * rate
+
+
 @rule('registered_growth')
 def apply_registered_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """Grow RRSP/TFSA balances at the gross (tax-sheltered) rate.
@@ -146,11 +165,14 @@ def apply_registered_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     not a second growth model, just a per-pot rate (DP#21: the return model
     stays the single source of the global rate; this is an override ON it).
     """
-    rrsp_rate = _blended_pot_rate(ctx, 'rrsp',
-                                  ws.new_rrsp_bal + ws.new_spousal_rrsp_bal + ws.new_spouse_rrsp_bal)
-    tfsa_rate = _blended_pot_rate(ctx, 'tfsa',
-                                  ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal)
-    pre = ws.new_rrsp_bal + ws.new_spousal_rrsp_bal + ws.new_spouse_rrsp_bal + ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal
+    rrsp_pre = (ws.new_rrsp_bal + ws.new_spousal_rrsp_bal
+                + ws.new_spouse_rrsp_bal)
+    tfsa_pre = ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal
+    rrsp_rate = _blended_pot_rate(ctx, 'rrsp', rrsp_pre)
+    tfsa_rate = _blended_pot_rate(ctx, 'tfsa', tfsa_pre)
+    _record_foreign_withholding_tax(ws, ctx, 'rrsp', rrsp_pre)
+    _record_foreign_withholding_tax(ws, ctx, 'tfsa', tfsa_pre)
+    pre = rrsp_pre + tfsa_pre
     ws.new_rrsp_bal *= (1 + rrsp_rate)
     ws.new_spousal_rrsp_bal *= (1 + rrsp_rate)
     ws.new_spouse_rrsp_bal *= (1 + rrsp_rate)
@@ -219,9 +241,47 @@ def apply_non_reg_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     mer_rate = _pot_mer_rate(ctx, 'non_reg')
     if mer_rate is not None:
         pot_rate -= mer_rate
+    # Issue #498: the cash share ``s`` of the pot earns its declared interest,
+    # taxed in full each year at the marginal rate the DP#27 path uses,
+    # instead of the portfolio's after-tax rate.
+    #
+    # The override and fee terms above are already spread over the WHOLE pot,
+    # cash included: the shift is ``override_balance x (er - ir) / pot``
+    # (``_pot_gross_rate``) and ``mer_rate`` is ``sum(balance x mer)`` over the
+    # opening total of every non_reg account (``_map_account_overrides``). A
+    # cash account declares neither (refused at the contract), so those terms
+    # are exactly the invested accounts' own extra return and fee, per pot
+    # dollar. The cash dollars therefore swap only ``taxable_rate`` for their
+    # own rate, and each tranche earns its own:
+    #
+    #   pot x rate = (1 - s) x pot x taxable_rate + override gain - fee
+    #                + s x pot x cash_after_tax_rate
+    #
+    # Rewriting it as ``(1 - s) x invested_rate + s x cash_rate`` is the same
+    # number, but it divides both terms by ``1 - s``, which is 0 for an all-cash
+    # pot. No cash account -> share 0.0 -> exactly ``+ 0.0`` (golden no-op,
+    # DP#13).
+    cash_share = ws.non_reg_cash_share
+    cash_after_tax_rate = 0.0
+    if cash_share:
+        cash_after_tax_rate = (ctx.config.account_non_reg_cash['rate']
+                               * (1 - ctx.primary_marginal_rate))
+        pot_rate += cash_share * (cash_after_tax_rate - taxable_rate)
     pre = ws.new_nonreg_bal
     ws.new_nonreg_bal *= (1 + pot_rate)
-    # ACB does NOT grow with returns (it's cost basis)
+    # ACB does NOT grow with returns (DP#19: cost basis is not return) --
+    # but it DOES grow with money reinvested in it. Issue #437: the
+    # currently-taxed distribution the pot retains after tax is received in
+    # cash and reinvested in the same securities, so it is new cost (the
+    # securities are acquired with it). Accrete the after-tax distribution
+    # retained this year; the deferred (capital-gains yield / return-of-
+    # capital) components are not cash received and never accrete here.
+    # Issue #498: only the invested share distributes; the cash share's
+    # after-tax interest is likewise retained in the account, so it is new cost.
+    dist_rate = ctx.non_reg_after_tax_distribution_rate
+    if dist_rate is not None:
+        ws.new_nonreg_acb += pre * (1 - cash_share) * dist_rate
+    ws.new_nonreg_acb += pre * cash_share * cash_after_tax_rate
     return pre > 0 and pot_rate != 0
 
 @rule('emergency_reserve_growth')

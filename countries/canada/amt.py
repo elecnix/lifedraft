@@ -624,7 +624,7 @@ class QuebecIMRParameters:
     threshold the provider already holds — Quebec's is a standalone indexed
     figure with no bracket anchor. Issue #747 refused to invent an unsourced
     constant. So the SOURCED values (Revenu Québec: $175,000 for 2024, $179,990
-    for 2025) are held here, and a later year is DERIVED by indexing the last
+    for 2025, $183,680 for 2026) are held here, and a later year is DERIVED by indexing the last
     sourced value by Quebec's own annual indexation factor — read as the ratio of
     successive Quebec basic personal amounts the provider holds, which Revenu
     Québec indexes by exactly that factor. That derives the figure from data in
@@ -635,8 +635,9 @@ class QuebecIMRParameters:
     exemption: float
 
     RATE: float = 0.19
-    # Revenu Québec TP-776.42, sourced basic exemptions.
-    _SOURCED_EXEMPTION = {2024: 175000.0, 2025: 179990.0}
+    # Revenu Québec TP-776.42, sourced basic exemptions. 2026: Table 3 of the
+    # Ministère des Finances parameter publication (AUTEN_IncomeTax2026.pdf).
+    _SOURCED_EXEMPTION = {2024: 175000.0, 2025: 179990.0, 2026: 183680.0}
 
     @classmethod
     def for_year(cls, year: int, provider=None) -> "QuebecIMRParameters":

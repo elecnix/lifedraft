@@ -26,6 +26,10 @@ import logging
 from datetime import date as _date
 from typing import Any, Dict, List, Optional
 
+from contract_claim_schedule import validate_claim_slices
+from contract_disability import (
+    disability_segments, merge_segments, refuse_past_retirement,
+)
 from contract_errors import ContractAdaptationError, ContractValidationError
 
 logger = logging.getLogger(__name__)
@@ -33,6 +37,63 @@ logger = logging.getLogger(__name__)
 
 def _people_by_id(doc: Dict) -> Dict[str, Dict]:
     return {p["id"]: p for p in doc["people"]}
+
+
+def stale_contribution_rooms(doc: Dict) -> List[Dict]:
+    """Rooms older than the document, accepted only when provenance names them.
+
+    A contribution-room declaration is a point-in-time fact (``as_of``), but
+    the engine has no way to age it: a contribution made after its statement
+    can spend the room while the declaration still says it is available. The
+    contract therefore requires an older room to be explicitly acknowledged by
+    a provenance entry at ``/people/<i>/room/<kind>``. An unacknowledged older
+    room is a loud load error; an acknowledged one is returned so the fidelity
+    output can name both dates (issue #565).
+
+    Rooms dated on or after the document are declarations from a current or
+    later statement, not stale observations, and need no entry.
+    """
+    document_as_of = doc["as_of"]
+    document_date = _date.fromisoformat(document_as_of)
+    provenance = doc.get("provenance")
+    provenance = {} if provenance is None else provenance
+    stale: List[Dict] = []
+    unacknowledged: List[Dict] = []
+
+    for index, person in enumerate(doc["people"]):
+        for kind, grant in person["room"].items():
+            if grant is None:
+                continue
+            room_as_of = grant["as_of"]
+            if _date.fromisoformat(room_as_of) >= document_date:
+                continue
+            pointer = f"/people/{index}/room/{kind}"
+            record = {
+                "pointer": pointer,
+                "person": person["id"],
+                "kind": kind,
+                "contribution_room": grant["contribution_room"],
+                "room_as_of": room_as_of,
+                "document_as_of": document_as_of,
+            }
+            if pointer in provenance:
+                stale.append(record)
+            else:
+                unacknowledged.append(record)
+
+    if unacknowledged:
+        details = "\n".join(
+            f"  - {record['pointer']}: room as_of {record['room_as_of']} "
+            f"is older than document as_of {record['document_as_of']}"
+            for record in unacknowledged
+        )
+        raise ContractValidationError(
+            "Stale contribution room is not acknowledged by provenance "
+            "(issue #565):\n" + details
+            + "\nAdd a provenance entry at the room's pointer explaining its "
+              "date, or refresh the declaration."
+        )
+    return stale
 
 
 def _find_primary_and_spouse(doc: Dict) -> (str, Optional[str]):
@@ -150,10 +211,10 @@ def _is_pure_accumulator(doc: Dict, person_id: str, person: Dict,
     two-slot compute to N adults is defined ONLY for adults who never
     decumulate; a retired / benefit-drawing / soon-to-retire non-primary adult
     needs a spending-target + mortality model that is deliberately OUT OF SCOPE
-    here and tracked in **#901**. So an extra adult is admitted only when ALL of:
+    here and tracked in **#72**. So an extra adult is admitted only when ALL of:
 
     - they draw NO CPP / OAS / employer pension (any declared benefit means they
-      are decumulating, or about to -- refuse to #901);
+      are decumulating, or about to -- refuse to #72);
     - they own NO decumulation account (rrif / lif / lira / dcpp / dbpp), which
       the accumulation-only store has no slot for;
     - they do NOT reach retirement age within the horizon -- their retirement
@@ -169,7 +230,7 @@ def _is_pure_accumulator(doc: Dict, person_id: str, person: Dict,
         return False
     # Issue #650: a pre-claim entitlement means this adult WILL decumulate
     # (draw CPP/OAS) once they claim -- out of scope for the accumulation-only
-    # compute (#901), same as an in-pay benefit above.
+    # compute (#72), same as an in-pay benefit above.
     entitlements = person.get("entitlements", {})
     if any(entitlements.get(k) for k in ("cpp", "oas")):
         return False
@@ -204,6 +265,98 @@ def _horizon_end_year(doc: Dict, primary_id: str) -> Optional[int]:
     return int(primary["birth_date"][:4]) + horizon["until_age"]
 
 
+def _rrsp_undeducted_position(person_id: str, declared: Any,
+                              as_of: str) -> Dict[str, Any]:
+    """The member keys for one person's unused RRSP contributions (#286/#522).
+
+    ``declared`` is the contract's two shapes: a bare amount (the NOA figure,
+    with NO date -- the schedule must then assume the earliest year it can and
+    say so), or ``{"amount", "contributed_on"}``, which pins the date and
+    therefore the earliest year a claim may land in.
+
+    Keys emitted:
+      * ``rrsp_undeducted_contributions`` -- the amount, always.
+      * ``rrsp_undeducted_contributed_on`` -- the date, only when declared.
+      * ``rrsp_undeducted_first_deduction_year`` -- the calendar year of the
+        earliest legal claim (``rrsp_deduction.first_deduction_year``), only
+        when the date is declared. Derived here, once: the engine needs it for
+        the ledger gate and the schedule for the pool, and two derivations of
+        one statutory rule would drift.
+      * ``rrsp_undeducted_claims`` -- issue #531, only when the household
+        declared ``deduction_schedule``: ``[{'year', 'amount'}...]`` in year
+        order. The engine seeds one scheduled ledger slice per item, so each
+        is claimed exactly in its year; the schedule report treats them as a
+        fixed election rather than as money the solver may move.
+
+    Refuses, loudly (DP#32):
+      * a date after the document's ``as_of`` -- an undeducted contribution is
+        money ALREADY in the account's balance, so a contribution not yet made
+        is a different fact and belongs in ``registered_contributions[]``;
+      * an unparseable date -- the schema's ``format: date`` is not enforced by
+        the validator the boundary runs, so a value like ``"26/08/2026"``
+        would otherwise be read as a year or as nothing at all;
+      * a ``deduction_schedule`` whose slices do not sum to ``amount``, list a
+        year twice, name a non-positive amount, or claim before the earliest
+        legal year -- never topped up, trimmed or reordered into something the
+        household did not declare (#531).
+    """
+    if isinstance(declared, dict):
+        amount = declared["amount"]
+        contributed_on = declared["contributed_on"]
+        schedule = declared.get("deduction_schedule")
+    else:
+        amount = declared
+        contributed_on = None
+        schedule = None
+
+    mapped: Dict[str, Any] = {"rrsp_undeducted_contributions": amount}
+    if contributed_on is None:
+        if schedule is not None:
+            raise ContractAdaptationError(
+                f"Person {person_id!r} declares room.rrsp.undeducted_contributions "
+                f"with a deduction_schedule but no contributed_on. The date is "
+                f"what decides the earliest year a claim may land in, so a "
+                f"schedule without it would have to assume one (issue #531, "
+                f"DP#32).")
+        return mapped
+
+    from countries.canada.rrsp_deduction import first_deduction_year
+    try:
+        made = _date.fromisoformat(contributed_on)
+    except (TypeError, ValueError) as exc:
+        raise ContractAdaptationError(
+            f"Person {person_id!r} declares room.rrsp.undeducted_contributions "
+            f"with contributed_on={contributed_on!r}, which is not a "
+            f"YYYY-MM-DD date. The date decides the earliest tax year the "
+            f"deduction can be claimed in, so it must be a real day rather "
+            f"than a value the engine would have to interpret (issue #522)."
+        ) from exc
+    if made > _date.fromisoformat(as_of):
+        raise ContractAdaptationError(
+            f"Person {person_id!r} declares room.rrsp.undeducted_contributions "
+            f"contributed on {contributed_on}, after the document's as_of "
+            f"({as_of}). An undeducted contribution is money ALREADY in the "
+            f"account's balance, so it cannot arrive after the balance sheet's "
+            f"date; declare it in registered_contributions[] instead, which "
+            f"books a contribution in its own (future) year (issue #522).")
+
+    mapped["rrsp_undeducted_contributed_on"] = contributed_on
+    mapped["rrsp_undeducted_first_deduction_year"] = (
+        first_deduction_year(contributed_on))
+    if schedule is not None:
+        # Issue #531: the same validator the future contribution's schedule uses
+        # (#495) -- one contract shape, one spelling (DP#9). The earliest year
+        # is the one the contribution's DATE allows, not its own calendar year.
+        mapped["rrsp_undeducted_claims"] = validate_claim_slices(
+            f"Person {person_id!r}: room.rrsp.undeducted_contributions"
+            f".deduction_schedule",
+            schedule, amount,
+            earliest_year=mapped["rrsp_undeducted_first_deduction_year"],
+            earliest_label='the earliest legal claim year',
+            require_positive=True, total_label='the position')
+    return mapped
+
+
 def _age_at(birth_date: Optional[str], as_of: str) -> Optional[int]:
     if not birth_date:
         return None
@@ -212,17 +365,128 @@ def _age_at(birth_date: Optional[str], as_of: str) -> Optional[int]:
     return a.year - b.year - ((a.month, a.day) < (b.month, b.day))
 
 
+def _is_active_employment(inc: Dict, as_of: str) -> bool:
+    """An employment income in effect on ``as_of``: the one activity test
+    shared by the base scalar and its start dates, so the two cannot drift."""
+    if inc["kind"] != "employment":
+        return False
+    if inc["from"] and inc["from"] > as_of:
+        return False
+    if inc["to"] and inc["to"] < as_of:
+        return False
+    return True
+
+
+#: Issue #600: the income kinds no reader of ``people[].incomes[]`` maps, with
+#: where the income can be declared instead. ``self_employment`` is not here:
+#: it is ignored too, and #599 is its fix.
+_UNMODELLED_INCOME_KINDS = {
+    "rental": " Declare rent on the rented property's own rental block "
+              "(properties[].rental).",
+    "investment": "",
+    "ei": " In a scenario, an income override in decisions.income[] can "
+          "replace an employment income of the primary or spouse with EI for "
+          "a period.",
+    "other": "",
+}
+
+
+def refuse_unmodelled_incomes(doc: Dict) -> None:
+    """Issue #600: refuse an income on a person that the projection would
+    ignore. An income that ended before the ``as_of`` year pays nothing in any
+    projected year, so it passes. ``decisions.income[]`` overrides reach the
+    engine as dated segments and are not read here."""
+    year_start = f"{doc['as_of'][:4]}-01-01"
+    for person in doc["people"]:
+        for inc in person.get("incomes", []):
+            kind = inc["kind"]
+            if kind not in _UNMODELLED_INCOME_KINDS:
+                continue
+            if inc["to"] and inc["to"] <= year_start:
+                continue
+            raise ContractAdaptationError(
+                f"people[{person['id']!r}].incomes[{inc['id']!r}] declares "
+                f"kind={kind!r}. The engine does not yet model this kind of "
+                f"income on a person, so the household would be projected "
+                f"without it.{_UNMODELLED_INCOME_KINDS[kind]} See "
+                f"https://github.com/elecnix/lifedraft/issues/620."
+            )
+
+
 def _active_employment_income(person: Dict, as_of: str) -> float:
-    total = 0.0
-    for inc in person.get("incomes", []):
-        if inc["kind"] != "employment":
-            continue
-        if inc["from"] and inc["from"] > as_of:
-            continue
-        if inc["to"] and inc["to"] < as_of:
-            continue
-        total += inc["amount"]
-    return total
+    return sum((inc["amount"] for inc in person.get("incomes", [])
+                if _is_active_employment(inc, as_of)), 0.0)
+
+
+def _active_employment_dates(person: Dict, as_of: str, field: str,
+                             after: str) -> List[Dict]:
+    """``[{"amount", field}]`` for each employment income in
+    ``_active_employment_income`` whose ``field`` date is set and later than
+    ``after`` (ISO dates compare as strings; ``""`` admits any set date). The
+    one reader behind ``income_starts`` (#492) and ``income_stops`` (#517)."""
+    return [{"amount": inc["amount"], field: inc[field]}
+            for inc in person.get("incomes", [])
+            if _is_active_employment(inc, as_of)
+            and inc[field] and inc[field] > after]
+
+
+def _employment_income_starts(person: Dict, as_of: str) -> List[Dict]:
+    """Issue #492: the start dates of the employment incomes in
+    ``_active_employment_income`` that began during the ``as_of`` calendar
+    year, after January 1 -- ``[{"amount", "from"}]``.
+
+    The base scalar is the annual rate in effect on ``as_of`` and carries no
+    date, and the fold pays it on every day of the year no dated segment
+    covers. Without these dates an income that started in March was paid from
+    January 1 in year 0, while one starting the day after ``as_of`` was
+    prorated by day count (#653). The fold reads each entry as "this part of
+    the base salary is paid only on and after ``from``" (DP#1: keep the date,
+    not a derived figure). The ``amount`` stays the declared annual rate: the
+    fold prorates it once, by day count, so it is never prorated twice.
+
+    An income that started on or before January 1 of the ``as_of`` year is
+    paid for the whole year and yields no entry, so a document without such a
+    start maps exactly as before.
+    """
+    return _active_employment_dates(person, as_of, "from", f"{as_of[:4]}-01-01")
+
+
+def _employment_income_stops(person: Dict, as_of: str) -> List[Dict]:
+    """Issue #517: the end dates of the employment incomes in
+    ``_active_employment_income`` that declare one -- ``[{"amount", "to"}]``.
+
+    The mirror of ``_employment_income_starts`` (#492). The base scalar is the
+    annual rate in effect on ``as_of`` and carries no date, so without these
+    entries an income's ``to`` reached no reader after the ``as_of`` year and
+    the salary was paid until the retirement age, whatever end the contract
+    declared. The fold reads each entry as "this part of the base salary is
+    not paid on and after ``to``", in every year (DP#1: keep the date). An
+    active income with no ``to`` yields no entry, so a document without an end
+    date maps exactly as before.
+    """
+    return _active_employment_dates(person, as_of, "to", "")
+
+
+def _ended_employment_incomes(person: Dict, as_of: str) -> List[Dict]:
+    """Issue #514: the employment incomes that ended during the ``as_of``
+    calendar year, before ``as_of`` -- ``[{"amount", "from", "to"}]``.
+
+    ``_is_active_employment`` reads such an income as inactive, so it is not in
+    the base scalar, and it did not start after ``as_of``, so it is not a
+    future segment either. Yet year 0 is the whole ``as_of`` calendar year, and
+    the job paid a salary on its days in it. Without this list the income
+    vanished from year 0, silently (the "date window that skips" trap).
+
+    Each entry keeps the declared annual rate and its ``[from, to)`` window
+    (DP#1); the fold pays it by day count on the days the window shares with
+    the year, in addition to the base. An income whose ``to`` is on or before
+    January 1 of the ``as_of`` year has no day in it and yields no entry.
+    """
+    year_start = f"{as_of[:4]}-01-01"
+    return [{"amount": inc["amount"], "from": inc["from"], "to": inc["to"]}
+            for inc in person.get("incomes", [])
+            if inc["kind"] == "employment"
+            and inc["to"] and year_start < inc["to"] < as_of]
 
 
 def _future_employment_segments(person: Dict, as_of: str) -> List[Dict]:
@@ -473,8 +737,32 @@ def _map_member(doc: Dict, person_id: str, role: str,
     # engine turns it on in the right calendar year instead of reading the
     # salary as $0 forever. Absent (no future income) => key omitted => no-op.
     future_segments = _future_employment_segments(p, as_of)
-    if future_segments:
-        member["income_segments"] = future_segments
+    # Issue #516: a declared disability of this person joins the same dated
+    # schedule (waiting period, benefit, partial return); an overlap with a
+    # future job is refused. No event => [] => the key stays as it was.
+    disability = disability_segments(doc, person_id)
+    segments = merge_segments(person_id, future_segments, disability)
+    if segments:
+        member["income_segments"] = segments
+    # Issue #492: an employment income in the base scalar that started during
+    # the as_of year, after January 1, is paid in year 0 only from its start
+    # date. Absent (every active income started before the year) => key
+    # omitted => no-op.
+    income_starts = _employment_income_starts(p, as_of)
+    if income_starts:
+        member["income_starts"] = income_starts
+    # Issue #514: an employment income that ended earlier in the as_of year is
+    # paid for its days in year 0, outside the base scalar. Absent (no such
+    # income) => key omitted => no-op.
+    income_ended = _ended_employment_incomes(p, as_of)
+    if income_ended:
+        member["income_ended"] = income_ended
+    # Issue #517: an employment income in the base scalar that declares an
+    # end date stops being paid on it, in whatever year it falls. Absent (no
+    # active income declares a `to`) => key omitted => no-op.
+    income_stops = _employment_income_stops(p, as_of)
+    if income_stops:
+        member["income_stops"] = income_stops
     if p.get("birth_date"):
         member["birth_year"] = int(p["birth_date"][:4])
     # Note (issue #100): a person admitted as a SIMULATED ADULT member must have
@@ -496,9 +784,16 @@ def _map_member(doc: Dict, person_id: str, role: str,
     # stays absence (no key; the model_fidelity caveat names it), and a
     # declared 0 is kept as the checked fact it is (DP#32). SimState.initial
     # seeds the deduction ledger from it.
+    #
+    # Issue #522: the declaration may also carry WHEN the money arrived. The
+    # date -- not the account and not the grant's own as_of -- decides the
+    # earliest tax year the deduction can be claimed in, so the adapter derives
+    # that year here (one jurisdiction rule, one place) and the engine and the
+    # schedule both read the derived value rather than re-deriving it.
     rrsp_grant = room.get("rrsp")
     if rrsp_grant is not None and "undeducted_contributions" in rrsp_grant:
-        member["rrsp_undeducted_contributions"] = rrsp_grant["undeducted_contributions"]
+        member.update(_rrsp_undeducted_position(
+            person_id, rrsp_grant["undeducted_contributions"], as_of))
 
     # #647: every rrsp/tfsa/spousal_rrsp/fhsa account this person owns --
     # computed once, for everyone, by _map_registered_balances (which
@@ -680,6 +975,16 @@ def _map_member(doc: Dict, person_id: str, role: str,
     for cand in doc["decisions"]["retirement_age"]:  # both schema-required
         if cand["person"] == person_id and cand["candidate_ages"]:
             member["retirement_age"] = cand["candidate_ages"][0]
+    # Issue #516: the fold stops a retired member's income, benefits included,
+    # so a disability that reaches retirement would lose them silently. Check
+    # against the EARLIEST age declared for the person, as the horizon gate and
+    # the CPP estimate do: any declared candidate may be the one a run uses.
+    declared_ages = [age for cand in doc["decisions"]["retirement_age"]
+                     if cand["person"] == person_id
+                     for age in cand["candidate_ages"]]
+    refuse_past_retirement(
+        person_id, disability, int(p["birth_date"][:4]) if disability else None,
+        min(declared_ages) if declared_ages else _DEFAULT_RETIREMENT_AGE)
 
     # Issue #764 (simple case): carry this taxed member's eligible tuition
     # per year so simulation can apply their OWN federal tuition credit.
@@ -696,7 +1001,97 @@ def _map_member(doc: Dict, person_id: str, role: str,
         transfer_to = _tuition_transfer_to(p)
         member.update({"tuition_transfer_to": transfer_to} if transfer_to else {})
 
+    # Issue #525: carry this taxed member's declared credits per year so the
+    # registered `credits` rule can price them against the engine's own rules.
+    # Only a member the projection actually taxes (primary/spouse) is wired:
+    # a credits block on a child or an additional adult is refused in
+    # map_members/_map_child rather than silently changing nothing.
+    credits_by_year = _credits_by_year(p, person_id)
+    if credits_by_year:
+        member["credits_by_year"] = credits_by_year
+
     return member
+
+
+# Issue #525: the credits a real return carries. `medical_expenses` and
+# `donations` are declared GROSS (the engine applies its own threshold and rate
+# structure through `tax_calc.medical_expense_credit` /
+# `charitable_donation_credit` and Quebec's two counterparts -- no barème is
+# written here). `solidarity` is declared as the CREDIT amount itself: it is a
+# refundable credit Revenu Québec computes, so a return carries no gross behind
+# it. `union_dues` / `professional_dues` are refused when non-null: they are an
+# employment DEDUCTION (ITA s.8(1)(i)) and the per-adult tax path has no
+# employee-deduction input, so a declared amount would move no tax at all --
+# the silent-no-op shape issue #525 exists to end.
+_CREDIT_AMOUNT_KEYS = ("medical_expenses", "donations", "solidarity")
+_CREDIT_REFUSED_KEYS = ("union_dues", "professional_dues")
+_CREDIT_KNOWN_KEYS = frozenset({"year"}) | frozenset(_CREDIT_AMOUNT_KEYS) \
+    | frozenset(_CREDIT_REFUSED_KEYS)
+
+
+def _credits_by_year(p: Dict, person_id: str) -> Dict[int, Dict[str, float]]:
+    """Issue #525: collapse a person's `credits[]` entries into
+    ``{calendar_year: {credit_key: amount}}`` -- the shape the registered
+    `credits` rule reads (one spelling, exactly like `_tuition_by_year`).
+
+    Returns ``{}`` when the person declares no credits at all (the golden
+    path and every pre-#525 document), so the rule is a strict no-op there.
+
+    Refuses loudly (DP#32) rather than silently dropping anything:
+      - a duplicate entry for the same calendar year -- the year's credit is
+        ONE number, and summing two entries would invent a fact;
+      - a non-null `union_dues` / `professional_dues` -- an employment
+        deduction with no rule the engine can apply here;
+      - any key the schema did not declare (defensive: a direct unit-test
+        caller that bypasses ``validate_contract`` must still refuse, not
+        fall through).
+    """
+    entries = p.get("credits")
+    if not entries:
+        return {}
+    out: Dict[int, Dict[str, float]] = {}
+    for entry in entries:
+        unknown = set(entry) - _CREDIT_KNOWN_KEYS
+        if unknown:
+            raise ContractAdaptationError(
+                f"person {person_id!r} declares credits key(s) {sorted(unknown)}, "
+                f"which this mapper does not know. The engine can only price "
+                f"medical_expenses, donations and solidarity; anything else "
+                f"would be silently dropped (issue #525, DP#32)."
+            )
+        year = int(entry["year"])
+        if year in out:
+            raise ContractAdaptationError(
+                f"person {person_id!r} declares two credits entries for {year}. "
+                f"A year's credits are ONE number of each kind; summing two "
+                f"entries would invent a fact, and picking one would silently "
+                f"drop the other (issue #525, DP#32). Declare one entry per year."
+            )
+        for key in _CREDIT_REFUSED_KEYS:
+            amount = entry.get(key)
+            if amount is None:
+                continue
+            raise ContractAdaptationError(
+                f"person {person_id!r} declares credits.{key} = {amount:,.2f} for "
+                f"{year}, and the engine has no rule for it (issue #525, DP#32). "
+                f"Union and professional dues are an EMPLOYMENT DEDUCTION (ITA "
+                f"s.8(1)(i), line 22900), not a credit, and the per-adult tax "
+                f"path has no employee-deduction input -- applying the amount "
+                f"would move no tax, which is exactly the 'declared but "
+                f"invisible' defect this field exists to end. Declare null "
+                f"instead; a self-employed professional's dues are already "
+                f"deductible through incomes[kind=self_employment].expenses_annual "
+                f"(issue #980)."
+            )
+        bucket: Dict[str, float] = {}
+        for key in _CREDIT_AMOUNT_KEYS:
+            amount = entry.get(key)
+            if amount is None:
+                continue
+            bucket[key] = float(amount)
+        if bucket:  # an entry whose amounts are all null declares nothing
+            out[year] = bucket
+    return out
 
 
 def _tuition_transfer_to(p: Dict) -> Optional[str]:
@@ -765,6 +1160,20 @@ def _map_child(doc: Dict, person_id: str,
         child["tuition_by_year"] = child_tuition
         transfer_to = _tuition_transfer_to(p)
         child.update({"tuition_transfer_to": transfer_to} if transfer_to else {})
+    # Issue #525: a child is not taxed as an individual (#701), so a credits
+    # block on one has no tax to reduce -- it would be a declaration that
+    # changes nothing. The real mechanism is the SUPPORTING parent claiming
+    # the expense on their own return, so the block belongs there. Refuse
+    # loudly rather than drop it (DP#32).
+    if p.get("credits"):
+        raise ContractAdaptationError(
+            f"Person {person_id!r} is modelled as a dependent child and declares "
+            f"a credits block. A child is not taxed as an individual, so these "
+            f"credits would reduce no tax (issue #525, DP#32). Declare the "
+            f"family's eligible medical expenses / donations on the SUPPORTING "
+            f"parent's own credits block -- that is where a real return claims "
+            f"them."
+        )
     return child
 
 
@@ -808,7 +1217,7 @@ def admit_people(doc: Dict, people: Dict[str, Dict], couple: set,
     # whole horizon (_is_pure_accumulator). The compute uncap is defined only
     # for adults who never decumulate; a retired / benefit-drawing / soon-to-
     # retire extra adult needs the spending-target + mortality model tracked in
-    # #901, so they stay refused (below) rather than admitted-and-mishandled
+    # #72, so they stay refused (below) rather than admitted-and-mishandled
     # (DP#32). Requires a horizon that dates against the primary; without one an
     # accumulator cannot be proven and every extra adult is refused.
     admissible_adults = sorted(
@@ -832,7 +1241,7 @@ def admit_people(doc: Dict, people: Dict[str, Dict], couple: set,
                f"the N-adult compute uncap (#899, accumulators only) deliberately "
                f"does NOT model. A non-primary adult's spending target and a "
                f"mid-horizon mortality/estate lifecycle are the genuine modeling "
-               f"gaps tracked by **#901**; until it lands, admitting them would "
+               f"gaps tracked by **#72**; until it lands, admitting them would "
                f"either freeze their accounts or invent a drawdown target (DP#32). "
                if needs_adult else "")
             + (f"People {not_dependents} are neither the selected couple nor a "
@@ -900,6 +1309,20 @@ def map_members(doc: Dict, primary_id: str, spouse_id: Optional[str],
                 f"The engine keeps an RRSP deduction ledger only for the "
                 f"primary and the spouse, so this fact would be silently "
                 f"dropped (issue #286, DP#32)."
+            )
+        # Issue #525: the `credits` rule reaches the primary and the spouse
+        # only (the two per-adult tax slots the prologue passes to it). An
+        # additional adult IS taxed, but outside that rule's reach -- a
+        # declared credit there would change no tax, the exact silent no-op
+        # the issue forbids. Refuse rather than drop (DP#32).
+        if extra.get("credits_by_year"):
+            raise ContractAdaptationError(
+                f"Person {xid!r} is modelled as an additional accumulating "
+                f"adult and declares a credits block. The registered `credits` "
+                f"rule applies declared credits to the primary's and the "
+                f"spouse's tax only; an additional adult's tax is computed "
+                f"outside its reach, so these credits would change no tax "
+                f"(issue #525, DP#32). Refusing rather than dropping them."
             )
         members.append(extra)
     return members

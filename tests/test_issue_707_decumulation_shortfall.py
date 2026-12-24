@@ -93,12 +93,20 @@ class TestDetection(unittest.TestCase):
         rs = _bankrupt_results()
         shortfall_years = [r for r in rs if r.drawdown_shortfall > 0]
         self.assertGreater(len(shortfall_years), 0)
+        # Issue #491: the target is netted by the forced-RRIF slice (#1001),
+        # so the unmet spending in an exhausted year is the drawdown's own gap
+        # PLUS the part of that slice that never arrived.
         for r in shortfall_years:
+            # Issue #537: minus the part of the slice the remaining balance's
+            # liquidation delivers, which DID reach spending.
             self.assertAlmostEqual(
                 r.drawdown_shortfall,
-                r.drawdown_net_target - r.drawdown_net_delivered,
+                r.drawdown_net_target - r.drawdown_net_delivered
+                + r.rrif_slice_unfunded - r.rrif_slice_covered,
                 places=2,
-                msg="drawdown_shortfall must equal target - delivered when set")
+                msg="drawdown_shortfall must equal target - delivered + the "
+                    "unfunded RRIF slice - the part its liquidation covered "
+                    "when set")
 
     def test_no_shortfall_in_the_well_funded_golden_run(self):
         # The unmodified golden household (70k target) does NOT exhaust -- the
@@ -259,12 +267,17 @@ def _report_result_dicts():
          'total_debt': 0, 'ltv': 0.0, 'objective_name': 'max_net_benefit',
          'drawdown_shortfall': ok, 'exhausted': False, 'deduct_later': False,
          'strategy': 'a', 'cash_out': 0, 'primary_income': None,
-         'spouse_income': None, 'mortgage_rate': 0.05, 'use_readvanceable': False},
+         'spouse_income': None, 'mortgage_rate': 0.05,
+         # Issue #483/#789: a RESULT row carries readvanceable_mortgage;
+         # use_readvanceable is the OVERLAY's spelling and never survives onto
+         # a result row, so the old key here was silently unread.
+         'readvanceable_mortgage': False},
         {'label': 'Bankrupt plan', 'net_benefit': 1_200_000, 'future_value': 1_200_000,
          'total_debt': 0, 'ltv': 0.0, 'objective_name': 'max_net_benefit',
          'drawdown_shortfall': short, 'exhausted': True, 'deduct_later': False,
          'strategy': 'b', 'cash_out': 0, 'primary_income': None,
-         'spouse_income': None, 'mortgage_rate': 0.05, 'use_readvanceable': False},
+         'spouse_income': None, 'mortgage_rate': 0.05,
+         'readvanceable_mortgage': False},
     ]
 
 

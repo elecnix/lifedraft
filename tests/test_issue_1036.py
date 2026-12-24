@@ -127,8 +127,16 @@ class TestBorrowToInvestIsModelled(unittest.TestCase):
     def test_draw_amount_ranks_against_the_no_draw_baseline(self):
         """DP#33: the declared ladder does not replace the sweep -- the
         no-draw baseline is the frame of reference every draw is read against.
-        For this fabricated positive-spread household, drawing beats not
-        drawing, and more draw beats less."""
+
+        Issue #306 moved this ranking, and the old one was an artefact. The
+        refund used to reach household money only by paying a drawn HELOC
+        down, and the score then added it again: a draw's refund counted
+        twice, while the no-draw baseline's refund reached no balance at all
+        (about $1.0M of compounded refunds missing from the baseline over the
+        horizon). With the refund booked once, in the year it is received,
+        and held in TFSA room first, a $100k draw trails the baseline by
+        about 5% on this household, and the larger the draw the more it
+        trails."""
         doc = _mortgage_free_doc()
         doc["decisions"]["borrow_to_invest"] = [
             _btv_option("btv_50k", "Draw $50k", 50_000),
@@ -136,18 +144,17 @@ class TestBorrowToInvestIsModelled(unittest.TestCase):
         ]
         results = self._run(doc)
         winners = output_plugins.winners_by_borrow_to_invest(results)
-        # Winners are ranked by the active objective (best first), so the
-        # no-draw baseline is NOT necessarily row 1 -- it is the frame of
-        # reference every draw is read against (DP#33), ranked on its merits.
+        # Winners are ranked by the active objective (best first); the
+        # no-draw baseline is read on its merits like every draw (DP#33).
         self.assertEqual([w["id"] for w in winners],
-                         ["btv_100k", "btv_50k", "no_draw"])
+                         ["no_draw", "btv_50k", "btv_100k"])
         by_id = {w["id"]: w for w in winners}
-        self.assertGreater(by_id["btv_100k"]["net_benefit"],
-                           by_id["no_draw"]["net_benefit"],
-                           "the $100k draw must beat the no-draw baseline "
-                           "for this positive-spread household")
-        self.assertGreater(by_id["btv_100k"]["net_benefit"],
-                           by_id["btv_50k"]["net_benefit"])
+        self.assertGreater(by_id["no_draw"]["net_benefit"],
+                           by_id["btv_100k"]["net_benefit"],
+                           "with the refund counted once the baseline must "
+                           "not trail a $100k draw on this household")
+        self.assertGreater(by_id["btv_50k"]["net_benefit"],
+                           by_id["btv_100k"]["net_benefit"])
 
     def test_absent_borrow_to_invest_is_a_strict_noop(self):
         """DP#32: a household that declares no borrow-to-invest gets NO sweep
@@ -588,7 +595,7 @@ class TestGoldenInvariantUnchanged(unittest.TestCase):
         from test_golden_trajectory_581 import golden_household_config, _run
         self.assertEqual(
             repr(_run(golden_household_config())[-1].total_assets),
-            "9709753.139463063")
+            "11621510.459504452")
 
     def test_golden_config_defaults_capitalize_interest_true(self):
         from test_golden_trajectory_581 import golden_household_config

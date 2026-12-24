@@ -31,7 +31,7 @@
         "initial": { "$ref": "#/$defs/rate" },
         "baseline_rate": { "$ref": "#/$defs/rate" },
         "crash_year": { "type": "integer", "minimum": 0 },
-        "crash_pct": { "$ref": "#/$defs/percent0to1" },
+        "crash_pct": { "$ref": "#/$defs/percent0to1", "description": "For a stressed model: the SIZE of the market fall in crash_year, from 0 to 1. 0.40 means that year returns -40%. Never negative." },
         "recovery_years": { "type": "integer", "minimum": 0 }
       },
       "allOf": [
@@ -164,7 +164,7 @@
         },
         "held_in": {
           "anyOf": [{ "$ref": "#/$defs/account_id" }, { "type": "null" }],
-          "description": "WHERE the reserve is held -- and this is most of the answer, not a detail. A reserve held as CASH INSIDE A TFSA grows tax-free, withdraws with no tax and no penalty, and its contribution room is restored the following January, so it costs nothing in room. The same dollars in a non-registered account are taxed on their yield; in an RRSP they are effectively unavailable (a withdrawal is fully taxable and the room is gone forever). The reserve is a CASH SLEEVE CARVED OUT of the named account's declared balance -- it is not extra money on top of it, so the account's remaining balance is what stays invested at the portfolio return. null = the reserve is held outside every declared account (an ordinary chequing/savings balance the contract does not otherwise model)."
+          "description": "WHERE the reserve is held -- and this is most of the answer, not a detail. A reserve held as CASH INSIDE A TFSA grows tax-free, withdraws with no tax and no penalty, and its contribution room is restored the following January, so it costs nothing in room. The same dollars in a non-registered account are taxed on their yield; in an RRSP they are effectively unavailable (a withdrawal is fully taxable and the room is gone forever). The reserve is a CASH SLEEVE CARVED OUT of the named account's declared balance -- it is not extra money on top of it, so the account's remaining balance is what stays invested at the portfolio return. null = the reserve is held outside every declared account (an ordinary chequing/savings balance the contract does not otherwise model). Must name an account this document DECLARES, whose kind is one the engine holds a reserve pot for -- rrsp, tfsa, fhsa or non_reg -- and which does not declare nature: 'invested'. An id that names no declared account, or an account of any other kind (resp, lira, lif, lsif, spousal_rrsp, ...), is refused at load with a message naming the declared account, the kinds that work, and the accounts that exist (#502, DP#32) -- the sleeve would have no balance to be carved from."
         },
         "instrument": {
           "type": "string",
@@ -231,6 +231,7 @@
         "mortality": { "type": "array", "items": { "$ref": "#/$defs/mortality_belief" } },
         "tax_law_overrides": { "$ref": "#/$defs/tax_law_overrides" },
         "products": { "type": "object", "additionalProperties": { "$ref": "#/$defs/product_definition" }, "description": "Synthetic product composition registry (issue #547). DP#15: synthetic names only, never real tickers." },
+        "wht_rate_international": { "$ref": "#/$defs/percent0to1", "description": "Issue #81: the foreign-withholding-tax rate applied to the international-equity share of foreign dividends in a registered pot where the tax is unrecoverable (TFSA/FHSA, plus the non-US sleeve of an RRSP/LIRA/LIF). Omitted = the named engine fallback ``WHT_TREATY_RATE = 0.15`` (the Canada-US general dividend treaty rate); an explicit 0.0 is a declared fact, not a request for the default (DP#32). One PORTFOLIO-level rate: the engine already aggregates same-kind accounts into one growth pot, so a per-account spelling would add a second aggregation path without changing the modelled mechanism." },
         "time_step": { "type": "string", "enum": ["yearly", "monthly"] },
         "return_beliefs": { "$ref": "#/$defs/return_beliefs", "description": "Issue #993 (DP#21): the household's long-run sleeve return beliefs used to price the risk-allocation recommendation's P10/P50/P90 metrics. Optional -- every key absent means the engine's documented default for that sleeve stands (a PARTIAL declaration merges over the defaults; it never zeroes the undeclared sleeves, DP#32). An explicit 0.0 is honoured as exactly zero." },
         "emergency_reserve": { "$ref": "#/$defs/emergency_reserve", "description": "Issue #688: how much the household keeps OUT of the market, WHERE, and held as WHAT. Optional (DP#16 trigger data) and deliberately NOT in this object's `required` list -- but its absence is not a neutral default: it means the household holds a $0 reserve, and the ruin report (#679) says so explicitly rather than assuming one into existence (DP#32)." }

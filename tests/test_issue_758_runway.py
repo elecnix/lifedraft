@@ -691,6 +691,8 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
         return [
             {'label': 'Stay', 'net_benefit': 1_000_000, 'ltv': 0.0,
              'future_value': 2_000_000, 'total_debt': 500_000,
+             'cash_out': 0.0, 'readvanceable_mortgage': False,
+             'deduct_later': False,
              'income_scenario_id': 'stay', 'income_scenario_label': 'Stay',
              'runway': {'engaged': True, 'runway_months': None,
                         'runway_months_bracket': [None, None],
@@ -703,6 +705,8 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
                         'drew_registered': False, 'unengaged_reason': None}},
             {'label': 'Job loss', 'net_benefit': 800_000, 'ltv': 0.0,
              'future_value': 1_800_000, 'total_debt': 500_000,
+             'cash_out': 0.0, 'readvanceable_mortgage': False,
+             'deduct_later': False,
              'income_scenario_id': 'jobloss', 'income_scenario_label': 'Job loss',
              'runway': {'engaged': True, 'runway_months': 24.3,
                         'runway_months_bracket': [24.0, 36.0],
@@ -717,7 +721,8 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
 
     def test_text_report_renders_runway_section(self):
         from output_plugins import TextReport
-        cfg = {'assumptions': {}}
+        cfg = {'assumptions': {},
+               'family': {'members': [{'role': 'primary', 'gross_income': 1}]}}
         txt = TextReport(self._runway_results(), cfg, 't').render()
         self.assertIn('Runway — months to insolvency', txt)
         self.assertIn('n/a (no shock)', txt)
@@ -726,7 +731,10 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
     def test_json_report_emits_runway_and_sweep(self):
         import json
         from output_plugins import JsonReport
-        cfg = {'assumptions': {'runway_sweep': [
+        # Issue #483: a report describes a household, so the fixture carries
+        # one (a config with no family block now fails loudly, naming it).
+        cfg = {'family': {'members': [{'role': 'primary', 'gross_income': 1}]},
+               'assumptions': {'runway_sweep': [
             {'shock_date': '2027-01-01', 'runway_months': 76.0,
              'runway_months_bracket': [72.0, 84.0], 'stress_begins_months': 0.0,
              'survives_horizon_months': None, 'engaged': True,
@@ -754,7 +762,9 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
                'family': {'members': [{'role': 'primary', 'gross_income': 1}]},
                'property': {'house_value': 1, 'mortgage_balance': 0}}
         results = [{'label': 'x', 'net_benefit': 1, 'ltv': 0.0,
-                    'future_value': 1, 'total_debt': 0, 'runway': None}]
+                    'future_value': 1, 'total_debt': 0, 'runway': None,
+                    'cash_out': 0.0, 'readvanceable_mortgage': False,
+                    'deduct_later': False}]
         html = HtmlReport(results, cfg, 't').render()
         self.assertIn('NOT CHECKED', html)
 
@@ -765,7 +775,9 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
                'family': {'members': [{'role': 'primary', 'gross_income': 1}]},
                'property': {'house_value': 1, 'mortgage_balance': 0}}
         results = [{'label': 'x', 'net_benefit': 1, 'ltv': 0.0,
-                    'future_value': 1, 'total_debt': 0}]
+                    'future_value': 1, 'total_debt': 0,
+                    'cash_out': 0.0, 'readvanceable_mortgage': False,
+                    'deduct_later': False}]
         html = HtmlReport(results, cfg, 't').render()
         self.assertNotIn('Runway', html)
 
@@ -778,6 +790,8 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
                'property': {'house_value': 1, 'mortgage_balance': 0}}
         results = [{'label': 'shock', 'net_benefit': 1, 'ltv': 0.0,
                     'future_value': 1, 'total_debt': 0,
+                    'cash_out': 0.0, 'readvanceable_mortgage': False,
+                    'deduct_later': False,
                     'income_scenario_id': 's', 'income_scenario_label': 'shock',
                     'runway': {'engaged': True, 'runway_months': 10.0,
                                'runway_months_bracket': [9.0, 12.0],
@@ -797,8 +811,13 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
         # older/synthetic row) -> _runway_by_scenario returns [] and the
         # NOT-CHECKED notice fires (the defensive branch).
         results = [{'label': 'x', 'net_benefit': 1, 'ltv': 0.0,
-                    'future_value': 1, 'total_debt': 0, 'runway': None}]
-        txt = TextReport(results, {'assumptions': {}}, 't').render()
+                    'future_value': 1, 'total_debt': 0, 'runway': None,
+                    'cash_out': 0.0, 'readvanceable_mortgage': False,
+                    'deduct_later': False}]
+        txt = TextReport(results, {'assumptions': {},
+                                   'family': {'members': [
+                                       {'role': 'primary',
+                                        'gross_income': 1}]}}, 't').render()
         self.assertIn('NOT CHECKED', txt)
 
 

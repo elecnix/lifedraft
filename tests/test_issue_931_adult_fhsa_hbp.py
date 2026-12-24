@@ -101,7 +101,7 @@ class TestAdultHbpWithdrawalAndRepayment(unittest.TestCase):
         self.assertEqual(hbp['withdrawal'], 60_000.0)
         self.assertEqual(len(hbp['repayment_schedule']), 15,
                          msg="the HBP repays over 15 years")
-        # Repayment starts the 3rd year after a 2027 withdrawal (2030); a 3-year
+        # Repayment starts the 2nd year after a 2027 withdrawal (2029); a 3-year
         # run ends 2028, so nothing is repaid yet -- outstanding is still full.
         self.assertEqual(hbp['outstanding'], 60_000.0)
 

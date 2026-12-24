@@ -71,7 +71,9 @@ def _opening_pot_balance(ws: YearWorkingState, kind: str) -> float:
     if kind == 'lif':
         return ws.opening_lif_balance
     if kind == 'fhsa':
-        return ws.opening_fhsa_balance
+        # One rate per kind, charged on every owner's money (issue #586).
+        return (ws.opening_fhsa_balance
+                + sum(e['balance'] for e in ws.opening_further_fhsa.values()))
     raise ValueError(
         f"management_fee: unknown account kind {kind!r} declares a fee -- "
         "no opening balance field models it (loud failure, DP#32)")

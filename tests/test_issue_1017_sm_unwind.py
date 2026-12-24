@@ -122,7 +122,9 @@ class TestSmUnwindDrainsTheSleeve:
         assert final.sm_investment_balance == 0.0, (
             f"terminal SM balance {final.sm_investment_balance:.2f} -- the "
             f"sleeve did not unwind to zero (die-with-zero not achieved)")
-        assert final.sm_heloc_balance == 0.0, (
+        # Floating-point dust (~1e-12) from the proportional repayment is not
+        # debt: the refund's TFSA/non-reg routing (#306) shifted the rounding.
+        assert final.sm_heloc_balance == pytest.approx(0.0, abs=1e-6), (
             f"terminal SM HELOC {final.sm_heloc_balance:.2f} -- the loan was "
             f"not repaid as the sleeve unwound (debt riding to death)")
 

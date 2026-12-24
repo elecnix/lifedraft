@@ -78,8 +78,9 @@ class TestMaxNetBenefit(unittest.TestCase):
     def test_basic(self):
         results = _make_results()
         score = MAX_NET_BENEFIT.evaluate(results, _CFG)
-        # assets(500k) - debt(100k) + rrsp_savings(20k) + sm_savings(5k)
-        expected = 500000 - 100000 + 20000 + 5000
+        # assets(500k) - debt(100k) + sm_savings(5k). The RRSP refund (20k) is
+        # already inside the balances (issue #306), so it is not added again.
+        expected = 500000 - 100000 + 5000
         self.assertAlmostEqual(score, expected)
     
     def test_multi_year(self):
