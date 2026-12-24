@@ -544,7 +544,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     contributions = (
         ws.p_rrsp_actual + ws.s_rrsp_actual + ws.sp_rrsp_actual
         + ws.p_tfsa_actual + ws.sp_tfsa_actual + ws.non_reg_alloc
-        + ws.resp_alloc + ws.fhsa_actual
+        + ws.resp_alloc + ws.fhsa_actual + ws.further_fhsa_actual
         # Issue #576: the EAP/PSE proceeds reinvested by the RESP rule are a
         # contribution too. Their matching inflow appears in `available` below;
         # the map is empty when no study-year withdrawal occurred (DP#32).

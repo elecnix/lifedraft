@@ -344,6 +344,8 @@ class YearWorkingState:
     opening_fhsa_room: float = 0.0
     opening_fhsa_lifetime_used: float = 0.0
     opening_fhsa_lifetime_limit: float = 0.0
+    # Issue #586: the FHSA entries of the owners after the first, by adult id.
+    opening_further_fhsa: dict = field(default_factory=dict)
     opening_qc_carry_forward: float = 0.0
     # Issue #570: dated FEDERAL non-capital losses carried into the year
     # ({'year', 'amount'} entries, ITA s.111(1)(a)). [] for a household whose
@@ -698,9 +700,14 @@ class YearWorkingState:
     fhsa_lifetime_remaining: float = 0.0
     fhsa_actual: float = 0.0
     # Issue #893: the household FHSA contribution slot 0 could NOT absorb (over
-    # its own room/lifetime) -- spilled into the further owners' FHSAs at the
-    # per-adult writeback (rebuild_adult_fhsa). 0 for a one-owner household.
+    # its own room/lifetime) -- offered to the further owners' FHSAs by the same
+    # rule. 0 for a one-owner household.
     fhsa_overflow: float = 0.0
+    # Issue #586: what the further owners' FHSAs took this year, and their
+    # entries at the end of it. Stepped in the rule, before the cash check, so
+    # the check, the totals and the carried state all read one computation.
+    further_fhsa_actual: float = 0.0
+    new_further_fhsa: dict = field(default_factory=dict)
     new_fhsa_bal: float = 0.0
     new_fhsa_room: float = 0.0
     new_fhsa_lifetime_used: float = 0.0
@@ -1187,13 +1194,15 @@ class YearWorkingState:
         ws.opening_deduct_later_total_deducted = canada.get('deduct_later_total_deducted', 0)
         ws.opening_heloc_rrsp_paydown = canada.get('heloc_rrsp_paydown', 0)
         # Issue #700/#643/#704: the single-slot compute reads the primary's
-        # FHSA/LIRA/LIF (slot 0) from the per-adult store. A second adult's
-        # FHSA (slot 1) is grown by the writeback's growth pass, not here.
+        # FHSA/LIRA/LIF (slot 0) from the per-adult store. The further owners'
+        # FHSAs are carried whole and stepped by the same ``fhsa`` rule (#586).
         fhsa0 = adult_fhsa_slot(canada, 0)
         ws.opening_fhsa_balance = fhsa0['balance']
         ws.opening_fhsa_room = fhsa0['room']
         ws.opening_fhsa_lifetime_used = fhsa0['lifetime_used']
         ws.opening_fhsa_lifetime_limit = fhsa0['lifetime_limit']
+        ws.opening_further_fhsa = dict(
+            list(canada.get('adult_fhsa', {}).items())[1:])
         ws.opening_qc_carry_forward = canada.get('qc_carry_forward', 0)
         # Issue #570: the dated federal non-capital-loss ledger (forward-only).
         ws.opening_federal_non_capital_losses = list(

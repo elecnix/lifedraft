@@ -358,7 +358,7 @@ def apply_fhsa(ws: YearWorkingState, ctx: RuleContext) -> bool:
     declared fhsa composition (and override/fee) the blended rate IS the flat
     ``ctx.investment_return`` (golden no-op, DP#32).
     """
-    from canada_state_accessors import _canada_fhsa_limits
+    from canada_state_accessors import _canada_fhsa_limits, step_further_fhsa_owners
 
     fhsa_lifetime_remaining = max(0, ws.opening_fhsa_lifetime_limit - ws.opening_fhsa_lifetime_used)
     fhsa_actual = min(ctx.fhsa_contribution, max(0, ws.opening_fhsa_room), fhsa_lifetime_remaining)
@@ -376,13 +376,16 @@ def apply_fhsa(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.fhsa_lifetime_remaining = fhsa_lifetime_remaining
     ws.fhsa_actual = fhsa_actual
     # Issue #893: what slot 0 could not absorb is the budget available to the
-    # further owners' FHSAs (distributed in rebuild_adult_fhsa). ctx.fhsa_-
-    # contribution is now sized against the TOTAL household FHSA room.
+    # further owners' FHSAs. ctx.fhsa_contribution is sized against the TOTAL
+    # household FHSA room.
     ws.fhsa_overflow = max(0.0, ctx.fhsa_contribution - fhsa_actual)
+    ws.new_further_fhsa, ws.further_fhsa_actual = step_further_fhsa_owners(
+        ws.opening_further_fhsa, contribution=ws.fhsa_overflow,
+        growth=ctx.investment_return, annual_limit=ctx.fhsa_annual_limit)
     ws.new_fhsa_bal = new_fhsa_bal
     ws.new_fhsa_room = new_fhsa_room
     ws.new_fhsa_lifetime_used = new_fhsa_lifetime_used
-    return fhsa_actual > 0
+    return fhsa_actual + ws.further_fhsa_actual > 0
 
 @rule('contribution_room')
 def apply_contribution_room(ws: YearWorkingState, ctx: RuleContext) -> bool:

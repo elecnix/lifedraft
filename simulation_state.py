@@ -1311,9 +1311,8 @@ class SimState:
         # (whichever adult owns it) into one pot, and it lands here keyed by the
         # primary id. A SECOND adult's FHSA is now representable (#704 --
         # input_contract's dual-owner refusal relaxed); when BOTH adults own one
-        # the spouse's gets slot 1 and compounds independently (rebuild's growth
-        # pass), while attribution of the sole-spouse-FHSA case to its true owner
-        # and per-adult FHSA contributions are DEFERRED (Step 4 follow-up).
+        # the spouse's gets slot 1 and the ``fhsa`` rule steps it on its own (#893,
+        # #586). Attributing a sole FHSA owned by the spouse to them is DEFERRED.
         def _member_fhsa(m: dict, key: str):
             """Explicit presence, never `or` (DP#32): a real 0 is not absence."""
             if key in m:
@@ -2402,7 +2401,6 @@ def simulate_year_pure(
     spouse_marginal_rate = inputs.spouse_marginal_rate
     rrsp_annual_limit = inputs.rrsp_annual_limit
     tfsa_annual_limit = inputs.tfsa_annual_limit
-    fhsa_annual_limit = inputs.fhsa_annual_limit
     cpp_income = inputs.cpp_income
     oas_income = inputs.oas_income
     pension_income = inputs.pension_income
@@ -2641,21 +2639,16 @@ def simulate_year_pure(
         'superficial_loss_pending': ws.new_superficial_loss_pending,
         # Issue #700/#643/#704: write the single-slot WorkingState scalars back
         # into FRESH per-adult FHSA/LIRA/LIF stores carrying the prior ids/order.
-        # A second adult's FHSA (slot 1) compounds at the same investment_return
-        # the compute grew slot 0 by; a second LIRA/LIF is carried unchanged
-        # (2-owner conversion mechanics DEFERRED, Step 4 follow-up).
+        # The further owners' FHSAs were stepped by the ``fhsa`` rule (#586); a
+        # second LIRA/LIF is carried unchanged (2-owner conversion mechanics
+        # DEFERRED, Step 4 follow-up).
         'adult_fhsa': rebuild_adult_fhsa(
             _prior_c.get('adult_fhsa', {}),
             balance=ws.new_fhsa_bal,
             room=ws.new_fhsa_room,
             lifetime_used=ws.new_fhsa_lifetime_used,
             lifetime_limit=ws.opening_fhsa_lifetime_limit,
-            growth=investment_return,
-            # Issue #893: the household FHSA budget slot 0 could not absorb spills
-            # into each further owner's OWN FHSA (capped to its own room/lifetime,
-            # room re-accruing the annual limit). 0 for a one-owner household.
-            overflow=ws.fhsa_overflow,
-            annual_limit=fhsa_annual_limit,
+            further=ws.new_further_fhsa,
         ),
         # DP#16/issue #230: CRI/LIRA and LIF state after growth and conversion
         'adult_lira': rebuild_adult_lira(
@@ -2859,7 +2852,8 @@ def simulate_year_pure(
     property_equity_total = sum(
         _property_equity_for_year(prop, cal_year, config.start_year)
         for prop in config.properties)
-    total_assets = total_rrsp + total_tfsa + resp_total + ws.new_nonreg_bal + ws.new_fhsa_bal + (ws.new_sm_investment if use_readvanceable else 0) + ws.new_lira_balance + ws.new_lif_balance + ws.new_emergency_reserve + ws.new_deposit_product_balance + property_equity_total
+    total_fhsa = ws.new_fhsa_bal + sum(e['balance'] for e in ws.new_further_fhsa.values())
+    total_assets = total_rrsp + total_tfsa + resp_total + ws.new_nonreg_bal + total_fhsa + (ws.new_sm_investment if use_readvanceable else 0) + ws.new_lira_balance + ws.new_lif_balance + ws.new_emergency_reserve + ws.new_deposit_product_balance + property_equity_total
     total_heloc_all = ws.new_sm_heloc + ws.new_heloc_balance
     # Issue #689: the credit facility is a SEPARATE liability from the HELOC
     # (never merged -- see SimulationConfig.credit_facility_limit's
