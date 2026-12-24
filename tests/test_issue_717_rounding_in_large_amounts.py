@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import simulate
+import trajectory_invariants
 from test_issue_601_lif_minimum_reaches_household import START, _run
 from trajectory_invariants import run_invariant
 
@@ -45,6 +46,16 @@ def test_the_two_adult_example_finishes_with_every_monte_carlo_path(
         assert len(kept) >= 3, "Monte Carlo tests the three best plans"
         return kept
 
+    check = trajectory_invariants._REGISTRY["forced_withdrawals_accounted"]
+    largest_gap = 0.0
+
+    def watched(results, ctx):
+        nonlocal largest_gap
+        largest_gap = max(largest_gap, *_gaps(results))
+        return check(results, ctx)
+
+    monkeypatch.setitem(
+        trajectory_invariants._REGISTRY, "forced_withdrawals_accounted", watched)
     monkeypatch.setattr(simulate, "build_all_overlays", around_the_best)
     exported = tmp_path / "ranking.csv"
     monkeypatch.setattr(sys, "argv", ["compare-scenarios", "--input", str(EXAMPLE),
@@ -56,6 +67,9 @@ def test_the_two_adult_example_finishes_with_every_monte_carlo_path(
     assert "LEVERAGE RISK SUMMARY" in printed
     with open(exported, newline="") as f:
         assert len(list(csv.DictReader(f))) >= 3
+    assert largest_gap > 1.0, (
+        "no path rounds by more than $1 any more (fixing #606 would do that), so "
+        "finishing proves nothing about the check; the tests below still do")
 
 
 def test_rounding_in_very_large_balances_is_not_lost_money():
