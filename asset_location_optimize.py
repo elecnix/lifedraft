@@ -319,7 +319,8 @@ def recommend_asset_location(cfg: Dict[str, Any], input_path: str = "input.json"
 # (the golden household) -> a single arrangement and no recommendation (DP#32).
 
 
-def _sleeve_drag(sleeve: Dict[str, Any]) -> Dict[str, float]:
+def _sleeve_drag(sleeve: Dict[str, Any],
+                 wht_rate_international: Optional[float] = None) -> Dict[str, float]:
     """The per-registered-kind foreign-withholding-tax drag of a sleeve's
     declared holdings, reusing #641's ``PortfolioConfig.registered_wht_drag()``
     (DP#9 -- one WHT model). Empty for a domestic/fixed-income-only sleeve (no
@@ -331,8 +332,14 @@ def _sleeve_drag(sleeve: Dict[str, Any]) -> Dict[str, float]:
     ``PortfolioConfig.from_dict``: the sleeve declares no product ``holdings``, so
     the registry-derivation branch that path carries is never exercised at
     runtime and must not be pulled into the reachable graph either.
+
+    Issue #81: ``wht_rate_international`` is the portfolio's declared rate;
+    ``None`` (an internal caller with no portfolio block) keeps the named treaty
+    fallback, while an explicit 0.0 stays a declared zero (DP#32).
     """
-    from countries.canada.portfolio import AccountPortfolio, YieldBreakdown
+    from countries.canada.portfolio import WHT_TREATY_RATE, AccountPortfolio, YieldBreakdown
+    if wht_rate_international is None:
+        wht_rate_international = WHT_TREATY_RATE
     yld = sleeve.get("yield", {})
     account = AccountPortfolio(
         yield_breakdown=YieldBreakdown(
@@ -344,7 +351,7 @@ def _sleeve_drag(sleeve: Dict[str, Any]) -> Dict[str, float]:
             foreign_income=yld.get("foreign_income", 0)))
     drag: Dict[str, float] = {}
     for kind in REGISTERED_KINDS:
-        rate = account.wht_drag_bps(kind) / 10000.0
+        rate = account.wht_drag_bps(kind, wht_rate_international) / 10000.0
         if rate > 0:
             drag[kind] = rate
     return drag
@@ -460,7 +467,8 @@ def _score_family_placement(cfg: Dict[str, Any], sleeve: Dict[str, Any],
     brackets = default_tax_provider().get_combined_brackets(
         tax_cfg.get("year", 2026), tax_cfg.get("province", "quebec"))
     gross, years = _horizon(cfg)
-    drag = _sleeve_drag(sleeve)
+    drag = _sleeve_drag(
+        sleeve, cfg.get("portfolio", {}).get("wht_rate_international"))
     sleeve_balance = sleeve.get("balance", 0.0)
 
     total = 0.0

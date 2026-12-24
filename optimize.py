@@ -324,12 +324,12 @@ def _risk_ensemble_scores(
     byte-for-byte; ``seed=0`` is a valid, falsy seed and is honoured as-is.
     """
     from dataclasses import replace
-    from return_model import build_return_model_from_config
+    from return_model import ReturnModel
 
     data = config.return_model_data
     if not data:
         return None
-    base = build_return_model_from_config(data)
+    base = ReturnModel.from_dict(data)
     if base.type not in ('stochastic', 'mean_reverting'):
         return None
 
@@ -524,8 +524,14 @@ def evaluate_strategy_with_simulation(
     # row too (same bridge as rrsp_refusal above).
     from rules_contributions import summarize_rrsp_deduction_carry_forward
     rrsp_carry_forward = summarize_rrsp_deduction_carry_forward(results)
+    # Issue #488: the best deduction schedule for the declared one-off RRSP
+    # contributions travels with the row (absent -- no key at all -- when the
+    # household declares none, so every other row is unchanged).
+    from deduction_schedule import summarize_deduction_schedule
+    deduction_schedule = summarize_deduction_schedule(config, results,
+                                                      sim.deduct_later)
 
-    return {
+    row = {
         'strategy': name,
         'year_by_year': year_by_year,
         'solvency': solvency,
@@ -555,6 +561,9 @@ def evaluate_strategy_with_simulation(
         'objective_name': objective.name,
         'objective_score': objective_score,
     }
+    if deduction_schedule is not None:
+        row['deduction_schedule'] = deduction_schedule
+    return row
 
 
 # ── CLI Entry Point ──────────────────────────────────────────────────────────
@@ -608,7 +617,7 @@ def declared_refinance_candidates(cfg: Dict) -> List[Dict]:
     candidates, routed through ``discover_anchors`` -- so every surface that
     scores a declared option (the LTV exploration's #853 union AND the #845
     structure cross) agrees on what that option MEANS (its derived ``ltv`` from
-    ``cash_out``; the adapter drops the declared ``.ltv``).
+    ``cash_out``; a contract option declares no ``ltv`` of its own, #497).
 
     Returns the declared options ONLY -- no auto-discovered ladder. Issue #853's
     union (declared options ANNOTATE the swept curve) is a property of the LTV
@@ -3026,6 +3035,7 @@ def main():
     from output_plugins import (
         _print_borrow_to_invest_report,
         _print_decumulation_shortfall_report,
+        _print_deduction_schedule_report,
         _print_income_scenario_report,
         _print_ltv_exploration,
         _print_property_funding_report,
@@ -3342,6 +3352,8 @@ def main():
     from runway import worst_runway_summary
     cfg.setdefault('assumptions', {})['runway'] = worst_runway_summary(results)
     _print_decumulation_shortfall_report(results, cfg)
+    # Issue #488: the best deduction schedule for declared contributions.
+    _print_deduction_schedule_report(results)
 
     # Issue #758: the shock-date sweep -- OPT-IN (--runway-sweep), because it
     # re-runs the optimizer once per shock date. Shows runway for a shock now

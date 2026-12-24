@@ -270,9 +270,9 @@ def monte_carlo(config: SimulationConfig, n_simulations: int = 5000,
         returns = rng.normal(loc=return_model.rate, scale=0.02, size=n_simulations)
         returns = np.clip(returns, -0.10, 0.25)
     else:
-        returns = np.array([ReturnEngine.return_for_year(return_model, i % return_model.n_years
-                                                        if hasattr(return_model, 'n_years')
-                                                            else i)
+        # A model with no horizon of its own wraps after 50 years.
+        horizon = 50 if return_model.n_years is None else return_model.n_years
+        returns = np.array([ReturnEngine.return_for_year(return_model, i % horizon)
                            for i in range(n_simulations)])
 
     returns = np.clip(returns, -0.10, 0.25)

@@ -311,7 +311,13 @@ def test_report_text_names_the_pricing_objective_not_just_the_python_attribute(
 
     assert "/estate/default_spousal_rollover" in text
     priced_lines = [ln for ln in text.splitlines() if "but it IS priced under:" in ln]
-    assert priced_lines and all("max_after_tax_estate" in ln for ln in priced_lines)
+    assert priced_lines
+    # The engine now prices the leaf under max_net_benefit too (#576's RESP
+    # trajectory moves the cross-objective comparison), so every line must name
+    # one of the objectives the finding reports, and the estate objective the
+    # reader needs must appear at least once.
+    assert all(any(obj in ln for obj in finding.moves_under) for ln in priced_lines)
+    assert any("max_after_tax_estate" in ln for ln in priced_lines)
     assert f"re-run with --objective {finding.moves_under[0]}" in text
 
 

@@ -102,6 +102,7 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
         # never carries them.
         deductible_mortgage_balance=prop.get('deductible_mortgage_balance', 0.0),
         deductible_mortgage_interest=prop.get('deductible_mortgage_interest', 0.0),
+        mortgage_prepayment_privileges=prop.get('prepayment_privileges'),
         ltv_max=prop.get('ltv_max', 0.80),
         amortization_years=prop.get('amortization_years', 13),
         margin_available=prop.get('margin_available', 0),
@@ -159,6 +160,7 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
         gifts=family.get('gifts', []),  # epic #841 bite 3
         first_home_purchases=family.get('first_home_purchases', []),  # issue #704
         zev_purchases=cfg.get('zev_purchases', []),
+        registered_contributions=cfg.get('registered_contributions', []),  # issue #488
         rrsp_annual_percent=accounts.get('rrsp_annual_percent', 0.18),
         rrsp_annual_max=accounts.get('rrsp_annual_max', 0),  # DP#13: set from TaxDataProvider
         tfsa_annual_room_per_person=accounts.get('tfsa_annual_room_per_person', 7000),
@@ -207,6 +209,7 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
         # (a household with no consumer debt), never a fabricated entry,
         # and the list is only present when the contract declared some.
         consumer_loans=list(cfg.get('consumer_loans', [])),
+        loan_prepayments=list(cfg.get('loan_prepayments', [])),
         # issue #692: the couple's non-principal properties. Absence-safe --
         # .get with no default returns [] (a household with only a principal
         # residence, or none), never a fabricated entry; the list is only
@@ -260,6 +263,8 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
         account_return_overrides=accounts.get('return_overrides', {}) if isinstance(accounts, dict) else {},
         account_locked=accounts.get('locked', {}) if isinstance(accounts, dict) else {},
         account_mer_drag=accounts.get('mer_drag', {}) if isinstance(accounts, dict) else {},
+        # Issue #498: absent key -> empty (no cash account declared; DP#13).
+        account_non_reg_cash=accounts.get('non_reg_cash', {}) if isinstance(accounts, dict) else {},
         # Issue #142: the s.20(1)(e) management-fee rates, pot-keyed. Absent
         # key -> empty (no fee declared; DP#32).
         account_management_fee_rate=(
@@ -356,6 +361,10 @@ def config_to_dict(config: 'SimulationConfig') -> Dict:
             # rate) round-trips only when a deductible tranche exists.
             **({'deductible_mortgage_interest': config.deductible_mortgage_interest}
                if config.deductible_mortgage_interest else {}),
+            # Issue #113 (DP#24/DP#32): only re-emit when the contract
+            # declared prepayment terms; None round-trips to absent.
+            **({'prepayment_privileges': config.mortgage_prepayment_privileges}
+               if config.mortgage_prepayment_privileges is not None else {}),
             'ltv_max': config.ltv_max,
             'amortization_years': config.amortization_years,
             # Issue #99 (DP#24/DP#32, #663): the PRESENCE of this key is the
@@ -478,6 +487,9 @@ def config_to_dict(config: 'SimulationConfig') -> Dict:
             'first_home_purchases': config.first_home_purchases,
         },
         'zev_purchases': config.zev_purchases,
+        # Issue #488 (DP#24): only re-emitted when declared.
+        **({'registered_contributions': config.registered_contributions}
+           if config.registered_contributions else {}),
         'accounts': {
             'rrsp_annual_percent': config.rrsp_annual_percent,
             'rrsp_annual_max': config.rrsp_annual_max,
@@ -499,6 +511,9 @@ def config_to_dict(config: 'SimulationConfig') -> Dict:
                if config.account_locked else {}),
             **({'mer_drag': config.account_mer_drag}
                if config.account_mer_drag else {}),
+            # Issue #498 (DP#24): round-trip the cash share of the non_reg pot.
+            **({'non_reg_cash': config.account_non_reg_cash}
+               if config.account_non_reg_cash else {}),
             # Issue #142 (DP#24): round-trip the management-fee map. Empty
             # dict round-trips to 'absent' (no fee declared).
             **({'management_fee_rate': config.account_management_fee_rate}
@@ -540,6 +555,9 @@ def config_to_dict(config: 'SimulationConfig') -> Dict:
         # consumer debt), never to a fabricated block (DP#24/DP#32).
         **({'consumer_loans': config.consumer_loans}
            if config.consumer_loans else {}),
+        # Issue #513: re-emitted only when declared (DP#24/DP#32).
+        **({'loan_prepayments': config.loan_prepayments}
+           if config.loan_prepayments else {}),
         # Issue #759: only re-emitted when the household actually declared
         # installment plans -- an empty list round-trips to "absent" (no
         # payment plan), never to a fabricated block (DP#24/DP#32).

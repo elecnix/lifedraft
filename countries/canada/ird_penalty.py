@@ -51,6 +51,20 @@ DEFAULT_POSTED_RATES = {
 # Pure Functions — IRD Penalty Calculation
 # =============================================================================
 
+def compute_months_interest(
+    mortgage_balance: float,
+    contract_rate: float,
+    months: float,
+) -> float:
+    """Calculate ``months`` of interest at the contract rate.
+
+    Issue #113: the general form behind the three-months penalty. A declared
+    prepayment penalty can name a different number of months, which must reach
+    the arithmetic rather than being validated and then ignored.
+    """
+    return mortgage_balance * contract_rate * (months / 12)
+
+
 def compute_three_months_interest(
     mortgage_balance: float,
     contract_rate: float,
@@ -67,7 +81,7 @@ def compute_three_months_interest(
     Returns:
         3 months' interest penalty amount
     """
-    return mortgage_balance * contract_rate * (3 / 12)
+    return compute_months_interest(mortgage_balance, contract_rate, 3)
 
 
 def compute_ird_penalty(

@@ -69,6 +69,7 @@ from net_benefit_legs import (
 from jurisdiction_providers import get_provider
 _ESTATE_PROVIDER = get_provider('estate')
 _compute_estate = _ESTATE_PROVIDER['compute_estate']
+_resp_eap_tax = _ESTATE_PROVIDER['resp_eap_tax']
 # #705: the couple -> death-ordered terminal-return list mapping, resolved
 # through the same seam (it reads the ITA couple plan fields), so this module
 # assembles the per-member list compute_estate now takes without a countries
@@ -285,7 +286,8 @@ def terminal_registered_tax(results: List[YearResult], cfg: Dict) -> float:
 def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
     """Compute net benefit from simulation YearResult list.
 
-    Net benefit = total_assets - total_debt + cumulative tax savings
+    Net benefit = total_assets - total_debt + cumulative SM / traced-borrowing
+    tax savings (the RRSP refund is already in the balances, issue #306)
     - terminal tax on the registered balances, the SM sleeve, the non-reg
     capital gain and the RESP EAP portion + LSIF / ZEV credits.
 
@@ -310,8 +312,9 @@ def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
     final = results[-1]
     brackets = default_tax_provider().get_combined_brackets()
 
-    # Cumulative tax savings over the projection
-    total_rrsp_savings = sum(yr.rrsp_tax_savings for yr in results)
+    # Cumulative tax savings over the projection. Issue #306: the RRSP refund
+    # is NOT a term here -- it is household cash (or HELOC paydown) in the year
+    # it is received, so it is already inside total_assets - total_debt.
     total_sm_savings = sum(yr.readvance_tax_savings for yr in results)
     # Issue #850: the s.20(1)(c) deduction on the mortgage ADVANCE and on the
     # DRAWN revolving line. Without this term, ranking advance-vs-line prices
@@ -347,11 +350,6 @@ def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
     retirement_income = cpp_annual_for_cg + oas_annual_for_cg + pension_income_for_cg + lif_withdrawal_for_cg
     cg_tax = nonreg_gains * cg_inclusion * marginal_rate(retirement_income + nonreg_gains * cg_inclusion, brackets)
 
-    # RESP withdrawal tax
-    resp_eap_portion = cfg.get('assumptions', {}).get('resp_eap_taxable_portion', 0.60)
-    resp_eap_rate = cfg.get('assumptions', {}).get('resp_eap_tax_rate', 0.15)
-    resp_tax = final.resp_balance * resp_eap_portion * resp_eap_rate
-
     # DP#16/issue #231: LSIF tax credit computation. Total for both members,
     # including the below-threshold spouse's typically-eligible credits; the
     # entitlement is decided by the lsif_credit module from the income data in
@@ -385,8 +383,16 @@ def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
         registered_tax = _estate.registered_tax
         sm_deemed_tax = _estate.sm_investment_tax
 
+    # Issue #489: the same function compute_estate prices the RESP with (DP#9).
+    # It is called apart from the estate because it needs neither the terminal
+    # brackets nor the non-registered ACB, which a household whose only terminal
+    # pot is an RESP has no other reason to supply. Missing rates are refused.
+    resp_tax = _resp_eap_tax(
+        final.resp_balance, _assumptions.get('resp_eap_taxable_portion'),
+        _assumptions.get('resp_eap_tax_rate'))
+
     return (final.total_assets - final.total_debt
-            + total_rrsp_savings + total_sm_savings + total_traced_savings
+            + total_sm_savings + total_traced_savings
             - registered_tax - cg_tax - resp_tax - sm_deemed_tax
             + lsif_credit_total + zev_incentive_total)
 
@@ -843,7 +849,18 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
         registered_spouse=final.spouse_rrsp + final.spousal_rrsp,
         plan=plan,
     )
+    resp_args = {}
+    if final.resp_balance > 0.0:
+        # Rates come from the objective cfg (objective_cfg always supplies
+        # them from SimulationConfig); an absent key refuses in compute_estate.
+        _a = cfg.get('assumptions', {})
+        resp_args = {
+            'resp_balance': final.resp_balance,
+            'resp_eap_taxable_portion': _a.get('resp_eap_taxable_portion'),
+            'resp_eap_tax_rate': _a.get('resp_eap_tax_rate'),
+        }
     return {
+        **resp_args,
         'members': members,
         'tfsa': final.total_tfsa,
         'non_reg_fmv': final.non_reg_balance,

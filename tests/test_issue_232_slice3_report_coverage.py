@@ -38,6 +38,9 @@ def _scenario_row(sid, label, structure_id, structure_label, net_benefit):
         'income_scenario_id': sid,
         'income_scenario_label': label,
         'strategy': 's',
+        # Issue #483: the engine stamps both on every result row; a report
+        # fixture that omits them models a row no caller could hand it.
+        'deduct_later': False,
         'net_benefit': net_benefit,
     }
 
@@ -49,7 +52,7 @@ def test_income_scenario_report_single_scenario_is_silent(capsys):
     rather than printed with a meaningless 'no change' row."""
     output_plugins._print_income_scenario_report([
         {'income_scenario_id': 'base', 'income_scenario_label': 'Base',
-         'strategy': 's', 'net_benefit': 100.0},
+         'strategy': 's', 'deduct_later': False, 'net_benefit': 100.0},
     ])
     assert capsys.readouterr().out == ''
 
@@ -79,7 +82,8 @@ def test_decumulation_report_falls_back_when_labels_are_absent(capsys):
                'first_shortfall_gap': 205_784.0, 'shortfall_years': 19,
                'total_unmet': 3_000_000.0}
     output_plugins._print_decumulation_shortfall_report(
-        [{'drawdown_shortfall': summary, 'exhausted': True}], {})
+        [{'drawdown_shortfall': summary, 'exhausted': True,
+          'net_benefit': 0.0}], {})
     out = capsys.readouterr().out
     assert 'year 27' in out
     assert '?' in out
@@ -103,6 +107,12 @@ def test_solvency_report_names_an_empty_waterfall(capsys):
             'runway_months_at_start': 3.0,
             'first_shortfall_year': 2,
             'forced_liquidation_gross_by_source': {},
+            # Issue #483: summarize_solvency always emits these; a partial
+            # dict would render a $0 forced-sale tax nobody computed.
+            'forced_liquidation_tax': 0.0,
+            'forced_liquidation_realized_loss': 0.0,
+            'shortfall_years': 1,
+            'uncovered_shortfall': 0.0,
         },
     }])
     assert '(nothing left to sell' in capsys.readouterr().out

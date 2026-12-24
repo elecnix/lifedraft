@@ -654,6 +654,116 @@ register(Approximation(
 ))
 
 
+def _resp_child_label(child: dict) -> str:
+    """A beneficiary's label, for naming it in a caveat (never a person name)."""
+    label = child.get('name', child.get('id'))
+    return label if label else 'a beneficiary'
+
+
+def _resp_children_predating_projection(ctx: FidelityContext) -> list:
+    """(label, birth_year_or_None) for children born before the projection.
+
+    Issue #534. A child whose birth year precedes ``start_year`` has grant
+    room (and possibly grants already received) that this model never saw.
+    ``birth_year`` is None when the config does not date the child -- that is
+    unknown, not absent, so the caveat still fires (DP#32: fail open).
+    """
+    cfg = ctx.cfg if ctx.cfg is not None else {}
+    family = cfg.get('family', {})
+    children = family.get('children', cfg.get('children', []))
+    if isinstance(children, dict):
+        children = list(children.values())
+    assumptions = cfg.get('assumptions', {})
+    start = assumptions.get('start_year', cfg.get('start_year'))
+    if not children:
+        return []
+    if not start:
+        return [(_resp_child_label(ch), None) for ch in children]
+    accounts = cfg.get('accounts')
+    if not isinstance(accounts, dict):
+        accounts = {}
+    composition = accounts.get('resp_composition')
+    if not isinstance(composition, dict):
+        composition = {}
+    declared = composition.get('beneficiary_history')
+    if declared is None:
+        declared = {}
+    out = []
+    for ch in children:
+        # Issue #295: a declared history that reaches before the projection
+        # is the record this caveat says is missing. An EMPTY declaration does
+        # not tell us whether unused room accrued before the horizon, so the
+        # conservative #534 caveat still applies there.
+        child_id = ch.get('id')
+        if child_id is None:
+            child_id = ch.get('name')
+        history = declared.get(child_id)
+        if history is None:
+            child_name = ch.get('name')
+            if child_name is not None and child_name != child_id:
+                history = declared.get(child_name)
+        if isinstance(history, dict) and (
+                any(int(year) < start
+                    for year, _ in history.get('contribution_years', []))
+                or history.get('total_cesg_received', 0) > 0
+                or history.get('total_qesi_received', 0) > 0
+                or history.get('total_clb_received', 0) > 0):
+            continue
+        birth = ch.get('birth_year')
+        if birth is None and ch.get('age') is not None:
+            birth = start - ch.get('age')
+        if birth is None or birth < start:
+            out.append((_resp_child_label(ch), birth))
+    return out
+
+
+def _resp_room_accrual_partial(ctx: FidelityContext) -> bool:
+    return bool(_resp_children_predating_projection(ctx))
+
+
+def _describe_resp_room_accrual(ctx: FidelityContext) -> list:
+    findings = []
+    for label, birth in _resp_children_predating_projection(ctx):
+        if birth is None:
+            findings.append(
+                f"{label}: birth year unknown, so grant room accrued before the "
+                f"projection start is not modelled")
+        else:
+            findings.append(
+                f"{label}: born {birth}, so grant room accrued before the "
+                f"projection start is not modelled")
+    return findings
+
+
+register(Approximation(
+    id='resp_grant_room_accrues_only_inside_the_projection',
+    summary=("A beneficiary who predates the projection starts with NO modelled "
+             "CESG room history: room is accrued from the projection start (or "
+             "birth, if later) and grants received are counted only from modelled "
+             "years, so accumulated room from before the horizon -- and the grants "
+             "already paid -- are invisible. The contribution ceiling and the "
+             "per-beneficiary split (issue #534) are computed from the room this "
+             "model can see, so a family with pre-horizon room can fund less "
+             "catch-up here than it really can; and a lifetime cap that should "
+             "already be partly used reads as untouched"),
+    biased_figure=('RESP grant entitlement (CESG) credited inside the projection, and '
+                    'the RESP contribution ceiling derived from it'),
+    direction=Direction.UNDERSTATES,
+    detail=("resp_rules.grant_room_accrued counts years from the later of the child's "
+             "birth, 2007, and RESPChild.room_accrual_start_year. FamilySimulation and the "
+             "optimizer set that start to config.start_year unless the declared history "
+             "contains a contribution year or grant before the projection. That is "
+             "deliberate (DP#32): absent history is not a zero, so no pre-start room is "
+             "invented. Declare accounts[kind=resp].resp.beneficiary_history with dated "
+             "pre-projection contributions (and grants received) to model the full window "
+             "and silence this caveat; an undeclared pre-existing RESP otherwise shows the "
+             "base match only, never a fabricated catch-up."),
+    issue='#534',
+    applies=_resp_room_accrual_partial,
+    findings=_describe_resp_room_accrual,
+))
+
+
 def _dollar_basis_unlabeled(ctx: FidelityContext) -> bool:
     assumptions = ctx.cfg.get('assumptions', {}) or {}
     return 'dollar_basis' not in assumptions
@@ -812,6 +922,56 @@ register(Approximation(
     issue='#766',
     applies=lambda ctx: bool(spending_figure_conflicts(ctx.cfg)),
     findings=_describe_spending_figure_conflicts,
+))
+
+
+# ── Issue #565: contribution room older than the document ───────────────
+#
+# Contribution room is declared once with its own `as_of`, and nothing aged it:
+# a contribution made after that statement spends the room while the engine
+# keeps ranking contributions against the older figure. The contract loader now
+# refuses an older room unless the document's provenance sidecar names that
+# room's pointer, so an acknowledged stale declaration is the one case that can
+# still reach a run. It must remain a DECLARED fact on every output surface,
+# not a load-time log line the household never sees.
+
+def stale_contribution_rooms(cfg: dict) -> List[Dict]:
+    """Acknowledged contribution rooms older than the document (#565)."""
+    cfg = {} if cfg is None else cfg
+    assumptions = cfg.get('assumptions')
+    if assumptions is None:
+        return []
+    rooms = assumptions.get('stale_contribution_rooms')
+    return [] if rooms is None else list(rooms)
+
+
+def _describe_stale_contribution_rooms(ctx: FidelityContext) -> List[str]:
+    return [
+        (f"{room['pointer']}: {room['kind'].upper()} room "
+         f"{room['contribution_room']:.2f} is dated {room['room_as_of']}, older "
+         f"than the document's {room['document_as_of']}; its provenance entry "
+         f"acknowledges the stale declaration")
+        for room in stale_contribution_rooms(ctx.cfg)
+    ]
+
+
+register(Approximation(
+    id='stale_contribution_room',
+    summary=("A contribution-room declaration predates the document and is used "
+             "as declared: the engine cannot tell whether contributions made "
+             "after its statement already spent some of that room"),
+    biased_figure=("the contribution-room ceiling and every contribution placement "
+                  "or ranking computed against it"),
+    direction=Direction.UNKNOWN,
+    detail=("contract_people.stale_contribution_rooms(): room dated before the "
+            "document is accepted only when /people/<i>/room/<kind> is named in "
+            "the provenance sidecar. Direction is UNKNOWN because a later statement "
+            "could show either more room (annual accrual) or less (contributions "
+            "already made). Refresh the declaration, or keep the provenance entry "
+            "to acknowledge that the ranking uses the older figure."),
+    issue='#565',
+    applies=lambda ctx: bool(stale_contribution_rooms(ctx.cfg)),
+    findings=_describe_stale_contribution_rooms,
 ))
 
 

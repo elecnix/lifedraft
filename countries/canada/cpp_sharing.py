@@ -67,7 +67,7 @@ CPP_STANDARD_AGE = 65
 CPP_LATEST_START_AGE = 70
 CPP_MAX_PENSIONABLE_2026 = 74600       # YMPE 2026 (Yearly Maximum Pensionable Earnings) — DEPRECATED: use TaxDataProvider (DP#20)
 CPP_MAX_BENEFIT_65_2026 = 18092        # Maximum CPP retirement pension at 65: $1,507.65 × 12 — DEPRECATED: use TaxDataProvider (DP#20)
-CPP2_MAX_PENSIONABLE_2026 = 81900     # YMPE2 for CPP2 (2026) — DEPRECATED: use TaxDataProvider.get_cpp2_max_pensionable(year) (DP#20, DP#12)
+CPP2_MAX_PENSIONABLE_2026 = 85000     # YMPE2 for CPP2 (2026) — DEPRECATED: use TaxDataProvider.get_cpp2_max_pensionable(year) (DP#20, DP#12)
 CPP_BASIC_EXEMPTION = 3500            # Basic exemption
 CPP_EARLY_PENALTY_PER_MONTH = 0.006   # 0.6% per month before 65
 CPP_LATE_BONUS_PER_MONTH = 0.007      # 0.7% per month after 65
@@ -78,7 +78,7 @@ QPP_MAX_BENEFIT_65_2026 = 17334       # QPP max benefit at 65 (2026) — DEPRECA
 
 # ── Contribution rates (2026 defaults, DP#13, DP#52) ──
 CPP_RATE_2026 = 0.0595               # CPP employee contribution rate 5.95%
-QPP_RATE_2026 = 0.0640               # QPP employee contribution rate 6.40% (higher than CPP)
+QPP_RATE_2026 = 0.0630               # QPP employee contribution rate 6.30% (higher than CPP)
 CPP2_RATE = 0.04                     # CPP2/QPP2 employee rate 4% (since 2024)
 CPP2_SELF_EMPLOYED_RATE = 0.08       # CPP2/QPP2 self-employed rate 8%
 
@@ -797,7 +797,7 @@ def compute_cpp2_contribution(
     Self-employed = 2 × employee (both portions)
 
     QPP uses the same YMPE/YAMPE/basic_exemption but has a higher
-    contribution rate (6.40% vs 5.95% for 2026). QPP2 rate equals
+    contribution rate (6.30% vs 5.95% for 2026). QPP2 rate equals
     CPP2 rate (4% employee, 8% self-employed).
 
     Per DP#20: all parameters are year-versioned via TaxDataProvider.
@@ -896,7 +896,7 @@ def compute_cpp2_benefit(
     - Simplified: (cpp2_average_earnings / YAMPE) × max_cpp2_benefit
 
     The max CPP2 benefit at 65 = (YAMPE - YMPE) × 1/40 × 12
-    For 2026: (81,900 - 74,600) × 0.025 × 12 = 2,190
+    For 2026: (85,000 - 74,600) × 0.025 × 12 = 3,120
 
     Early/late start adjustments follow the same rules as CPP1:
     - Before 65: 0.6% reduction per month (max 36% at 60)

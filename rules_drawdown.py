@@ -77,19 +77,27 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # provincial cap's release is #1035, out of scope here; (d) the leveraged
     # portfolio's DISTRIBUTED income still never ENTERS the base (the deferred
     # income-flowing half).
-    if ctx.primary_retired and ws.sm_interest_deduction > 0.0:
-        _D = ws.sm_interest_deduction
+    if ctx.primary_retired and (
+            ws.sm_interest_deduction + ws.federal_non_capital_loss_deducted
+            > 0.0):
+        # Issue #570: the CURRENT charge and an opening federal loss are two
+        # different tax species. The current charge may reduce the
+        # cpp+pension base, which `plan_drawdown_net` prices on COMBINED
+        # brackets. A federal-only s.111(1) loss may not: it is routed only
+        # against the prologue-taxed rental/loan slice, where it can be valued
+        # on the federal split. Reducing the combined draw base with it would
+        # shelter provincial tax too.
         from tax_calculator import bracket_ceiling
-        # Issue #1083: how much of D the PRIMARY's cpp+pension base can absorb
-        # (read BEFORE the floor below). The excess is the retiree's
-        # rental/loan slice's share -- routed further down.
+        _current = ws.sm_interest_deduction
+        _prior_loss = ws.federal_non_capital_loss_deducted
         _base_primary_pre = ws.drawdown_other_taxable_income_primary
-        _absorbed = min(_D, _base_primary_pre)
-        _remainder = _D - _absorbed
+        _current_in_base = min(_current, _base_primary_pre)
+        _current_remainder = _current - _current_in_base
+        _prior_remainder = _prior_loss
         ws.drawdown_other_taxable_income = max(
-            0.0, ws.drawdown_other_taxable_income - _D)
+            0.0, ws.drawdown_other_taxable_income - _current)
         ws.drawdown_other_taxable_income_primary = max(
-            0.0, ws.drawdown_other_taxable_income_primary - _D)
+            0.0, ws.drawdown_other_taxable_income_primary - _current)
         # Recompute the OAS-inclusive bracket-fill base consistently from the
         # reduced base (the headroom is bracket_target - bracket_fill_base, so a
         # lower base grows the room before the ceiling -- the deduction frees
@@ -124,22 +132,46 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # deduction crossing a bracket boundary is worth its actual marginal
         # dollars, never a flat top rate (the pre-#1033 mechanism that is NOT
         # returning here: the objective's side-credit fields stay gated off).
-        # Disjoint from the drawdown-base capture by construction
-        # (``_absorbed + _remainder == _D``): no dollar offsets two incomes.
-        # A remainder beyond this slice is a non-capital loss / carry-forward
-        # (not modeled -- same follow-up family as Major 4's floor).
-        if _remainder > 0.0 and ctx.primary_taxable_income > 0.0:
+        # Disjoint by construction: the current charge is split into the
+        # combined draw base and the prologue slice, while the federal loss is
+        # valued only on the prologue share left after the current remainder.
+        # A remainder beyond this slice becomes a federal non-capital loss in
+        # the ``sm_interest`` rule's dated ledger (issue #570), carried to a
+        # later year instead of being silently forfeited.
+        if _current_remainder > 0.0 and ctx.primary_taxable_income > 0.0:
             from tax_calculator import deduction_value
             if ctx.year_brackets is not None:
                 ws.sm_interest_nondrawdown_tax_saving = deduction_value(
-                    ctx.primary_taxable_income, _remainder, ctx.year_brackets)
+                    ctx.primary_taxable_income, _current_remainder,
+                    ctx.year_brackets)
             else:
                 # Direct unit-test callers without brackets keep the flat-rate
                 # valuation, byte-for-byte the side-credit's own fallback
                 # pattern in ``apply_sm_interest`` (the live fold always
                 # passes ``year_brackets``).
                 ws.sm_interest_nondrawdown_tax_saving = (
-                    _remainder * ctx.primary_marginal_rate)
+                    _current_remainder * ctx.primary_marginal_rate)
+        # Issue #570: the opening loss is FEDERAL-only. Value its prologue-slice
+        # share on the federal brackets, after the current charge has taken its
+        # own share of that income. A federal loss valued on the combined list
+        # would invent a provincial credit (DP#32).
+        if _prior_remainder > 0.0 and ctx.primary_taxable_income > 0.0:
+            _current_slice = min(_current_remainder,
+                                 ctx.primary_taxable_income)
+            _prior_slice_income = max(
+                0.0, ctx.primary_taxable_income - _current_slice)
+            if _prior_slice_income > 0.0:
+                from rules_leverage import _year_split_brackets_for
+                from tax_calculator import deduction_value
+                federal, _ = _year_split_brackets_for(ctx)
+                if federal is None:
+                    raise ValueError(
+                        "No federal split tax brackets for this year; "
+                        "refusing to value a federal non-capital loss at "
+                        "combined federal+provincial rates (DP#32)")
+                ws.federal_non_capital_loss_nondrawdown_tax_saving = (
+                    deduction_value(_prior_slice_income, _prior_remainder,
+                                    federal))
     if ws.drawdown_net_target <= 0:
         return False
 
@@ -179,8 +211,8 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # so there is no double-count).
     # The principal residence is NOT a drawable financial account and is absent
     # from the tail by construction (it is not a _DRAWDOWN_SOURCES token); the
-    # spouse's slot-1 LIRA/LIF/FHSA are not yet read into this two-slot
-    # WorkingState (#901 follow-up).
+    # spouse's slot-1 LIRA/LIF are not yet read into this two-slot WorkingState,
+    # and a second owner's FHSA is not yet drawn (#596).
     #
     # LIF statutory MAXIMUM (#1002): the residual tail appends 'lif' to the
     # order, so #1002's ``lif_discretionary_ceiling`` block below -- which caps
@@ -337,16 +369,90 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if ws.drawdown_net_target > 0:
         _gap = ws.drawdown_net_target - ws.drawdown_net_delivered
         if _gap > 1.0:
-            _remaining = (
-                ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal
-                + ws.new_rrsp_bal + ws.new_spousal_rrsp_bal + ws.new_spouse_rrsp_bal
-                + ws.new_nonreg_bal + ws.new_lif_balance + ws.new_lira_balance
-                + ws.new_fhsa_bal
-            )
-            if _remaining <= 1.0:
+            if _drawable_balance(ws) <= 1.0:
                 ws.drawdown_shortfall = _gap
 
     return plan.total_withdrawn > 0
+
+def _drawable_balance(ws: YearWorkingState) -> float:
+    """Every balance the retirement drawdown can draw from, as it stands now.
+    One spelling (DP#9) of the "accounts exhausted" test that both
+    ``apply_retirement_drawdown`` and ``apply_rrif_minimum`` apply before they
+    record a decumulation shortfall (#707, #491)."""
+    return (ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal
+            + ws.new_rrsp_bal + ws.new_spousal_rrsp_bal + ws.new_spouse_rrsp_bal
+            + ws.new_nonreg_bal + ws.new_lif_balance + ws.new_lira_balance
+            + ws.new_fhsa_bal)
+
+
+def _settle_rrif_spending_slice(ws: YearWorkingState, ctx: RuleContext) -> None:
+    """Issue #491: record the part of the netted forced-RRIF slice that never
+    reached spending.
+
+    ``apply_retirement_income`` (#1001) priced the forced minimum's after-tax
+    proceeds off the OPENING balance and subtracted them from
+    ``drawdown_net_target``, so the discretionary drawdown was sized to the
+    REST of the spending need. The netted amount is
+    ``min(forced_rrif_after_tax, drawdown_net_target_pre_rrif)``. Whatever of
+    it ``apply_rrif_minimum`` could not deliver to spending
+    (``rrif_after_tax_to_spending``) is spending the household asked for and
+    did not get: ``rrif_slice_unfunded``.
+
+    That gap is a decumulation shortfall exactly like the drawdown's own
+    ``target - delivered`` gap (#707), and it is added to
+    ``drawdown_shortfall``. Before #491, the drawdown compared delivered against
+    the already-netted target, recorded nothing, and a year that ran out of
+    money on the missing slice was ``ruined`` in the solvency summary but not
+    ``exhausted`` in the drawdown summary.
+
+    **How much of the gap is unmet (#537).** The slice is a NET (after-tax)
+    spending need, so what closes it is the AFTER-TAX proceeds of whatever
+    remains -- not the gross balance. A year whose remaining drawable balance is
+    positive but too small for the slice bears only the difference: the balance
+    is liquidated and its tax is paid, and what that liquidation could not
+    deliver is what the household went without. Booking the gross gap would
+    over-state unmet spending by the tax on the liquidation; booking nothing
+    (the pre-#537 ``<= 1.0`` gate, which only caught a FULLY emptied drawdown)
+    under-states it to zero and lets the two summaries disagree about the same
+    year. So the remaining balance is priced through the solvency waterfall's
+    OWN sources and cost functions (``drawable_liquidation_sources``, DP#9: one
+    spelling), and the uncovered remainder is what gets booked. When every
+    drawable account is empty the priced remainder IS the whole gap, so the
+    exhausted branch is unchanged rather than special-cased.
+
+    The emergency reserve and the credit facility are deliberately NOT among
+    those pools: ``exhausted`` answers "did the DRAWDOWN run out?", and a gap
+    the reserve covers is already reported as ``exhausted`` without ``ruined``
+    (see ``decumulation.summarize_drawdown_shortfall``)."""
+    netted = min(ws.forced_rrif_after_tax, ws.drawdown_net_target_pre_rrif)
+    unfunded = max(0.0, netted - ws.rrif_after_tax_to_spending)
+    ws.rrif_slice_netted = netted
+    ws.rrif_slice_unfunded = unfunded
+    if unfunded <= 1.0:
+        return
+    if _drawable_balance(ws) <= 1.0:
+        ws.drawdown_shortfall += unfunded
+        return
+    # Issue #537: partial coverage. Price the liquidation of what is left with
+    # the waterfall's own pricing and book only what it cannot deliver -- the
+    # waterfall's OWN tolerance for "delivered" (its ``ruined`` flag, 1e-6),
+    # not the raw float residue, so a balance that covers the slice exactly
+    # does not book a 1e-12 shortfall and turn a covered year into an
+    # "exhausted" one.
+    from liquidation_waterfall import run_waterfall
+    from rules_solvency import drawable_liquidation_sources
+
+    priced = run_waterfall(unfunded, drawable_liquidation_sources(ws, ctx))
+    # The waterfall's own verdict, so its 1e-6 tolerance decides "delivered",
+    # not the raw float residue a 1e-12 remainder would leave behind.
+    uncovered = priced.remaining_shortfall if priced.ruined else 0.0
+    # Issue #537: what the liquidation of the remaining balance delivers toward
+    # the slice. Carried on the year so ``trajectory_invariants`` can subtract it
+    # from the gap it expects instead of calling this correctly-sized shortfall
+    # wrong; see its ``drawdown_shortfall_surfaced`` docstring.
+    ws.rrif_slice_covered = max(0.0, unfunded - uncovered)
+    ws.drawdown_shortfall += uncovered
+
 
 @rule('rrif_minimum')
 def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
@@ -355,18 +461,34 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     took. Depends on ``retirement_drawdown`` (spend_draw_*) and every
     growth rule (the forced excess is reinvested into the grown non-reg
     balance) -- runs last because it needs both.
+
+    Issue #491: when ``apply_retirement_income`` netted the minimum's
+    after-tax proceeds out of the drawdown target (#1001,
+    ``forced_rrif_after_tax > 0``), the discretionary draw was sized to the
+    spending need LESS that slice. Its RRSP withdrawals then fund the rest of
+    the need, not the minimum, so they are not credited against it: the
+    whole minimum is forced (up to the balance left), and its after-tax slice
+    reaches spending as the netting assumed. Crediting the discretionary draw
+    against the minimum in that case dropped the netted slice: the household
+    received ``target - slice`` and the solvency waterfall force-sold assets
+    for the rest, at the flat marginal rate.
     """
+    # The discretionary RRSP draw counts toward the minimum only when the
+    # target was NOT netted by it (no RRIF slice was assumed to arrive).
+    target_netted = ws.forced_rrif_after_tax > 0.0
+    credit_primary = 0.0 if target_netted else ws.spend_draw_primary_rrsp
+    credit_spouse = 0.0 if target_netted else ws.spend_draw_spouse_rrsp
     forced_primary = 0.0
     forced_spouse = 0.0
     if ws.rrif_min_rate_primary > 0 and ws.new_rrsp_bal > 0:
         min_primary = ws.opening_rrsp_balance * ws.rrif_min_rate_primary
-        forced = max(0.0, min_primary - ws.spend_draw_primary_rrsp)
+        forced = max(0.0, min_primary - credit_primary)
         forced = min(forced, ws.new_rrsp_bal)
         ws.new_rrsp_bal -= forced
         forced_primary += forced
     if ws.rrif_min_rate_spouse > 0:
         min_spouse = (ws.opening_spouse_rrsp_balance + ws.opening_spousal_rrsp_balance) * ws.rrif_min_rate_spouse
-        forced = max(0.0, min_spouse - ws.spend_draw_spouse_rrsp)
+        forced = max(0.0, min_spouse - credit_spouse)
         take_spouse = min(forced, ws.new_spouse_rrsp_bal)
         ws.new_spouse_rrsp_bal -= take_spouse
         take_spousal = min(forced - take_spouse, ws.new_spousal_rrsp_bal)
@@ -376,6 +498,7 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     forced_rrif_total = forced_primary + forced_spouse
     ws.forced_rrif_total = forced_rrif_total
     if forced_rrif_total <= 0:
+        _settle_rrif_spending_slice(ws, ctx)
         return False
 
     ws.drawdown_total += forced_rrif_total
@@ -427,4 +550,5 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.new_nonreg_acb += reinvest
     if oas_clawback > 0:
         ws.oas_income -= oas_clawback
+    _settle_rrif_spending_slice(ws, ctx)
     return True
