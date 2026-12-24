@@ -19,6 +19,7 @@ from contract_errors import ContractAdaptationError
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from simulation_state import SimState, step_extra_adult_accounts
+from test_issue_710_spousal_rrsp_without_a_spouse import _without_spouse
 from test_issue_899_nadult_accumulators import (
     _add_accumulator_adult, _load_example, _two_generation_subset)
 
@@ -39,16 +40,6 @@ def _with_second_extra_adult(doc):
     p1 = next(p for p in doc['people'] if p['id'] == 'p1')
     p1['relationships'].append({'type': 'parent_of', 'person': 'ad'})
     return doc
-
-
-def _without_spouse(node):
-    """Drop `p2` and what they own alone; `p1` takes the whole of what they shared."""
-    if isinstance(node, list):
-        return [_without_spouse(x) for x in node if x != 'p2' and not (
-            isinstance(x, dict) and 'p2' in (x.get('id'), x.get('person'), x.get('owner')))]
-    if isinstance(node, dict):
-        return 'p1' if 'joint' in node else {k: _without_spouse(v) for k, v in node.items()}
-    return None if node == 'p2' else node
 
 
 def _document(extras, spouse, time_step='yearly'):
@@ -110,6 +101,7 @@ def test_an_extra_adult_is_never_taken_for_the_spouse(extras, time_step):
     assert len(with_extras) == len(without)
     for a, b in zip(with_extras, without):
         assert a.total_assets == b.total_assets, a.year
+        assert a.contributions['spousal_rrsp'] == 0, a.year
         assert _household(a) == _household(b), a.year
 
 
