@@ -111,7 +111,7 @@ def _map_principal_sale(principal: Optional[Dict], mortgage: Optional[Dict],
     }
     value_share = principal["value"]["amount"] * couple_share
     acb = principal.get("acb")
-    acb_share = (acb if acb is not None else value_share) * couple_share
+    acb_share = value_share if acb is None else acb * couple_share
     sale_entry: Dict[str, Any] = {
         "year": syear,
         "selling_costs": selling_costs,
