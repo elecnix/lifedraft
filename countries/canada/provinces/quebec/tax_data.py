@@ -340,7 +340,7 @@ class QuebecTaxData:
             clb_threshold_5plus_children=70234,
             source="fallback",
             # Issue #351: Finances Quebec, "Parameters of the personal income
-            # tax system for 2024", Table 3. These were UNSET for 2023/2024, so
+            # tax system for 2024", Table 3 (2023 is its prior-year column). These were unset for 2023/2024, so
             # every reader fell back to the TaxYearData default of 0.0 and the
             # credit came out $0 with no error -- the silent zero DP#32 exists
             # to prevent.
@@ -424,7 +424,7 @@ class QuebecTaxData:
             qc_tuition_credit_rate=0.08,   # issue #783: TP-1 Schedule T line 45 (8% specific rate, not 14%)
             source="fallback",
             # Issue #351: Finances Quebec, "Parameters of the personal income
-            # tax system for 2024", Table 3. These were UNSET for 2023/2024, so
+            # tax system for 2024", Table 3 (2023 is its prior-year column). These were unset for 2023/2024, so
             # every reader fell back to the TaxYearData default of 0.0 and the
             # credit came out $0 with no error -- the silent zero DP#32 exists
             # to prevent.
@@ -444,5 +444,5 @@ class QuebecTaxData:
             qc_work_premium_max_couple=1709.61,
             qc_work_premium_reduction_threshold_single=11842,
             qc_work_premium_reduction_threshold_couple=18338,
-            qc_drug_insurance_max_premium=731.0,
+            qc_drug_insurance_max_premium=720.5,  # $710 to June 2023, $731 from July
         )

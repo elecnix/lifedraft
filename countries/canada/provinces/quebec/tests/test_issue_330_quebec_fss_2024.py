@@ -118,16 +118,11 @@ def test_years_that_were_already_correct_are_untouched():
     assert quebec_health_services_fund_individual(46000, year=2026) == 150.0
 
 
-def test_2023_still_reports_absence_rather_than_an_invented_figure():
-    """No 2023 figures were published for this, so none are invented.
-
-    2023 keeps returning 0.0 because its record carries no parameters. That is
-    the DP#32 shape the whole repo is built on -- an absent datum must not be
-    filled with a plausible number -- so this asserts the absence is still
-    visible rather than papering over it. Sourcing 2023 is follow-up work.
-    """
+def test_2023_is_charged_from_the_sourced_figures():
+    """Issue #351 sourced 2023: exemption $16,780, second threshold $58,350."""
     from tax_data import TaxDataProvider
 
     record = TaxDataProvider()._load_year(2023, "canada", "quebec")
-    assert record.qc_fss_individual_exemption == 0
-    assert quebec_health_services_fund_individual(46000, year=2023) == 0.0
+    assert record.qc_fss_individual_exemption == 16780
+    assert record.qc_fss_individual_second_threshold == 58350
+    assert quebec_health_services_fund_individual(46000, year=2023) == 150.0

@@ -30,36 +30,34 @@ All from Finances Quebec, *Parameters of the personal income tax system for
 
 The line-361 reduction rate (18.75%) and the 14% conversion rate do not change
 between years; the senior assistance maximum stays $2,000 per eligible person.
-The RAMQ maximum annual premium rose from $731 to $744 on 1 July 2024, and
-prorating the two halves gives **$737.50**, following the half-year convention
-the 2025 value of 755 already uses.
+The RAMQ maximum annual premium changes each 1 July, so a tax year averages the
+two: $710 and $731 give **$720.50** for 2023, and $731 and $744 give **$737.50**
+for 2024.
 
-**Also fixed:** `year_2024.basic_personal_amount` was 17,183, which is the 2023
-figure. The official 2024 amount is **18,056**.
-
-## What is NOT fixed, and is named here rather than left silent
+## What is NOT fixed
 
 The employer-side HSF rates (`qc_fss_employer_*`), the charitable-donation top
 bracket (`qc_charitable_donation_rate_top` / `_top_threshold`), and
 `qc_work_premium_growth_rate` / `_excluded_single` / `_excluded_couple` are
-**still unset** for these years. They are not in Table 3 as quoted and I did not
-source them, so they remain 0.0. They do not affect any figure the acceptance
-test asserts, but a caller reading them still gets a silent zero -- the guard
-below deliberately covers only the fields this issue sources, so it cannot be
-read as clearing the rest.
-
-**A second error this turned up:** `year_2023.basic_personal_amount` is
-**15,980**, while the issue's own reasoning puts the 2023 value at 17,183. That
-is out of this issue's scope (it flagged only 2024) and is not changed here, but
-it looks like the same class of error one year earlier and should be checked.
+still 0.0 for these years. Without the last three the **work premium still
+computes to $0 for 2023 and 2024**: the maximums and thresholds above are data
+it cannot use yet.
 """
 import pytest
 
+from countries.canada.adapter import CanadaAdapter
+from countries.canada.cpp_sharing import compute_cpp2_contribution
 from countries.canada.provinces.quebec import tax_data as qd
 from countries.canada.provinces.quebec.quebec_credits import (
     quebec_age_amount_credit, quebec_drug_insurance_premium,
-    quebec_health_services_fund_individual, quebec_senior_assistance_credit,
+    quebec_health_services_fund_individual, quebec_qpip_premium,
+    quebec_senior_assistance_credit,
 )
+from countries.canada.tax_calc import canada_employment_credit
+from simulation import FamilySimulation
+from simulation_config import SimulationConfig
+
+GROSS = 60_000
 
 
 class TestTheAcceptanceFigures:
@@ -126,6 +124,46 @@ class TestThe2023Column:
         for year in (qd.QuebecTaxData.year_2023(), qd.QuebecTaxData.year_2024()):
             assert year.qc_age_credit_reduction_rate == pytest.approx(0.1875)
             assert year.qc_non_refundable_credit_rate == pytest.approx(0.14)
+
+
+    def test_drug_insurance_premium_2023(self):
+        """$710 until 30 June 2023 and $731 from 1 July, halved."""
+        assert quebec_drug_insurance_premium(year=2023) == pytest.approx(720.50)
+
+
+def _after_tax_income(year: int, kind: str) -> float:
+    cfg = SimulationConfig(
+        projection_years=1,
+        house_value=0, mortgage_balance=0, margin_available=0,
+        start_year=year,
+        province='quebec',
+        savings_rate=0.0,
+        living_costs=30_000,
+        family_members=[
+            {"role": "primary", "birth_year": 1985, "gross_income": GROSS,
+             "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
+             "income_segments": [
+                 {"kind": kind, "amount": GROSS,
+                  "from": f"{year}-01-01", "to": None},
+             ]},
+        ],
+    )
+    return FamilySimulation(cfg, adapter=CanadaAdapter(cfg)).run()[0].after_tax_income
+
+
+class TestThe2023FiguresReachASimulatedYear:
+    """2024's health-services-fund case is in the #330 fold test; this is 2023."""
+
+    def test_self_employed_year_is_charged_the_health_services_fund(self):
+        gap = (_after_tax_income(2023, 'employment')
+               - _after_tax_income(2023, 'self_employment'))
+        other = (
+            compute_cpp2_contribution(GROSS, year=2023, province='quebec')['total_self_employed']
+            + quebec_qpip_premium(GROSS, is_self_employed=True, year=2023)
+            + canada_employment_credit(GROSS, 2023)
+        )
+        # 2023: $150, plus 1% of what exceeds the $58,350 second threshold.
+        assert gap - other == pytest.approx(150 + 0.01 * (GROSS - 58_350), abs=0.01)
 
 
 class TestNoLoadedQuebecYearSilentlyReturnsZero:
