@@ -17,6 +17,7 @@ The household is fabricated: round numbers and role names only.
 import csv
 import json
 import math
+from copy import deepcopy
 from dataclasses import MISSING, fields
 
 import pytest
@@ -107,13 +108,19 @@ def _row(household, **changes):
 
 @pytest.fixture
 def evaluated(monkeypatch):
-    """Every (overlay, strategy, result) that reaches the real evaluation."""
-    calls = []
+    """Every (overlay, strategy, result) that reaches the real evaluation, and
+    the households they were evaluated on, as ``calls.households``."""
+    class Calls(list):
+        """The calls, with the household of each one alongside."""
+
+    calls = Calls()
+    calls.households = []
     real = simulate.evaluate_overlay
 
     def spy(base_cfg, overlay, strategy_alloc=None):
         result = real(base_cfg, overlay, strategy_alloc=strategy_alloc)
         calls.append((overlay, strategy_alloc, result))
+        calls.households.append(base_cfg)
         return result
 
     monkeypatch.setattr(simulate, "evaluate_overlay", spy)
@@ -193,7 +200,9 @@ def test_break_even_and_every_scenario_keep_their_own_plan(evaluated, run, under
     }
     rows = [simulate.evaluate_overlay(household, overlay, strategy_alloc=strategy)
             for overlay, strategy in plans.values()]
+    before = deepcopy(plans)
     evaluated.clear()
+    evaluated.households.clear()
 
     run(household, rows)
 
@@ -206,6 +215,10 @@ def test_break_even_and_every_scenario_keep_their_own_plan(evaluated, run, under
         chosen, chosen_strategy = plans[overlay.label]
         assert _differences(chosen, overlay, under_test) == {}
         assert strategy == chosen_strategy
+    # On the household itself: one that already has the plan applied would book
+    # its cash-out twice. The next test of the same rows needs the plans intact.
+    assert all(h is household for h in evaluated.households)
+    assert plans == before
 
 
 def test_return_sweep_tests_the_returns_it_names():
