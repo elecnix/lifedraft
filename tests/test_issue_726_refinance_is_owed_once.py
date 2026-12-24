@@ -17,10 +17,12 @@ import pytest
 
 import input_contract
 import optimizer
+import output_paths
 from charge_limits import ChargeLimitExceededError
 from countries.canada.adapter import CanadaAdapter
 from countries.canada.strategies import STRATEGY_BALANCED
-from optimize import run_optimization, simulated_deduct_timing
+from objective import MAX_NET_BENEFIT
+from optimize import explore, run_optimization, simulated_deduct_timing
 from optimizer import GridOptimizer
 from output_plugins import HtmlReport, _print_structure_report_for_basis
 from property_structure import apply_sourcing_overlay, apply_structure_overlay
@@ -171,6 +173,30 @@ def test_the_money_invested_is_the_money_newly_owed(runs, path, cash_out, fracti
             run["mortgage"] + run["line"] - _MORTGAGE, abs=0.01)
 
 
+@draws
+@pytest.mark.parametrize("cash_out", [0, 83_000])
+def test_a_monthly_run_borrows_and_invests_the_same(runs, cash_out, fraction):
+    config = SimulationConfig.from_dict(apply_overlay(_household(), _refinance(cash_out)))
+    config = dataclasses.replace(config, time_step="monthly")
+    _simulate(config, line_draw=config.line_draw(fraction)).run()
+    drawn = _really_drawn(cash_out, fraction)
+    assert runs.debts == [(_MORTGAGE + cash_out, pytest.approx(drawn, abs=0.01))]
+    assert runs[0]["invested"] == pytest.approx(cash_out + drawn, abs=0.01)
+
+
+def test_borrowing_to_invest_draws_the_amount_asked(runs, monkeypatch, tmp_path):
+    """$40,000 is already drawn, and the option asks for $100,000 of the $110,000
+    left. The search also ranks drawing nothing."""
+    monkeypatch.setattr(output_paths, "CACHE_DIR", str(tmp_path))
+    cfg = _household(drawn=40_000)
+    cfg["borrow_to_invest_options"] = [{
+        "id": "draw", "label": "Draw", "source": "heloc", "amount": 100_000,
+        "target_account": "non_reg"}]
+    explore("borrow_to_invest", cfg, "input.json", objective=MAX_NET_BENEFIT)
+    assert {(run["mortgage"], round(run["line"]), round(run["invested"])) for run in runs} == {
+        (_MORTGAGE, 40_000, 0), (_MORTGAGE, 140_000, 100_000)}
+
+
 def test_the_continuous_search_draws_nothing_from_the_line(runs):
     ScipyOptimizer(SimulationConfig.from_dict(_household())).optimize(
         strategies=[STRATEGY_BALANCED], refinance_amortization_years=25)
@@ -305,20 +331,27 @@ def test_a_split_that_puts_too_much_on_the_line_is_refused():
         apply_structure_overlay(prop, split)
 
 
-@pytest.mark.parametrize("share, delayed", [(0.0, 83_000), (0.1, 34_000), (0.3, 0)])
-def test_only_the_part_on_the_mortgage_waits_to_be_invested(share, delayed):
-    """A draw is invested the day it is made, so only the mortgage's part costs
-    six months at 7%."""
+@pytest.mark.parametrize("share, line", [(0.0, 0), (0.1, 49_000), (0.3, 83_000)])
+def test_a_delay_costs_the_same_wherever_the_refinance_comes_from(share, line):
+    """The household says how long the refinance waits to be invested. The line's
+    part waits too. A separate draw from the room left doesn't."""
     cfg = apply_overlay(_household(), _refinance(83_000))
     cfg["property"] = apply_sourcing_overlay(cfg["property"], {
         "id": "split", "label": "Split", "revolving_share": share,
         "revolving_rate": 0.0545, "revolving_rate_type": "variable"})
-    config = dataclasses.replace(
-        SimulationConfig.from_dict(cfg), deployment_lag_months=6,
-        deployment_lag_parking_rate=0.0)
-    plan = _simulate(config, line_draw=config.line_draw(0.0))
-    assert plan.deployment_lag_cost == pytest.approx(
-        delayed * plan.return_model.return_for_year(0) / 2, abs=0.01)
+    split = SimulationConfig.from_dict(cfg)
+    assert split.refinance_line_draw == pytest.approx(line)
+    late = dataclasses.replace(split, deployment_lag_months=6,
+                               deployment_lag_parking_rate=0.0)
+    # Two yearly parts: the second one waits a year, so half the money does.
+    staggered = dataclasses.replace(split, deployment_schedule_years=2,
+                                    deployment_schedule_parking_rate=0.0)
+    for fraction in (0.0, 0.5):
+        plan = _simulate(late, line_draw=late.line_draw(fraction))
+        half_a_year = 83_000 * plan.return_model.return_for_year(0) / 2
+        assert plan.deployment_lag_cost == pytest.approx(half_a_year, abs=0.01)
+        plan = _simulate(staggered, line_draw=staggered.line_draw(fraction))
+        assert plan.deployment_schedule_cost == pytest.approx(half_a_year, abs=0.01)
 
 
 def test_a_second_refinance_is_an_error():
