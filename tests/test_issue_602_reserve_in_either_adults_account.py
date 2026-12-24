@@ -9,12 +9,14 @@ import re
 import pytest
 
 import input_contract
+from contract_errors import ContractAdaptationError
 from liquidation_waterfall import summarize_solvency
 from next_action import emergency_reserve_shortfall_actions
 from objective import compute_after_tax_estate, compute_net_benefit
 from simulation_config import SimulationConfig
 from output_plugins import _print_solvency_report
 from test_issue_774_every_account_in_the_estate import account, ran, with_accounts
+from test_issue_899_nadult_accumulators import _add_accumulator_adult
 
 RESERVE = 5_000
 KINDS = ['rrsp', 'fhsa', 'tfsa']
@@ -80,3 +82,54 @@ def test_an_account_that_holds_less_than_the_target(kind, capsys):
     assert re.search(r'as declared +4\.0 mo', capsys.readouterr().out)
     action, = emergency_reserve_shortfall_actions(doc)
     assert f"'p2_{kind}': you are 2.0 months short of the 6 months" in action.what
+
+
+def reserve_of_someone_else(owner, kind):
+    doc = with_accounts(account('rrsp', 'p1', 100_000), account('fhsa', 'p1', 100_000),
+                        reserve_in='p1_tfsa')
+    if owner == 'ac':
+        doc = _add_accumulator_adult(doc)
+    if (owner, kind) not in (('ac', 'tfsa'), ('ac', 'rrsp')):
+        doc['accounts'].append({**account(kind, 'p1', 100_000), 'id': f'{owner}_{kind}',
+                                'owner': owner, 'beneficiary': None})
+    doc['assumptions']['emergency_reserve']['held_in'] = f'{owner}_{kind}'
+    return doc
+
+
+@pytest.mark.parametrize('held_in', ['p1_tfsa', None], ids=['in_the_couples', 'in_none'])
+@pytest.mark.parametrize('owner,kind', [
+    ('ac', 'tfsa'), ('ac', 'rrsp'), ('ac', 'non_reg'),
+    ('ca', 'tfsa'), ('ca', 'rrsp'), ('ca', 'fhsa'), ('ca', 'non_reg')])
+def test_a_reserve_in_someone_elses_account_loads_once_corrected(owner, kind, held_in):
+    """It came out of the couple's money. The message gives both corrections."""
+    doc = reserve_of_someone_else(owner, kind)
+    with pytest.raises(ContractAdaptationError,
+                       match=f"'{owner}_{kind}', which belongs to '{owner}'.*held_in: null"):
+        input_contract.to_internal_config(doc)
+    doc['assumptions']['emergency_reserve']['held_in'] = held_in
+    assert ran(doc)[0][-1].emergency_reserve_balance == pytest.approx(RESERVE)
+
+
+def shared(*owners):
+    doc = with_accounts(reserve_in='joint_nonreg')
+    pot = next(a for a in doc['accounts'] if a['id'] == 'joint_nonreg')
+    pot['balance']['amount'] = pot['acb'] = 100_000
+    pot['owner'] = {'joint': [{'person': person, 'pct': pct} for person, pct in owners]}
+    return doc
+
+
+@pytest.mark.parametrize('owners,primary_share', [
+    ([('p1', 0.5), ('ca', 0.5)], 1.0),
+    ([('p2', 0.5), ('ca', 0.5)], 0.0),
+    ([('p1', 0.25), ('p2', 0.25), ('ca', 0.5)], 0.5),
+    ([('p1', 0.6), ('p2', 0.2), ('ca', 0.2)], 0.75)])
+def test_an_account_shared_with_someone_else_loads(owners, primary_share):
+    """The couple's own shares decide whose rate taxes the interest."""
+    cfg = SimulationConfig.from_dict(input_contract.to_internal_config(shared(*owners)))
+    assert cfg.emergency_reserve_primary_share == pytest.approx(primary_share)
+    assert ran(shared(*owners))[0][-1].emergency_reserve_balance == pytest.approx(RESERVE)
+
+
+def test_an_account_shared_only_by_others_is_refused():
+    with pytest.raises(ContractAdaptationError, match="belongs to 'ca' and 'cb'"):
+        input_contract.to_internal_config(shared(('ca', 0.5), ('cb', 0.5)))
