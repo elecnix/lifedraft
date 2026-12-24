@@ -671,8 +671,8 @@ def step_extra_adult_accounts(prior_adult_rrsp: dict, prior_adult_tfsa: dict,
 # Issue #700/#643/#704: a reserve held in a registered account is carved from
 # the relevant per-adult store, not a flat key. Maps the held_in kind to (store
 # key, adult slot, balance field): 'rrsp' is the primary adult's OWN RRSP;
-# 'tfsa' / 'tfsa_spouse' are the primary / spouse TFSA; 'fhsa' is the primary
-# adult's FHSA (slot 0) -- exactly the accounts the old flat rrsp_balance /
+# 'tfsa' / 'tfsa_spouse' are the primary / spouse TFSA; 'fhsa' is the first
+# FHSA owner's account (slot 0, #602) -- exactly the accounts the old flat rrsp_balance /
 # tfsa_primary_balance / tfsa_spouse_balance / fhsa_balance named.
 _RESERVE_HOST_ADULT_STORE = {
     'rrsp': ('adult_rrsp', 0, 'own'),
@@ -1306,13 +1306,10 @@ class SimState:
 
         # Issue #700/#643/#704: seed the per-adult FHSA / LIRA / LIF stores.
         #
-        # FHSA slot 0 drives the still-single-slot compute and is byte-identical
-        # to the old singleton: _fhsa_household routed the household FHSA
-        # (whichever adult owns it) into one pot, and it lands here keyed by the
-        # primary id. A SECOND adult's FHSA is now representable (#704 --
-        # input_contract's dual-owner refusal relaxed); when BOTH adults own one
-        # the spouse's gets slot 1 and the ``fhsa`` rule steps it on its own (#893,
-        # #586). Attributing a sole FHSA owned by the spouse to them is DEFERRED.
+        # FHSA slot 0 drives the still-single-slot compute; it is the first OWNER's
+        # account, so the spouse's when only the spouse has one (#602). When both
+        # adults own one, the spouse's gets slot 1 and the ``fhsa`` rule steps it
+        # on its own (#893, #586). With no owner, the primary keeps an empty entry.
         def _member_fhsa(m: dict, key: str):
             """Explicit presence, never `or` (DP#32): a real 0 is not absence."""
             if key in m:
@@ -1320,16 +1317,17 @@ class SimState:
                 return 0 if v is None else v
             return 0
 
+        primary_owns_fhsa = ('fhsa_balance' in primary) or ('fhsa_room_accumulated' in primary)
+        spouse_owns_fhsa = spouse and (('fhsa_balance' in spouse) or ('fhsa_room_accumulated' in spouse))
+        first_fhsa_owner = spouse if spouse_owns_fhsa and not primary_owns_fhsa else primary
         adult_fhsa: dict = {}
         if primary:
-            adult_fhsa[primary.get('id', primary.get('role'))] = {
+            adult_fhsa[first_fhsa_owner.get('id', first_fhsa_owner.get('role'))] = {
                 'balance': fhsa_balance_val,
                 'room': fhsa_room_val,
                 'lifetime_used': 0.0,
                 'lifetime_limit': v if (v := primary.get('fhsa_lifetime_limit')) is not None else _fhsa_lifetime,
             }
-        primary_owns_fhsa = ('fhsa_balance' in primary) or ('fhsa_room_accumulated' in primary)
-        spouse_owns_fhsa = spouse and (('fhsa_balance' in spouse) or ('fhsa_room_accumulated' in spouse))
         if spouse_owns_fhsa and primary_owns_fhsa:
             adult_fhsa[spouse.get('id', spouse.get('role'))] = {
                 'balance': _member_fhsa(spouse, 'fhsa_balance'),
@@ -1339,13 +1337,17 @@ class SimState:
             }
 
         # LIRA/LIF: one household account today (config.lira_data), so a single
-        # primary-keyed slot -- the birth_year fallback is the primary's, so the
-        # account is conceptually the primary's. A second adult's LIRA/LIF and
-        # its 2-owner conversion mechanics are DEFERRED (Step 4 follow-up).
+        # slot, stored under the spouse when it names them as its owner (#602)
+        # and under the primary otherwise. The birth-year fallback is the
+        # primary's either way; only a hand-written config can reach it. A second
+        # adult's LIRA/LIF and its 2-owner conversion mechanics are DEFERRED
+        # (Step 4 follow-up).
         adult_lira: dict = {}
         adult_lif: dict = {}
         if primary:
-            _pid = primary.get('id', primary.get('role'))
+            _lira_owner = (spouse if spouse and lira_cfg.get('owner') == spouse.get('id', spouse.get('role'))
+                           else primary)
+            _pid = _lira_owner.get('id', _lira_owner.get('role'))
             adult_lira[_pid] = {
                 'balance': lira_cfg.get('balance', 0),
                 # DP#32/#621: an explicit `lira.birth_year: 0` is bad data but

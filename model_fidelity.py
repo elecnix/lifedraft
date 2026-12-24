@@ -1828,8 +1828,9 @@ register(Approximation(
              "owns the account"),
     biased_figure='retirement tax and OAS recovery, and every balance that follows from them',
     direction=Direction.UNKNOWN,
-    detail=("The household holds one locked-in pot, which does not record its owner. "
-            "The forced minimum (rules_registered_plans._LIF_OWNER) and any further draw "
+    detail=("The household holds one locked-in pot. The engine knows its owner when one "
+            "adult owns it, but the tax rules don't use that yet. The forced minimum "
+            "(rules_registered_plans._LIF_OWNER) and any further draw "
             "are taxed on the first adult's brackets. When the other adult owns it, the "
             "error can go either way: it depends on each adult's tax bracket and Old Age "
             "Security recovery."),

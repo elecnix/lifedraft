@@ -404,7 +404,7 @@ def rebuild_adult_tfsa(prior_adult_tfsa: dict, *, primary_balance: float,
 
 def adult_fhsa_slot(canada: dict, index: int) -> dict:
     """The ``index``-th adult's FHSA entry as a dict with every field defaulted
-    (0=primary drives the compute). A missing slot reads as an empty FHSA with
+    (0=first owner drives the compute). A missing slot reads as an empty FHSA with
     the module's lifetime limit (DP#32: a real absence, mirroring the old
     ``canada.get('fhsa_lifetime_limit', _canada_fhsa_limits()[2])``)."""
     entries = list(canada.get('adult_fhsa', {}).values())
@@ -516,7 +516,7 @@ def adult_lif_total(canada: dict) -> float:
 
 
 def adult_lira_slot(canada: dict, index: int) -> dict:
-    """The ``index``-th adult's LIRA entry with every field defaulted (0=primary
+    """The ``index``-th adult's LIRA entry with every field defaulted (0=owner
     drives the single-slot conversion compute). Absence mirrors the old
     ``lira_*`` defaults (federal / 6% / no election)."""
     entries = list(canada.get('adult_lira', {}).values())
@@ -534,7 +534,7 @@ def adult_lira_slot(canada: dict, index: int) -> dict:
 
 
 def adult_lif_slot(canada: dict, index: int) -> dict:
-    """The ``index``-th adult's LIF entry with every field defaulted (0=primary
+    """The ``index``-th adult's LIF entry with every field defaulted (0=owner
     drives the single-slot conversion compute)."""
     entries = list(canada.get('adult_lif', {}).values())
     if 0 <= index < len(entries):

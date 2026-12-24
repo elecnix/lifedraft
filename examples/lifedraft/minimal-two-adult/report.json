@@ -234,7 +234,7 @@
       },
       {
         "biased_figure": "retirement tax and OAS recovery, and every balance that follows from them",
-        "detail": "The household holds one locked-in pot, which does not record its owner. The forced minimum (rules_registered_plans._LIF_OWNER) and any further draw are taxed on the first adult's brackets. When the other adult owns it, the error can go either way: it depends on each adult's tax bracket and Old Age Security recovery.",
+        "detail": "The household holds one locked-in pot. The engine knows its owner when one adult owns it, but the tax rules don't use that yet. The forced minimum (rules_registered_plans._LIF_OWNER) and any further draw are taxed on the first adult's brackets. When the other adult owns it, the error can go either way: it depends on each adult's tax bracket and Old Age Security recovery.",
         "direction": "unknown",
         "id": "lif_taxed_as_the_first_adults",
         "issue": "#602",
@@ -267,8 +267,8 @@
     }
   ],
   "projection": {
-    "full_report_bytes": 15954182,
-    "full_report_digest": "sha256:249a1dcc2f1e7c5e414ebe9e0d66416602f05a17a694e47170707e763cc9918d",
+    "full_report_bytes": 15954238,
+    "full_report_digest": "sha256:f8c6dc7328563dcfc7b8828affb098059d65cba306e9851e7af3a16c081b7a49",
     "function": "tools/examples.py::project_report",
     "key_year_columns": [
       "year",

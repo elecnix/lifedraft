@@ -734,7 +734,12 @@ def map_account_pots(doc: Dict, as_of: str) -> tuple:
         # calendar-year boundary, so derive the election year from it.
         conversion_year = (int(first_conversion_date[:4])
                            if first_conversion_date else None)
+        # Issue #602: whose account it is. The engine stores a spouse's under the
+        # spouse and any other under the primary. Two owners pooled into one LIRA
+        # have no single owner to name.
+        owners = {a["owner"] for a in lira_accounts}
         lira_cfg = {
+            **({"owner": first["owner"]} if len(owners) == 1 else {}),
             "balance": sum(a["balance"]["amount"] for a in lira_accounts),
             "birth_year": first_birth_year,
             "jurisdiction": first["lira"]["jurisdiction"],
