@@ -32,7 +32,7 @@ Usage:
 import math
 
 from tax_data import default_tax_provider
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Optional
 # DP#25 (issue #332): import from the canonical data/config layer, not the
 # simulation engine. YearResult and SimulationConfig are both defined in
@@ -197,6 +197,10 @@ def objective_cfg(config: SimulationConfig) -> Dict:
     }
 
 
+# A reserve set aside in one of these is taxed at death like the rest of the account.
+_TAXED_RESERVE_HOSTS = ('rrsp', 'fhsa', 'fhsa_spouse')
+
+
 def _net_benefit_estate(results: List[YearResult], cfg: Dict):
     """The terminal ``EstateResult`` compute_net_benefit prices its registered
     and SM-sleeve legs from, or ``None`` when there is nothing to price
@@ -270,6 +274,13 @@ def _net_benefit_estate(results: List[YearResult], cfg: Dict):
     _precomputed = (cfg.get('_precomputed_estate_result')
                     if cfg.get('_precomputed_estate_for') is results
                     else None)
+    # This score counts an FHSA, and a reserve set aside in an RRSP or an FHSA,
+    # at face value. The estate taxes them (#774).
+    if (final.primary_fhsa + final.spouse_fhsa > 0.0
+            or final.emergency_reserve_held_in in _TAXED_RESERVE_HOSTS):
+        results = results[:-1] + [replace(
+            final, primary_fhsa=0.0, spouse_fhsa=0.0, emergency_reserve_balance=0.0)]
+        _precomputed = None
     if _precomputed is not None:
         return _precomputed
     return _compute_estate(**_estate_call_args(results, cfg))
@@ -482,6 +493,7 @@ _UNDECLARED_ESTATE_DEFAULTS = {
     'spousal_rollover': True,          # what the old docstring CLAIMED it did
     'primary_dies_first': True,
     'registered_rolled_fraction': 0.0,  # ...but what the old code actually DID:
+    'fhsa_rolled_fraction': 0.0,
     'non_reg_rolled_fraction': 0.0,     # two separate returns (see estate.py)
     'tfsa_successor_holder': True,
     'non_reg_primary_share': 0.5,       # the hardcoded 50/50 guess
@@ -852,10 +864,14 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     # spouse's RRSP + spousal RRSP) map, via the couple/plan mapper, onto the
     # death-ordered pair of returns -- byte-identical to the old first/second
     # split (a multi-generation household would assemble a longer list here).
+    held_in, reserve = final.emergency_reserve_held_in, final.emergency_reserve_balance
     members = _couple_terminal_returns(
-        registered_primary=final.primary_rrsp + final.lif_balance + final.lira_balance,
+        registered_primary=(final.primary_rrsp + final.lif_balance + final.lira_balance
+                            + (reserve if held_in == 'rrsp' else 0.0)),
         registered_spouse=final.spouse_rrsp + final.spousal_rrsp,
         plan=plan,
+        fhsa_primary=final.primary_fhsa + (reserve if held_in == 'fhsa' else 0.0),
+        fhsa_spouse=final.spouse_fhsa + (reserve if held_in == 'fhsa_spouse' else 0.0),
     )
     resp_args = {}
     if final.resp_balance > 0.0:
@@ -875,6 +891,8 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
         'non_reg_acb': final.non_reg_acb,
         'house_equity': house_equity,
         'debts': other_debt,
+        'cash': (final.deposit_product_balance
+                 + (0.0 if held_in in _TAXED_RESERVE_HOSTS else reserve)),
         'brackets': brackets,
         'plan': plan,
         # Issue #1031: the Smith-Manoeuvre investment SLEEVE -- a leveraged

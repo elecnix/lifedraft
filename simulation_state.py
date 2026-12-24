@@ -36,7 +36,8 @@ from datetime import date as _date
 from typing import Dict, List, Optional, Tuple
 from copy import deepcopy
 
-from owned_accounts import OwnedAccounts
+from member_config import find_member_by_role
+from owned_accounts import Group, Kind, OwnedAccounts
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #688: reserve sizing is pure, jurisdiction-agnostic arithmetic and
@@ -822,6 +823,26 @@ def _carve_from_canada(held_in: str, canada_state: dict, amount: float) -> None:
     entries = list(canada_state.get(store_key, {}).values())
     if index < len(entries):
         entries[index][bal_field] -= amount
+
+
+def _fhsa_and_reserve_owners(state: 'SimState', config: SimulationConfig):
+    """Whose FHSA is whose, and which account holds the reserve (#774).
+
+    ``emergency_reserve_held_in`` says 'fhsa' for the first owner's account. That
+    can be the spouse's, which is reported as 'fhsa_spouse'.
+    """
+    spouse = find_member_by_role(config.family_members, 'spouse')
+    spouse_id = None if spouse is None else spouse.get('id', 'spouse')
+    by_role = {'primary': 0.0, 'spouse': 0.0}
+    held_in, first = config.emergency_reserve_held_in, True
+    for account in OwnedAccounts.from_state(state, config).each(Group.COUPLE, Kind.FHSA):
+        for person, share in account.owners:
+            role = 'spouse' if person == spouse_id else 'primary'
+            by_role[role] += account.balance * share
+            if first and held_in == 'fhsa' and role == 'spouse':
+                held_in = 'fhsa_spouse'
+            first = False
+    return by_role, held_in
 
 
 def _property_equity_for_year(prop: Dict, cal_year: int, start_year: int) -> float:
@@ -2820,6 +2841,7 @@ def simulate_year_pure(
         _property_equity_for_year(prop, cal_year, config.start_year)
         for prop in config.properties)
     total_fhsa = ws.new_fhsa_bal + sum(e['balance'] for e in ws.new_further_fhsa.values())
+    fhsa_by_role, reserve_held_in = _fhsa_and_reserve_owners(new_state, config)
     total_assets = total_rrsp + total_tfsa + resp_total + ws.new_nonreg_bal + total_fhsa + (ws.new_sm_investment if use_readvanceable else 0) + ws.new_lira_balance + ws.new_lif_balance + ws.new_emergency_reserve + ws.new_deposit_product_balance + property_equity_total
     total_heloc_all = ws.new_sm_heloc + ws.new_heloc_balance
     # Issue #689: the credit facility is a SEPARATE liability from the HELOC
@@ -3091,6 +3113,10 @@ def simulate_year_pure(
         emergency_reserve_balance=ws.new_emergency_reserve,
         emergency_reserve_target=ws.emergency_reserve_target,
         emergency_reserve_months_covered=ws.emergency_reserve_months_covered,
+        emergency_reserve_held_in=reserve_held_in,
+        primary_fhsa=fhsa_by_role['primary'],
+        spouse_fhsa=fhsa_by_role['spouse'],
+        deposit_product_balance=ws.new_deposit_product_balance,
         # Issue #689: the revolving credit facility (line_of_credit) --
         # $0/undrawn unless a real #679 shortfall reached it.
         credit_facility_balance=ws.new_credit_facility_balance,

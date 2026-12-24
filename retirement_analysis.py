@@ -208,10 +208,11 @@ def main():
         print(f"\n   · {label}:")
         print(f"       TFSA (tax-free)          {money(est.tfsa)}")
         print(f"       Home equity (exempt)     {money(est.house_equity)}")
-        print(f"       Registered (RRSP/RRIF)   {money(est.registered_gross)}  "
+        print(f"       Registered (RRSP/FHSA)   {money(est.registered_gross)}  "
               f"− death tax {money(est.registered_tax)}")
         print(f"       Non-reg                  {money(est.non_reg_gross)}  "
               f"− cap-gains tax {money(est.non_reg_tax)}")
+        print(f"       Reserve and deposits     {money(est.cash)}")
         print(f"       less debts               {money(-est.debts)}")
         print(f"       ── GROSS ESTATE          {money(est.gross_estate)}")
         print(f"       ── DEATH TAX             {money(-est.total_tax)}  ({est.effective_tax_rate:.1%})")

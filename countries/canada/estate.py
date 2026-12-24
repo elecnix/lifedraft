@@ -130,6 +130,10 @@ class EstatePlan:
             registered pot that actually rolls to the survivor (ITA s.146(8.1)).
             Derived from the household election plus any per-account overrides,
             weighted by balance.
+        fhsa_rolled_fraction: the same, for the first-to-die's FHSA. A surviving
+            spouse can move it to an RRSP or a RRIF without tax (#774). See
+            "Death and FHSAs", Canada Revenue Agency:
+            https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/first-home-savings-account/death-and-fhsas.html
         non_reg_rolled_fraction: the same, for the first-to-die's share of the
             non-registered pot (ITA s.70(6) — capital property rolls at cost).
         tfsa_successor_holder: True = a spouse is named *successor holder* and
@@ -174,6 +178,7 @@ class EstatePlan:
     non_reg_primary_share: float
     primary_dies_first: bool = False
     registered_rolled_fraction: float = 0.0
+    fhsa_rolled_fraction: float = 0.0
     non_reg_rolled_fraction: float = 0.0
     life_insurance_death_benefit: float = 0.0
     taxable_property_fmv: float = 0.0
@@ -228,7 +233,8 @@ class EstatePlan:
 
     def __post_init__(self):
         for name in ('non_reg_primary_share', 'property_primary_share',
-                     'registered_rolled_fraction', 'non_reg_rolled_fraction'):
+                     'registered_rolled_fraction', 'fhsa_rolled_fraction',
+                     'non_reg_rolled_fraction'):
             value = getattr(self, name)
             if not (0.0 <= value <= 1.0):
                 raise EstateInputError(
@@ -256,7 +262,7 @@ class EstateResult:
     """After-tax estate broken out by source (all $ at the projection horizon)."""
     tfsa: float = 0.0                    # passes tax-free (both designations)
     house_equity: float = 0.0            # DESIGNATED principal residence — tax-free
-    registered_gross: float = 0.0        # RRSP/RRIF/LIF/LIRA (both spouses)
+    registered_gross: float = 0.0        # RRSP/RRIF/LIF/LIRA/FHSA (both spouses)
     registered_tax: float = 0.0          # deemed-disposition income tax
     non_reg_gross: float = 0.0           # non-registered FMV
     non_reg_tax: float = 0.0             # capital-gains tax on accrued gains
@@ -272,6 +278,7 @@ class EstateResult:
     # household) -- inert (DP#32).
     sm_investment_gross: float = 0.0     # SM portfolio FMV (separate sleeve)
     sm_investment_tax: float = 0.0       # capital-gains tax on its accrued gain
+    cash: float = 0.0                    # reserve and deposit product: no tax left to pay (#774)
     debts: float = 0.0                   # non-mortgage debt outstanding
     # Issue #489: the terminal RESP balance. It is not a deemed disposition of
     # the deceased's property; it is paid out as EAP, whose taxable portion is
@@ -309,6 +316,7 @@ class EstateResult:
         """Estate before deemed-disposition tax, net of debt."""
         return (self.tfsa + self.house_equity + self.registered_gross
                 + self.resp_gross + self.non_reg_gross + self.sm_investment_gross
+                + self.cash
                 + self.life_insurance
                 + self.taxable_property_gross - self.debts)
 
@@ -528,6 +536,9 @@ class TerminalReturn:
     expressed as N terminal returns rather than a hardcoded two (#705).
 
     Attributes:
+        fhsa: this member's FHSA in dollars. An heir other than the spouse is taxed on
+            all of it. Whose rate applies depends on the heir, so it is added here to
+            the owner's own last income (``fhsa_taxed_at_its_owners_rate``).
         registered: this member's RRSP/RRIF/LIF/LIRA FMV in ABSOLUTE dollars,
             included as ordinary income on their terminal return before any
             rollover reallocation (``compute_estate`` rolls the elected fraction
@@ -545,11 +556,14 @@ class TerminalReturn:
     registered: float = 0.0
     non_reg_share: float = 0.0
     property_share: float = 0.0
+    fhsa: float = 0.0
 
 
 def couple_terminal_returns(*, registered_primary: float,
                             registered_spouse: float,
-                            plan: EstatePlan) -> List[TerminalReturn]:
+                            plan: EstatePlan,
+                            fhsa_primary: float = 0.0,
+                            fhsa_spouse: float = 0.0) -> List[TerminalReturn]:
     """Map a two-adult couple + its ``EstatePlan`` onto the death-ordered list
     of terminal returns ``compute_estate`` consumes.
 
@@ -567,6 +581,9 @@ def couple_terminal_returns(*, registered_primary: float,
     first_registered = registered_primary if plan.primary_dies_first else registered_spouse
     second_registered = registered_spouse if plan.primary_dies_first else registered_primary
 
+    first_fhsa = fhsa_primary if plan.primary_dies_first else fhsa_spouse
+    second_fhsa = fhsa_spouse if plan.primary_dies_first else fhsa_primary
+
     p_share = plan.non_reg_primary_share
     first_share = p_share if plan.primary_dies_first else (1.0 - p_share)
 
@@ -575,10 +592,10 @@ def couple_terminal_returns(*, registered_primary: float,
 
     return [
         TerminalReturn(registered=first_registered, non_reg_share=first_share,
-                       property_share=prop_first_share),
+                       property_share=prop_first_share, fhsa=first_fhsa),
         TerminalReturn(registered=second_registered,
                        non_reg_share=1.0 - first_share,
-                       property_share=1.0 - prop_first_share),
+                       property_share=1.0 - prop_first_share, fhsa=second_fhsa),
     ]
 
 
@@ -614,6 +631,7 @@ def compute_estate(*, members: Sequence[TerminalReturn],
                    sm_investment_acb: float = 0.0,
                    qc_carry_forward: float = 0.0,
                    qc_provincial_brackets: Optional[list] = None,
+                   cash: float = 0.0,
                    resp_balance: float = 0.0,
                    resp_eap_taxable_portion: Optional[float] = None,
                    resp_eap_tax_rate: Optional[float] = None) -> EstateResult:
@@ -664,6 +682,8 @@ def compute_estate(*, members: Sequence[TerminalReturn],
             (the taxable capital gains on the non-reg + SM pots), so the
             carry-forward is applied against it here, in death order, up to
             each return's investment income (#1035). 0.0 -> byte-identical.
+        cash: the emergency reserve and a deposit product, when no tax is due on them
+            at death (#774).
         resp_balance: terminal RESP balance, priced as EAP-taxable (#489):
             ``resp_balance x resp_eap_taxable_portion x resp_eap_tax_rate``.
             Both rates are REQUIRED when the balance is positive -- a
@@ -824,6 +844,7 @@ def compute_estate(*, members: Sequence[TerminalReturn],
     # everything carried lands on their own return.
     n = len(members)
     reg_carried = members[0].registered
+    fhsa_carried = members[0].fhsa
     nr_share_carried = members[0].non_reg_share
     prop_share_carried = members[0].property_share
 
@@ -837,7 +858,8 @@ def compute_estate(*, members: Sequence[TerminalReturn],
     for i in range(n):
         if i < n - 1:
             reg_rolled = reg_carried * plan.registered_rolled_fraction
-            reg_on_return = reg_carried - reg_rolled
+            fhsa_rolled = fhsa_carried * plan.fhsa_rolled_fraction
+            reg_on_return = reg_carried - reg_rolled + (fhsa_carried - fhsa_rolled)
             nr_rolled = nr_share_carried * plan.non_reg_rolled_fraction
             nr_share_on_return = nr_share_carried - nr_rolled
             prop_rolled = prop_share_carried * plan.non_reg_rolled_fraction
@@ -845,10 +867,11 @@ def compute_estate(*, members: Sequence[TerminalReturn],
 
             nxt = members[i + 1]
             reg_carried = nxt.registered + reg_rolled
+            fhsa_carried = nxt.fhsa + fhsa_rolled
             nr_share_carried = nxt.non_reg_share + nr_rolled
             prop_share_carried = nxt.property_share + prop_rolled
         else:
-            reg_on_return = reg_carried
+            reg_on_return = reg_carried + fhsa_carried
             nr_share_on_return = nr_share_carried
             prop_share_on_return = prop_share_carried
 
@@ -861,7 +884,7 @@ def compute_estate(*, members: Sequence[TerminalReturn],
         cca_recapture_tax += rec
         qc_carryforward_relief += relief
 
-    registered_gross = sum(m.registered for m in members)
+    registered_gross = sum(m.registered + m.fhsa for m in members)
 
     resp_tax = resp_eap_tax(resp_balance, resp_eap_taxable_portion,
                             resp_eap_tax_rate)
@@ -875,6 +898,7 @@ def compute_estate(*, members: Sequence[TerminalReturn],
         non_reg_tax=non_reg_tax,
         sm_investment_gross=sm_investment_fmv,
         sm_investment_tax=sm_tax,
+        cash=cash,
         debts=debts,
         resp_gross=resp_balance,
         resp_tax=resp_tax,
