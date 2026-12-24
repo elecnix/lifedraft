@@ -209,8 +209,8 @@ def _unchecked_notes(rows: List[Dict], verdict: str, key: str) -> List[str]:
 
 
 def _html_code(text: str) -> str:
-    """The reasons quote field names in backticks; HTML wants ``<code>``."""
-    return re.sub(r"`([^`]*)`", r"<code>\1</code>", text)
+    """Text as it was typed, with the field names it quotes in backticks as code."""
+    return re.sub(r"`([^`]*)`", r"<code>\1</code>", escape(text, quote=False))
 
 
 # Issue #758: the runway rendering is ONE spelling (DP#9), in runway.py;

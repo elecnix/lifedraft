@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import input_contract
+import model_fidelity
 from countries.canada.rate_model import RatePath, RateStep
 from countries.canada.strategies import STRATEGY_BALANCED
 import sweep
@@ -237,6 +238,25 @@ def test_scenarios_that_share_a_label_each_keep_their_note(reports):
     text = rendered["MarkdownReport"]
     assert text.count(f"Same: {LIMIT}") == ruined
     assert text.count(": NOT CHECKED") == len(rows) - ruined
+
+
+def test_a_note_prints_a_label_with_special_characters_as_typed(reports):
+    """Field names in the same note still print as code."""
+    def change(doc):
+        for scenario in doc["decisions"]["income"]:
+            scenario["label"] = "Pay < rent & fees"
+    _, _, rendered = reports(flows=[_flow(-9_000_000)], change=change)
+    text = rendered["HtmlReport"]
+    assert f"Pay &lt; rent &amp; fees: {LIMIT}" in text
+    assert f"Pay < rent & fees: {LIMIT}" not in text
+    assert "<code>household_budget.annual_living_costs</code>" in text
+
+
+def test_a_finding_with_special_characters_prints_as_typed(reports, monkeypatch):
+    finding = "`a_field` is < 5 & > 2"
+    monkeypatch.setattr(model_fidelity.Approximation, "findings_for", lambda *_: [finding])
+    _, _, rendered = reports()
+    assert "<code>a_field</code> is &lt; 5 &amp; &gt; 2" in rendered["HtmlReport"]
 
 
 def test_a_single_figure_says_that_costs_are_missing():
