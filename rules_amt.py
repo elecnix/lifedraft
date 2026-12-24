@@ -125,6 +125,9 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         quebec_abatement_amount,
         quebec_tax,
     )
+    from countries.canada.provinces.quebec.quebec_credits import (
+        quebec_worker_deduction,
+    )
 
     province = ctx.config.province
     year = ctx.calendar_year
@@ -239,7 +242,16 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     qc_recovered = 0.0
     qc_room = 0.0
     if province in ('quebec', 'qc'):
-        regular_qc = quebec_tax(taxable_income, year, provider)
+        # Issue #341: regular Quebec tax takes the deduction for workers, one
+        # per working adult, each against their own salary and its own cap.
+        worker_deductions = sum(
+            quebec_worker_deduction(income, year, provider)
+            for income, retired in (
+                (ctx.primary_income_pre, ctx.primary_retired),
+                (ctx.spouse_income_pre, ctx.spouse_retired))
+            if not retired)
+        regular_qc = quebec_tax(
+            max(0.0, taxable_income - worker_deductions), year, provider)
         imr = compute_quebec_imr(
             regular_qc_tax=regular_qc,
             adjusted_income=tax['adjusted_income'],

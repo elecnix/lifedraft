@@ -22,8 +22,9 @@ from strategy import AllocationStrategy
 
 # One year of a 40,000 loan at 3%, paid 700 a month.
 LOAN_AFTER_ONE_YEAR = 40_000.0 * 1.03 - 12 * 700.0
-# 2,640 of credit on 12,000 of tuition, less the 2,100 of tax it offsets.
-TUITION_CREDIT_LEFT = 540.0
+# 2,640 of credit on 12,000 of tuition, less the 1,974 of tax it offsets (the
+# Quebec deduction for workers, #341, takes 900 off the 15,000 Quebec base).
+TUITION_CREDIT_LEFT = 666.0
 
 ALL_NON_REGISTERED = AllocationStrategy(
     name='non_registered', spousal_splitting=False, rrsp_pct=0.0, spousal_rrsp_pct=0.0,

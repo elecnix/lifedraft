@@ -1564,7 +1564,12 @@ def test_simulate_sabotage_hand_edited_report_json_number_fails(tmp_path, sim_re
     engine_value = json.loads(sim_regenerated[0])["terminal"]["total_assets"]
     edited_value = json.loads(edited)["terminal"]["total_assets"]
     assert edited_value != engine_value
-    assert repr(edited_value) in problems[0] and repr(engine_value) in problems[0]
+    # The diff quotes the file's own text, which need not be how Python
+    # would print the edited float.
+    edited_text = re.compile(r"[\d.]+").match(edited, digit).group()
+    # The near comparison used off the canonical Python prints parsed floats.
+    assert edited_text in problems[0] or repr(edited_value) in problems[0]
+    assert repr(engine_value) in problems[0]
     assert "lifedraft/single-run-two-adult/report.json differs" in problems[0]
     assert "Never hand-edit a report" in problems[0]
     assert "tools/examples.py regen examples/lifedraft/single-run-two-adult" in problems[0]
