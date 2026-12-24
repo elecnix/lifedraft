@@ -1,0 +1,80 @@
+"""Issue #717: the yearly check on forced withdrawals took rounding for lost money.
+
+One Monte Carlo path of the two-adult example grows to quadrillions of dollars,
+where a floating-point number is no longer exact to the dollar. The check
+allowed $1 at any size, so compare-scenarios stopped before writing its files.
+"""
+
+import csv
+import sys
+from pathlib import Path
+
+import pytest
+
+import simulate
+from test_issue_601_lif_minimum_reaches_household import START, _run
+from trajectory_invariants import run_invariant
+
+EXAMPLE = (Path(__file__).resolve().parent.parent
+           / "examples/lifedraft/minimal-two-adult/input.json")
+
+
+def _breaches(results):
+    return run_invariant("forced_withdrawals_accounted", results, {"start_year": START})
+
+
+def _gaps(results):
+    return [abs(r.forced_rrif_withdrawal + r.lif_withdrawal - r.forced_withdrawal_tax
+                - r.forced_withdrawal_to_spending - r.forced_withdrawal_reinvested)
+            for r in results]
+
+
+def test_the_two_adult_example_finishes_with_every_monte_carlo_path(
+        tmp_path, monkeypatch, capsys):
+    """The whole command with its default 500 paths a plan. Only the grid is cut,
+    to the plans around the best one: ranking all 4,320 takes over ten minutes."""
+    build = simulate.build_all_overlays
+
+    def around_the_best(*args, **options):
+        kept = [c for c in build(*args, **options)
+                if c["overlay"].label.startswith(
+                    "Primary promoted to director | Renewal: 3-year fixed | ")
+                and c["overlay"].cash_out == 100_000
+                and c["overlay"].resp_cash_out == 0
+                and c["overlay"].use_readvanceable]
+        assert len(kept) >= 3, "Monte Carlo tests the three best plans"
+        return kept
+
+    monkeypatch.setattr(simulate, "build_all_overlays", around_the_best)
+    exported = tmp_path / "ranking.csv"
+    monkeypatch.setattr(sys, "argv", ["compare-scenarios", "--input", str(EXAMPLE),
+                                      "--csv", str(exported)])
+    simulate.main()
+
+    printed = capsys.readouterr().out
+    assert "MONTE CARLO: 500 stochastic paths" in printed
+    assert "LEVERAGE RISK SUMMARY" in printed
+    with open(exported, newline="") as f:
+        assert len(list(csv.DictReader(f))) >= 3
+
+
+def test_rounding_in_very_large_balances_is_not_lost_money():
+    """The run checks itself: before #717 it raised InvariantBreachedError."""
+    results = _run(1e18 / 7, non_reg=1e18 / 3)
+    assert max(_gaps(results)) > 1.0, "no rounding above $1, so this proves nothing"
+    assert _breaches(results) == []
+
+
+def test_a_real_loss_in_very_large_balances_is_still_caught():
+    results = _run(1e18 / 7, non_reg=1e18 / 3)
+    results[3].forced_withdrawal_reinvested *= 1 - 1e-6
+    assert [v.year for v in _breaches(results)] == [START + 3]
+
+
+@pytest.mark.parametrize("non_reg", [0.0, 50_000_000.0])
+def test_two_dollars_missing_from_ordinary_amounts_are_caught(non_reg):
+    results = _run(non_reg=non_reg)
+    assert _breaches(results) == []
+    assert results[3].forced_withdrawal_tax > 2
+    results[3].forced_withdrawal_tax -= 2
+    assert [v.year for v in _breaches(results)] == [START + 3]
