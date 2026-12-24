@@ -17,8 +17,9 @@ import pytest
 
 import input_contract
 import simulate
+from config_access import mortgage_owed, owns_home
 from contract_errors import ContractAdaptationError
-from output_plugins import HtmlReport
+from output_plugins import HtmlReport, JsonReport, MarkdownReport, TextReport
 from report_fields import MissingReportField
 from scenario_discovery import discover_anchors
 from test_compare_scenarios_ranking import _doc
@@ -121,6 +122,8 @@ def test_no_output_shows_a_home_the_household_does_not_own(command):
     assert _NO_HOME in run.printed
     for figure in ("House:", "Mortgage: $", "LTV:", "OPTIMAL REFINANCE LEVEL"):
         assert figure not in run.printed
+    for anchor in ("mortgage", "refinance", "mortgage_structure"):
+        assert f"\n  {anchor}: []\n" in run.printed
     table = run.printed.split("ALL COMBINATIONS", 1)[1]
     plan, = (line for line in table.splitlines() if line.startswith("  1   "))
     assert "—" in plan and "%" not in plan
@@ -134,6 +137,36 @@ def test_no_output_shows_a_home_the_household_does_not_own(command):
                    "Existing HELOC Margin", "Optimal Refinance Level", "<td>0.0%</td>"):
         assert figure not in run.html
     assert "<td>—</td>" in run.html
+
+
+def test_the_other_reports_show_no_home_either(command):
+    run = command("renter")
+    for report in (TextReport, MarkdownReport):
+        page = report(run.rows, run.cfg).render()
+        assert _NO_HOME in page and "—" in page
+        for figure in ("House $", "House Value", "Current Mortgage", "Margin Available",
+                       "Min LTV", "Min Loan-to-Value"):
+            assert figure not in page
+
+    data = json.loads(JsonReport(run.rows, run.cfg).render())
+    for figure in ("house_value", "mortgage_balance", "margin_available", "ltv_current",
+                   "cash_out_80", "min_cashout", "min_ltv"):
+        assert data["situation"][figure] is None, figure
+    assert {best["ltv"] for best in data["category_bests"]} == {None}
+
+
+def test_the_default_plans_need_no_home(command):
+    """``enumerate_overlays`` is the grid that runs when nothing is declared."""
+    plans = simulate.enumerate_overlays(command("renter").cfg)
+    assert plans
+    assert {(plan.cash_out, plan.ltv) for plan in plans} == {(0.0, None)}
+    assert not any("Take out" in plan.label or "None" in plan.label for plan in plans)
+
+
+@pytest.mark.parametrize("cfg", [{}, {"property": {}}, {"property": {"house_value": 0}}])
+def test_a_config_with_no_home_value_has_no_home(cfg):
+    assert not owns_home(cfg)
+    assert mortgage_owed(cfg) == 0
 
 
 def test_options_that_need_a_home_are_named_and_not_ranked(command):
@@ -234,5 +267,12 @@ def test_declared_and_discovered_refinances_are_kept_as_they_are(command):
 def test_report_refuses_a_home_row_with_no_loan_to_value(command):
     run = command("outright")
     row = {key: value for key, value in run.rows[0].items() if key != "ltv"}
-    with pytest.raises(MissingReportField, match="ltv"):
-        HtmlReport([row], run.cfg).render()
+    page = HtmlReport([row], run.cfg)
+    for render in (page.render, lambda: page._render_result_rows([row])):
+        with pytest.raises(MissingReportField, match="ltv"):
+            render()
+
+
+def test_a_mortgaged_homes_loan_to_value_counts_the_mortgage(command):
+    run = command("mortgaged_no_option")
+    assert {round(row["ltv"], 4) for row in run.rows} == {round(340_000 / 650_000, 4)}
