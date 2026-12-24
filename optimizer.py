@@ -505,6 +505,25 @@ class Optimizer:
             portfolio=portfolio,
         )
 
+    @staticmethod
+    def _check_runnable(config: SimulationConfig) -> None:
+        """Refuse what ``FamilySimulation.run()`` refuses: a dated declaration
+        this annual fold would never apply (#488, #513, #376).
+
+        ``_run_simulation`` calls it for each candidate. A mode that folds the
+        years itself, or scores a failed candidate as -inf, also calls it once
+        before its search, so the refusal reaches the caller."""
+        from countries.canada.moving_expenses import check_moving_expenses_runnable
+        from declared_contributions import check_declared_contributions_runnable
+        check_declared_contributions_runnable(
+            config.registered_contributions, config.start_year,
+            config.projection_years, 'annual')
+        check_loan_prepayments_runnable(
+            config.loan_prepayments, config.start_year, config.projection_years)
+        check_moving_expenses_runnable(
+            config.family_members, config.start_year,
+            config.projection_years, config.living_costs)
+
     def _run_simulation(self, config: SimulationConfig,
                         strategy: AllocationStrategy,
                         use_readvanceable: bool = False,
@@ -542,14 +561,7 @@ class Optimizer:
         # ``initial_state_for_run`` -- the same one FamilySimulation.__init__
         # and DPOptimizer use -- so this engine cannot drift from theirs on
         # what "the opening state" is.
-        # Issue #488: the same declared-contribution guard FamilySimulation.run()
-        # applies (this engine folds the same annual step).
-        from declared_contributions import check_declared_contributions_runnable
-        check_declared_contributions_runnable(
-            config.registered_contributions, config.start_year,
-            config.projection_years, 'annual')
-        check_loan_prepayments_runnable(
-            config.loan_prepayments, config.start_year, config.projection_years)
+        self._check_runnable(config)
         state = initial_state_for_run(config, lump_sum)
         ctx = self._build_context(config, strategy, use_readvanceable, deduct_later,
                                    lump_sum, state)

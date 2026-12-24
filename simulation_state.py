@@ -2225,6 +2225,8 @@ class YearInputs:
     # estate.tax_on_capital_gain_at_death's ``other_income`` argument).
     primary_taxable_income: float = 0.0
     spouse_taxable_income: float = 0.0
+    # Issue #376: both spouses' moving-expense deduction this year (AMT base).
+    moving_expenses_deducted: float = 0.0
 
 
 def _build_year_inputs(allocations: Dict[str, float],
