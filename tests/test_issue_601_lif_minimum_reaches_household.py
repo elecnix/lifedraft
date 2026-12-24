@@ -43,7 +43,8 @@ def _run(lif=500_000.0, *, spending=1_000.0, pension=40_000.0, tfsa=0.0,
             {'role': 'spouse', 'gross_income': 0, 'birth_year': spouse_birth_year,
              'retirement_age': 65, 'cpp_monthly_estimated': 0,
              'pension_income_annual': 0, **fhsa}],
-        portfolio_data={'non_registered_balance': non_reg},
+        portfolio_data={'accounts': {'non_reg': {'balance': non_reg,
+                                                 'cost_basis': non_reg}}},
         retirement_data={'spending_target': spending, 'oas_annual_max': 0},
         **overrides)
     return FamilySimulation(cfg, strategy=strategy).run()
