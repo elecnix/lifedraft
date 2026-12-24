@@ -184,27 +184,15 @@ class TestAssetLocationSummary(unittest.TestCase):
 # scipy_optimizer.py — lines 103-104, 110-113 (ImportError fallback)
 # ═══════════════════════════════════════
 
-class TestScipyImportErrorFallback(unittest.TestCase):
-    def test_fallback_grid_search_path(self):
-        """When scipy is unavailable, falls back to grid search (lines 110-113)."""
+class TestScipyErrors(unittest.TestCase):
+    def test_an_error_that_is_not_a_refused_loan_stops_the_search(self):
+        """Scoring it as the worst loan would hide a bug behind a result."""
         cfg = SimulationConfig(projection_years=3, house_value=600000,
                                mortgage_balance=200000)
-        opt = ScipyOptimizer(cfg, optimize_vars=['ltv'])
-        # Simulate ImportError by patching
+        opt = ScipyOptimizer(cfg)
         with patch.object(opt, '_run_simulation', side_effect=RuntimeError("test")):
-            try:
-                results = opt.optimize()
-                self.assertGreaterEqual(len(results), 0)
-            except Exception:
-                pass  # May fail without scipy; coverage of the fallback path matters
-
-    def test_nege_objective_returns_inf_on_error(self):
-        """neg_objective returns +inf on simulation error → minimizer avoids."""
-        cfg = SimulationConfig(projection_years=3, house_value=600000)
-        opt = ScipyOptimizer(cfg, optimize_vars=['ltv'])
-        bounds, x0, names = opt._setup_variables()
-        self.assertEqual(len(bounds), 1)
-        self.assertEqual(names, ['ltv'])
+            with self.assertRaisesRegex(RuntimeError, "test"):
+                opt.optimize()
 
 
 # ═══════════════════════════════════════

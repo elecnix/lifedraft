@@ -459,9 +459,8 @@ def test_grid_optimizer_scores_with_objective_cfg():
 
 
 def test_scipy_optimizer_scores_with_objective_cfg():
-    """scipy's candidate loop swallows every exception into -inf, so an arity
-    guard alone cannot see a wrong cfg here -- the spy and a finite best score
-    can."""
+    """An arity guard alone cannot see a wrong cfg here. The spy and a finite
+    best score can."""
     import math
     from scipy_optimizer import ScipyOptimizer
     from countries.canada.strategies import STRATEGY_BALANCED

@@ -186,17 +186,9 @@ class TestGridOptimizerFullLoop(unittest.TestCase):
 # ═════════ scipy_optimizer — lines 103-104, 110-113 ═════════
 
 class TestScipyNegObjective(unittest.TestCase):
-    """Test that neg_objective handles exceptions (line 103-104) and fallback grid."""
-
-    def test_neg_objective_handles_exception(self):
-        """neg_objective returns +inf on exception (so minimizer avoids bad points)."""
-        cfg = SimulationConfig(projection_years=3, house_value=600000, mortgage_balance=200000)
-        opt = ScipyOptimizer(cfg, optimize_vars=['ltv'])
-        bounds, x0, names = opt._setup_variables()
-        self.assertEqual(len(bounds), 1)
+    """The loan-to-value overlay at the levels a grid would try."""
 
     def test_fallback_grid_ltv_levels(self):
-        """Fallback grid tries [0.0, 0.2, 0.4, 0.6, 0.8]."""
         cfg = SimulationConfig(projection_years=3, house_value=600000, mortgage_balance=200000,
                                 refinance_amortization_years=25)  # #655: fabricated round new-loan term
         for ltv in [0.0, 0.2, 0.4, 0.6, 0.8]:

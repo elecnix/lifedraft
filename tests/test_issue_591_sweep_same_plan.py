@@ -398,7 +398,8 @@ def test_optimize_rows_carry_their_own_choices():
                        "deduct_later_options": [True, False]}, MAX_NET_BENEFIT)
     choices = [(r["candidate"].overlay.use_readvanceable,
                 r["candidate"].overlay.deduct_later) for r in rows]
-    assert choices == [(True, True), (True, False), (False, True), (False, False)]
+    current = [c for c, r in zip(choices, rows) if r["cash_out"] == 0]
+    assert current == [(True, True), (True, False), (False, True), (False, False)]
     assert choices == [(r["use_readvanceable"], r["deduct_later"]) for r in rows]
 
 
@@ -408,7 +409,8 @@ def test_optimize_rows_are_swept_as_themselves(evaluated):
     chosen = [r for r in rows if r["label"].startswith("Chosen")]
     evaluated.clear()
     _return_sweep(household, chosen)
-    assert [s["id"] for _, s, _ in evaluated] == ["chosen"]
+    assert chosen
+    assert [s["id"] for _, s, _ in evaluated] == ["chosen"] * len(chosen)
 
 
 def test_exports_name_the_strategy_and_leak_no_object(tmp_path):

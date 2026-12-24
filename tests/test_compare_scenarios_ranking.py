@@ -27,18 +27,22 @@ import pytest
 import input_contract
 import output_paths
 import simulate
+from charge_limits import ChargeLimitExceededError
 from countries.canada.rate_model import build_rate_path
 from objective import OBJECTIVES, objective_cfg
 from return_model import ReturnModel
 from scenario_discovery import discover_anchors
-from scenario_overlay import apply_ltv_overlay
+from scenario_overlay import (
+    ScenarioOverlay, apply_ltv_overlay, max_refinance_ltv, refinance_amortization_fallback)
+import scipy_optimizer
 from scipy_optimizer import ScipyOptimizer
 from simulation_config import SimulationConfig
 from strategy import AllocationStrategy
 from trajectory_invariants import InvariantBreachedError, Violation
 
-_EXAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        "examples", "lifedraft", "minimal-two-adult", "input.json")
+_EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                         "examples", "lifedraft")
+_EXAMPLE = os.path.join(_EXAMPLES, "minimal-two-adult", "input.json")
 
 # Documents, as ``_doc`` options. Each one makes net benefit the wrong answer.
 _INCOME = "max_after_tax_income"
@@ -59,7 +63,13 @@ _LEVERED = {"until_age": 56, "heloc": True}
 
 
 def _doc(*, until_age=62, spending=90_000, objective=None, heloc=False, mortgage=None,
-         obligations=True, returns=None, heloc_drawn=None, refinance=True):
+         obligations=True, returns=None, heloc_drawn=None, heloc_room=50_000,
+         refinance=True, shipped=None):
+    if shipped is not None:  # one of the repository's documents, cut short only
+        with open(os.path.join(_EXAMPLES, shipped, "input.json")) as f:
+            doc = json.load(f)
+        doc["decisions"]["horizon"]["until_age"] = until_age
+        return doc
     with open(_EXAMPLE) as f:
         doc = copy.deepcopy(json.load(f))
     adults = {"p1", "p2"}
@@ -87,7 +97,7 @@ def _doc(*, until_age=62, spending=90_000, objective=None, heloc=False, mortgage
     choices["refinance_options"] = choices["refinance_options"][:1]
     if heloc_drawn is not None:
         line, = (x for x in doc["liabilities"] if x["kind"] == "heloc")
-        line["limit"], line["balance"]["amount"] = heloc_drawn + 50_000, heloc_drawn
+        line["limit"], line["balance"]["amount"] = heloc_drawn + heloc_room, heloc_drawn
     if returns is not None:
         doc["assumptions"]["return_model"] = json.loads(returns)
     if not refinance:
@@ -387,8 +397,8 @@ def _engine_figures(doc, row, objective_name):
     }
 
 
-# A $100,000 mortgage is under the search's 30% starting point, so its optimum
-# refinances; the example's $340,000 is above it, so its optimum does not.
+# A $100,000 mortgage leaves most of the home to borrow against, and the
+# example's $340,000 leaves less than a third of it.
 @pytest.mark.parametrize("mortgage", [100_000, 340_000])
 @pytest.mark.parametrize("objective", [None, "max_after_tax_estate"])
 def test_search_rows_carry_the_engines_figures(compare, mortgage, objective):
@@ -410,11 +420,14 @@ def test_search_rows_carry_the_engines_figures(compare, mortgage, objective):
 
 
 def test_search_row_reports_the_loan_to_value_the_household_has(compare):
-    """A search that ends below the current loan-to-value refinances nothing:
-    the household keeps its mortgage, and the row must say so."""
-    run = compare("--optimize", mortgage=340_000, objective=None, **_LEVERED)
+    """The estate is smallest with the loan this household already has. It keeps
+    its mortgage, after larger loans were scored and lost, and the row and the
+    report must say so."""
+    run = compare("--optimize", mortgage=340_000, objective="min_after_tax_estate",
+                  **_LEVERED)
     row = run.json["results"][0]
     assert row["cash_out"] == 0
+    assert row["refinances_scored"] > 0
     assert row["ltv"] == pytest.approx(340_000 / 650_000)
     assert "NO CASH-OUT" in run.printed
 
@@ -507,9 +520,8 @@ def test_search_never_assumes_a_return_nobody_declared():
 
 def test_the_optimize_command_ranks_a_refinance(tmp_path):
     """The command as a person runs it, in its own process, on a document that
-    declares a crash: whatever the search imports or parses has to work. A
-    search whose every evaluation fails stays at its 30% start, so the
-    refinance has to be another one."""
+    declares a crash: whatever the search imports or parses has to work. The
+    refinance has to be the one that scores best, at the maximum."""
     source, report = tmp_path / "input.json", tmp_path / "r.json"
     source.write_text(json.dumps(_doc(mortgage=130_000, until_age=56, returns=_CRASH)))
     done = subprocess.run(
@@ -527,28 +539,104 @@ def test_the_optimize_command_ranks_a_refinance(tmp_path):
 
 
 def test_search_optimizes_the_declared_objective(compare, searches):
-    """Every search starts at 30% on a home mortgaged at 20%. Net benefit
-    rewards borrowing the most, and an estate that should end near zero rewards
-    not borrowing, so the two objectives pull the searches opposite ways.
-
-    Not proven here: that a search reaches the best loan between those ends. It
-    can stop before it."""
+    """The home is mortgaged at 20%. Net benefit rewards borrowing the most, and
+    an estate that should end near zero rewards not borrowing, so the two
+    objectives pull the searches opposite ways. A fixed grid of loans, scored
+    by the engine, says where each one has to end."""
     household = {"mortgage": 130_000, "until_age": 56}
-    ended, first, report = {}, {}, {}
+    ended, first, report, best = {}, {}, {}, {}
     for objective in (None, "min_after_tax_estate"):
         searches.clear()
         run = compare("--optimize", objective=objective, **household)
         _shows(searches, "any search")
         ended[objective] = [found.optimal_params["ltv"] for found in searches.values()]
         first[objective] = run.json["results"][0]
+        _, scores = _scores_by_loan(run.doc, first[objective])
+        best[objective] = max(scores, key=scores.get)
         report[objective] = _section(run.printed, "OPTIMIZER RESULTS", rule="=" * 120)
     assert min(ended[None]) == pytest.approx(0.80)
     assert first[None]["cash_out"] == pytest.approx(0.80 * 650_000 - 130_000)
     assert "REFINANCE TO 80% LOAN-TO-VALUE" in report[None]
-    assert max(ended["min_after_tax_estate"]) <= 0.20
+    _shows(best == {None: 0.80, "min_after_tax_estate": 0.20},
+           "a best loan at the maximum for net benefit, and at the current one for the estate")
+    assert max(ended["min_after_tax_estate"]) == best["min_after_tax_estate"]
     assert first["min_after_tax_estate"]["cash_out"] == 0
     assert "NO CASH-OUT" in report["min_after_tax_estate"]
     assert "Ranked by min_after_tax_estate" in report["min_after_tax_estate"]
+
+
+def _scores_by_loan(doc, plan):
+    """The engine's score for one plan of the search at each loan of a fixed
+    grid: the loan the household has, then every 5% of the home's value up to
+    80%, and the largest loan its other debts leave, which is rarely a whole
+    step. A loan the engine refuses is left out."""
+    cfg = input_contract.to_internal_config(copy.deepcopy(doc))
+    config = SimulationConfig.from_dict(cfg)
+    name = plan["label"].split(" | ")[0]
+    strategy, = (s for s in discover_anchors(cfg)["strategy"] if s["label"] == name)
+    current = config.mortgage_balance / config.house_value
+    scores = {}
+    levels = {max_refinance_ltv(cfg), *(n / 20 for n in range(1, 17))}
+    for ltv in [current, *sorted(x for x in levels if x > current)]:
+        refinance = {} if ltv == current else {
+            "cash_out": ltv * config.house_value - config.mortgage_balance, "ltv": ltv,
+            "refinance_amortization_years": refinance_amortization_fallback(cfg)}
+        overlay = ScenarioOverlay(
+            label=f"{ltv:.1%}", mortgage_rate=config.mortgage_rate,
+            use_readvanceable=plan["use_readvanceable"],
+            deduct_later=plan["deduct_later"], **refinance)
+        try:
+            scores[ltv] = simulate.evaluate_overlay(
+                cfg, overlay, strategy_alloc=strategy,
+                objective=OBJECTIVES[plan["objective_name"]])["objective_score"]
+        except ChargeLimitExceededError:
+            continue
+    return current, scores
+
+
+# Where each household's best loan is, and a range the search has to end in.
+@pytest.mark.parametrize("household, low, high", [
+    # It owes 52.3%, more than the old 30% start, and the maximum scores best.
+    ({"mortgage": 340_000, "until_age": 56}, 0.79, 0.80),
+    # It owes 15.4%. The estate is smallest around 25%, between the loan it has
+    # and the old start.
+    ({"mortgage": 100_000, "objective": "min_after_tax_estate", **_LEVERED}, 0.20, 0.30),
+    # It owes 15.4%. Net benefit falls until about 25% and then rises above
+    # where it started, so following the slope from the current loan fails.
+    ({"mortgage": 100_000, **_LEVERED}, 0.79, 0.80),
+], ids=["above the old start", "below the old start", "past a dip"])
+def test_recommended_plan_beats_itself_at_every_other_loan(
+        compare, request, household, low, high):
+    run = compare("--optimize", **household)
+    winner = run.json["results"][0]
+    current, scores = _scores_by_loan(run.doc, winner)
+    best = max(scores, key=scores.get)
+    _shows(low <= best <= high and scores[best] > scores[current],
+           f"a best loan between {low:.0%} and {high:.0%}")
+    if "past a dip" in request.node.callspec.id:
+        _shows(scores[sorted(scores)[1]] < scores[current],
+               "a score that first falls as the loan grows")
+    assert winner["objective_score"] >= scores[best] - 0.01, (
+        f"the recommended plan scores {winner['objective_score']:,.0f} at "
+        f"{winner['ltv']:.1%} loan-to-value, and {scores[best]:,.0f} at {best:.1%}")
+    assert low <= winner["ltv"] <= high + 1e-9
+
+
+@pytest.mark.parametrize("shipped", ["minimal-two-adult", "single-run-two-adult"])
+def test_a_shipped_document_is_not_advised_against_its_best_loan(compare, shipped):
+    """The defect of #637, on the documents it was measured on. Both households
+    owe 52.3% of their home, above the 30% where every search used to start and
+    stop, so the command recommended keeping the mortgage."""
+    run = compare("--optimize", shipped=shipped, until_age=56)
+    winner = run.json["results"][0]
+    current, scores = _scores_by_loan(run.doc, winner)
+    best = max(scores, key=scores.get)
+    _shows(best > current and scores[best] > scores[current] + 1,
+           "a refinance that beats the current mortgage")
+    assert winner["objective_score"] >= scores[best] - 0.01, (
+        f"the recommended plan scores {winner['objective_score']:,.0f} at "
+        f"{winner['ltv']:.1%} loan-to-value, and {scores[best]:,.0f} at {best:.1%}")
+    assert "NO CASH-OUT" not in run.printed
 
 
 def test_search_can_refinance_without_a_declared_refinance_option(compare):
@@ -557,26 +645,30 @@ def test_search_can_refinance_without_a_declared_refinance_option(compare):
 
 
 def test_a_refinance_that_changes_nothing_is_not_recommended(compare):
-    """Retirement income does not depend on the loan-to-value here, so the
-    search never leaves its 30% starting point."""
+    """Retirement income does not depend on the loan-to-value here, so every
+    loan scores the same and the household keeps the one it has."""
     run = compare("--optimize", mortgage=100_000, objective=_INCOME, spending=60_000)
     assert run.json["results"][0]["cash_out"] == 0
     assert "NO CASH-OUT" in run.printed
 
 
-# scipy differences two refused scores (inf - inf) on its way to giving up.
-@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
-def test_a_refused_search_is_reported_as_refused_everywhere(compare):
-    """$350,000 drawn on the line leaves some searches on a refinance above the
-    80% charge. The current mortgage is a plan of its own, never their result."""
-    run = compare("--optimize", html=True, mortgage=100_000, heloc_drawn=350_000,
-                  **_LEVERED)
+def test_a_plan_whose_every_refinance_is_refused_shows_why(compare, monkeypatch):
+    """The search asks for loans that the other debts rule out, as if it had
+    miscounted them. The engine has the last word: it refuses each one, and the
+    current mortgage is a plan of its own, never the result of a refused search."""
+    monkeypatch.setattr(scipy_optimizer, "highest_refinance_ltv", lambda **_: 0.80)
+    run = compare("--optimize", html=True, mortgage=110_000, heloc_drawn=410_000,
+                  heloc_room=0, **_LEVERED)
     refused = run.json["refused"]
-    _shows(refused, "a refused refinance")
+    _shows(refused and len(refused) == len(run.json["results"]),
+           "a refusal for every plan")
     ranked = {r["label"]: r for r in run.json["results"]}
     in_csv = {r["label"]: r for r in run.csv}
     page = html.unescape(run.html)
-    assert f"The engine refused the refinance {len(refused)} of the searches" in run.printed
+    assert f"The engine refused a larger loan for {len(refused)} plan(s)" in run.printed
+    assert "NO REFINANCE WAS SCORED FOR THIS PLAN" in run.printed
+    assert "The engine refused every one it tried." in run.printed
+    assert "at most" not in _section(run.printed, "OPTIMIZER RESULTS", rule="=" * 120)
     for search in refused:
         assert "Refinance to" in search["label"]
         assert "charge limit" in search["reason"]
@@ -589,6 +681,55 @@ def test_a_refused_search_is_reported_as_refused_everywhere(compare):
         current = search["label"].rsplit(" | ", 1)[0] + " | Current mortgage"
         assert ranked[current]["cash_out"] == 0
     assert all(r["refused"] == "" for r in run.csv if r["label"] in ranked)
+
+
+def test_a_loan_refused_above_a_scored_one_is_reported(compare, monkeypatch):
+    """As above, with $80,000 left to borrow: 27.7% of the home's value. The
+    refinance that was found must not hide that the engine refused a larger one."""
+    monkeypatch.setattr(scipy_optimizer, "highest_refinance_ltv", lambda **_: 0.80)
+    run = compare("--optimize", mortgage=100_000, heloc_drawn=340_000, **_LEVERED)
+    borrowed = [r["cash_out"] for r in run.json["results"] if r["cash_out"] > 0]
+    _shows(borrowed and max(borrowed) <= 80_000.01, "a loan the charge allows")
+    refused = run.json["refused"]
+    assert len(refused) == sum(r["cash_out"] == 0 for r in run.json["results"])
+    assert all(180_000 / 650_000 < r["ltv"] <= 0.30 + 1e-9 for r in refused)
+    assert f"The engine refused a larger loan for {len(refused)} plan(s)" in run.printed
+
+
+def test_the_recommended_loan_is_the_one_the_household_may_have(compare):
+    """$5,000 drawn on the line leaves $515,000 for the mortgage: 79.2%. The
+    headline used to say 80% for any loan above 79%."""
+    run = compare("--optimize", mortgage=340_000, heloc_drawn=5_000, **_LEVERED)
+    assert run.json["results"][0]["cash_out"] == pytest.approx(175_000, abs=0.02)
+    assert "REFINANCE TO 79.2% LOAN-TO-VALUE" in run.printed
+
+
+def test_the_largest_loan_other_debts_leave_is_found(compare):
+    """With $350,000 drawn, the charge leaves $70,000 to borrow. That is 26.2% of
+    the home's value, between two steps of the search and under its old 30% start."""
+    run = compare("--optimize", mortgage=100_000, heloc_drawn=350_000, **_LEVERED)
+    borrowed = [r["cash_out"] for r in run.json["results"] if r["cash_out"] > 0]
+    assert run.json["refused"] == []
+    assert borrowed and max(borrowed) == pytest.approx(70_000, abs=0.02)
+
+
+@pytest.mark.parametrize("debts, owed, most", [
+    # The mortgage alone is at the limit.
+    ({"mortgage": 520_000, "until_age": 56}, "80.0%", "80.0%"),
+    # The mortgage and the line are at the limit together.
+    ({"mortgage": 100_000, "heloc_drawn": 420_000, "heloc_room": 0, **_LEVERED},
+     "15.4%", "15.4%"),
+], ids=["mortgage", "mortgage and line"])
+def test_a_household_that_can_not_borrow_more_is_told_so(compare, debts, owed, most):
+    """Keeping the mortgage is then the only plan, not the better one."""
+    run = compare("--optimize", **debts)
+    assert all(r["cash_out"] == 0 for r in run.json["results"])
+    assert run.json["refused"] == []
+    report = _section(run.printed, "OPTIMIZER RESULTS", rule="=" * 120)
+    assert "NO REFINANCE WAS SCORED" in report
+    assert f"The current mortgage at {owed} loan-to-value was not compared" in report
+    assert f"can refinance to {most} at most" in report
+    assert "OPTIMIZER SAYS: NO CASH-OUT" not in report
 
 
 def test_each_plan_is_labelled_as_what_it_is(compare):

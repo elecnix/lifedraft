@@ -119,14 +119,6 @@ class TestOptimizerOverlays(unittest.TestCase):
 class TestScipyOptimizerFallback(unittest.TestCase):
     """Lines 103-104, 110-113: fallback grid when scipy unavailable."""
 
-    def test_setup_variables_all_types(self):
-        cfg = SimulationConfig(projection_years=3, house_value=600000)
-        for varset in [['ltv'], ['rrsp_weight'], ['tfsa_weight'], ['pension_split_pct']]:
-            opt = ScipyOptimizer(cfg, optimize_vars=varset)
-            bounds, x0, names = opt._setup_variables()
-            self.assertEqual(len(bounds), 1)
-            self.assertEqual(len(x0), 1)
-
     def test_apply_ltv_overlay_all_ltvs(self):
         """Test apply_ltv_overlay for all grid LTV values -- margin_available
         shrinks dollar-for-dollar with any cash-out booked (#664), so it is
