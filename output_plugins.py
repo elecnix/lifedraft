@@ -28,6 +28,7 @@ from enum import Enum
 from typing import Dict, List, Optional, Any, Tuple
 
 import model_fidelity
+from config_access import mortgage_owed, owns_home
 from report_fields import Fields
 
 
@@ -379,6 +380,23 @@ def _top_year_by_year(results: List[Dict], *,
     return top.rows('year_by_year') if top.has('year_by_year') else []
 
 
+def no_home_statement(cfg: Dict) -> str:
+    """What a report says in place of the home figures of a household that
+    doesn't own its home (issue #595). It can still owe a mortgage, on another
+    property, and that debt is stated."""
+    owed = mortgage_owed(cfg)
+    if owed == 0:
+        return "The household doesn't own its home."
+    return (f"The household doesn't own its home. It owes ${owed:,.0f} on the "
+            f"mortgage of another property.")
+
+
+def _loan_to_value_cell(row: Fields, cfg: Dict) -> str:
+    """A plan's loan-to-value, or a dash when there is no home to measure the
+    loan against. A row that lacks the figure of a home still raises."""
+    return f"{row.num('ltv'):.1%}" if owns_home(cfg) else "—"
+
+
 def _situation_summary(cfg: Dict, *, report: str = 'report') -> Dict:
     """Extract key situation data from config for report headers.
 
@@ -434,21 +452,35 @@ def _situation_summary(cfg: Dict, *, report: str = 'report') -> Dict:
     accounts = base.opt_mapping('accounts', reason=NOT_DECLARED_REASON)
     assumptions = base.opt_mapping('assumptions', reason=NOT_DECLARED_REASON)
 
-    return {
-        'primary_income': _declared('gross_income', 'primary', primary),
-        'spouse_income': _declared('gross_income', 'spouse', spouse),
+    # Without a home these figures don't exist, and null says so where a 0
+    # would read as a home worth nothing.
+    home = {
         'house_value': house_value,
         'mortgage_balance': mortgage,
         'margin_available': margin,
-        'ltv_current': mortgage / house_value if house_value else 0,
+        'ltv_current': mortgage / house_value,
         'cash_out_80': max_cashout,
+        'min_cashout': min_cashout,
+        'min_ltv': (mortgage + min_cashout) / house_value,
+    } if owns_home(cfg) else {
+        'mortgage_balance': mortgage if mortgage > 0 else None,
+    }
+
+    return {
+        'primary_income': _declared('gross_income', 'primary', primary),
+        'spouse_income': _declared('gross_income', 'spouse', spouse),
+        'house_value': home.get('house_value'),
+        'mortgage_balance': home.get('mortgage_balance'),
+        'margin_available': home.get('margin_available'),
+        'ltv_current': home.get('ltv_current'),
+        'cash_out_80': home.get('cash_out_80'),
         'total_registered_room': total_registered,
         'rrsp_room': primary_rrsp + spouse_rrsp,
         'tfsa_room': primary_tfsa + spouse_tfsa,
         'resp_balance': accounts.opt_num('resp_current_balance', absent=0.0,
                                          reason=NOT_DECLARED_REASON),
-        'min_cashout': min_cashout,
-        'min_ltv': (mortgage + min_cashout) / house_value if house_value else 0,
+        'min_cashout': home.get('min_cashout'),
+        'min_ltv': home.get('min_ltv'),
         # Issue #483: the engine's own default return when the household
         # declared none. Stated here, in words, rather than inferred.
         'investment_return': assumptions.opt_num(
@@ -667,8 +699,8 @@ RESP_COMPOSITION_DERIVED_REASON = (
     'read as $0')
 
 
-def _category_bests(results: List[Dict], *,
-                    report: str = 'report') -> List[Dict]:
+def _category_bests(results: List[Dict], *, report: str = 'report',
+                    has_home: bool = True) -> List[Dict]:
     """Find best result per decision category (issue #789: single source of truth).
 
     Every label on a category_bests entry -- ``cash_out``,
@@ -722,7 +754,7 @@ def _category_bests(results: List[Dict], *,
             # The label, derived (DP#9) from the SAME row's cash_out dollars:
             'cash_out': co_label,
             'cash_out_amount': b.num('cash_out'),
-            'ltv': b.num('ltv'),
+            'ltv': b.num('ltv') if has_home else None,
             'use_readvanceable': sm,
             'deduct_later': dl,
             'net_benefit': b.num('net_benefit'),
@@ -928,8 +960,12 @@ class TextReport(OutputReport):
 
         # Situation
         lines.append(f"\n  📋 Situation: Primary ${info['primary_income']:,.0f}, Spouse ${info['spouse_income']:,.0f}")
-        lines.append(f"     House ${info['house_value']:,.0f} | Mortgage ${info['mortgage_balance']:,.0f} | Margin ${info['margin_available']:,.0f}")
-        lines.append(f"     Registered room: ${info['total_registered_room']:,.0f} | Min LTV: {info['min_ltv']:.1%}")
+        if owns_home(self.base_cfg):
+            lines.append(f"     House ${info['house_value']:,.0f} | Mortgage ${info['mortgage_balance']:,.0f} | Margin ${info['margin_available']:,.0f}")
+            lines.append(f"     Registered room: ${info['total_registered_room']:,.0f} | Min LTV: {info['min_ltv']:.1%}")
+        else:
+            lines.append(f"     {no_home_statement(self.base_cfg)}")
+            lines.append(f"     Registered room: ${info['total_registered_room']:,.0f}")
 
         # Model fidelity (issue #585 / DP#32): units + any active approximations.
         lines.append(f"\n  🔍 " + "\n     ".join(
@@ -945,7 +981,8 @@ class TextReport(OutputReport):
                 lines.append(f"     {el}")
 
         # Category bests
-        cats = _category_bests(results, report=report)
+        cats = _category_bests(results, report=report,
+                               has_home=owns_home(self.base_cfg))
         lines.append(f"\n  🏆 Best per category:")
         for c in cats[:8]:
             lines.append(f"     {c['label']:<35s}: ${c['net_benefit']:>12,.0f}")
@@ -968,7 +1005,7 @@ class TextReport(OutputReport):
             # rank the scenario as a real (bad) result.
             row = Fields(r, report=report, where=f'results[{i}]')
             label = _scenario_label(row)[:44]
-            ltv = row.num('ltv')
+            ltv = _loan_to_value_cell(row, self.base_cfg)
             nb = row.num('net_benefit')
             assets = row.num('future_value')
             debt = row.num('total_debt')
@@ -988,9 +1025,9 @@ class TextReport(OutputReport):
                     'out; a row flagged exhausted without one is a defect, and '
                     'this placeholder makes it visible as yr 0 rather than a '
                     'silent "None"'))
-                lines.append(f"  {i+1:<3} {label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}  ⛔ EXHAUSTED yr {yr:.0f}")
+                lines.append(f"  {i+1:<3} {label:<45} {ltv:>5}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}  ⛔ EXHAUSTED yr {yr:.0f}")
             else:
-                lines.append(f"  {i+1:<3} {label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}")
+                lines.append(f"  {i+1:<3} {label:<45} {ltv:>5}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}")
 
         # Year-by-year breakdown for the #1 scenario (issue #248).
         # Always shown when the data is present (DP#8: compose through data).
@@ -1141,7 +1178,8 @@ class JsonReport(OutputReport):
             # biases a headline figure for THIS config, machine-readable.
             'model_fidelity': model_fidelity.to_dict(
                 self.base_cfg, _objective_name(results, report=report)),
-            'category_bests': _category_bests(results, report=report),
+            'category_bests': _category_bests(results, report=report,
+                                              has_home=owns_home(self.base_cfg)),
             'optimal_refi_level': _optimal_refi_level(results, report=report),
             'resp_cashout': _resp_cashout_comparison(results, self.base_cfg,
                                                      report=report),
@@ -1193,10 +1231,63 @@ class HtmlReport(OutputReport):
         report = self.REPORT_NAME
         results = _sort_results(self.results, report=report)
         info = _situation_summary(self.base_cfg, report=report)
-        cats = _category_bests(results, report=report)
+        cats = _category_bests(results, report=report,
+                               has_home=owns_home(self.base_cfg))
         levels = _optimal_refi_level(results, report=report)
         resp = _resp_cashout_comparison(results, self.base_cfg, report=report)
         
+        fill_card = refi_card = ""
+        if owns_home(self.base_cfg):
+            home_cards = f"""      <div class="stat">
+        <div class="stat-label">House Value</div>
+        <div class="stat-value">${info['house_value']:,.0f}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Current Mortgage</div>
+        <div class="stat-value">${info['mortgage_balance']:,.0f}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Current Loan-to-Value</div>
+        <div class="stat-value">{info['ltv_current']:.1%}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Margin Available</div>
+        <div class="stat-value">${info['margin_available']:,.0f}</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Refinance Cash-Out (80%)</div>
+        <div class="stat-value">${info['cash_out_80']:,.0f}</div>
+      </div>
+"""
+            refi_card = f"""  <div class="card">
+    <h2>🎯 Optimal Refinance Level</h2>
+    <table>
+      <thead>
+        <tr><th>Readvanceable Mortgage</th><th>Staggered Deduction</th><th>No Refinance</th><th>Fill Registered Room</th><th>Maximum Refinance (80%)</th><th>Best</th></tr>
+      </thead>
+      <tbody>
+        {self._render_level_rows(levels)}
+      </tbody>
+    </table>
+    <p style="margin-top: 10px; font-size: 0.85em; color: #666;">
+      <strong>Readvanceable Mortgage:</strong> Uses HELOC line of credit for investments (readvanceable mortgage investment-loan strategy)<br>
+      <strong>Staggered Deduction:</strong> Spreads RRSP deduction over multiple years for tax optimization
+    </p>
+  </div>
+
+"""
+            fill_card = f"""      <div class="stat stat-warn">
+        <div class="stat-label">Min Loan-to-Value to Fill</div>
+        <div class="stat-value">{info['min_ltv']:.1%}</div>
+      </div>
+"""
+        else:
+            home_cards = f"""      <div class="stat">
+        <div class="stat-label">Home</div>
+        <div class="stat-value">{no_home_statement(self.base_cfg)}</div>
+      </div>
+"""
+
         return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1254,35 +1345,11 @@ class HtmlReport(OutputReport):
         <div class="stat-label">Spouse Income</div>
         <div class="stat-value">${info['spouse_income']:,.0f}/yr</div>
       </div>
-      <div class="stat">
-        <div class="stat-label">House Value</div>
-        <div class="stat-value">${info['house_value']:,.0f}</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Current Mortgage</div>
-        <div class="stat-value">${info['mortgage_balance']:,.0f}</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Current Loan-to-Value</div>
-        <div class="stat-value">{info['ltv_current']:.1%}</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Margin Available</div>
-        <div class="stat-value">${info['margin_available']:,.0f}</div>
-      </div>
-      <div class="stat">
-        <div class="stat-label">Refinance Cash-Out (80%)</div>
-        <div class="stat-value">${info['cash_out_80']:,.0f}</div>
-      </div>
-      <div class="stat stat-good">
+{home_cards}      <div class="stat stat-good">
         <div class="stat-label">Registered Room</div>
         <div class="stat-value">${info['total_registered_room']:,.0f}</div>
       </div>
-      <div class="stat stat-warn">
-        <div class="stat-label">Min Loan-to-Value to Fill</div>
-        <div class="stat-value">{info['min_ltv']:.1%}</div>
-      </div>
-      <div class="stat">
+{fill_card}      <div class="stat">
         <div class="stat-label">RESP Balance</div>
         <div class="stat-value">${info['resp_balance']:,.0f}</div>
       </div>
@@ -1300,23 +1367,7 @@ class HtmlReport(OutputReport):
     </div>
   </div>
 
-  <div class="card">
-    <h2>🎯 Optimal Refinance Level</h2>
-    <table>
-      <thead>
-        <tr><th>Readvanceable Mortgage</th><th>Staggered Deduction</th><th>No Refinance</th><th>Fill Registered Room</th><th>Maximum Refinance (80%)</th><th>Best</th></tr>
-      </thead>
-      <tbody>
-        {self._render_level_rows(levels)}
-      </tbody>
-    </table>
-    <p style="margin-top: 10px; font-size: 0.85em; color: #666;">
-      <strong>Readvanceable Mortgage:</strong> Uses HELOC line of credit for investments (readvanceable mortgage investment-loan strategy)<br>
-      <strong>Staggered Deduction:</strong> Spreads RRSP deduction over multiple years for tax optimization
-    </p>
-  </div>
-
-  {self._render_execution_plan(results[0] if results else {}, report=report)}
+{refi_card}  {self._render_execution_plan(results[0] if results else {}, report=report)}
 
   <div class="card">
     <h2>📈 Top {min(15, len(results))} Scenarios</h2>
@@ -1606,6 +1657,9 @@ class HtmlReport(OutputReport):
         <tr style="border-top: 2px solid #ddd;"><td><strong>Total Available</strong></td><td><strong>${refinance_cash + margin_available:,.0f}</strong></td><td>Ready to invest</td></tr>
       </tbody>
     </table>"""
+
+        if not owns_home(self.base_cfg):
+            sources_uses = ""  # both sources are loans against a home
 
         # Embed lump_sum allocation info for room calculation in cashflow table
         # (Year 1 cashflow includes annual savings, but room calculation should consider
@@ -1914,7 +1968,7 @@ class HtmlReport(OutputReport):
             # as an achievable (bad) retirement.
             row = Fields(r, report=report, where=f'results[{i}]')
             label = _scenario_label(row)[:55]
-            ltv = row.num('ltv')
+            ltv = _loan_to_value_cell(row, self.base_cfg)
             nb = row.num('net_benefit')
             assets = row.num('future_value')
             debt = row.num('total_debt')
@@ -1943,7 +1997,7 @@ class HtmlReport(OutputReport):
                 f'<tr class="{row_class}">'
                 f'<td>{i+1}</td>'
                 f'<td>{label}</td>'
-                f'<td>{ltv:.1%}</td>'
+                f'<td>{ltv}</td>'
                 f'<td>${nb:,.0f}</td>'
                 f'<td>${lqw:,.0f}</td>'
                 f'<td>${assets:,.0f}</td>'
@@ -2280,6 +2334,7 @@ class MarkdownReport(OutputReport):
         results = _sort_results(self.results, report=report)
         info = _situation_summary(self.base_cfg, report=report)
 
+        has_home = owns_home(self.base_cfg)
         parts: List[str] = [f"# {self.title}", ""]
 
         # Situation summary
@@ -2290,13 +2345,15 @@ class MarkdownReport(OutputReport):
             [
                 ["Primary Income", f"${info['primary_income']:,.0f}/yr"],
                 ["Spouse Income", f"${info['spouse_income']:,.0f}/yr"],
-                ["House Value", f"${info['house_value']:,.0f}"],
-                ["Current Mortgage", f"${info['mortgage_balance']:,.0f}"],
-                ["Current Loan-to-Value", f"{info['ltv_current']:.1%}"],
-                ["Margin Available", f"${info['margin_available']:,.0f}"],
-                ["Refinance Cash-Out (80%)", f"${info['cash_out_80']:,.0f}"],
+                *([
+                    ["House Value", f"${info['house_value']:,.0f}"],
+                    ["Current Mortgage", f"${info['mortgage_balance']:,.0f}"],
+                    ["Current Loan-to-Value", f"{info['ltv_current']:.1%}"],
+                    ["Margin Available", f"${info['margin_available']:,.0f}"],
+                    ["Refinance Cash-Out (80%)", f"${info['cash_out_80']:,.0f}"],
+                ] if has_home else [["Home", no_home_statement(self.base_cfg)]]),
                 ["Registered Room", f"${info['total_registered_room']:,.0f}"],
-                ["Min Loan-to-Value to Fill", f"{info['min_ltv']:.1%}"],
+                *([["Min Loan-to-Value to Fill", f"{info['min_ltv']:.1%}"]] if has_home else []),
                 ["RESP Balance", f"${info['resp_balance']:,.0f}"],
             ],
         ))
@@ -2323,7 +2380,8 @@ class MarkdownReport(OutputReport):
             parts.append("")
 
         # Best per category
-        cats = _category_bests(results, report=report)
+        cats = _category_bests(results, report=report,
+                               has_home=owns_home(self.base_cfg))
         parts.append("## Best Per Category")
         parts.append("")
         parts.append(_md_table(
@@ -2355,7 +2413,7 @@ class MarkdownReport(OutputReport):
             # net_benefit used to print as a real $0 row.
             row = Fields(r, report=report, where=f'results[{i}]')
             label = _scenario_label(row)
-            ltv = row.num('ltv')
+            ltv = _loan_to_value_cell(row, self.base_cfg)
             nb = row.num('net_benefit')
             assets = row.num('future_value')
             debt = row.num('total_debt')
@@ -2376,7 +2434,7 @@ class MarkdownReport(OutputReport):
                     'placeholder makes it visible as yr 0 instead of "None"'))
                 decum = f"⛔ EXHAUSTED yr {first_year:.0f}"
             scenario_rows.append([
-                i + 1, label, f"{ltv:.1%}", f"${nb:,.0f}", f"${lqw:,.0f}",
+                i + 1, label, ltv, f"${nb:,.0f}", f"${lqw:,.0f}",
                 f"${assets:,.0f}", f"${debt:,.0f}", decum,
             ])
         parts.append(_md_table(

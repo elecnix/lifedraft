@@ -162,6 +162,14 @@ def map_property_config(principal: Optional[Dict], mortgage: Optional[Dict],
     ``family_pre_window`` is the family-level principal-residence-exemption
     denominator (#969), computed once by the caller so the principal's sale and
     every non-principal sale price their gain against the SAME window."""
+    # Issue #595: house_value 0 means the household owns no home. A home
+    # declared at $0 would read as that, and nothing can be borrowed against it.
+    if principal is not None and principal["value"]["amount"] == 0:
+        raise ContractAdaptationError(
+            f"property {principal['id']!r} is the principal residence and is declared "
+            f"at $0, so no loan can be measured against it. State its value, or remove "
+            f"the property if the household doesn't own its home."
+        )
     prop_cfg: Dict[str, Any] = {
         "house_value": principal["value"]["amount"] if principal else 0,
     }
