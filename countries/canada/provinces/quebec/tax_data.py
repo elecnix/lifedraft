@@ -280,8 +280,9 @@ class QuebecTaxData:
             qc_fss_self_employed_rate=0.0165,  # 1.65% for 2024
             # ── Quebec health services fund (FSS), INDIVIDUAL (Schedule F) ──
             # A Quebec resident owes this on income OTHER THAN employment
-            # income, so nearly every retiree above the exemption pays it every
-            # year of retirement. These were ABSENT for 2024, so every field
+            # income. The engine charges it on self-employment income only; a
+            # retiree's pension and investment income is not yet charged.
+            # These were ABSENT for 2024, so every field
             # defaulted to 0 and the function returned 0.0 for every base
             # (issue #330) -- a loud absence that read as "nobody owes this".
             # Source: Revenu Quebec, Schedule F 2024,
