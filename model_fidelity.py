@@ -541,6 +541,23 @@ def _net_benefit_objective_active(ctx: FidelityContext) -> bool:
 
 
 register(Approximation(
+    id='fhsa_taxed_at_its_owners_rate',
+    summary=("Money left in an FHSA is taxed as if it were the owner's last income. The heir "
+             "or the estate really pays that tax, at a rate the document doesn't give"),
+    biased_figure='what the heirs receive',
+    direction=Direction.UNKNOWN,
+    detail=("A surviving spouse can move an FHSA to an RRSP or a RRIF without tax, and the "
+            "estate counts that. Any other heir is taxed on its whole value, at their own "
+            "rate (\"Death and FHSAs\", Canada Revenue Agency)."),
+    issue='#774',
+    applies=lambda ctx: any(
+        'fhsa_balance' in member or 'fhsa_room_accumulated' in member
+        for member in ctx.cfg.get('family', {}).get('members', [])
+        if member.get('role') in ('primary', 'spouse')),
+))
+
+
+register(Approximation(
     id='net_benefit_registered_tax_at_horizon',
     summary=("net_benefit prices the RRSP / RRIF / spousal RRSP / LIF / LIRA balances as "
              "a deemed disposition AT THE PROJECTION HORIZON, via the same estate path as "
