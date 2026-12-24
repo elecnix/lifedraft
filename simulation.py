@@ -2509,9 +2509,9 @@ class FamilySimulation:
         # serves SimulationConfig objects constructed directly (not via from_dict)
         # that set just the scalar.
         if return_model is None:
-            from return_model import build_return_model_from_config, FixedReturn
+            from return_model import ReturnModel, FixedReturn
             if config.return_model_data:
-                self.return_model = build_return_model_from_config(config.return_model_data)
+                self.return_model = ReturnModel.from_dict(config.return_model_data)
             else:
                 self.return_model = FixedReturn(rate=config.investment_return)
         else:

@@ -97,8 +97,8 @@ class TestStressOverlayIsPerYearReturnModel(unittest.TestCase):
         cfg = _make_cfg(projection_years=3)
         path = StressPath("crash", [-0.40, 0.20, 0.07], [0.05, 0.05, 0.05])
         mod = apply_stress_overlay(cfg, path, projection_years=3)
-        from return_model import build_return_model_from_config
-        model = build_return_model_from_config(mod['return_model'])
+        from return_model import ReturnModel
+        model = ReturnModel.from_dict(mod['return_model'])
         self.assertAlmostEqual(model.return_for_year(0), -0.40)
         self.assertAlmostEqual(model.return_for_year(1), 0.20)
         self.assertAlmostEqual(model.return_for_year(2), 0.07)

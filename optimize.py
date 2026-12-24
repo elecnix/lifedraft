@@ -324,12 +324,12 @@ def _risk_ensemble_scores(
     byte-for-byte; ``seed=0`` is a valid, falsy seed and is honoured as-is.
     """
     from dataclasses import replace
-    from return_model import build_return_model_from_config
+    from return_model import ReturnModel
 
     data = config.return_model_data
     if not data:
         return None
-    base = build_return_model_from_config(data)
+    base = ReturnModel.from_dict(data)
     if base.type not in ('stochastic', 'mean_reverting'):
         return None
 
