@@ -272,11 +272,12 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if net_charge > 0:
         # ACB is floored to the reduced balance so acb <= fmv holds (paying the
         # tax is a cash draw at book value, not a further taxable disposition).
-        funded = min(net_charge, ws.new_nonreg_bal)
+        # An account below zero (#645) pays nothing and stays where it is.
+        available = max(0.0, ws.new_nonreg_bal)
+        funded = min(net_charge, available)
         ws.amt_unfunded = net_charge - funded
         ws.new_nonreg_bal -= funded
-        if ws.new_nonreg_acb > ws.new_nonreg_bal:
-            ws.new_nonreg_acb = ws.new_nonreg_bal
+        ws.new_nonreg_acb = min(ws.new_nonreg_acb, available - funded)
     elif net_charge < 0:
         # Net refund: the recovered credit reduced regular tax below what was
         # charged. Reinvest it in the non-reg pot at book value (bal and acb
