@@ -255,8 +255,8 @@ def _mortgage_rows():
 
 
 def test_mortgage_conservation_refuses_without_start_year():
-    """The sale-year exemption is decided by the year: a zero year never
-    reaches it, so every post-sale year is reported as a break."""
+    """The year finds the sale that repays the mortgage: a zero year never
+    reaches it, so the repayment is reported as a break."""
     with pytest.raises(ValueError, match='start_year'):
         run_invariant('mortgage_conserves_principal', _mortgage_rows(),
                       {'opening_mortgage_balance': 300_000.0,
@@ -267,7 +267,7 @@ def test_mortgage_conservation_still_no_ops_without_a_mortgage():
     assert run_invariant('mortgage_conserves_principal', [], {}) == []
 
 
-def test_mortgage_conservation_still_exempts_the_sale_years():
+def test_mortgage_conservation_accepts_the_repayment_by_the_sale():
     ctx = {'start_year': 2026, 'opening_mortgage_balance': 300_000.0,
            'principal_sale': {'year': 2028}}
     assert run_invariant('mortgage_conserves_principal', _mortgage_rows(), ctx) == []

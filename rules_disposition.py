@@ -409,9 +409,7 @@ def _principal_disposition_for(
     before the sale year (the rule's pre-sale no-op -- the home is held,
     nothing is discharged, no proceeds). When ``cal_year`` is the sale year OR
     any year after it, the debt is discharged (the home + its mortgage + any
-    HELOC/SM leave the balance sheet from the sale year on -- the rule
-    force-zeros the secured debt every post-sale year so the amortization
-    schedule's scheduled balance does not resurrect a paid-off mortgage); the
+    HELOC/SM leave the balance sheet from the sale year on); the
     proceeds, tax, and gain are priced ONCE, in the sale year only.
 
     The principal's value is NOT in ``total_assets`` (it flows via
@@ -450,11 +448,9 @@ def _principal_disposition_for(
     # charge and is discharged alongside the mortgage.
     discharged_debt = mortgage_balance + heloc_balance + sm_heloc
     if cal_year > syear:
-        # Post-sale year: the debt is already 0 (discharged last year and
-        # carried forward at 0), but the rule force-zeros it again anyway so
-        # the amortization schedule's scheduled `end_balance` does not
-        # resurrect a paid-off mortgage. No proceeds/tax/gain to price (the
-        # sale settled once, in its sale year).
+        # Post-sale year: the debt is already 0 (repaid at the sale, and the
+        # `mortgage` rule stops its schedule, #708). No proceeds/tax/gain to
+        # price (the sale settled once, in its sale year).
         return {'discharged_debt': discharged_debt, 'disposition_tax': 0.0,
                 'realized_gain': 0.0, 'p_net': 0.0}
     # ── The sale year: price the disposition ONCE. ──
@@ -513,9 +509,7 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     When the principal's declared ``sale`` reaches its sale calendar year,
     the home + its mortgage + any HELOC/SM secured against it LEAVE the
     balance sheet: this rule force-zeros ``new_mortgage_balance``,
-    ``new_heloc_balance``, and ``new_sm_heloc`` (so the amortization
-    schedule's scheduled `end_balance` does not resurrect a paid-off
-    mortgage, and the SM readvance line is retired), and the net proceeds
+    ``new_heloc_balance``, and ``new_sm_heloc`` (the sale repaid them), and the net proceeds
     ``P_net = value_share - discharged_debt - selling_costs - T`` are
     INVESTED into the non-registered account POST-GROWTH (establishing fresh
     ACB), the realized gain is surfaced for reporting, and the disposition
@@ -560,9 +554,8 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     values and the SM investment (a real asset that STAYS) has grown; it
     runs BEFORE ``rrsp_refund_heloc_paydown`` (no HELOC to pay down
     post-sale). The secured debt is force-zeroed EVERY year from the sale
-    year on (the amortization schedule keeps producing a scheduled
-    ``end_balance`` -- the rule overrides it every post-sale year so a
-    paid-off mortgage stays paid off).
+    year on. The ``mortgage`` rule stops the schedule itself the year after
+    the sale, so nothing is paid or readvanced on it either (#708).
 
     The sale is absence-safe (DP#32): a household with no principal sale
     (incl. the golden fixture, which builds SimulationConfig.from_dict
@@ -612,10 +605,7 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     discharged_debt = figures['discharged_debt']
     # Force-zero the discharged secured debt: the home + its mortgage + any
     # HELOC/SM secured against it leave the balance sheet from the sale year
-    # on. The mortgage amortization schedule keeps producing a scheduled
-    # `end_balance` -- this override every post-sale year keeps a paid-off
-    # mortgage paid off (the carried-forward opening balance is 0, and the
-    # schedule's end_balance is overridden to 0 here).
+    # on. In the sale year, the schedule still has a balance left to repay.
     ws.new_mortgage_balance = 0.0
     ws.new_heloc_balance = 0.0
     ws.new_sm_heloc = 0.0
