@@ -643,6 +643,10 @@ class YearResult:
     # reader can see the credit was carried, not discarded.
     primary_tuition_carryforward: float = 0.0
     spouse_tuition_carryforward: float = 0.0
+    # Issue #376: moving expenses deducted this year, and the balance still
+    # waiting for earned income at its end, both spouses together.
+    moving_expenses_deducted: float = 0.0
+    moving_expenses_carried: float = 0.0
 
     # Issue #140: the capital-loss carry-forward ledger. ``capital_loss_
     # carryforward`` is the pool at the END of this year (in taxable-basis,

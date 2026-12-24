@@ -2343,6 +2343,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             # sold property's gain against the owner's taxable income.
             primary_taxable_income=primary_taxable_income,
             spouse_taxable_income=spouse_taxable_income,
+            moving_expenses_deducted=_p_move_ded + _s_move_ded,
             borrowed_investment=borrowed_investment,
             # Issue #914: the non-borrowed year-0 free cash (RESP proceeds) invested
             # this year -- an inflow the solvency identity counts so the year-0
@@ -2404,6 +2405,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     result.rental_ucc = _rental_ucc
     next_state.jurisdiction_state.setdefault('canada', {})['rental_ucc'] = _rental_ucc
     _set_moving_carry_forward(next_state, _moving_balances)
+    result.moving_expenses_deducted = _p_move_ded + _s_move_ded
+    result.moving_expenses_carried = sum(_moving_balances.values())
     # Issue #697 (epic #690 bite 6): surface the SHORT-TERM-rental (Airbnb)
     # facts. `str_business_income` is the STR subset of `net_rental_income`
     # (business income, ITA s.9); `gst_hst_registration_required` is True when
@@ -2961,9 +2964,26 @@ class FamilySimulation:
         check_loan_prepayments_runnable(
             self.config.loan_prepayments, self.start_year,
             self.config.projection_years)
+        from countries.canada.moving_expenses import check_moving_expenses_runnable
+        check_moving_expenses_runnable(
+            self.config.family_members, self.start_year,
+            self.config.projection_years, self.config.living_costs)
         if self.config.time_step == 'monthly':
-            return self._run_monthly()
+            results = self._run_monthly()
+        else:
+            results = self._run_yearly()
+        # Issue #376: say so when a declared move was never fully deducted.
+        left = results[-1].moving_expenses_carried if results else 0.0
+        if left > 0:
+            logger.warning(
+                "moving_expenses: $%s of the declared amount was never "
+                "deducted. Only employment and self-employment income absorbs "
+                "it, and the projection ends before there is enough "
+                "(issue #376).", f"{left:,.0f}")
+        return results
 
+    def _run_yearly(self) -> List[YearResult]:
+        """The annual fold behind :meth:`run`."""
         from functools import reduce
 
         def step(acc, year):
@@ -3522,6 +3542,7 @@ class FamilySimulation:
                     borrowed_investment=borrowed_investment,
                     free_cash_invested=(
                         self.free_cash if year == 0 and self.free_cash > 0 else 0.0),
+                    moving_expenses_deducted=_p_move_ded + _s_move_ded,
                     # Epic #841 bite 2 / issue #812: model each child's OWN accounts
                     # this year (DP#9: same targets, same fold step as the yearly
                     # path).
@@ -3563,6 +3584,8 @@ class FamilySimulation:
             result.rental_ucc = _rental_ucc
             state.jurisdiction_state.setdefault('canada', {})['rental_ucc'] = _rental_ucc
             _set_moving_carry_forward(state, _moving_balances)
+            result.moving_expenses_deducted = _p_move_ded + _s_move_ded
+            result.moving_expenses_carried = sum(_moving_balances.values())
             # Issue #697 (bite 6): surface the STR (Airbnb) facts (see
             # simulate_year's identical block). Inert for a household with no STR.
             result.str_business_income, result.gst_hst_registration_required = (

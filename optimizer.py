@@ -550,6 +550,10 @@ class Optimizer:
             config.projection_years, 'annual')
         check_loan_prepayments_runnable(
             config.loan_prepayments, config.start_year, config.projection_years)
+        from countries.canada.moving_expenses import check_moving_expenses_runnable
+        check_moving_expenses_runnable(
+            config.family_members, config.start_year,
+            config.projection_years, config.living_costs)
         state = initial_state_for_run(config, lump_sum)
         ctx = self._build_context(config, strategy, use_readvanceable, deduct_later,
                                    lump_sum, state)

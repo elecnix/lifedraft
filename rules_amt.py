@@ -155,6 +155,10 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         + ws.oas_income
         + ws.pension_income
     )
+    # Issue #376: moving expenses are deducted from regular taxable income;
+    # half is added back to the minimum-tax base below (s.127.52(1)(j)).
+    moving = min(max(0.0, ctx.moving_expenses_deducted), taxable_income)
+    taxable_income -= moving
     # The regular-inclusion slice of the realized gain -- already in
     # taxable_income -- that total_tax_with_amt grosses up to the AMT's 100%
     # inclusion (s.127.52(1)(d)). Issue #1082: the inclusion rate is the
@@ -206,6 +210,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # computed as if the deduction never happened. 0.0 for a household
         # with no traced borrowing (the golden path) -> unchanged (DP#32).
         carrying_charges=ws.sm_interest_deduction,
+        employment_deductions=moving,
         # Issue #570: s.111(1)(a) non-capital-loss carryovers deducted this
         # year are only HALF added back to the AMT base (s.127.52(1)(i)).
         # Omitting them would compute a minimum tax as if the prior-year loss
