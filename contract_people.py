@@ -377,6 +377,42 @@ def _is_active_employment(inc: Dict, as_of: str) -> bool:
     return True
 
 
+#: Issue #600: the income kinds no reader of ``people[].incomes[]`` maps, with
+#: where the income can be declared instead. ``self_employment`` is not here:
+#: it is ignored too, and #599 is its fix.
+_UNMODELLED_INCOME_KINDS = {
+    "rental": " Declare rent on the rented property's own rental block "
+              "(properties[].rental).",
+    "investment": "",
+    "ei": " In a scenario, an income override in decisions.income[] can "
+          "replace an employment income of the primary or spouse with EI for "
+          "a period.",
+    "other": "",
+}
+
+
+def refuse_unmodelled_incomes(doc: Dict) -> None:
+    """Issue #600: refuse an income on a person that the projection would
+    ignore. An income that ended before the ``as_of`` year pays nothing in any
+    projected year, so it passes. ``decisions.income[]`` overrides reach the
+    engine as dated segments and are not read here."""
+    year_start = f"{doc['as_of'][:4]}-01-01"
+    for person in doc["people"]:
+        for inc in person.get("incomes", []):
+            kind = inc["kind"]
+            if kind not in _UNMODELLED_INCOME_KINDS:
+                continue
+            if inc["to"] and inc["to"] <= year_start:
+                continue
+            raise ContractAdaptationError(
+                f"people[{person['id']!r}].incomes[{inc['id']!r}] declares "
+                f"kind={kind!r}. The engine does not yet model this kind of "
+                f"income on a person, so the household would be projected "
+                f"without it.{_UNMODELLED_INCOME_KINDS[kind]} See "
+                f"https://github.com/elecnix/lifedraft/issues/620."
+            )
+
+
 def _active_employment_income(person: Dict, as_of: str) -> float:
     return sum((inc["amount"] for inc in person.get("incomes", [])
                 if _is_active_employment(inc, as_of)), 0.0)
