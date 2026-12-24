@@ -33,9 +33,10 @@ def _gaps(results):
 
 def test_the_two_adult_example_finishes_when_a_path_reaches_quadrillions(
         tmp_path, monkeypatch, capsys):
-    """The whole command, with two changes to save time. The higher volatility
-    reaches a large enough return in 11 paths a plan, not hundreds. The grid keeps
-    the plans around the best one, because ranking all 4,320 takes over ten minutes.
+    """The whole command, with two changes to save time. At the higher volatility,
+    path 9 of the third plan returns 93% a year; the default needs hundreds of
+    paths to get that far. The grid keeps the plans around the best one, because
+    ranking all 4,320 takes over ten minutes.
     """
     build = simulate.build_all_overlays
 
@@ -74,8 +75,9 @@ def test_the_two_adult_example_finishes_when_a_path_reaches_quadrillions(
     with open(exported, newline="") as f:
         assert len(list(csv.DictReader(f))) >= 3
     assert largest_gap > 1.0, (
-        "no path rounds by more than $1 any more (fixing #606 would do that), so "
-        "finishing proves nothing about the check; the tests below still do")
+        "no path rounds by more than $1 any more, so finishing proves nothing about "
+        "the check; the tests below still do. Fixing #606 would cause this, and so "
+        "would a change in the plans or in the order of the random draws")
 
 
 @pytest.mark.parametrize("lif", [500_000.0, 1e18 / 7])
@@ -83,6 +85,7 @@ def test_rounding_in_very_large_balances_is_not_lost_money(lif):
     """The run checks itself: before #717 it raised InvariantBreachedError. With
     the ordinary LIF, only the size of the other savings explains the rounding."""
     results = _run(lif, non_reg=1e18 / 3)
+    assert results[0].non_reg_balance == pytest.approx(1e18 / 3)
     assert max(_gaps(results)) > 1.0, "no rounding above $1, so this proves nothing"
     assert _breaches(results) == []
 
@@ -96,6 +99,7 @@ def test_a_real_loss_in_very_large_balances_is_still_caught():
 @pytest.mark.parametrize("non_reg", [0.0, 50_000_000.0, 5e13])
 def test_two_missing_dollars_are_caught(non_reg):
     results = _run(non_reg=non_reg)
+    assert results[0].non_reg_balance == pytest.approx(non_reg)
     assert _breaches(results) == []
     assert results[3].forced_withdrawal_tax > 2
     results[3].forced_withdrawal_tax -= 2
