@@ -1429,13 +1429,14 @@ def _print_plans_not_offered(cfg: dict) -> None:
     """Name each option the document declares that needs a home the household
     doesn't own, so that none disappears without a word."""
     prop = cfg["property"]
+    # A home-equity line on another property still lets the household borrow.
+    smith = [] if has_readvanceable_facility(cfg) else [
+        s["name"] for s in cfg.get("strategies", {}).values() if s["prioritize_readvanceable"]]
     declared = [("Refinance", "there is no home to refinance",
                  [o["label"] for o in cfg.get("scenarios", {}).get("refinance", [])]),
                 ("Mortgage structure", "there is no home to secure it",
                  [o["label"] for o in prop.get("structure_options", [])]),
-                ("Smith Manoeuvre", "there is no home to borrow against",
-                 [s["name"] for s in cfg.get("strategies", {}).values()
-                  if s["prioritize_readvanceable"]])]
+                ("Smith Manoeuvre", "there is no home to borrow against", smith)]
     if mortgage_owed(cfg) == 0:
         declared.append(("Renewal", "there is no mortgage to renew",
                          [o["name"] for o in prop.get("renewal_options", [])]))
@@ -1575,7 +1576,8 @@ def main():
         heloc_rate = (house["mortgage_rate"] if "mortgage_rate" in house
                       else resolve_heloc_rate(base_cfg))
         print(f"     Margin:   ${orig_margin:,.0f} | Registered Room: ${total_registered:,.0f}")
-        print(f"     Room Gap: ${total_registered - orig_margin:,.0f} → Min LTV for full registered: {min_ltv:.1%}")
+        needed = "" if min_ltv is None else f" → Min LTV for full registered: {min_ltv:.1%}"
+        print(f"     Room Gap: ${total_registered - orig_margin:,.0f}{needed}")
         print(f"     After-tax HELOC: {heloc_rate:.2%} × (1-{n_mtr:.1%}) = {heloc_rate * (1 - n_mtr):.2%}")
     else:
         print(f"     Registered Room: ${total_registered:,.0f}")

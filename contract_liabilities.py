@@ -17,9 +17,10 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from contract_errors import ContractAdaptationError
+from contract_people import _owner_shares
 from loan_prepayment import PRICED_SOURCES
 
 
@@ -356,22 +357,35 @@ def _reconcile_rate_paths(rate_paths: Dict,
     return conflicts
 
 
-def _refuse_unsecured_mortgage(doc: Dict) -> None:
-    """Issue #595: without a principal residence, a mortgage must be secured on
-    a property the household declares. Otherwise nothing says what the debt
-    bought, and a report would put it on a property it has nothing to do with."""
+def _refuse_unattributed_debt(doc: Dict, couple: Set[str]) -> None:
+    """Issue #595: without a principal residence, a mortgage or a home-equity
+    line must be secured on a property the household declares, and the couple
+    must owe it. Otherwise the run would charge them for a debt that isn't
+    theirs, or that nothing says they still have. A mortgage paid down to $0 is
+    nobody's debt, so it is left alone."""
     properties = {prop["id"] for prop in doc["properties"]}
     for debt in doc["liabilities"]:
-        if debt["kind"] == "mortgage" and debt.get("collateral") not in properties:
+        if debt["kind"] not in ("mortgage", "heloc") or (
+                debt["kind"] == "mortgage" and debt["balance"]["amount"] == 0):
+            continue
+        if debt["collateral"] not in properties:
             raise ContractAdaptationError(
-                f"mortgage {debt['id']!r} has collateral {debt.get('collateral')!r}, "
+                f"{debt['kind']} {debt['id']!r} has collateral {debt['collateral']!r}, "
                 f"which is not a declared property, and the household declares no "
                 f"principal residence. Set its collateral to the id of the property "
-                f"that secures it, declare that property, or remove the mortgage."
+                f"that secures it, declare that property, or remove the {debt['kind']}."
+            )
+        borrowers = _owner_shares(debt["owner"])
+        if not any(share > 0 and person in couple for person, share in borrowers.items()):
+            raise ContractAdaptationError(
+                f"{debt['kind']} {debt['id']!r} is owed by {sorted(borrowers)}, and not by "
+                f"{sorted(couple)}, whose debts this household carries. Correct its "
+                f"owner, or remove the {debt['kind']}."
             )
 
 
-def resolve_liability_facilities(doc: Dict, principal: Optional[Dict]) -> tuple:
+def resolve_liability_facilities(doc: Dict, principal: Optional[Dict],
+                                 couple: Set[str]) -> tuple:
     """The household's three borrowing facilities, as
     ``(mortgage, heloc, credit_facility)``.
 
@@ -404,10 +418,10 @@ def resolve_liability_facilities(doc: Dict, principal: Optional[Dict]) -> tuple:
     if mortgage is None:
         mortgage = _aggregate_mortgage_facility(
             doc, None, aggregate_tranches=False)
-        if mortgage is not None and principal is None:
-            _refuse_unsecured_mortgage(doc)
     heloc = _find_liability(doc, "heloc", principal["id"] if principal else None) \
         or _find_liability(doc, "heloc")
+    if principal is None:
+        _refuse_unattributed_debt(doc, couple)
     # issue #689: a revolving line of credit, secured or not. NOT looked up
     # by collateral_id the way mortgage/heloc are above -- a line_of_credit
     # is not necessarily tied to `principal` at all (that is the whole point

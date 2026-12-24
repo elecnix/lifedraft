@@ -23,6 +23,7 @@ from output_plugins import HtmlReport, JsonReport, MarkdownReport, TextReport
 from report_fields import MissingReportField
 from scenario_discovery import discover_anchors
 from test_compare_scenarios_ranking import _doc
+from test_issue_899_nadult_accumulators import _add_accumulator_adult
 
 _NO_HOME = "The household doesn't own its home."
 _REFINANCES = [
@@ -81,12 +82,27 @@ def _landlord():
     return doc
 
 
+def _landlord_with_line():
+    """Rents the home it lives in, and has a home-equity line on its rental."""
+    doc = _household(home=False, rental_mortgage=200_000, heloc=True)
+    line, = (debt for debt in doc["liabilities"] if debt["kind"] == "heloc")
+    line["collateral"] = "rental"
+    return doc
+
+
+def _no_declared_rate(doc):
+    doc["decisions"]["mortgage"]["renewal_options"] = []
+    return doc
+
+
 _HOUSEHOLDS = {
     "renter": _renter,
     "renter_no_option": lambda: _household(home=False, refinances=[]),
     "landlord": _landlord,
     "outright": _household,
-    "outright_no_option": lambda: _household(refinances=[]),
+    "landlord_with_line": _landlord_with_line,
+    "outright_no_option": lambda: _no_declared_rate(_household(refinances=[])),
+    "outright_no_rate": lambda: _no_declared_rate(_household()),
     "outright_with_line": lambda: _household(heloc=True),
     "single_renter": lambda: _alone(_household(home=False)),
     "single_owner": lambda: _alone(_household(mortgage=True)),
@@ -253,6 +269,53 @@ def test_a_mortgage_that_no_property_secures_is_refused(tmp_path, collateral, re
         input_contract.load_and_map(str(source))
 
 
+def _load(tmp_path, doc):
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps(doc))
+    return input_contract.load_and_map(str(source))
+
+
+def test_a_line_on_another_property_can_still_be_borrowed_on(command):
+    run = command("landlord_with_line", "--mc", "1")
+    assert f"{_NO_HOME} It owes $200,000" in run.printed
+    assert "Margin:   $150,000" in run.printed and "Min LTV" not in run.printed
+    assert "Smith Manoeuvre options not offered" not in run.printed
+    assert {row["use_readvanceable"] for row in run.csv} == {"True", "False"}
+    assert {row["ltv"] for row in run.csv} == {""}
+
+
+@pytest.mark.parametrize("kind", ["mortgage", "heloc"])
+def test_a_grown_childs_debt_is_not_the_couples(tmp_path, kind):
+    """The child owns the flat and owes the debt on it."""
+    doc = _add_accumulator_adult(_landlord_with_line())
+    doc["properties"][0]["owner"] = "ac"
+    debt, = (debt for debt in doc["liabilities"] if debt["kind"] == kind)
+    debt["owner"] = "ac"
+    with pytest.raises(ContractAdaptationError,
+                       match=rf"{kind} '{debt['id']}' is owed by \['ac'\]"):
+        _load(tmp_path, doc)
+
+
+def test_a_parents_own_mortgage_on_a_childs_flat_is_kept(tmp_path):
+    doc = _add_accumulator_adult(_household(home=False, rental_mortgage=200_000))
+    doc["properties"][0]["owner"] = "ac"
+    debt, = (debt for debt in doc["liabilities"] if debt["kind"] == "mortgage")
+    debt["owner"] = "p1"
+    assert config_access.mortgage_owed(_load(tmp_path, doc)) == 200_000
+
+
+def test_a_line_that_no_property_secures_is_refused(tmp_path):
+    with pytest.raises(ContractAdaptationError, match="heloc 'heloc_main' has collateral"):
+        _load(tmp_path, _household(home=False, heloc=True))
+
+
+def test_a_mortgage_paid_off_on_a_sold_home_is_accepted(tmp_path):
+    doc = _household(home=False, mortgage=True)
+    debt, = (debt for debt in doc["liabilities"] if debt["kind"] == "mortgage")
+    debt["balance"]["amount"] = 0
+    assert config_access.mortgage_owed(_load(tmp_path, doc)) == 0
+
+
 def test_a_mortgage_must_state_its_collateral(tmp_path):
     doc = _household(home=False, rental_mortgage=200_000)
     debt, = (debt for debt in doc["liabilities"] if debt["kind"] == "mortgage")
@@ -282,6 +345,10 @@ def test_command_ranks_plans_for_a_home_with_no_mortgage(command):
         (0, 0.0), (50_000, 0.0769)}
     assert {(row["cash_out"], row["ltv"]) for row in run.csv} == {
         ("0", "0.000"), ("50000", "0.077")}
+
+
+def test_a_new_loan_with_no_declared_rate_says_what_it_is_priced_at(command):
+    assert "New loan: priced at 5.00%, a placeholder" in command("outright_no_rate").printed
 
 
 def test_optimize_command_searches_a_home_with_no_mortgage(command):
