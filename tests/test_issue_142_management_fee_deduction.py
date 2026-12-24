@@ -94,7 +94,7 @@ def test_mer_only_account_gets_no_management_fee():
 
 
 def test_opening_pot_balance_lif_and_fhsa_pots():
-    """``_opening_pot_balance`` maps the ``lif`` and ``fhsa`` pot kinds to their
+    """``_opening_pot_balance`` maps a LIF (in the ``lira`` pot) and ``fhsa`` to their
     opening fields (rule lines 71-74) -- every adapter-emittable kind has a
     real opening balance, never a silently unfunded pot (DP#32)."""
     from rule_registry import YearWorkingState
@@ -103,8 +103,15 @@ def test_opening_pot_balance_lif_and_fhsa_pots():
     ws = YearWorkingState()
     ws.opening_lif_balance = 40000.0
     ws.opening_fhsa_balance = 8000.0
-    assert _opening_pot_balance(ws, 'lif') == 40000.0
+    assert _opening_pot_balance(ws, 'lira') == 40000.0
     assert _opening_pot_balance(ws, 'fhsa') == 8000.0
+
+
+def _settle_rates(ws, config):
+    """Give the working state the rates ``SimState.initial`` settles (#658)."""
+    from simulation_state import _management_fee_rates
+    ws.management_fee_rates = _management_fee_rates(
+        config.account_management_fee_rate, {})
 
 
 def _state_with_tfsa_and_lira(primary_tfsa=120000.0, spouse_tfsa=30000.0,
@@ -144,6 +151,7 @@ def test_tfsa_pot_fee_charged_on_summed_opening_balances():
     ws = YearWorkingState.from_state(_state_with_tfsa_and_lira(), {}, 0)
     assert (ws.opening_tfsa_primary_balance,
             ws.opening_tfsa_spouse_balance) == (120000.0, 30000.0)
+    _settle_rates(ws, config)
     assert apply_management_fee(ws, _ctx(config))
     assert ws.management_fee == 150.0  # 0.001 x (120000 + 30000)
     assert ws.management_fee_deductible == 0.0
@@ -162,6 +170,7 @@ def test_lira_pot_fee_charged_on_opening_balance():
         "lira": {"management_fee_rate": 0.002}}
     ws = YearWorkingState.from_state(_state_with_tfsa_and_lira(), {}, 0)
     assert ws.opening_lira_balance == 54000.0
+    _settle_rates(ws, config)
     assert apply_management_fee(ws, _ctx(config))
     assert ws.management_fee == 108.0  # 0.002 x 54000
     assert ws.management_fee_deductible == 0.0
@@ -196,6 +205,7 @@ def test_declared_zero_fee_rate_is_a_value_not_absence():
     ws = YearWorkingState()
     ws.opening_non_reg_balance = 100000.0
     ws.opening_rrsp_balance = 200000.0
+    _settle_rates(ws, config)
     assert apply_management_fee(ws, _ctx(config))
     assert ws.management_fee == 1000.0  # rrsp only; the declared 0.0 adds nothing
     assert ws.management_fee_deductible == 0.0
@@ -240,6 +250,7 @@ def test_nonreg_management_fee_is_deductible():
         "non_reg": {"management_fee_rate": 0.005}}
     ws = YearWorkingState()
     ws.opening_non_reg_balance = 100000.0
+    _settle_rates(ws, config)
     fired = apply_management_fee(ws, _ctx(config))
     assert fired
     assert ws.management_fee == 500.0
@@ -276,6 +287,7 @@ def test_registered_management_fee_cash_no_deduction():
     ws.opening_rrsp_balance = 100000.0
     ws.opening_tfsa_primary_balance = 50000.0
     ws.opening_lira_balance = 10000.0
+    _settle_rates(ws, config)
     assert apply_management_fee(ws, _ctx(config))
     # (100000 + 50000) * 0.5% + 10000 * 1% = 850, all cash, none deductible.
     assert ws.management_fee == 850.0

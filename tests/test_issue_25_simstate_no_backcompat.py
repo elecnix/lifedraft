@@ -157,6 +157,8 @@ class TestNoCanadaFieldsAtSimStateTopLevel(unittest.TestCase):
             # in every jurisdiction; the interest-tax character is applied at
             # the growth rule, not here.
             'non_reg_cash_share',
+            # Issue #658: the fee rate of each pot, as a fraction. Universal.
+            'management_fee_rates',
             # Issue #967: the outstanding balances of mid-horizon mortgages
             # originated by properties' `purchase.financing`, parallel to
             # SimulationConfig.properties. Universal, same reasoning as

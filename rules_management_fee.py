@@ -46,7 +46,7 @@ from rule_registry import RuleContext, YearWorkingState, rule
 # Registered account kinds: the fee is real cash but NEVER deductible --
 # the shelter means the expense is not a charge against other income.
 _REGISTERED_KINDS = frozenset(
-    {'rrsp', 'tfsa', 'lira', 'lif', 'fhsa'})
+    {'rrsp', 'tfsa', 'lira', 'fhsa'})
 
 
 def _opening_pot_balance(ws: YearWorkingState, kind: str) -> float:
@@ -67,9 +67,8 @@ def _opening_pot_balance(ws: YearWorkingState, kind: str) -> float:
         return (ws.opening_tfsa_primary_balance
                 + ws.opening_tfsa_spouse_balance)
     if kind == 'lira':
-        return ws.opening_lira_balance
-    if kind == 'lif':
-        return ws.opening_lif_balance
+        # The locked-in pot, before and after it becomes a LIF (issue #671).
+        return ws.opening_lira_balance + ws.opening_lif_balance
     if kind == 'fhsa':
         # One rate per kind, charged on every owner's money (issue #586).
         return (ws.opening_fhsa_balance
@@ -88,19 +87,14 @@ def apply_management_fee(ws: YearWorkingState, ctx: RuleContext) -> bool:
     s.20(1)(e) carrying charge ``apply_sm_interest`` pools into its
     ``total_deductible``). Returns True when any fee was charged.
     """
-    fee_rates = ctx.config.account_management_fee_rate
-    if not fee_rates:
+    if not ws.management_fee_rates:
         # No fee declared anywhere: no cash, no deduction (DP#32 -- absence
         # is absence, never a zeroed fee silently applied).
         return False
 
     total = 0.0
     deductible = 0.0
-    for kind, entry in fee_rates.items():
-        rate = entry.get('management_fee_rate', 0.0) if entry else 0.0
-        if not rate:
-            # An explicit 0.0 (or an empty entry) is a declared fee-free fact.
-            continue
+    for kind, rate in ws.management_fee_rates.items():
         fee = rate * _opening_pot_balance(ws, kind)
         total += fee
         if kind not in _REGISTERED_KINDS:

@@ -813,6 +813,34 @@ def _non_reg_cash_share(cash: dict, reserve_opening: float,
     return 1.0 if cash['all_cash'] else 0.0
 
 
+def _management_fee_rates(fees: dict, set_aside: dict) -> dict:
+    """Issue #658: the fee rate of each pot, on the money that stays in it.
+
+    ``fees`` is ``SimulationConfig.account_management_fee_rate`` and
+    ``set_aside`` the money each pot gives up before the first year. That money
+    leaves the accounts in the declared order, so the fee is right for the
+    accounts it leaves behind. A pot left empty keeps the rate of its accounts,
+    for the money that may enter it later.
+    """
+    rates = {}
+    for pot, entry in fees.items():
+        rates[pot] = entry['management_fee_rate']
+        if not set_aside.get(pot) or 'leaves_first' not in entry:
+            continue
+        to_leave = set_aside[pot]
+        balance = yearly_fees = 0.0
+        for group in entry['leaves_first']:
+            leaving = min(to_leave, group['balance'])
+            to_leave -= leaving
+            if group['balance'] > leaving:
+                stays = group['balance'] - leaving
+                balance += stays
+                yearly_fees += group['fees'] * stays / group['balance']
+        if balance > 0:
+            rates[pot] = yearly_fees / balance
+    return rates
+
+
 def _carve_from_canada(held_in: str, canada_state: dict, amount: float) -> None:
     """Subtract the reserve sleeve from its Canada-side host account, in
     place on the freshly-built ``canada_state`` dict (never on a shared
@@ -944,6 +972,11 @@ class SimState:
     # at the cash accounts' after-tax interest rate. 0.0 for a household with
     # no cash account, so the pot grows exactly as before (DP#13).
     non_reg_cash_share: float = 0.0
+
+    # Issue #658: the management fee rate of each pot, settled once the reserve
+    # and a deposit product have left it, and carried unchanged by the fold.
+    # Empty for a household that declares no fee.
+    management_fee_rates: dict = field(default_factory=dict)
 
     # Issue #689: the revolving credit facility's DRAWN balance -- a
     # facility DISTINCT from heloc_balance above (see SimulationConfig.
@@ -1511,6 +1544,12 @@ class SimState:
                     (non_reg_after_carve - deposit_product_opening) / non_reg_after_carve)
             non_reg_after_carve = non_reg_after_carve - deposit_product_opening
 
+        set_aside = {'non_reg': deposit_product_opening}
+        if held_in is not None:
+            reserve_pot = 'tfsa' if held_in == 'tfsa_spouse' else held_in
+            set_aside[reserve_pot] = (
+                set_aside.get(reserve_pot, 0.0) + reserve_opening)
+
         # Issue #1039: seed the opening margin trace from the DECLARED
         # deductibility of the opening drawn balance -- the original
         # borrowing's purpose is a historical fact carried in by the
@@ -1537,6 +1576,8 @@ class SimState:
             emergency_reserve_balance=reserve_opening,
             deposit_product_balance=deposit_product_opening,
             non_reg_cash_share=non_reg_cash_share,
+            management_fee_rates=_management_fee_rates(
+                config.account_management_fee_rate, set_aside),
             # issue #763: seed each consumer loan's opening balance from the
             # contract's declared balance (a fact), parallel to
             # config.consumer_loans by index. The fold amortizes it from here.
@@ -2811,6 +2852,7 @@ def simulate_year_pure(
         deposit_product_balance=ws.new_deposit_product_balance,
         # Issue #498: a fixed composition, carried unchanged (see SimState).
         non_reg_cash_share=ws.non_reg_cash_share,
+        management_fee_rates=ws.management_fee_rates,
         credit_facility_balance=ws.new_credit_facility_balance,
         # issue #763: carry each consumer loan's end-of-year balance
         # forward into the next fold step (amortized by apply_consumer_loans).

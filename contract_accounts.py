@@ -20,7 +20,7 @@ leaves its pot on today's global rate, fully liquid and fee-free (DP#32).
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List
+from typing import Any, Collection, Dict, List
 
 from contract_errors import ContractAdaptationError
 from contract_people import _active_employment_income, _owner_shares, _people_by_id
@@ -156,7 +156,8 @@ def _map_non_reg_cash(doc: Dict) -> Dict[str, Any]:
     return out
 
 
-def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
+def _map_account_overrides(doc: Dict,
+                           not_in_couple: Collection[str] = ()) -> Dict[str, Any]:
     """Issue #823/#691: collect per-account `expected_return`, `locked_until`
     and `mer` overrides into pot-keyed structures the growth and solvency rules
     read.
@@ -164,7 +165,7 @@ def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
     Returns ``{'return_overrides': {kind: {override_balance, weighted_rate_sum}},
     'locked': {kind: [{balance, unlock_age, owner_birth_year}]},
     'mer_drag': {kind: {mer_rate}},
-    'management_fee_rate': {kind: {management_fee_rate}}}``.
+    'management_fee_rate': see ``_map_management_fees``}``.
 
     - ``mer_drag[kind]`` (issue #691/#136): the balance-weighted average MER
       rate of accounts of ``kind`` that declared a `mer` fee. The growth rule
@@ -212,12 +213,6 @@ def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
     return_overrides: Dict[str, Dict[str, float]] = {}
     locked: Dict[str, List[Dict[str, Any]]] = {}
     mer_drag: Dict[str, Dict[str, float]] = {}
-    # Issue #142: per-kind s.20(1)(e) management-fee aggregation, mirroring the
-    # #691/#136 mer structure (intermediate collection, collapsed below).
-    mgmt_fee: Dict[str, Dict[str, float]] = {}
-    # Issue #142: kinds with at least one account that declares NO
-    # management_fee -- the mixed-pot signal for the $0-opening fallback.
-    has_non_mgmt: Dict[str, bool] = {}
     # Issue #136: total opening balance of ALL accounts of each growth-pot
     # kind (not just MER-flagged ones). Used to compute mer_rate as
     # weighted_mer_sum / kind_total so the fee is correct in year 1 (the rate
@@ -312,17 +307,6 @@ def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
             # (every account is flagged — the pot IS the flagged money).
             has_non_mer[kind] = True
             non_flagged_ids.setdefault(kind, []).append(acc["id"])
-        mfee = acc.get("management_fee")
-        if mfee is not None:
-            g = mgmt_fee.setdefault(acc["kind"], {"_balance": 0.0,
-                                                  "_weighted_sum": 0.0,
-                                                  "_max": 0.0})
-            g["_balance"] += amount
-            g["_weighted_sum"] += amount * mfee
-            if mfee > g["_max"]:
-                g["_max"] = mfee
-        else:
-            has_non_mgmt[acc["kind"]] = True
         lu = acc.get("locked_until")
         if lu is None and product_rules is not None:
             lu = product_rules.locked_until
@@ -429,31 +413,9 @@ def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
         del m["_mer_balance"]
         del m["_weighted_mer_sum"]
         del m["_max_mer"]
-    # Issue #142: collapse the management-fee collection into the final
-    # {management_fee_rate: float} structure the fold rule reads, mirroring
-    # the #136 mer collapse exactly: the fee is a RATE applied to the
-    # account-kind pot's OPENING balance each fold step (the same reference
-    # mer_drag's aggregation uses -- consistency with the existing fee path,
-    # stated as a modelling decision, not a silent convention). The same
-    # $0-opening split applies: a SINGLE-flagged pot (every account of the
-    # kind declares the fee -- the pot IS the fee'd money) falls back to the
-    # max declared rate so a funded pot is not silently fee-free; a MIXED pot
-    # falls back to 0.0 because charging non-declared money would invent a
-    # fee the household never agreed to. An explicit 0.0 is a declared
-    # fee-free fact (DP#32), recorded via the weighted-average path.
-    for kind, g in mgmt_fee.items():
-        if g["_balance"] > 0:
-            g["management_fee_rate"] = g["_weighted_sum"] / g["_balance"]
-        elif has_non_mgmt.get(kind):
-            g["management_fee_rate"] = 0.0
-        else:
-            g["management_fee_rate"] = g["_max"]
-        del g["_balance"]
-        del g["_weighted_sum"]
-        del g["_max"]
     return {"return_overrides": return_overrides, "locked": locked,
             "mer_drag": mer_drag,
-            "management_fee_rate": {k: v for k, v in mgmt_fee.items()},
+            "management_fee_rate": _map_management_fees(doc, not_in_couple),
             "mer_mixed_pot": mer_mixed_pot}
 
 
@@ -461,6 +423,88 @@ def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
 #: that becomes a LIF share one key for every fact declared on them.
 _LOCKED_IN_POT = "lira"
 _POT_OF_KIND = {"lif": _LOCKED_IN_POT}
+
+
+#: Kinds with one balance for each person. The others are one household pot.
+_PER_PERSON_KINDS = frozenset({"rrsp", "spousal_rrsp", "tfsa", "fhsa"})
+
+
+def _map_management_fees(doc: Dict, not_in_couple: Collection[str]) -> Dict[str, Dict]:
+    """The management fee rate of each pot the ``management_fee`` rule charges.
+
+    Issue #142/#658: the rule charges one rate on a pot's opening balance every
+    year, so the rate is the fees its accounts declare over ALL the money in it.
+    A pot that opens empty takes the highest declared rate when every account
+    declares a fee, and 0.0 otherwise: charging the other accounts would invent
+    a fee. A pot where no account declares a fee has no entry (DP#32).
+
+    Money set aside before the first year, for the emergency reserve or a
+    deposit product, leaves the pot and is not charged. Its amount is known only
+    in ``SimState.initial``, so ``leaves_first`` lists there the accounts in the
+    order they give it up: the one that holds the reserve, the cash accounts,
+    the others of the reserve's owner, then the rest. Within a group, all give
+    up the same share: the document doesn't say which one pays for a deposit
+    product when no account is declared as cash. ``fees`` is in dollars a year. It is left out when every account pays the same, as the rate can't change.
+
+    ``not_in_couple`` are the children and further adults. Their own accounts
+    are outside every charged pot, so a fee above 0 on one is refused.
+    """
+    pots: Dict[str, List[Dict]] = {}
+    for acc in doc.get("accounts", []):
+        kind = acc["kind"]
+        if kind not in _GROWTH_POT_KINDS:
+            continue
+        if kind in _PER_PERSON_KINDS and acc.get("owner") in not_in_couple:
+            if acc.get("management_fee"):
+                raise ContractAdaptationError(
+                    f"Account {acc['id']!r} declares a management_fee, but its "
+                    f"owner {acc['owner']!r} is neither the primary nor the "
+                    f"spouse. Only the couple's accounts can carry a management "
+                    f"fee today, and this one would never be charged (#602, "
+                    f"DP#32). Remove the fee from the account.")
+            continue
+        pot = "rrsp" if kind == "spousal_rrsp" else _POT_OF_KIND.get(kind, kind)
+        pots.setdefault(pot, []).append(acc)
+
+    reserve = doc.get("assumptions", {}).get("emergency_reserve")
+    held_in = reserve.get("held_in") if reserve else None
+    out: Dict[str, Dict] = {}
+    for pot, accounts in pots.items():
+        declared = [a["management_fee"] for a in accounts
+                    if a.get("management_fee") is not None]
+        if not declared:
+            continue
+        whole = _balance_and_fees(accounts)
+        if whole["balance"] > 0:
+            rate = whole["fees"] / whole["balance"]
+        else:
+            rate = max(declared) if len(declared) == len(accounts) else 0.0
+        out[pot] = {"management_fee_rate": rate}
+        if len(declared) == len(accounts) and len(set(declared)) == 1:
+            continue
+        owner = next((a.get("owner") for a in accounts if a["id"] == held_in), None)
+
+        def rank(acc: Dict) -> int:
+            if acc["id"] == held_in:
+                return 0
+            if acc.get("nature") == "cash":
+                return 1
+            same_owner = pot in _PER_PERSON_KINDS and acc.get("owner") == owner
+            return 2 if same_owner else 3
+
+        out[pot]["leaves_first"] = [
+            _balance_and_fees(group)
+            for group in ([a for a in accounts if rank(a) == n] for n in range(4))
+            if group]
+    return out
+
+
+def _balance_and_fees(accounts: List[Dict]) -> Dict[str, float]:
+    """The accounts' opening balance, and the management fees on it for a year."""
+    return {
+        "balance": sum(a["balance"]["amount"] for a in accounts),
+        "fees": sum(a["balance"]["amount"] * a["management_fee"] for a in accounts
+                    if a.get("management_fee") is not None)}
 
 
 #: Issue #917: the registered kinds whose composition the engine reads back --

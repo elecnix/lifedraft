@@ -217,7 +217,8 @@ def to_internal_config(doc: Dict) -> Dict:
     # blended into pot-keyed structures the growth + solvency rules read.
     # Empty when no account declares either (golden: global rate, fully
     # liquid -- today's behaviour, DP#32).
-    account_overrides = _map_account_overrides(doc)
+    account_overrides = _map_account_overrides(
+        doc, not_in_couple={*child_ids, *extra_adult_ids})
     accounts_cfg["return_overrides"] = account_overrides["return_overrides"]
     accounts_cfg["locked"] = account_overrides["locked"]
     # Issue #691/#136: per-account MER fees, pot-keyed. The growth rule

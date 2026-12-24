@@ -190,8 +190,9 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      rrif_minimum, and forced_withdrawal_tax and
     #      forced_withdrawal_reinvested, written by rrif_minimum for the yearly
     #      check on forced cash.
-    assert total_fields == 293, (
-        f"expected 293 ws fields, got {total_fields} -- the scanner missed "
+    #  294: #658 added management_fee_rates, read by management_fee.
+    assert total_fields == 294, (
+        f"expected 294 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )

@@ -745,7 +745,11 @@ class SimulationConfig:
     # pot's return; the management fee is a REAL annual cash outflow, and its
     # non-registered slice is a deductible carrying charge (ITA s.20(1)(e))
     # that pools into the s.20(1)(c) machinery (the `sm_interest` rule).
-    #   management_fee_rate[kind] = {'management_fee_rate': float}
+    #   management_fee_rate[pot] = {'management_fee_rate': float,
+    #       'leaves_first': [{'balance': float, 'fees': float}, ...]}
+    # 'leaves_first' is present only when the accounts of the pot pay different
+    # fees (contract_accounts._map_management_fees). SimState.initial turns each
+    # entry into the rate the pot is charged (#658).
     account_management_fee_rate: Dict = field(default_factory=dict)
 
     @classmethod
