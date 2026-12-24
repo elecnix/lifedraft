@@ -238,6 +238,26 @@ def test_command_ranks_plans_for_one_adult(command, household, home):
     assert "Spouse:" not in run.printed and "Gap:" not in run.printed
 
 
+def _parent_and_grown_child():
+    return _alone(_add_accumulator_adult(_household(home=False)))
+
+
+def test_a_grown_child_is_not_summed_up_as_a_spouse(tmp_path):
+    """The engine still stops for this household (#664), after the summary.
+    Once #664 is fixed, this fails on purpose: move the household to
+    ``_HOUSEHOLDS`` and check the ranking too."""
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps(_parent_and_grown_child()))
+    process = subprocess.run(
+        [sys.executable, simulate.__file__, "--input", str(source),
+         "--csv", str(tmp_path / "r.csv")],
+        cwd=tmp_path, env={**os.environ, "HOME": str(tmp_path)}, stdin=subprocess.DEVNULL,
+        capture_output=True, text=True, timeout=300)
+    assert process.returncode == 1 and "KeyError: 'ac'" in process.stderr, process.stderr[-1500:]
+    assert "Primary:" in process.stdout
+    assert "Spouse:" not in process.stdout and "Gap:" not in process.stdout
+
+
 # ── a household that rents its home and owes a mortgage on another property ──
 
 def test_a_mortgage_on_another_property_is_stated_and_repaid(command):
