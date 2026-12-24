@@ -856,10 +856,10 @@ must not move). A few concrete triggers in this codebase:
   optimizer sweeps the ladder plus the implicit no-draw baseline and ranks
   under the household's objective — no readvanceable facility required. The
   `kind: "heloc"` liability's `capitalize_interest` (false = service the
-  interest in cash, true = capitalize up to the charge) and `balance` (must
-  be 0 — the engine starts a HELOC undrawn; a draw is a simulation decision,
-  not an opening fact) are now read / refused loudly rather than silently
-  dropped. **Caveat:** `borrow_to_invest` is refused when
+  interest in cash, true = capitalize up to the charge) and `balance` (what
+  is already drawn, the line's opening debt) are both read. An `amount`
+  larger than the room left on the line, its limit less its `balance`, is
+  refused. **Caveat:** `borrow_to_invest` is refused when
   `retirement.liquidate_to_target` is true — that combination is an inverted
   incentive (the drawdown spends the borrowed pot while the HELOC is never
   repaid) until the asset-liability unwind coupling (#1037) / net_estate floor
