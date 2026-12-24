@@ -139,7 +139,11 @@ def test_a_sale_that_costs_more_than_it_brings_is_not_a_purchase(time_step):
 
 
 def test_a_contribution_smaller_than_the_missing_money_is_still_a_purchase():
-    """The loss of 20,000 and the 7,000 from the year before are both denied."""
+    """The loss of 20,000 and the 7,000 from the year before are both denied.
+
+    That is a known limit of the rule: only the part bought back should be
+    denied, not all of it (see the comments of #141).
+    """
     ws = YearWorkingState(non_reg_alloc=10_000, principal_sale_proceeds_invested=-30_000,
                           solvency_realized_gain=-20_000)
     ws.opening_superficial_loss_pending = [{'amount': 7_000, 'year': SELL - 1}]
