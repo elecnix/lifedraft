@@ -30,14 +30,16 @@ from strategy import (
 )
 from countries.canada.strategies import STRATEGIES, discover_strategies
 from simulation import FamilySimulation
-from charge_limits import ChargeLimitExceededError, MissingRefinanceAmortizationError
+from charge_limits import (ChargeLimitExceededError, MissingRefinanceAmortizationError,
+                           cash_out_to_reach, format_ltv)
 from config_access import (
     set_return_rate,
     resolve_return_rate,
     has_readvanceable_facility,
     resolve_heloc_rate,
 )
-from scenario_overlay import ScenarioOverlay, build_overlay_config, refinance_amortization_fallback
+from scenario_overlay import (ScenarioOverlay, build_overlay_config, max_refinance_ltv,
+                              refinance_amortization_fallback)
 from simulation_config import SimulationConfig
 from year_result import YearResult
 from member_config import find_member_by_role  # DP#25 (#998): data-layer helper
@@ -572,7 +574,7 @@ def _cashout_for_ltv(cfg: Dict, ltv: float) -> float:
     """Cash-out implied by refinancing the base mortgage up to ``ltv`` (>= 0)."""
     house_value = cfg.get('property', {}).get('house_value', 0)
     orig_mortgage = cfg.get('property', {}).get('mortgage_balance', 0)
-    return max(0.0, house_value * ltv - orig_mortgage)
+    return cash_out_to_reach(ltv, house_value=house_value, mortgage=orig_mortgage)
 
 
 def _scenario_overlay(cfg: Dict, ltv: float, label: str) -> ScenarioOverlay:
@@ -863,9 +865,17 @@ def _print_headline_basis(cfg: Dict, ltv_max: float) -> None:
     needs a decision about WHICH declared option the headline ranks at), not
     something to fake with a label.
     """
+    without_other_debts = cfg.get('property', {}).get('ltv_max', 0.80)
+    has_home = cfg.get('property', {}).get('house_value', 0) > 0
+    lowered = has_home and ltv_max < without_other_debts
     print(f"  🏆 RANKED STRATEGIES — every strategy refinanced to MAX LTV "
-          f"{ltv_max:.0%} (cash-out ${_cashout_for_ltv(cfg, ltv_max):,.0f})")
+          f"{format_ltv(ltv_max)} (cash-out ${_cashout_for_ltv(cfg, ltv_max):,.0f})")
     print(f"{'=' * 120}")
+    if lowered:
+        print(f"  ⚠️  The home already secures other debts, which lower the maximum from "
+              f"{without_other_debts:.0%} (cash-out "
+              f"${_cashout_for_ltv(cfg, without_other_debts):,.0f}):")
+        print(f"      a home-equity line with a drawn balance, or a secured line of credit.")
     declared = cfg.get('scenarios', {}).get('refinance', [])
     if declared:
         print(f"  ⚠️  BASIS: ltv_max — NOT the {len(declared)} option(s) you declared at")
@@ -997,7 +1007,7 @@ def _sweep_income_scenario(cfg: Dict, input_path: str = "input.json",
     from scenario_discovery import discover_anchors
     income_scenarios = discover_anchors(cfg)['income']
     if ltv_max is None:
-        ltv_max = cfg.get('property', {}).get('ltv_max', 0.80)
+        ltv_max = max_refinance_ltv(cfg)
 
     # Each income scenario is an INDEPENDENT run_optimization fold; build the
     # scenario list, run them across cores (perf), and collect IN INPUT ORDER
@@ -1079,7 +1089,7 @@ def run_runway_sweep(cfg: Dict, shock_dates: List[_date],
     # (#674's _require); min over a non-empty list.
     original = min(_date.fromisoformat(seg['from']) for seg in all_segs)
     if ltv_max is None:
-        ltv_max = cfg.get('property', {}).get('ltv_max', 0.80)
+        ltv_max = max_refinance_ltv(cfg)
 
     points: List[RunwayCurvePoint] = []
     for new_date in shock_dates:
@@ -2424,7 +2434,7 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
         rate_type='variable',
         renewal_rates=[config.mortgage_rate],
     )
-    cashout = max(0, config.house_value * config.ltv_max - config.mortgage_balance)
+    cashout = _cashout_for_ltv(cfg, max_refinance_ltv(cfg))
     # issue #735: undrawn by default, same fix as run_optimization/
     # GridOptimizer -- this A/B (deduct-now vs. deduct-later) comparison
     # does not itself sweep a draw-fraction dimension (it is not ranking
@@ -2815,7 +2825,7 @@ def run_rate_comparison(cfg: Dict, input_path: str, discovered_anchors: Dict) ->
 
         # issue #259: refinance to ltv_max through the authoritative overlay path
         # (same as the headline), so cash-out is recorded as debt and invested.
-        anchor_ltv = cfg_anchor.get('property', {}).get('ltv_max', 0.80)
+        anchor_ltv = max_refinance_ltv(cfg_anchor)
         anchor_overlay = _scenario_overlay(cfg_anchor, anchor_ltv,
                                            label=anchor.get('label', anchor_name))
         anchor_results = run_optimization(cfg_anchor, input_path,
@@ -3198,8 +3208,8 @@ def main():
     has_heloc = has_readvanceable_facility(cfg)
     mortgage_balance = cfg.get('property', {}).get('mortgage_balance', 0)
     house_value = cfg.get('property', {}).get('house_value', 0)
-    ltv_max = cfg.get('property', {}).get('ltv_max', 0.80)
-    cash_out = max(0, house_value * ltv_max - mortgage_balance)
+    ltv_max = max_refinance_ltv(cfg)
+    cash_out = _cashout_for_ltv(cfg, ltv_max)
     # DP#13: a missing investment_return is missing data, not a 7% opinion.
     # Fall back to a round placeholder that makes the absence obvious.
     # DP#21: resolved from return_model (issue #591), not the deprecated
@@ -3282,7 +3292,8 @@ def main():
 
     # ── Auto: Minimum extraction analysis (when property data available) ──
     if _has_property_data(cfg):
-        plan = compute_min_extraction(cfg, brackets, investment_return=resolve_return_rate(cfg))
+        plan = compute_min_extraction(cfg, brackets, investment_return=resolve_return_rate(cfg),
+                                      max_ltv=ltv_max)
         print_cashout_report(plan)
 
     # ── Auto: LTV exploration (when property data available) ──

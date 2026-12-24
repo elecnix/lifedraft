@@ -43,7 +43,8 @@ from scenario_discovery import discover_anchors
 # Importing simulation_deps configures the injection point at import time.
 import simulation_deps  # noqa: F401  (import side-effect: configures scenario_discovery)
 from config_access import declared_mean_return, has_readvanceable_facility
-from scenario_overlay import ScenarioOverlay, build_overlay_config, refinance_amortization_fallback
+from scenario_overlay import (ScenarioOverlay, build_overlay_config,
+                              refinance_amortization_fallback, refinance_refusal)
 from simulation_config import SimulationConfig
 from year_result import YearResult
 from objective import MAX_NET_BENEFIT, ObjectiveFunction
@@ -277,7 +278,7 @@ def print_results(ranking: Ranking, title: str = "SCENARIO RESULTS", top_n: int 
               + _plan_warnings(row))
     
     _print_top_plan_warning(ranking)
-    _print_refused_searches(refused)
+    _print_refused_plans(refused)
     print()
 
 
@@ -1178,8 +1179,6 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
     from return_model import ReturnModel
     from countries.canada.rate_model import build_rate_path
     from strategy import AllocationStrategy, StrategyType
-    from charge_limits import ChargeLimitExceededError, MissingRefinanceAmortizationError
-    from trajectory_invariants import InvariantBreachedError
 
     config = SimulationConfig.from_dict(base_cfg)
     rp = build_rate_path(
@@ -1257,16 +1256,12 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
                 try:
                     row = evaluate_plan(name, cash_out=cash_out, ltv=ltv,
                                         refinance_amortization_years=refinance_years)
-                except (ChargeLimitExceededError, MissingRefinanceAmortizationError,
-                        InvariantBreachedError) as refusal:
-                    # Every other invariant is the engine's own bookkeeping, and
-                    # breaking one is a bug, not a loan the property can't carry.
-                    if (isinstance(refusal, InvariantBreachedError)
-                            and refusal.invariant_name
-                            != 'total_secured_debt_within_charge_limit'):
+                except Exception as error:
+                    reason = refinance_refusal(error)
+                    if reason is None:
                         raise
                     refused.append({'label': f"{label} | {name}", 'ltv': ltv,
-                                    'reason': ' '.join(str(refusal).split())})
+                                    'reason': reason})
                     continue
                 row['search_converged'] = found.convergence
                 row['search_evaluations'] = found.n_evaluations
@@ -1278,11 +1273,24 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
     return current + refinanced, refused
 
 
-def _print_refused_searches(refused: Sequence[Dict]) -> None:
-    """The searches that have no plan to rank, and why."""
-    for search in refused:
-        print(f"  ⛔ Refused, not ranked: {search['label']}")
-        print(f"     {search['reason']}")
+# One loan times four strategies, readvancing or not, deducting now or later.
+_REFUSED_PLANS_SHOWN = 16
+
+
+def _print_refused_plans(refused: Sequence[Dict]) -> None:
+    """The plans that can't be ranked, and why. Plans refused for one reason,
+    such as every strategy at one loan, are listed above it together. A long
+    list is cut short here, and the exports have it all."""
+    labels = {}
+    for plan in refused:
+        labels.setdefault(plan['reason'], []).append(plan['label'])
+    for reason, plans in labels.items():
+        for label in plans[:_REFUSED_PLANS_SHOWN]:
+            print(f"  ⛔ Refused, not ranked: {label}")
+        if len(plans) > _REFUSED_PLANS_SHOWN:
+            print(f"     ... and {len(plans) - _REFUSED_PLANS_SHOWN} more plans, "
+                  f"for the same reason:")
+        print(f"     {reason}")
 
 
 def print_scipy_report(ranking: Ranking, refused: Sequence[Dict] = ()):
@@ -1513,9 +1521,22 @@ def main():
                 print(f"     ... {i + 1}/{len(combinations)} evaluated")
             overlay = combo["overlay"]
             strategy_alloc = combo["strategy_alloc"]
-            result = evaluate_overlay(base_cfg, overlay, strategy_alloc=strategy_alloc,
-                                      objective=objective)
+            try:
+                result = evaluate_overlay(base_cfg, overlay, strategy_alloc=strategy_alloc,
+                                          objective=objective)
+            except Exception as error:
+                # A plan that borrows nothing can't be a refused loan.
+                reason = refinance_refusal(error) if overlay.cash_out > 0 else None
+                if reason is None:
+                    raise
+                refused.append({'label': overlay.label, 'ltv': overlay.ltv,
+                                'reason': reason})
+                continue
             results.append(result)
+        if refused and not results:
+            _print_refused_plans(refused)
+            sys.exit("Nothing to rank: the engine refused every plan, for the "
+                     "reasons above.")
         ranking = rank_results(results, objective)
 
     # ── 6. Print the ranking ──
