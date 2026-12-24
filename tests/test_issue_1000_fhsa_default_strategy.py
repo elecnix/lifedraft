@@ -3,7 +3,7 @@
 strategy must not stay silent.
 
 The bug: ``SimState.initial`` builds the FHSA store straight from a declared
-``fhsa_room_accumulated`` (has_fhsa True, adult_fhsa_capacity 8000), but
+``fhsa_room_accumulated`` (has_fhsa True, an FHSA capacity of 8000), but
 ``StrategyEngine.allocate`` gates the FHSA sweep on ``strategy.fhsa_pct > 0``
 and every default/built-in strategy carries ``fhsa_pct = 0.0`` -- so the
 declared room moved nothing and terminal total_assets was byte-identical to

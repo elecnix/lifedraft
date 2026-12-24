@@ -23,11 +23,13 @@ and the further-owner passes have no slot to touch. Guarded by
 test_golden_trajectory_581.
 """
 from countries.canada.adapter import CanadaAdapter  # registers the LIF provider
+from owned_accounts import Group, Kind, OwnedAccounts
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
+from simulation_state import SimState
 from strategy import AllocationStrategy
 from canada_state_accessors import (
-    step_further_fhsa_owners, convert_further_adult_locked_in, adult_fhsa_capacity, _canada_fhsa_limits,
+    step_further_fhsa_owners, convert_further_adult_locked_in, _canada_fhsa_limits,
 )
 
 _LIFETIME = _canada_fhsa_limits()[2]
@@ -83,21 +85,27 @@ def test_further_adult_fhsa_with_no_overflow_only_grows():
     assert new['spouse']['room'] == 8_000.0  # annual_limit None => no re-accrual
 
 
+def _capacity(canada):
+    state = SimState(jurisdiction_state={'canada': canada})
+    config = SimulationConfig(family_members=[{'role': 'primary'}, {'role': 'spouse'}])
+    return OwnedAccounts.from_state(state, config).capacity(Group.COUPLE, Kind.FHSA)
+
+
 def test_capacity_applies_each_owners_limits_before_adding():
     canada = {'adult_fhsa': _two_fhsa_prior()}
-    assert adult_fhsa_capacity(canada) == 16_000.0
+    assert _capacity(canada) == 16_000.0
     # The first owner keeps their room but has used the whole lifetime limit.
     canada['adult_fhsa']['primary']['lifetime_used'] = _LIFETIME
-    assert adult_fhsa_capacity(canada) == 8_000.0
+    assert _capacity(canada) == 8_000.0
 
 
 def test_capacity_is_the_owners_own_figure_for_a_single_owner():
     canada = {'adult_fhsa': {
         'primary': {'balance': 0.0, 'room': 8_000.0,
                     'lifetime_used': 0.0, 'lifetime_limit': _LIFETIME}}}
-    assert adult_fhsa_capacity(canada) == 8_000.0
+    assert _capacity(canada) == 8_000.0
     canada['adult_fhsa']['primary']['lifetime_used'] = _LIFETIME - 3_000.0
-    assert adult_fhsa_capacity(canada) == 3_000.0
+    assert _capacity(canada) == 3_000.0
 
 
 # ── per-owner LIRA -> LIF conversion (convert_further_adult_locked_in) ───────

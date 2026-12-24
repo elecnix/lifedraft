@@ -380,7 +380,7 @@ def apply_fhsa(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.fhsa_actual = fhsa_actual
     # Issue #893: what slot 0 could not absorb is the budget available to the
     # further owners' FHSAs. ctx.fhsa_contribution is sized against what
-    # every owner can take (``adult_fhsa_capacity``, #588).
+    # every owner can take (``OwnedAccounts.capacity``, #588).
     ws.fhsa_overflow = max(0.0, ctx.fhsa_contribution - fhsa_actual)
     ws.new_further_fhsa, ws.further_fhsa_actual = step_further_fhsa_owners(
         ws.opening_further_fhsa, contribution=ws.fhsa_overflow,

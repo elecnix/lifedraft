@@ -36,6 +36,7 @@ from datetime import date as _date
 from typing import Dict, List, Optional, Tuple
 from copy import deepcopy
 
+from owned_accounts import OwnedAccounts
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #688: reserve sizing is pure, jurisdiction-agnostic arithmetic and
@@ -43,8 +44,7 @@ from year_result import YearResult
 # jurisdiction import; liquidation_waterfall imports nothing of ours).
 from liquidation_waterfall import reserve_target
 from canada_state_accessors import (
-    adult_fhsa_total, adult_lif_total, adult_lira_total, adult_rrsp_total,
-    adult_tfsa_total, convert_further_adult_locked_in, rebuild_adult_fhsa,
+    convert_further_adult_locked_in, rebuild_adult_fhsa,
     rebuild_adult_lif, rebuild_adult_lira, rebuild_adult_rrsp, rebuild_adult_tfsa,
     _default_canada_state, _canada_fhsa_limits, _default_heloc_tracing,
     GIS_COUNTABLE_INCOME_KEY,
@@ -1566,14 +1566,10 @@ class SimState:
         """
         canada = self.jurisdiction_state.get('canada', {})
         return (
-            adult_rrsp_total(canada) +  # #700/#643: per-adult RRSP store
-            adult_tfsa_total(canada) +  # #700/#643: per-adult TFSA store
-            self.non_reg_balance +
-            sum(canada.get('resp_balances', [])) +
-            adult_fhsa_total(canada) +  # #700/#643/#704: per-adult FHSA store
+            # Issue #602: every adult's accounts and the shared pots. The
+            # children's own accounts are not in the household's total.
+            OwnedAccounts.from_state(self).total_without_children() +
             canada.get('sm_investment_balance', 0) +
-            adult_lira_total(canada) +  # #700/#643: per-adult LIRA store
-            adult_lif_total(canada) +   # #700/#643: per-adult LIF store
             self.emergency_reserve_balance +
             # Issue #936: the deposit-product balance, counted here exactly ONCE.
             # It does not inflate the balance sheet -- initial() SUBTRACTED it
