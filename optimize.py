@@ -2257,7 +2257,9 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
             use_readvanceable = strategy.prioritize_readvanceable
             deduct_later = strategy.deduct_later
             for draw_fraction in draw_fraction_options:
-                lump_sum = config.margin_available * draw_fraction + cashout
+                # What a refinance left of the line, times the share drawn.
+                margin_drawn = config.margin_available * draw_fraction
+                lump_sum = margin_drawn + cashout
                 # `name` (unsuffixed) is deliberately what's passed as
                 # ``result['strategy']`` -- pass 2 below looks candidates up
                 # in `discovered` BY this exact key (`discovered.get(winner
@@ -2277,6 +2279,7 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
                 )
                 result['drawdown_order_id'] = 'configured'
                 result['draw_fraction'] = draw_fraction
+                result['margin_drawn'] = margin_drawn
                 results.append(result)
 
         # DP#22: sort by objective score, not hardcoded net_benefit
@@ -2331,12 +2334,13 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
                         rate_path=rate_path,
                         use_readvanceable=winner.get('readvanceable_mortgage', False),
                         deduct_later=winner.get('deduct_later', False),
-                        lump_sum=config.margin_available * winner_draw_fraction + cashout,
+                        lump_sum=winner['margin_drawn'] + cashout,
                         objective=objective,
                         include_year_by_year=include_year_by_year,
                     )
                     variant_result['drawdown_order_id'] = candidate['id']
                     variant_result['draw_fraction'] = winner_draw_fraction
+                    variant_result['margin_drawn'] = winner['margin_drawn']
                     results.append(variant_result)
 
             results.sort(key=lambda r: ranking_key(r, r.get('objective_score', r.get('net_benefit', 0))), reverse=True)

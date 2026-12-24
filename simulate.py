@@ -140,7 +140,8 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     # draw for). Sweep overlay.draw_fraction across several ScenarioOverlay
     # instances to see the trade-off; cash_out (a mortgage increase, #257) is
     # never scaled by it.
-    lump_sum = config.margin_available * overlay.draw_fraction + overlay.cash_out
+    margin_drawn = config.margin_available * overlay.draw_fraction
+    lump_sum = margin_drawn + overlay.cash_out
     free_cash = cfg.get('property', {}).get('free_cash', 0.0)
     
     result = evaluate_strategy_with_simulation(
@@ -159,6 +160,8 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     result['label'] = overlay.label
     result['cash_out'] = overlay.cash_out
     result['resp_cash_out'] = overlay.resp_cash_out
+    result['draw_fraction'] = overlay.draw_fraction
+    result['margin_drawn'] = margin_drawn
     result['primary_income'] = overlay.primary_income
 
     result['spouse_income'] = overlay.spouse_income
