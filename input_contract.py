@@ -439,7 +439,8 @@ def to_internal_config(doc: Dict) -> Dict:
     # every other optional block above (DP#24/DP#32).
     owned_properties = _map_owned_properties(doc, primary_id, spouse_id,
                                              projection_years=projection_years,
-                                             family_pre_window=family_pre_window)
+                                             family_pre_window=family_pre_window,
+                                             start_year=start_year)
     if owned_properties:
         legacy["properties"] = owned_properties
 

@@ -284,6 +284,8 @@ class YearResult:
     # proceeds); surfaced here for transparency (DP#32), NOT added to the
     # year's ordinary income-tax base (the tax is computed once, in T). Both
     # 0.0 in every year no property is sold (the golden household -- DP#32).
+    # Below zero, the sales cost more than they bring: nothing is invested, and
+    # the yearly cash check pays the difference (#667).
     sale_proceeds_invested: float = 0.0
     sale_disposition_tax: float = 0.0
     # Issue #956 bite E (principal-residence disposition): the net proceeds
@@ -437,7 +439,8 @@ class YearResult:
     # Issue #195: True in exactly the years apply_solvency's narrowed gate
     # ran the cash-flow identity (a declared living-costs budget OR any real
     # third-party obligation: #696 purchase, #1010 carrying costs, #760
-    # segments, #625 dated expenses). Stamped on YearWorkingState at the gate itself -- the
+    # segments, #625 dated expenses, #667 a sale that costs more than it
+    # brings). Stamped on YearWorkingState at the gate itself -- the
     # engine's own "the identity ran" decision -- so the reporting fold reads
     # one fact instead of re-inferring it (DP#11). False in every no-op year
     # (no budget AND no obligation declared).
@@ -561,9 +564,8 @@ class YearResult:
     second_property_mortgage_payment: float = 0.0
     second_property_mortgage_interest: float = 0.0
     # Issue #967: the principal ORIGINATED this year (non-zero only in a
-    # financed property's purchase year). An INFLOW to the solvency identity
-    # that funds the purchase (only the down payment leaves the portfolio),
-    # surfaced for transparency + money-conservation checks. 0 in every year
+    # financed property's purchase year). The lender pays it to the seller, so
+    # only the down payment leaves the portfolio (#663). Surfaced for transparency. 0 in every year
     # but a purchase year, and for a household with no financing (DP#32).
     second_property_mortgage_originated: float = 0.0
 

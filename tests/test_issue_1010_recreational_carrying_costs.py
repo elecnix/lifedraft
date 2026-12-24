@@ -121,7 +121,8 @@ class CarryingCostsReachInternalConfig(unittest.TestCase):
                                            "fraction_of_value": 0.01},
                            owner=half_owner)
         primary_id, spouse_id = contract_people._find_primary_and_spouse(doc)
-        owned = contract_property._map_owned_properties(doc, primary_id, spouse_id)
+        owned = contract_property._map_owned_properties(doc, primary_id, spouse_id,
+            start_year=2026)
         cc = owned[0]["carrying_costs"]
         self.assertEqual(cc["annual_amount"], 3000.0)   # half of 6000
         self.assertEqual(cc["fraction_of_value"], 0.01)  # raw
@@ -249,20 +250,20 @@ class PureHelperTests(unittest.TestCase):
         self.assertEqual(
             _property_carrying_cost_in_year(prop, 2031, 2026), 6000.0)
 
-    def test_charges_through_the_year_before_sale_then_stops(self):
-        # sold in 2041 -> charges 2026..2040, ZERO from 2041 on (the property
-        # leaves the balance sheet in the sale year; nothing left to carry).
+    def test_charges_through_the_sale_year_then_stops(self):
+        # sold in 2041 -> charges 2026..2041, ZERO from 2042 on. A property is
+        # sold at the end of the year, so its last year is a full one (#667).
         prop = {"carrying_costs": {"annual_amount": 6000.0},
                 "sale": {"year": 2041, "selling_costs": 0.0}}
         self.assertEqual(
             _property_carrying_cost_in_year(prop, 2040, 2026), 6000.0)
         self.assertEqual(
-            _property_carrying_cost_in_year(prop, 2041, 2026), 0.0)
+            _property_carrying_cost_in_year(prop, 2041, 2026), 6000.0)
         self.assertEqual(
             _property_carrying_cost_in_year(prop, 2042, 2026), 0.0)
 
     def test_purchase_then_sale_window(self):
-        # bought 2031, sold 2041 -> charges 2031..2040 only.
+        # bought 2031, sold 2041 -> charges 2031..2041 only.
         prop = {"carrying_costs": {"annual_amount": 6000.0},
                 "purchase": {"year": 2031, "closing_costs": 0.0},
                 "sale": {"year": 2041, "selling_costs": 0.0}}
@@ -271,9 +272,9 @@ class PureHelperTests(unittest.TestCase):
         self.assertEqual(
             _property_carrying_cost_in_year(prop, 2031, 2026), 6000.0)
         self.assertEqual(
-            _property_carrying_cost_in_year(prop, 2040, 2026), 6000.0)
+            _property_carrying_cost_in_year(prop, 2041, 2026), 6000.0)
         self.assertEqual(
-            _property_carrying_cost_in_year(prop, 2041, 2026), 0.0)
+            _property_carrying_cost_in_year(prop, 2042, 2026), 0.0)
 
     def test_total_helper_sums_across_properties(self):
         config = type("C", (), {"properties": [
@@ -349,11 +350,11 @@ class CarryingCostOutflowIsCharged(unittest.TestCase):
                 - without[i].solvency_spending_outflow, 6000.0, places=6,
                 msg=f"year index {i}")
 
-    def test_outflow_stops_at_sale_year(self):
-        # Bought 2031, sold 2041: 6000/yr from 2031 through 2040, ZERO from 2041.
+    def test_outflow_stops_after_the_sale_year(self):
+        # Bought 2031, sold 2041: 6000/yr from 2031 through 2041, ZERO from 2042.
         # The purchase year (2031) also charges the down payment (300000); the
-        # sale year (2041) and after charge nothing (the property is gone, and
-        # the sale itself is a cash-flow-neutral asset swap).
+        # years after the sale charge nothing (the property is gone, and the
+        # sale itself is a cash-flow-neutral asset swap).
         without = _run(self.base)
         with_cc = _run(_add_cottage(
             self.base, value=300000, purchase=_PURCHASE_2031, sale=_SALE_2041,
@@ -366,14 +367,14 @@ class CarryingCostOutflowIsCharged(unittest.TestCase):
             - without[K].solvency_spending_outflow, 306000.0, places=6,
             msg="year index K (purchase year)")
         # Years within the window after the purchase year: carrying cost only.
-        for i in range(K + 1, S):
+        for i in range(K + 1, S + 1):
             self.assertAlmostEqual(
                 with_cc[i].solvency_spending_outflow
                 - without[i].solvency_spending_outflow, 6000.0, places=6,
                 msg=f"year index {i} (within ownership window)")
-        # The sale year and after: the property is gone, so the carrying cost
-        # drops away.
-        for i in (S, S + 1):
+        # After the sale year the property is gone, so the carrying cost drops
+        # away.
+        for i in (S + 1, S + 2):
             self.assertAlmostEqual(
                 with_cc[i].solvency_spending_outflow
                 - without[i].solvency_spending_outflow, 0.0, places=6,

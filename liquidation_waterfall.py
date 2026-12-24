@@ -328,8 +328,8 @@ def summarize_solvency(results: Sequence) -> Dict:
     costs left out would make the money run out sooner. The identity RUNS in a year when
     the household supplied ``household_budget.annual_living_costs`` OR
     declared a real third-party obligation (#696 purchase, #1010 carrying
-    costs, #760 dated expense segments, #625 dated expenses) that #195's gate charges
-    unconditionally. The fact is read from the engine's own per-year stamp
+    costs, #760 dated expense segments, #625 dated expenses, #667 a sale that
+    costs more than it brings) that #195's gate charges unconditionally. The fact is read from the engine's own per-year stamp
     (``YearResult.solvency_engaged``, set by apply_solvency's gate itself) --
     the fold never re-infers engagement from output scalars (DP#11). When it
     is False, every zero below is an

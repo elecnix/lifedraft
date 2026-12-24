@@ -320,8 +320,7 @@ class YearWorkingState:
     # collapse sees only what earlier collapses left.
     opening_resp_aip_rrsp_transferred: float = 0.0
     # Issue #968: the per-property rental UCC at the START of this year (the
-    # closing UCC threaded from the prior year -- the UCC immediately before a
-    # mid-year disposition). The prologue computes the year's CLOSING UCC in
+    # closing UCC threaded from the prior year). The prologue computes the year's CLOSING UCC in
     # ``_rental_income_for`` and writes it to ``jurisdiction_state`` AFTER
     # ``simulate_year_pure`` returns, so during rule execution the state still
     # holds the OPENING ledger -- exactly the figure a sold rental's CCA
@@ -944,9 +943,8 @@ class YearWorkingState:
     # the principal mortgage + consumer-loan + installment payments), the
     # interest portion (DEDUCTIBLE when the property is a rental, surfaced so
     # the rental fold can claim it under s.20(1)(c)), the principal originated
-    # this year (an INFLOW to the solvency identity in the origination year,
-    # mirroring borrowed_investment -- money conserved: the mortgage funds the
-    # purchase, only the down payment leaves the portfolio), and the
+    # this year (the lender pays it to the seller, so only the down payment
+    # leaves the portfolio, #663), and the
     # end-of-year per-property balances carried forward. All zero for a
     # household with no financed property (the golden path) -> byte-identical
     # (DP#32).
@@ -1095,11 +1093,10 @@ class YearWorkingState:
     # inflow==outflow discipline free_cash_invested / borrowed_investment use).
     # All 0.0 for a household that declares no sale (the golden path) -- a
     # strict no-op, so the golden invariant is unchanged by construction.
-    # `sale_proceeds_invested` is the TOTAL net proceeds invested this year
-    # (the sum of every property sold this year's P_net); the prologue's
-    # sale-year allocation path (simulation.py) reads the per-property proceeds
-    # off ctx.config and adds them to alloc.non_reg (mirroring free_cash), then
-    # threads this inflow so apply_solvency counts it in `available`.
+    # `sale_proceeds_invested` is the TOTAL net proceeds of the year (the sum of
+    # every property sold this year's P_net), which property_disposition invests.
+    # Below zero, the sales cost more than they bring: nothing is invested, and
+    # apply_solvency charges the difference as a bill (#667).
     sale_proceeds_invested: float = 0.0
     # `sale_disposition_tax` is the TOTAL capital-gains tax (net of the PRE
     # apportionment) the sales this year crystallized -- already netted out of
@@ -1180,8 +1177,8 @@ class YearWorkingState:
         ws.opening_resp_qesi = canada.get('resp_qesi', [])
         ws.opening_resp_aip_rrsp_transferred = canada.get(
             'resp_aip_rrsp_transferred', 0.0)
-        # Issue #968: the opening rental UCC ledger (the UCC immediately before a
-        # mid-year disposition). See the field's docstring above.
+        # Issue #968: the opening rental UCC ledger (the prior year's closing
+        # UCC). See the field's docstring above.
         ws.opening_rental_ucc = canada.get('rental_ucc', {})
         ws.opening_readvance_heloc_balance = canada.get('readvance_heloc_balance', 0)
         ws.opening_sm_investment_balance = canada.get('sm_investment_balance', 0)

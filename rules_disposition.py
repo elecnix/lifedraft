@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from property_ownership import owned_from, purchase_loan
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
@@ -38,11 +39,15 @@ from rule_registry import RuleContext, YearWorkingState, rule
 #             simulation_state._property_equity_for_year's appreciation branch
 #             computes, so a property sold at its appreciated value realizes
 #             exactly the equity it would have contributed had it been held);
-#   E       = P_gross - secured_share      (the equity on the balance sheet);
+#   D       = secured_share + owed_at_year_end  (the debts owed at the start,
+#             plus what is left of the loan that bought the property and of the
+#             line of credit it secures);
+#   E       = P_gross - D                  (its part of net worth);
 #   T       = capital-gains tax on (P_gross - acb_share), apportioned by the
 #             PRE taxable_fraction, banded against the owner's taxable income;
-#   P_net   = P_gross - secured_share - selling_costs - T;
-#   Δtotal_assets (sell vs hold, in the sale year) = P_net - E = -(selling_costs + T).
+#   P_net   = P_gross - D - selling_costs - T;
+#   Δnet_assets (sell vs hold, in the sale year) = P_net - E = -(selling_costs + T).
+# When P_net is below zero, the yearly cash check pays it (#667).
 # Money is conserved: the equity converted to investable cash, less the
 # friction that genuinely left the household (third-party costs + government
 # tax). The money-conservation invariant (trajectory_invariants.py) passes.
@@ -168,10 +173,10 @@ def _disposition_cca_recapture_tax(
     appreciated gross value at the sale year -- the SAME figure the estate path
     uses via ``cca['fmv_at_disposition']`` at death, so a mid-horizon sale and
     a deemed disposition share one property valuation). The UCC is the couple's
-    OPENING UCC for the sale year (``opening_rental_ucc[prop_id]``, the UCC
-    immediately before the mid-year disposition -- the closing UCC of the prior
-    year, threaded through ``jurisdiction_state``); a property whose CCA ledger
-    has no carried balance falls back to its declared ``opening_ucc`` (the
+    OPENING UCC for the sale year (``opening_rental_ucc[prop_id]``, the closing
+    UCC of the prior year, threaded through ``jurisdiction_state``). The engine
+    also claims depreciation in the sale year, which it shouldn't:
+    elecnix/lifedraft#759. A property whose CCA ledger has no carried balance falls back to its declared ``opening_ucc`` (the
     first-year case), mirroring ``objective._cca_recapture_for``'s fallback
     exactly (DP#9).
 
@@ -230,12 +235,17 @@ def _property_disposition_for(
         prop: Dict[str, Any], cal_year: int, start_year: int,
         brackets: list, primary_taxable_income: float, spouse_taxable_income: float,
         opening_rental_ucc: Optional[Dict[str, float]] = None,
+        owed_at_year_end: float = 0.0,
 ) -> Dict[str, float]:
     """Compute one sold property's disposition figures for ``cal_year`` (its
     sale year): ``p_gross``, ``p_net``, ``disposition_tax``, ``realized_gain``,
     and the per-owner gain shares. Returns zeros when ``cal_year`` is not this
     property's sale year (a strict no-op for every other year and every
-    property held to the horizon -- DP#32)."""
+    property held to the horizon -- DP#32).
+
+    The sale repays the debts owed at the start (``secured_share``) and
+    ``owed_at_year_end``: what is left of the mortgage taken out to buy the
+    property, and of the line of credit it secures (#667)."""
     sale = prop.get('sale')
     if sale is None or sale['year'] != cal_year:
         return {'p_gross': 0.0, 'p_net': 0.0, 'disposition_tax': 0.0,
@@ -245,16 +255,12 @@ def _property_disposition_for(
     # P_gross: the appreciated gross value at the sale year, the SAME value
     # _property_equity_for_year's appreciation branch computes (so a sold
     # property realizes exactly the equity it would have contributed held).
-    # owned_from = the purchase year if a dated purchase, else start_year
-    # (mirrors _property_equity_for_year exactly -- DP#9, one spelling).
     value_share = prop['value_share']
     rate = prop.get('appreciation_rate')
-    purchase = prop.get('purchase')
-    owned_from = purchase['year'] if purchase is not None else start_year
     if rate is None or rate == 0.0:
         p_gross = value_share
     else:
-        years_held = max(0, cal_year - owned_from)
+        years_held = max(0, cal_year - owned_from(prop, start_year))
         p_gross = value_share * ((1.0 + rate) ** years_held)
     acb_share = prop['acb_share']
     secured_share = prop['secured_share']
@@ -269,8 +275,8 @@ def _property_disposition_for(
     # Issue #968: CCA recapture on a rental SALE. A rental that claimed CCA
     # owes recapture (ITA s.13(1), 100%-inclusion ordinary income) -- real tax
     # the v1 scope skipped for lack of the sale-year UCC. The opening UCC is
-    # now threaded onto YearWorkingState (the UCC immediately before the
-    # mid-year disposition), so the recapture/terminal-loss is priced here,
+    # now threaded onto YearWorkingState (the closing UCC of the prior
+    # year), so the recapture/terminal-loss is priced here,
     # on top of the capital-gain tax above. Consumes recapture/terminal_loss
     # only, never the primitive's capital_gain (the gain path above already
     # taxes it -- DP#9). 0.0 for a non-rental sale or a rental with no CCA
@@ -278,7 +284,8 @@ def _property_disposition_for(
     disposition_tax += _disposition_cca_recapture_tax(
         prop, p_gross, cal_year, brackets,
         primary_taxable_income, spouse_taxable_income, opening_rental_ucc)
-    p_net = p_gross - secured_share - selling_costs - disposition_tax
+    p_net = (p_gross - secured_share - owed_at_year_end - selling_costs
+             - disposition_tax)
     return {'p_gross': p_gross, 'p_net': p_net,
             'disposition_tax': disposition_tax, 'realized_gain': realized_gain}
 
@@ -296,8 +303,8 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     (``simulation_state._property_equity_for_year``); the proceeds replace it
     in the portfolio.
 
-    Conservation (the spec's crux): ``Δtotal_assets = P_net - E =
-    -(selling_costs + T)`` -- the household's assets drop by EXACTLY the
+    Conservation (the spec's crux): ``Δnet_assets = P_net - E =
+    -(selling_costs + T)`` -- the household's net worth drops by EXACTLY the
     selling friction (third-party costs + government tax). Money is conserved:
     the equity converted to investable cash, less the friction that genuinely
     left the household. The money-conservation invariant passes (the sale is
@@ -338,7 +345,7 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     rule prices it here; before #968 that skip left the recapture taxed
     nowhere. The recapture is real tax leaving the household, so it enters
     ``T`` and the conservation identity holds exactly as before
-    (``Δtotal_assets = -(selling_costs + T)`` -- T now includes the
+    (``Δnet_assets = -(selling_costs + T)`` -- T now includes the
     recapture). 0.0 for a non-rental sale or a rental with no CCA election
     (absence-safe, DP#32).
 
@@ -355,7 +362,7 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # not require them -- a direct unit-test caller that did not pass
     # year_brackets still runs cleanly.
     props_in_sale_year = [
-        prop for prop in getattr(config, 'properties', [])
+        (i, prop) for i, prop in enumerate(getattr(config, 'properties', []))
         if prop.get('sale') is not None
         and prop['sale']['year'] == cal_year
     ]
@@ -376,22 +383,33 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     total_p_net = 0.0
     total_tax = 0.0
     total_gain = 0.0
-    for prop in props_in_sale_year:
+    balances = list(ws.new_second_property_mortgage_balances)
+    for i, prop in props_in_sale_year:
+        owed = 0.0
+        if purchase_loan(prop) > 0.0:
+            owed += balances[i]
+            balances[i] = 0.0
+        if prop.get('secures_credit_line'):
+            owed += ws.new_credit_facility_balance
+            ws.new_credit_facility_balance = 0.0
         figures = _property_disposition_for(
             prop, cal_year, config.start_year, brackets,
             ctx.primary_taxable_income, ctx.spouse_taxable_income,
-            ws.opening_rental_ucc)
-        p_net = figures['p_net']
-        # Inject the net proceeds into non-reg POST-GROWTH (this rule runs
-        # after non_reg_growth), establishing fresh ACB. The proceeds replace
-        # the property's equity in the portfolio; they compound from NEXT
-        # year on (the conservation identity holds exactly in the sale year).
-        ws.new_nonreg_bal += p_net
-        ws.new_nonreg_acb += p_net
-        total_p_net += p_net
+            ws.opening_rental_ucc, owed_at_year_end=owed)
+        total_p_net += figures['p_net']
         total_tax += figures['disposition_tax']
         total_gain += figures['realized_gain']
 
+    # Invest the net proceeds in non-reg POST-GROWTH (this rule runs after
+    # non_reg_growth), establishing fresh ACB. They replace the property in the
+    # portfolio and compound from NEXT year on (the conservation identity holds
+    # exactly in the sale year). When the sales cost more than they bring, the
+    # yearly cash check pays the difference, which is reported as proceeds below
+    # zero: no account goes below zero (#667).
+    proceeds = max(0.0, total_p_net)
+    ws.new_nonreg_bal += proceeds
+    ws.new_nonreg_acb += proceeds
+    ws.new_second_property_mortgage_balances = balances
     ws.sale_proceeds_invested = total_p_net
     ws.sale_disposition_tax = total_tax
     ws.sale_realized_gain = total_gain

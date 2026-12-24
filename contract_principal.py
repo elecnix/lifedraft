@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from contract_errors import ContractAdaptationError
+from contract_errors import ContractAdaptationError, ImpossibleDatesError
 from contract_people import _owner_shares
 
 
@@ -105,7 +105,7 @@ def _map_principal_sale(principal: Optional[Dict], mortgage: Optional[Dict],
     syear = (sale["year"] if sale.get("year") is not None
              else int(sale["date"][:4]))
     if syear < start_year:
-        raise ContractAdaptationError(
+        raise ImpossibleDatesError(
             f"Property {principal['id']!r} is sold in {syear}, before the "
             f"projection starts in {start_year}, so the money it brought in and "
             f"the debts it repaid would both be missing. Remove the home and the "

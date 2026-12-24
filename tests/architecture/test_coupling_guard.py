@@ -202,8 +202,11 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  33: #724 gave new_credit_facility_balance three writers, in this order:
     #      credit_facility_interest adds the year's interest, principal_disposition
     #      repays the line when the home that secures it is sold, and solvency draws.
-    assert multi_module_writers == 33, (
-        f"expected 33 multi-module-writer fields, got {multi_module_writers}"
+    #  34: #667 gave new_second_property_mortgage_balances a second writer:
+    #      second_property_mortgage takes the year's payment off, and then
+    #      property_disposition repays what is left when the property is sold.
+    assert multi_module_writers == 34, (
+        f"expected 34 multi-module-writer fields, got {multi_module_writers}"
     )
 
 
@@ -263,7 +266,7 @@ def test_seam_inventory(inventory: _Inventory):
     #  65: #601 added lira_lif -> rrif_minimum (the LIF minimum is settled with
     #      the RRIF minimum: taxed, spent or reinvested).
     #  66: #601 added property_disposition -> solvency (a sale that costs more
-    #      than it brings in uses forced cash, which then can't pay a shortfall).
+    #      than it brings in is a bill, which solvency pays since #667).
     assert len(seam_pairs) == 66, (
         f"expected 66 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."

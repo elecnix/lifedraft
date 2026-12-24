@@ -37,6 +37,7 @@ from typing import Dict, List, Optional, Tuple
 from copy import deepcopy
 
 from owned_accounts import OwnedAccounts
+from property_ownership import owned_at_year_end, owned_from
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #688: reserve sizing is pure, jurisdiction-agnostic arithmetic and
@@ -831,8 +832,8 @@ def _property_equity_for_year(prop: Dict, cal_year: int, start_year: int) -> flo
     A property with a dated mid-horizon purchase (``prop['purchase']['year']``,
     mapped by ``contract_property._map_owned_properties``) is NOT yet owned before
     that year, so it contributes ZERO equity until then and its full
-    ``net_equity`` from the purchase year onward -- the mortgage originates and
-    the equity enters the sheet in the same year the down payment leaves cash.
+    ``net_equity`` from the purchase year onward. The mortgage that bought it is
+    counted apart, with the household's debts (#663).
     A property with no ``purchase`` is held from year 0 (the #692 static
     figure).
 
@@ -846,8 +847,7 @@ def _property_equity_for_year(prop: Dict, cal_year: int, start_year: int) -> flo
     appreciation (incl. the golden fixture) is byte-identical to today. In the
     ownership year itself (``years_held == 0``) the appreciated value equals the
     gross value, so equity equals ``net_equity`` -- appreciation accrues only
-    from the NEXT year, and the purchase-year down payment (= ``net_equity``) is
-    unaffected. The secured mortgage is held at its declared snapshot this bite
+    from the NEXT year. A debt owed at the start is held at its declared snapshot this bite
     (amortization is a follow-up lever); appreciation -- the dominant driver of
     real-estate TIMING -- is what bite A adds.
 
@@ -861,17 +861,12 @@ def _property_equity_for_year(prop: Dict, cal_year: int, start_year: int) -> flo
     sold property has no equity regardless of appreciation. Absence-safe (DP#32):
     a property with no ``sale`` is held to the horizon and the gate never fires,
     byte-identical to #692/#696."""
-    purchase = prop.get('purchase')
-    if purchase is not None and cal_year < purchase['year']:
-        return 0.0
-    sale = prop.get('sale')
-    if sale is not None and cal_year >= sale['year']:
+    if not owned_at_year_end(prop, cal_year):
         return 0.0
     rate = prop.get('appreciation_rate')
     if rate is None or rate == 0.0:
         return prop['net_equity']
-    owned_from = purchase['year'] if purchase is not None else start_year
-    years_held = max(0, cal_year - owned_from)
+    years_held = max(0, cal_year - owned_from(prop, start_year))
     appreciated_value = prop['value_share'] * ((1.0 + rate) ** years_held)
     return appreciated_value - prop['secured_share']
 
@@ -1594,7 +1589,9 @@ class SimState:
             # issue #763: closed-end consumer loans are real household debt --
             # unsecured, but still a liability against the estate. Folded in
             # so net_assets and the balance sheet see the whole picture.
-            sum(self.consumer_loan_balances)
+            sum(self.consumer_loan_balances) +
+            # The mortgages taken out to buy a rental or a cottage later (#663).
+            sum(self.second_property_mortgage_balances)
         )
 
     def net_assets(self) -> float:

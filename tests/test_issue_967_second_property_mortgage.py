@@ -42,6 +42,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import input_contract as ic
 from contract_property import _annual_amortization_schedule
+from property_ownership import purchase_loan
 from simulation_config import SimulationConfig
 from simulation import FamilySimulation
 
@@ -147,18 +148,14 @@ class ContractMappingTest(unittest.TestCase):
         financing = legacy["properties"][0]["purchase"]["financing"]
         self.assertFalse(financing["deductible"])
 
-    def test_financing_makes_net_equity_the_down_payment(self):
-        """With financing, ``net_equity`` is the DOWN PAYMENT (value -
-        mortgage_amount), not the full value -- so only the down payment
-        leaves the portfolio in the purchase year."""
+    def test_the_loan_is_not_a_debt_owed_at_the_start(self):
+        """The property keeps its full value, and the yearly balance of the loan
+        is counted with the household's debts (#663)."""
         doc = _add_rental(self.base, financing=_FINANCING)
         legacy = ic.to_internal_config(doc)
         prop = legacy["properties"][0]
-        # net_equity = (value - mortgage_amount) * couple_share = 100000.
-        self.assertAlmostEqual(prop["net_equity"], _DOWN_PAYMENT)
-        # secured_share carries the financed principal so the appreciation/
-        # sale layer sees the mortgage against the property.
-        self.assertAlmostEqual(prop["secured_share"], _MORTGAGE_AMOUNT)
+        self.assertAlmostEqual(prop["net_equity"], _VALUE)
+        self.assertAlmostEqual(purchase_loan(prop), _MORTGAGE_AMOUNT)
 
     def test_no_financing_is_equity_financed_byte_identical(self):
         """Without financing, net_equity is the FULL value (the couple owns
@@ -461,11 +458,10 @@ class HalfOwnerFinancingTest(unittest.TestCase):
         doc["properties"][-1]["owner"] = half_owner
         legacy = ic.to_internal_config(doc)
         prop = legacy["properties"][0]
-        # The couple owns 50% -> mortgage_amount and net_equity (down payment)
-        # are taken at 50%.
+        # The couple owns 50% -> mortgage_amount and net_equity are taken at 50%.
         self.assertAlmostEqual(prop["purchase"]["financing"]["mortgage_amount"],
                                _MORTGAGE_AMOUNT * 0.5)
-        self.assertAlmostEqual(prop["net_equity"], _DOWN_PAYMENT * 0.5)
+        self.assertAlmostEqual(prop["net_equity"], _VALUE * 0.5)
 
 
 class AmortizationScheduleHelperTest(unittest.TestCase):

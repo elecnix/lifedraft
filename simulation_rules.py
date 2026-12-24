@@ -304,10 +304,10 @@ RULE_ORDER: tuple = (
     'sm_unwind',
     # issue #956 bite B (sale-core): a declared mid-horizon property SALE
     # settles in its sale year -- the net proceeds (gross value less the
-    # secured mortgage, selling costs, and disposition tax) are invested into
+    # secured debts, selling costs, and disposition tax) are invested into
     # non-reg POST-GROWTH (this rule runs after non_reg_growth, so P_net does
     # not compound in the sale year -- the conservation identity
-    # Δtotal_assets = -(selling_costs + T) holds exactly), the realized gain
+    # Δnet_assets = -(selling_costs + T) holds exactly), the realized gain
     # is surfaced for the year-end AMT base, and the disposition tax is
     # surfaced for transparency. Runs AFTER every account-growth / drawdown
     # rule (the gain bands against the owner's taxable income, already on the

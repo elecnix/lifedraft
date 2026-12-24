@@ -116,14 +116,14 @@ class MapperUsesYearWhenPresent(unittest.TestCase):
     def test_purchase_year_used_directly(self):
         entry = contract_property._map_owned_properties(
             _doc_with_cottage(purchase={"year": 2030, "closing_costs": 10000}),
-            "p1", "p2")[0]
+            "p1", "p2", start_year=2026)[0]
         self.assertEqual(entry["purchase"],
                          {"year": 2030, "closing_costs": 10000.0})
 
     def test_sale_year_used_directly(self):
         entry = contract_property._map_owned_properties(
             _doc_with_cottage(sale={"year": 2031, "selling_costs": 25000}),
-            "p1", "p2")[0]
+            "p1", "p2", start_year=2026)[0]
         self.assertEqual(entry["sale"]["year"], 2031)
         self.assertEqual(entry["sale"]["selling_costs"], 25000.0)
 
@@ -137,14 +137,14 @@ class MapperDerivesFromDateWhenYearAbsent(unittest.TestCase):
         entry = contract_property._map_owned_properties(
             _doc_with_cottage(purchase={"date": "2030-06-30",
                                         "closing_costs": 10000}),
-            "p1", "p2")[0]
+            "p1", "p2", start_year=2026)[0]
         self.assertEqual(entry["purchase"],
                          {"year": 2030, "closing_costs": 10000.0})
 
     def test_sale_derives_year_from_date(self):
         entry = contract_property._map_owned_properties(
             _doc_with_cottage(sale={"date": "2031-06-30", "selling_costs": 25000}),
-            "p1", "p2")[0]
+            "p1", "p2", start_year=2026)[0]
         self.assertEqual(entry["sale"]["year"], 2031)
 
 
@@ -156,20 +156,20 @@ class YearAndEquivalentDateProduceSameEntry(unittest.TestCase):
     def test_purchase_equivalence(self):
         by_year = contract_property._map_owned_properties(
             _doc_with_cottage(purchase={"year": 2030, "closing_costs": 10000}),
-            "p1", "p2")[0]["purchase"]
+            "p1", "p2", start_year=2026)[0]["purchase"]
         by_date = contract_property._map_owned_properties(
             _doc_with_cottage(purchase={"date": "2030-06-30",
                                         "closing_costs": 10000}),
-            "p1", "p2")[0]["purchase"]
+            "p1", "p2", start_year=2026)[0]["purchase"]
         self.assertEqual(by_year, by_date)
 
     def test_sale_equivalence(self):
         by_year = contract_property._map_owned_properties(
             _doc_with_cottage(sale={"year": 2031, "selling_costs": 25000}),
-            "p1", "p2")[0]["sale"]
+            "p1", "p2", start_year=2026)[0]["sale"]
         by_date = contract_property._map_owned_properties(
             _doc_with_cottage(sale={"date": "2031-06-30", "selling_costs": 25000}),
-            "p1", "p2")[0]["sale"]
+            "p1", "p2", start_year=2026)[0]["sale"]
         self.assertEqual(by_year, by_date)
 
 

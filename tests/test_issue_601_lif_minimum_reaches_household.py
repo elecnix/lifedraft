@@ -216,17 +216,17 @@ def _sale_year(short, **kwargs):
 
 @pytest.mark.parametrize("savings", [0, 50_000])
 @pytest.mark.parametrize("time_step", ["yearly", "monthly"])
-def test_it_does_not_pay_with_cash_the_sale_used(time_step, savings):
-    """The sale takes 4,000 of the cash that just arrived, and the rest pays.
+def test_the_household_borrows_what_the_sale_still_owes(time_step, savings):
+    """The cash that just arrived pays as much as without the sale.
 
-    The household borrows the 4,000. Older savings stay where they are, because
+    The sale costs 4,000 more than it brings, and the household borrows it (#667). Older savings stay where they are, because
     taking them would realize a gain that this step does not price.
     """
     kept = _sale_year(None, time_step=time_step, savings=savings)
     sold = _sale_year(4_000, time_step=time_step, savings=savings)
     assert kept.forced_withdrawal_to_spending > 4_000
     assert sold.forced_withdrawal_to_spending == pytest.approx(
-        kept.forced_withdrawal_to_spending - 4_000, abs=0.01)
+        kept.forced_withdrawal_to_spending, abs=0.01)
     assert (sold.credit_facility_balance - kept.credit_facility_balance
             == pytest.approx(4_000, abs=0.01))
     assert sold.non_reg_balance == pytest.approx(kept.non_reg_balance, abs=0.01)
@@ -235,22 +235,18 @@ def test_it_does_not_pay_with_cash_the_sale_used(time_step, savings):
 
 @pytest.mark.parametrize("savings", [0, 50_000])
 @pytest.mark.parametrize("time_step", ["yearly", "monthly"])
-def test_it_pays_nothing_when_the_sale_used_it_all(time_step, savings):
-    """The whole shortfall is borrowed, and only the sale moves the account.
-
-    With no savings, the sale itself overdraws it. That is #645.
-    """
+def test_the_sale_never_overdraws_the_account(time_step, savings):
+    """The sale still owes 10,000, more than the cash that arrived. All of it
+    is borrowed, and the account is the same as without the sale (#667)."""
     kept = _sale_year(None, time_step=time_step, savings=savings)
     sold = _sale_year(10_000, time_step=time_step, savings=savings)
     cash = kept.forced_withdrawal_to_spending
     assert 0 < cash < 10_000
-    assert sold.forced_withdrawal_to_spending == pytest.approx(0, abs=0.01)
+    assert sold.forced_withdrawal_to_spending == pytest.approx(cash, abs=0.01)
     assert (sold.credit_facility_balance - kept.credit_facility_balance
-            == pytest.approx(cash, abs=0.01))
-    assert sold.non_reg_balance == pytest.approx(
-        kept.non_reg_balance + cash - 10_000, abs=0.01)
-    assert sold.non_reg_acb == pytest.approx(
-        kept.non_reg_acb + cash - 10_000, abs=0.01)
+            == pytest.approx(10_000, abs=0.01))
+    assert sold.non_reg_balance == pytest.approx(kept.non_reg_balance, abs=0.01)
+    assert sold.non_reg_acb == pytest.approx(kept.non_reg_acb, abs=0.01)
 
 
 def test_it_pays_no_more_than_the_sale_of_the_home_leaves():

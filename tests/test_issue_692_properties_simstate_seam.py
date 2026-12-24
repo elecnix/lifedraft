@@ -146,7 +146,8 @@ class TestAbsenceIsNoOp(unittest.TestCase):
             "acb": 180000,
             "designated_principal_residence_years": [],
         })
-        owned = contract_property._map_owned_properties(base, primary_id, spouse_id)
+        owned = contract_property._map_owned_properties(base, primary_id, spouse_id,
+            start_year=2026)
         self.assertEqual(owned, [])
 
 

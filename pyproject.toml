@@ -92,7 +92,7 @@ py-modules = [
     "make_retirement_input", "member_config", "model_fidelity", "module_registry",
     "money", "monte_carlo_optimizer", "net_benefit_legs", "next_action",
     "objective", "optimize",
-    "optimizer", "output_paths", "output_plugins", "owned_accounts", "process_pool", "property_structure",
+    "optimizer", "output_paths", "output_plugins", "owned_accounts", "process_pool", "property_ownership", "property_structure",
     "report_fields",
     "provenance", "ranking",
     "retirement_analysis", "return_model", "risk_allocation",

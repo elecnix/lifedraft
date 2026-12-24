@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from property_ownership import owned_during
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
@@ -471,7 +472,7 @@ def apply_second_property_mortgage(ws: YearWorkingState,
     the full value leaves the portfolio as the down payment. When the
     purchase declares ``financing``, a MORTGAGE originates against the property
     in the purchase year -- only the DOWN PAYMENT (value - mortgage_amount,
-    couple share -- already ``net_equity`` mapped by input_contract) leaves
+    couple share) leaves
     the portfolio, the mortgage funds the rest, and the mortgage is serviced
     (principal + interest) from the purchase year to its payoff.
 
@@ -483,16 +484,10 @@ def apply_second_property_mortgage(ws: YearWorkingState,
     that could drift). For each financed property:
 
       - ORIGINATION (purchase year): the balance originates at the schedule's
-        ``opening_balance`` (== the couple-share mortgage_amount). The
-        originated principal is surfaced as ``second_property_mortgage_
-        originated`` so apply_solvency can count it as an INFLOW in the
-        purchase year (money conservation, DP#18 -- the mortgage funds the
-        purchase: it is an inflow that arrives from the lender AND an
-        outflow that leaves for the seller in the same breath, exactly the
-        inflow==outflow discipline ``borrowed_investment`` uses for the
-        year-0 leveraged lump sum). Without this inflow the solvency
-        identity would invent a shortfall equal to the down payment (the
-        outflow) with no matching inflow, and force a spurious liquidation.
+        ``opening_balance`` (== the couple-share mortgage_amount), reported
+        as ``second_property_mortgage_originated``. The lender pays it to the
+        seller, so the household never receives it: apply_solvency charges the
+        price less this loan (#663).
       - SERVICING (every year from purchase to payoff): the schedule's annual
         slice gives the year's ``interest``, ``principal``, and ``payment``;
         the balance declines to the slice's ``end_balance``. The payment
@@ -501,6 +496,8 @@ def apply_second_property_mortgage(ws: YearWorkingState,
         consumer loans, and installments already use.
       - PAYOFF: once the balance reaches 0 the mortgage pays nothing and
         stays 0 -- it has reached its payoff date.
+      - SALE: ``property_disposition`` repays the balance at the end of the sale
+        year, so nothing is owed or paid after it (#667).
 
     Interest DEDUCTIBILITY: the per-year ``interest`` is surfaced on
     ``ws.second_property_mortgage_interest`` (the TOTAL across financed
@@ -522,7 +519,7 @@ def apply_second_property_mortgage(ws: YearWorkingState,
     Independent of every rule above (it reads only the opening balances +
     ``ctx.config.properties`` + ``ctx.calendar_year``); runs before
     ``solvency``, which consumes ``ws.second_property_mortgage_payment`` as
-    debt service and ``ws.second_property_mortgage_originated`` as an inflow.
+    debt service.
     """
     props = getattr(ctx.config, 'properties', [])
     opening = ws.opening_second_property_mortgage_balances
@@ -566,6 +563,10 @@ def apply_second_property_mortgage(ws: YearWorkingState,
             new_balances.append(opening_bal)
             continue
         cal_year = ctx.calendar_year
+        if cal_year > financing['origination_year'] and not owned_during(prop, cal_year):
+            # Sold in an earlier year: the sale repaid the balance (#667).
+            new_balances.append(0.0)
+            continue
         schedule = financing['schedule']
         # ORIGINATION: in the purchase year the mortgage originates at the
         # schedule's first entry's opening_balance (== the couple-share
@@ -596,7 +597,7 @@ def apply_second_property_mortgage(ws: YearWorkingState,
         payment = slice_['payment']
         interest = slice_['interest']
         end_balance = slice_['end_balance']
-        # ORIGINATION inflow: the principal originated this year (the full
+        # ORIGINATION: the principal originated this year (the full
         # mortgage_amount, only in the purchase year). The schedule's first
         # entry's opening_balance is the principal; in the origination year
         # opening_bal was 0, so the originated amount = the schedule's

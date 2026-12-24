@@ -167,18 +167,14 @@ class ContractMappingTest(unittest.TestCase):
         self.assertEqual([o["id"] for o in purchase["funding_options"]],
                          ["all_cash", "mortgage_20"])
         rc = purchase["funding_recompute"]
-        # secured_base is the couple-share of NON-financing secured debt on
-        # this property -- $0 here (no year-0 mortgage collateralized on it).
-        self.assertAlmostEqual(rc["secured_base"], 0.0)
         # deductible follows the property's kind (rental => deductible).
         self.assertTrue(rc["deductible"])
         self.assertEqual(rc["owner_roles"],
                          {"primary": 0.5, "spouse": 0.5})
-        # A purchase declaring funding_options carries value_share/secured_share
-        # (the overlay recomputes net_equity per option from them).
+        # A purchase declaring funding_options carries value_share, which
+        # gives the loan of each option.
         prop = legacy["properties"][0]
         self.assertAlmostEqual(prop["value_share"], _VALUE)
-        self.assertIn("secured_share", prop)
         # No financing block on the base -- the options materialize one per
         # candidate, the base is the unfunded identity.
         self.assertNotIn("financing", purchase)
@@ -274,9 +270,9 @@ class DiscoveryTest(unittest.TestCase):
 
 
 class OverlayTest(unittest.TestCase):
-    """``apply_property_funding_overlay`` materializes the financing block and
-    recomputes net_equity/secured_share per option (DP#9: one schedule
-    spelling)."""
+    """``apply_property_funding_overlay`` materializes the financing block
+    of each option (DP#9: one schedule spelling). The loan isn't one of the
+    debts owed at the start, so it doesn't change the property's equity (#663)."""
 
     def setUp(self):
         base = _two_generation_subset(_load_example())
@@ -300,8 +296,7 @@ class OverlayTest(unittest.TestCase):
 
     def test_mortgage_originates_at_down_payment(self):
         prop = self._overlayed("mortgage_20")
-        # 20% down => net_equity is the down payment (couple owns 100%).
-        self.assertAlmostEqual(prop["net_equity"], _VALUE * 0.20)
+        self.assertAlmostEqual(prop["net_equity"], _VALUE)
         fin = prop["purchase"]["financing"]
         # mortgage_amount = value * (1 - down_pct), couple share (100% here).
         self.assertAlmostEqual(fin["mortgage_amount"], _VALUE * 0.80)
@@ -315,14 +310,13 @@ class OverlayTest(unittest.TestCase):
         self.assertEqual(fin["schedule"][0]["year"], 2031)
         self.assertAlmostEqual(fin["schedule"][0]["opening_balance"],
                                _VALUE * 0.80)
-        # secured_share carries the financed principal.
-        self.assertAlmostEqual(prop["secured_share"], _VALUE * 0.80)
+        self.assertAlmostEqual(prop["secured_share"], 0.0)
         # The rental block's financing_schedule reference is kept in sync.
         self.assertIs(prop["rental"]["financing_schedule"], fin["schedule"])
 
     def test_mortgage_50_down(self):
         prop = self._overlayed("mortgage_50")
-        self.assertAlmostEqual(prop["net_equity"], _VALUE * 0.50)
+        self.assertAlmostEqual(prop["net_equity"], _VALUE)
         self.assertAlmostEqual(prop["purchase"]["financing"]["mortgage_amount"],
                                _VALUE * 0.50)
 

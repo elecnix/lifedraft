@@ -104,6 +104,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import disability_runway
 import input_contract
 import voi
+from contract_errors import ImpossibleDatesError
 from decumulation import summarize_drawdown_shortfall, shortfall_of
 from liquidation_waterfall import solvency_of, summarize_solvency
 from objective import ObjectiveFunction
@@ -400,9 +401,23 @@ def _row(doc: Dict, axis: str, path_group: List[str], value: Any,
     any axis, read ``ruined``. The full semantics sit on
     ``decumulation.summarize_drawdown_shortfall`` and
     ``liquidation_waterfall.summarize_solvency``."""
-    doc_v, results = _run_doc(doc, [(axis, path, value) for path in path_group],
-                              objective)
-    return {"axis": axis, "value": value, **_facts(doc_v, results, anchor)}
+    facts = _run_facts(doc, [(axis, path, value) for path in path_group],
+                       objective, anchor)
+    return {"axis": axis, "value": value, **facts}
+
+
+def _run_facts(doc: Dict, assignments: List[Tuple[str, str, Any]],
+               objective: Optional[ObjectiveFunction], anchor) -> Dict[str, Any]:
+    """The facts of one swept point, shared by a sweep row and a grid row.
+
+    Values swept together can put a property's sale before its purchase. That
+    point has no run: its row says why in ``impossible``, and the others are
+    still calculated (#667)."""
+    try:
+        doc_v, results = _run_doc(doc, assignments, objective)
+    except ImpossibleDatesError as exc:
+        return {"impossible": str(exc), **_candidate_facts([], anchor)}
+    return _facts(doc_v, results, anchor)
 
 
 def _run_doc(doc: Dict, assignments: List[Tuple[str, str, Any]],
@@ -438,6 +453,17 @@ def _facts(doc_v: Dict, results: List[Dict], anchor) -> Dict[str, Any]:
     ranking leaves the plan ABSENT (DP#32) instead of falling back to the
     winner; ``anchor is None`` means the contract's own declared run ranked no
     named candidate to freeze."""
+    return {
+        **_candidate_facts(results, anchor),
+        # Issue #516: with a declared disability, how long the household's own
+        # money lasts (no salary, no benefit) next to the runway with its
+        # coverage, both from the event's start. {} without an event.
+        **disability_runway.sweep_row_fields(doc_v),
+    }
+
+
+def _candidate_facts(results: List[Dict], anchor) -> Dict[str, Any]:
+    """The plan's facts and the winner's (see :func:`_facts`)."""
     winner = results[0] if results else None
     plan = None
     if anchor is not None:
@@ -450,10 +476,6 @@ def _facts(doc_v: Dict, results: List[Dict], anchor) -> Dict[str, Any]:
         **_candidate_fields("plan", plan, identity=anchor),
         "winner_present": winner is not None,
         **_candidate_fields("winner", winner),
-        # Issue #516: with a declared disability, how long the household's own
-        # money lasts (no salary, no benefit) next to the runway with its
-        # coverage, both from the event's start. {} without an event.
-        **disability_runway.sweep_row_fields(doc_v),
     }
 
 
@@ -745,9 +767,8 @@ def _grid_row(doc: Dict, grid: Dict[str, Any], cell: Tuple[Any, ...],
                    for axis, paths, value in zip(grid["axes"], grid["groups"], cell,
                                                   strict=True)
                    for path in paths]
-    doc_v, results = _run_doc(doc, assignments, objective)
     return {"cell": dict(zip(grid["axes"], cell, strict=True)),
-            **_facts(doc_v, results, anchor)}
+            **_run_facts(doc, assignments, objective, anchor)}
 
 
 def run_grids(doc: Dict,
@@ -780,6 +801,13 @@ def run_grids(doc: Dict,
 
 
 # ── Readable output (acceptance criterion 4) ────────────────────────────────
+
+
+def _impossible_lines(rows: List[Dict[str, Any]], names: List[str]) -> List[str]:
+    """One line for each row that has no result because its dates are impossible."""
+    skipped = [f"  {name}: {row['impossible']}"
+               for row, name in zip(rows, names, strict=True) if "impossible" in row]
+    return ["", "NOT CALCULATED - these dates can't happen:", *skipped] if skipped else []
 
 
 def _num_cell(value: Any) -> str:
@@ -919,6 +947,7 @@ def format_sweep_table(axis: str, rows: List[Dict[str, Any]],
         lines.append(f"  {_value_cell(r):>16} | {score:>15} | {year:>13} | "
                      f"{exhausted:>9} | {ruined:>15} | "
                      f"{winner if winner is not None else 'n/a'}")
+    lines += _impossible_lines(rows, [_value_cell(r) for r in rows])
     return "\n".join(lines)
 
 
@@ -988,6 +1017,8 @@ def format_grid(entry: Dict[str, Any],
         axes + ["objective", "first yr", "exhausted", "ruined", "winner strategy"],
         winner_cells,
     )
+    lines += _impossible_lines(
+        rows, [" x ".join(_num_cell(r["cell"][axis]) for axis in axes) for r in rows])
     return "\n".join(lines)
 
 

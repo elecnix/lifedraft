@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from contract_errors import ContractAdaptationError, ImpossibleDatesError
 from contract_people import _owner_shares
 
 
@@ -134,7 +135,7 @@ def _annual_amortization_schedule(principal: float, annual_rate: float,
 
 def _map_owned_properties(doc: Dict, primary_id: str,
                           spouse_id: Optional[str],
-                          projection_years: int = 0,
+                          projection_years: int = 0, *, start_year: int,
                           family_pre_window: Optional[int] = None) -> List[Dict[str, Any]]:
     """Every NON-principal real property the couple owns, as a first-class
     ``{id, kind, net_equity}`` list for the ANNUAL balance sheet (issue #692,
@@ -180,18 +181,9 @@ def _map_owned_properties(doc: Dict, primary_id: str,
             and liab.get("collateral") == prop["id"]
         ]
         secured = sum(liab["balance"]["amount"] for liab in secured_liabs)
-        # Issue #967: a MORTGAGE originated at a mid-horizon purchase
-        # (purchase.financing) is a secured liability against THIS property
-        # that does NOT exist at year 0 (it originates in the purchase year),
-        # so it is not among the year-0 `secured_liabs` above. It reduces the
-        # property's equity the SAME way a year-0 secured mortgage does --
-        # the down payment (value - mortgage_amount) is what the household
-        # funds, not the full value -- so its principal joins `secured` here
-        # for the net_equity / secured_share computation. `financing` is read
-        # ONLY off a declared `purchase` (the schema requires purchase to
-        # carry financing), and only when present, so a property with no
-        # financing round-trips byte-identical to #696 (DP#32). The principal
-        # is taken at the couple's share, mirroring liability.balance above.
+        # A mortgage taken out for a later purchase (purchase.financing) is NOT in
+        # `secured`: it doesn't exist at the start, and its yearly balance is
+        # counted with the household's debts once it does (#663).
         purchase = prop.get("purchase")
         financing = (purchase.get("financing")
                      if purchase is not None else None)
@@ -211,13 +203,21 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         financed_principal = 0.0
         if financing is not None:
             financed_principal = financing["mortgage_amount"]
-            secured += financed_principal
+            if financed_principal > prop["value"]["amount"]:
+                raise ContractAdaptationError(
+                    f"Property {prop['id']!r} is bought for "
+                    f"{prop['value']['amount']:,.0f} with a mortgage of "
+                    f"{financed_principal:,.0f}. A purchase can't borrow more than "
+                    f"the price. Lower the mortgage_amount.")
         net_equity = (prop["value"]["amount"] - secured) * couple_share
         entry: Dict[str, Any] = {
             "id": prop["id"],
             "kind": prop["kind"],
             "net_equity": net_equity,
         }
+        if any(liab["kind"] == "line_of_credit" and liab.get("collateral") == prop["id"]
+               for liab in doc.get("liabilities", [])):
+            entry["secures_credit_line"] = True
         # Issue #956 bite A: a declared real annual appreciation rate lets the
         # property's GROSS value compound year over year (equity = appreciated
         # value - the static secured mortgage), so a purchase-timing sweep sees
@@ -246,11 +246,7 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         appreciation_rate = prop.get("appreciation_rate")
         sale = prop.get("sale")
         # Issue #967: a financed purchase also needs the couple-share gross
-        # value and secured mortgage carried SEPARATELY (net_equity alone
-        # cannot be amortized -- the financed mortgage portion is a serviced
-        # liability that amortizes down, so the equity = appreciated value -
-        # the (declining) mortgage must read value_share / secured_share, not
-        # a static net_equity). So the shares are carried when
+        # value: the down payment is that value less the loan. So the shares are carried when
         # appreciation_rate OR sale OR financing is declared; a property with
         # none of the three still round-trips byte-identical to #692/#696
         # (DP#32).
@@ -266,13 +262,8 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         # to a household with no appreciation/sale/financing (DP#32).
         #
         # Issue #1011: a property whose purchase declares `funding_options`
-        # ALSO needs these shares carried, because the funding sweep rebuilds
-        # `net_equity`/`secured_share` PER candidate funding method (an
-        # all-cash option draws the full value; a mortgage option draws only
-        # the down payment). Without `value_share`/`secured_share` the overlay
-        # could not recompute the down payment for a candidate when the
-        # property has no `financing`/`appreciation_rate`/`sale` of its own --
-        # so the carry condition is extended to include `has_funding_options`.
+        # ALSO needs these shares carried, because the loan of each candidate
+        # funding method is a fraction of the value, so the carry condition is extended to include `has_funding_options`.
         has_financing = financing is not None
         carrying_costs = prop.get("carrying_costs")
         cc_fraction = (carrying_costs.get("fraction_of_value")
@@ -321,8 +312,8 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         # declared, the property is BOUGHT on `purchase.date` rather than held
         # from year 0: it contributes no equity/rent/CCA before that calendar
         # year, and in the purchase year the household funds the down payment
-        # (`net_equity` -- value less the mortgage originated against it, at the
-        # couple's share) plus the couple's share of `closing_costs` out of
+        # (value less the mortgage originated against it, at the couple's
+        # share) plus the couple's share of `closing_costs` out of
         # cash (simulation._prologue / _property_equity_for_year). The calendar
         # year is derived from the date exactly as a cash_flow's is
         # (int(date[:4]), see the cash_flows map). Emitted only when `purchase`
@@ -340,6 +331,13 @@ def _map_owned_properties(doc: Dict, primary_id: str,
             # is guaranteed present by the schema's oneOf.
             pyear = (purchase["year"] if purchase.get("year") is not None
                      else int(purchase["date"][:4]))
+            if pyear < start_year:
+                raise ImpossibleDatesError(
+                    f"Property {prop['id']!r} is bought in {pyear}, but the projection "
+                    f"starts in {start_year}, so nothing would pay for it. If it is "
+                    f"already owned, remove `purchase`, keep its value and what it cost "
+                    f"(`acb`), and add the loan still owed to `liabilities`, with "
+                    f"{prop['id']!r} as its collateral. Otherwise, correct the date.")
             entry["purchase"] = {
                 "year": pyear,
                 "closing_costs": purchase["closing_costs"] * couple_share,
@@ -347,7 +345,7 @@ def _map_owned_properties(doc: Dict, primary_id: str,
             # Issue #967: a MORTGAGE originated against this property at the
             # purchase year. When `purchase.financing` is declared, the
             # property is equity-financed only for the DOWN PAYMENT (value -
-            # mortgage_amount, couple share -- already `net_equity` above);
+            # mortgage_amount, couple share);
             # the mortgage funds the rest, originates as a serviced secured
             # liability in `pyear`, and its interest is deductible when the
             # property is a rental (ITA s.20(1)(c)) and NON-deductible for a
@@ -402,15 +400,12 @@ def _map_owned_properties(doc: Dict, primary_id: str,
             # materialize a `financing` block for any chosen candidate WITHOUT
             # re-deriving the owner structure / kind / horizon here a second
             # time. `value_share` (carried above because has_funding_options
-            # extends the carry condition) plus `secured_base` let the overlay
-            # recompute net_equity/secured_share per option; `owner_roles`/
-            # `deductible`/`projection_years` let it rebuild the financing
-            # block identically to how the fixed-`financing` branch above
-            # builds it (DP#9: the schedule itself comes from the SAME pure
+            # extends the carry condition) gives the loan of each option;
+            # `owner_roles`/`deductible`/`projection_years` let it rebuild the
+            # financing block identically to how the fixed-`financing` branch
+            # above builds it (DP#9: the schedule itself comes from the SAME pure
             # `_annual_amortization_schedule` helper, never a second spelling).
-            # `secured_base` is the couple-share of the NON-financing secured
-            # debt (year-0 mortgages/HELOCs collateralized on this property),
-            # invariant across funding candidates. Emitted only when
+            # Emitted only when
             # `funding_options` is declared, so a property with neither
             # `financing` nor `funding_options` round-trips byte-identical to
             # #967/#696 (DP#32). The engine never reads `funding_options` or
@@ -427,7 +422,6 @@ def _map_owned_properties(doc: Dict, primary_id: str,
                 entry["purchase"]["funding_options"] = [
                     dict(opt) for opt in funding_options]
                 entry["purchase"]["funding_recompute"] = {
-                    "secured_base": (secured - financed_principal) * couple_share,
                     "owner_roles": owner_roles,
                     "deductible": prop["kind"] == "rental",
                     "projection_years": projection_years,
@@ -490,6 +484,15 @@ def _map_owned_properties(doc: Dict, primary_id: str,
             # sale year (a property sold mid-horizon cannot designate years
             # after its sale). A property with no designation carries [] -- the
             # rule's `taxable_gain_fraction(0, ...) == 1.0` (fully taxable).
+            pyear = entry.get("purchase", {}).get("year")
+            if syear < start_year or (pyear is not None and syear < pyear):
+                before = (f"the projection starts in {start_year}"
+                          if syear < start_year else f"it is bought in {pyear}")
+                raise ImpossibleDatesError(
+                    f"Property {prop['id']!r} is sold in {syear}, but {before}. "
+                    f"If it is already sold, remove it with its debts and add the "
+                    f"money received to the accounts. Otherwise, correct the date."
+                )
             entry["sale"] = {
                 "year": syear,
                 "selling_costs": selling_costs,

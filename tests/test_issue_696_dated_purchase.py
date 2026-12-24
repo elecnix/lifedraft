@@ -137,7 +137,8 @@ class PurchaseReachesInternalConfig(unittest.TestCase):
                                 {"person": "ca", "pct": 0.5}]}
         doc = _add_cottage(self.base, purchase=_PURCHASE_2031, owner=half_owner)
         primary_id, spouse_id = contract_people._find_primary_and_spouse(doc)
-        owned = contract_property._map_owned_properties(doc, primary_id, spouse_id)
+        owned = contract_property._map_owned_properties(doc, primary_id, spouse_id,
+            start_year=2026)
         self.assertEqual(owned[0]["purchase"],
                          {"year": 2031, "closing_costs": 5000.0})
 

@@ -1708,8 +1708,7 @@ def _sweep_property_funding(cfg: Dict, input_path: str = "input.json",
 
     Each candidate funding is applied via ``property_structure.
     apply_property_funding_overlay`` (which rebuilds the property's
-    ``purchase.financing`` block and ``net_equity``/``secured_share`` for the
-    chosen method), THEN the income overlay -- and the PRODUCT is ranked,
+    ``purchase.financing`` block for the chosen method), THEN the income overlay -- and the PRODUCT is ranked,
     every row tagged with ``property_funding_id``/``property_funding_label``
     and ``income_scenario_id``/``income_scenario_label`` (DP#8: reuses the
     same income-scenario tagging shape ``explore('income_scenario', ...)``
@@ -1766,7 +1765,7 @@ def _apply_property_funding_scenario(cfg: Dict, assignment: Dict[str, Dict]) -> 
 
     ``assignment`` is one cell's ``assignment`` from
     ``scenario_discovery.discover_property_funding_cells`` -- delegates the
-    financing-block rebuild + net_equity/secured_share recompute to
+    financing-block rebuild to
     ``property_structure.apply_property_funding_overlay`` (DP#9: one
     mechanism, not one per caller).
     """

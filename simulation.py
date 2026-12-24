@@ -61,6 +61,7 @@ from loan_prepayment import (
     carve_from_savings, check_loan_prepayments_runnable, mortgage_lump_sums,
 )
 from owned_accounts import Group, Kind, OwnedAccounts
+from property_ownership import owned_during
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #681: the trajectory invariants are LIBRARY code, asserted from the
@@ -1256,8 +1257,8 @@ def _rental_income_for(
         # exist -- and so earns no rent and claims no CCA -- before its purchase
         # year. A property held from year 0 has no `purchase`, so this is a no-op
         # (byte-identical to #693/#694, DP#32).
-        purchase = prop.get('purchase')
-        if purchase is not None and sim_year < purchase['year']:
+        # A sold one earns its rent through the year of the sale (#667).
+        if not owned_during(prop, sim_year):
             continue
         rental = prop.get('rental')
         if not rental:
@@ -1325,7 +1326,7 @@ def _rental_income_for(
     return p_op, s_op, p_ded, s_ded, p_cash, s_cash, p_cca, s_cca, new_ucc_by_prop
 
 
-def _short_term_rental_facts(cfg) -> Tuple[float, bool]:
+def _short_term_rental_facts(cfg, sim_year: int) -> Tuple[float, bool]:
     """Issue #697 (epic #690 bite 6): the household's SHORT-TERM-rental (Airbnb)
     reporting facts for a year -- the total net BUSINESS income earned by declared
     STR properties, and whether any of them crosses the $30k GST/HST small-supplier
@@ -1349,6 +1350,8 @@ def _short_term_rental_facts(cfg) -> Tuple[float, bool]:
     str_income = 0.0
     registration_required = False
     for prop in props:
+        if not owned_during(prop, sim_year):
+            continue
         rental = prop.get('rental')
         if not rental:
             continue
@@ -2364,7 +2367,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # any STR's gross rent exceeds the $30k small-supplier threshold. Both inert
     # (0.0 / False) for a household with no STR (the golden path, DP#32).
     result.str_business_income, result.gst_hst_registration_required = (
-        _short_term_rental_facts(cfg))
+        _short_term_rental_facts(cfg, sim_year))
     # Issue #702: surface the year's attribution-rule detection over the
     # declared private loans (s.74.1/s.74.2/s.74.5) -- empty, and free, when
     # no private loan is declared (the golden household, DP#32).
@@ -3512,7 +3515,7 @@ class FamilySimulation:
             # Issue #697 (bite 6): surface the STR (Airbnb) facts (see
             # simulate_year's identical block). Inert for a household with no STR.
             result.str_business_income, result.gst_hst_registration_required = (
-                _short_term_rental_facts(cfg))
+                _short_term_rental_facts(cfg, sim_year))
             # Issue #702: the attribution detection summary -- same helper as
             # the annual path (DP#9), so monthly and yearly agree.
             result.attribution_summary = _attribution_checks_for(

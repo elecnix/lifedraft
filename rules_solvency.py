@@ -19,6 +19,9 @@ from __future__ import annotations
 from typing import Any, Dict, List, Tuple
 
 from liquidation_waterfall import months_covered, reserve_target
+from property_ownership import (
+    credit_line_is_closed, owned_during, owned_from, purchase_loan,
+)
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
@@ -61,7 +64,7 @@ def _still_locked(ctx: 'RuleContext', kind: str) -> float:
 def _property_purchase_outflow_in_year(config, calendar_year: int) -> float:
     """Issue #696 (epic #690 bite 5): the total cash outflow the household's
     dated property purchases require in ``calendar_year`` -- the couple's down
-    payment (``net_equity``) plus its share of ``closing_costs`` for each
+    payment (the value less the loan) plus its share of ``closing_costs`` for each
     property whose ``purchase.year`` is this year. Zero in every other year and
     for every property held from year 0 (no ``purchase``), so a household with
     no mid-horizon purchase is byte-for-byte today (DP#32). The purchased
@@ -72,7 +75,8 @@ def _property_purchase_outflow_in_year(config, calendar_year: int) -> float:
     for prop in config.properties:
         purchase = prop.get('purchase')
         if purchase is not None and purchase['year'] == calendar_year:
-            total += prop['net_equity'] + purchase['closing_costs']
+            total += (prop['net_equity'] - purchase_loan(prop)
+                      + purchase['closing_costs'])
     return total
 
 
@@ -104,13 +108,9 @@ def dated_cash_in_year(config, calendar_year: int) -> Tuple[float, float]:
 #
 # Active over the OWNERSHIP WINDOW: from the purchase year if the property was
 # bought mid-horizon (#696), else the projection ``start_year`` (held from year
-# 0, the #692 path), THROUGH the sale year (#956 bite B): a property sold mid-
-# horizon charges its carrying cost UP TO but not including the sale year (the
-# property leaves the balance sheet in the sale year and its net proceeds
-# replace it -- there is nothing left to carry). The gate mirrors
-# ``_property_equity_for_year`` exactly (purchase-then-sale ordering, so a sold
-# property charges nothing in its sale year regardless of appreciation) --
-# DP#9, one spelling of the ownership window.
+# 0, the #692 path), THROUGH the sale year (#956 bite B). The sale year pays its
+# full costs, as it receives its full rent (#667), and later years pay none:
+# ``property_ownership.owned_during`` is the one spelling of that window (DP#9).
 #
 # The outflow is the couple's share of the flat ``annual_amount`` (already scaled
 # at map time by ``couple_share``, mirroring ``purchase.closing_costs``) PLUS
@@ -134,15 +134,7 @@ def _property_carrying_cost_in_year(prop: Dict[str, Any],
     cc = prop.get('carrying_costs')
     if cc is None:
         return 0.0
-    purchase = prop.get('purchase')
-    sale = prop.get('sale')
-    # Ownership window -- mirrors _property_equity_for_year's gate exactly
-    # (DP#9): not yet owned before the purchase year, gone from the sale year
-    # on (nothing left to carry in the sale year itself).
-    owned_from = purchase['year'] if purchase is not None else start_year
-    if calendar_year < owned_from:
-        return 0.0
-    if sale is not None and calendar_year >= sale['year']:
+    if not owned_during(prop, calendar_year):
         return 0.0
     total = 0.0
     amount = cc.get('annual_amount')
@@ -160,7 +152,7 @@ def _property_carrying_cost_in_year(prop: Dict[str, Any],
         if rate is None or rate == 0.0:
             gross = value_share
         else:
-            years_held = max(0, calendar_year - owned_from)
+            years_held = max(0, calendar_year - owned_from(prop, start_year))
             gross = value_share * ((1.0 + rate) ** years_held)
         total += fraction * gross
     return total
@@ -480,8 +472,9 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # waterfall (this year's income surplus first, then a real account draw),
     # NOT a silent reduction of that year's contributions (which clamps at zero
     # and would let a down payment larger than the year's savings vanish,
-    # inventing net worth). The outflow is the couple's DOWN PAYMENT (net_equity
-    # = value less the mortgage originated against it) plus the couple's share
+    # inventing net worth). The outflow is the couple's DOWN PAYMENT
+    # (value less the mortgage originated against it, which the lender pays to
+    # the seller and never reaches the household) plus the couple's share
     # of CLOSING COSTS (both mapped by input_contract._map_owned_properties).
     # Money is conserved (DP#18): the whole outflow is charged to the identity
     # and sourced from real inflows/assets, never clamped away -- the same
@@ -551,7 +544,8 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
             and seg_charged <= 0.0
             and purchase_outflow <= 0.0
             and carrying_cost_outflow <= 0.0
-            and dated_cash_spent <= 0.0):
+            and dated_cash_spent <= 0.0
+            and ws.sale_proceeds_invested >= 0.0):
         return False
     # Issue #195: the gate just DECIDED the identity runs this year -- stamp
     # that fact here, once, so the reporting fold
@@ -641,14 +635,6 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # retirement_spending_target (money conserved). 0.0 in
                      # every pre-RRIF year and any year no forced minimum fires.
                      + ws.rrif_after_tax_to_spending
-                     # Issue #967: a mid-horizon mortgage's ORIGINATED
-                     # principal is an INFLOW in the purchase year (the
-                     # mortgage funds the purchase: it arrives from the lender
-                     # and leaves for the seller in the same breath, the same
-                     # inflow==outflow discipline borrowed_investment uses).
-                     # 0.0 in every year but a financed property's purchase
-                     # year, and for a household with no financing (DP#32).
-                     + ws.second_property_mortgage_originated
                      # epic #795 bite 3: the tuition_credit rule's per-member
                      # tax reduction (the credit reduces tax, so it raises
                      # after-tax income). 0.0 for a household that declares
@@ -722,10 +708,6 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # EAP/PSE is an inflow funding its own contribution (see
                      # the retired branch above). 0.0 when none (DP#32).
                      + sum(ws.resp_reinvestment.values())
-                     # Issue #967: a mid-horizon mortgage's ORIGINATED
-                     # principal is an INFLOW in the purchase year (the
-                     # mortgage funds the purchase). 0.0 otherwise (DP#32).
-                     + ws.second_property_mortgage_originated
                      # epic #795 bite 3: the tuition_credit rule's per-member
                      # tax reduction (0.0 for a no-tuition household).
                      + ws.tuition_credit_applied_primary
@@ -737,8 +719,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Issue #513: the principal repaid by a declared prepayment is cash that
     # left the household this year, exactly as the contributions it displaced
     # were. 0.0 unless a prepayment is dated this year (DP#32).
+    # What a sold rental or cottage still owes after its price is a bill for
+    # this year (#667).
     required = (debt_service + ws.loan_prepayment_cash + spending_outflow
-                + contributions)
+                + contributions + max(0.0, -ws.sale_proceeds_invested))
 
     # epic #795 bite 3: ctx.after_tax_income is the PRE-credit after-tax
     # income the prologue now passes (the credit moved into the registered
@@ -783,14 +767,11 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # works. No retirement spending target exists yet, so apply_rrif_minimum
         # put all of it in non-reg. This is where the year's need is known: the
         # cash pays it first, before any reserve, credit or sale. It arrived this
-        # year at book value, so taking it back realizes no gain. A property sale
-        # since then that cost more than it brought in used some of it first. The
-        # account can also have been below zero before the cash arrived, after
-        # such a sale of the home or in an earlier year (#645). What is left of
+        # year at book value, so taking it back realizes no gain. The account can
+        # have been below zero before the cash arrived, after a sale of the home
+        # that cost more than it brought in (#645). What is left of
         # the shortfall goes to the waterfall below.
-        used_by_sale = max(0.0, -ws.sale_proceeds_invested)
-        paid = min(shortfall,
-                   max(0.0, ws.forced_withdrawal_reinvested - used_by_sale),
+        paid = min(shortfall, ws.forced_withdrawal_reinvested,
                    max(0.0, ws.new_nonreg_bal))
         ws.new_nonreg_bal -= paid
         ws.new_nonreg_acb -= paid
@@ -806,13 +787,11 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # correctly shrinking in a later shock year if an earlier one already
     # drew part of it. A household that never declared this facility gets
     # a reported, honest $0 here -- and the report says so explicitly below
-    # -- rather than a silently invented one. A line secured by the home closes
-    # when the home is sold, so nothing can be drawn from that year on (#724).
-    sale = ctx.config.principal_sale
-    line_is_closed = (ctx.config.credit_facility_secured and sale is not None
-                      and ctx.calendar_year >= sale['year'])
-    revolving_credit_available = 0.0 if line_is_closed else max(
-        0.0, ctx.config.credit_facility_limit - ws.new_credit_facility_balance)
+    # -- rather than a silently invented one. A line secured by a property
+    # closes when that property is sold, so nothing can be drawn from that year on (#724).
+    revolving_credit_available = (
+        0.0 if credit_line_is_closed(ctx.config, ctx.calendar_year) else max(
+            0.0, ctx.config.credit_facility_limit - ws.new_credit_facility_balance))
     ws.solvency_credit_facility_unrepresentable = ctx.config.credit_facility_limit <= 0
 
     from liquidation_waterfall import LiquidationSource, identity_cost, run_waterfall

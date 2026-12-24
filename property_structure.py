@@ -648,18 +648,16 @@ def apply_property_funding_overlay(cfg: dict, assignment: Dict[str, Dict]) -> di
     ``assignment`` maps a property id to the funding OPTION that cell scores
     (one entry of ``scenario_discovery.discover_property_funding_cells``'s
     ``assignment``). For each named property, this REBUILDS the property's
-    ``purchase.financing`` block (or removes it) and recomputes its
-    ``net_equity``/``secured_share`` so the down payment the waterfall draws
+    ``purchase.financing`` block (or removes it), so the down payment the waterfall draws
     and the originated mortgage the fold services both reflect the chosen
     funding method -- then re-optimisation ranks each cell's result by the
     active objective (DP#22).
 
-    ``all_cash``: no originated mortgage; ``net_equity`` becomes the full
-    couple-share value (less any year-0 secured debt), so the whole value
+    ``all_cash``: no originated mortgage, so the whole value
     leaves the portfolio as the down payment -- byte-identical to #696's
     equity-financed behaviour.
 
-    ``mortgage``: ``down_pct`` of value is the down payment (``net_equity``)
+    ``mortgage``: ``down_pct`` of value is the down payment
     drawn through the waterfall and a mortgage originates for the rest
     (``value * (1 - down_pct)``, couple share), serviced from the purchase
     year to payoff, interest deductible when the property is a rental. The
@@ -668,8 +666,7 @@ def apply_property_funding_overlay(cfg: dict, assignment: Dict[str, Dict]) -> di
     the deductibility follows the property's ``kind`` -- exactly the rule
     ``input_contract._map_owned_properties`` applies to a fixed ``financing``.
 
-    The recompute inputs (``value_share``, the non-financing ``secured_base``,
-    ``owner_roles``, ``deductible``, ``projection_years``) are carried on the
+    The recompute inputs (``value_share``, ``owner_roles``, ``deductible``, ``projection_years``) are carried on the
     property's ``purchase.funding_recompute`` block by the mapper precisely so
     this overlay does NOT re-derive the owner structure or the horizon here
     (DP#9). A property the assignment does NOT name is left untouched -- a
@@ -702,7 +699,6 @@ def apply_property_funding_overlay(cfg: dict, assignment: Dict[str, Dict]) -> di
             continue
         rc = purchase['funding_recompute']
         value_share = prop['value_share']
-        secured_base = rc['secured_base']
         pyear = purchase['year']
         method = option['method']
         if method == 'mortgage':
@@ -721,7 +717,6 @@ def apply_property_funding_overlay(cfg: dict, assignment: Dict[str, Dict]) -> di
                 'owner_roles': rc['owner_roles'],
                 'schedule': schedule,
             }
-            new_secured = secured_base + financed_share
             # A rental's interest deduction reads the financing schedule off
             # the rental block (mirroring _map_owned_properties); keep the
             # reference in sync with the block we just materialized.
@@ -730,7 +725,6 @@ def apply_property_funding_overlay(cfg: dict, assignment: Dict[str, Dict]) -> di
                 rental['financing_schedule'] = schedule
         elif method == 'all_cash':
             purchase.pop('financing', None)
-            new_secured = secured_base
             rental = prop.get('rental')
             if rental is not None:
                 rental.pop('financing_schedule', None)
@@ -743,6 +737,4 @@ def apply_property_funding_overlay(cfg: dict, assignment: Dict[str, Dict]) -> di
             # test_issue_1011's direct-overlay unknown-method test.
             raise ValueError(
                 f"unknown funding method {method!r} for property {pid!r}")
-        prop['secured_share'] = new_secured
-        prop['net_equity'] = value_share - new_secured
     return cfg
