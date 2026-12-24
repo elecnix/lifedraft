@@ -301,7 +301,8 @@ class TestRiskEnsembleScoresSeed(unittest.TestCase):
     """Test optimize._risk_ensemble_scores() threads an explicit, reproducible
     seed (DP#23)."""
 
-    STOCH = {'type': 'stochastic', 'mean': 0.07, 'sigma': 0.15}
+    STOCH = {'type': 'stochastic', 'mean': 0.07, 'sigma': 0.15,
+             'seed': 42, 'n_years': 50}
 
     def test_risk_ensemble_scores_accepts_seed_parameter(self):
         """_risk_ensemble_scores() must accept a seed parameter."""

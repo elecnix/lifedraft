@@ -31,7 +31,7 @@
         "initial": { "$ref": "#/$defs/rate" },
         "baseline_rate": { "$ref": "#/$defs/rate" },
         "crash_year": { "type": "integer", "minimum": 0 },
-        "crash_pct": { "$ref": "#/$defs/percent0to1" },
+        "crash_pct": { "$ref": "#/$defs/percent0to1", "description": "For a stressed model: the SIZE of the market fall in crash_year, from 0 to 1. 0.40 means that year returns -40%. Never negative." },
         "recovery_years": { "type": "integer", "minimum": 0 }
       },
       "allOf": [

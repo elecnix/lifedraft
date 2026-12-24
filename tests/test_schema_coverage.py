@@ -751,7 +751,7 @@ CONSUMED = {
     "assumptions.retirement.drawdown_order": ("rules_retirement_income.py", "drawdown_order = ret.get('drawdown_order')"),
     "assumptions.retirement.net_replacement_rate": ("rules_retirement_income.py", "net_replacement_rate = ret.get('net_replacement_rate'"),
     "assumptions.return_model.type": ("return_model.py", "rtype = data.get(\"type\", \"fixed\")"),
-    "assumptions.return_model.rate": ("return_model.py", "rate=data.get(\"rate\", 0.07)"),
+    "assumptions.return_model.rate": ("return_model.py", "\"fixed\": (\"rate\",),"),
 
     # ── Canada overlay: assumptions.resp (issue #578) ──
     "assumptions.resp.eap_tax_rate": ("countries/canada/resp_rules.py", "student_mtr = base_cfg.get('assumptions', {}).get('resp_eap_tax_rate'"),

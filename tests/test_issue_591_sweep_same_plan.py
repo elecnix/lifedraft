@@ -271,7 +271,7 @@ STOCHASTIC = {"type": "stochastic", "mean": 0.05, "sigma": 0.1, "seed": 7, "n_ye
     # The mean of the declared path over the 12 projected years.
     ({"type": "variable", "rates": [0.02] * 6, "fallback": 0.06}, 0.04),
     ({"type": "stressed", "baseline_rate": 0.0, "crash_year": 2,
-      "crash_pct": -0.24, "recovery_years": 0}, -0.02),
+      "crash_pct": 0.24, "recovery_years": 0}, -0.02),
 ])
 def test_monte_carlo_mean_is_the_declared_return(evaluated, return_model, mean):
     household = _household()

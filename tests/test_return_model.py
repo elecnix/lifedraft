@@ -165,7 +165,7 @@ class TestReturnEngine(unittest.TestCase):
 
     def test_engine_stressed(self):
         from return_model import ReturnEngine
-        model = ReturnModel(type="stressed", rate=0.07, crash_year=1, crash_pct=-0.40, recovery_years=5)
+        model = ReturnModel(type="stressed", rate=0.07, crash_year=1, crash_pct=0.40, recovery_years=5)
         self.assertAlmostEqual(ReturnEngine.return_for_year(model, 0), 0.07)
         self.assertAlmostEqual(ReturnEngine.return_for_year(model, 1), -0.40)
 
@@ -186,7 +186,7 @@ class TestReturnModelRoundTrip(unittest.TestCase):
         self.assertAlmostEqual(restored.rate, 0.065)
 
     def test_stressed_round_trip(self):
-        original = ReturnModel(type="stressed", rate=0.07, crash_year=3, crash_pct=-0.30, recovery_years=4)
+        original = ReturnModel(type="stressed", rate=0.07, crash_year=3, crash_pct=0.30, recovery_years=4)
         restored = ReturnModel.from_dict(original.to_dict())
         self.assertEqual(restored.type, "stressed")
         self.assertEqual(restored.crash_year, 3)

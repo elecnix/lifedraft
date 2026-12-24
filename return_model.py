@@ -69,9 +69,10 @@ class ReturnModel:
     volatility: float = 0.02
     initial: float = 0.07
 
-    # stressed
+    # stressed. crash_pct is the SIZE of the fall, from 0 to 1: 0.40 means a
+    # year at -40% (issue #604).
     crash_year: int = 2
-    crash_pct: float = -0.40
+    crash_pct: float = 0.40
     recovery_years: int = 5
 
     # internal: pre-generated rates for stochastic/mean_reverting
@@ -80,6 +81,11 @@ class ReturnModel:
     def __post_init__(self):
         if not self.name:
             self.name = self.type
+
+        if self.type == "stressed" and not 0 <= self.crash_pct <= 1:
+            raise ValueError(
+                "crash_pct is the size of the market fall, from 0 to 1 (0.40 "
+                f"means a year at -40%); got {self.crash_pct!r}")
 
         if self.type == "stochastic":
             self._generated_rates = _generate_stochastic_rates(
@@ -132,35 +138,38 @@ class ReturnModel:
 
     @classmethod
     def from_dict(cls, data: dict) -> 'ReturnModel':
-        """Deserialize from dict. DP#24: round-trip."""
+        """Read the document's ``return_model`` block (DP#24: round-trip).
+
+        The one parser, for the engine and the sweeps alike (issue #604). A
+        value the input schema requires has no default here: a missing one
+        raises and names itself. ``type`` alone still reads as "fixed", for
+        the internal writers that set only a rate.
+        """
         rtype = data.get("type", "fixed")
-        if rtype == "fixed":
-            return cls(type="fixed", rate=data.get("rate", 0.07))
-        elif rtype == "variable":
-            return cls(type="variable", rates=data.get("rates", []),
-                        fallback=data.get("fallback", data.get("rate", 0.07)))
-        elif rtype == "stochastic":
-            return cls(type="stochastic",
-                        mean=data.get("mean", 0.07),
-                        sigma=data.get("sigma", 0.15),
-                        seed=data.get("seed", 42),
-                        n_years=data.get("n_years", 50))
-        elif rtype == "mean_reverting":
-            return cls(type="mean_reverting",
-                        long_term_mean=data.get("long_term_mean", data.get("mean", 0.07)),
-                        reversion_speed=data.get("reversion_speed", 0.3),
-                        volatility=data.get("volatility", 0.02),
-                        initial=data.get("initial", data.get("rate", 0.07)),
-                        seed=data.get("seed", 42),
-                        n_years=data.get("n_years", 50))
-        elif rtype == "stressed":
-            return cls(type="stressed",
-                        rate=data.get("baseline_rate", data.get("rate", 0.07)),
-                        crash_year=data.get("crash_year", 2),
-                        crash_pct=data.get("crash_pct", -0.40),
-                        recovery_years=data.get("recovery_years", 5))
-        else:
+        if rtype not in _REQUIRED_KEYS:
             raise ValueError(f"Unknown return model type: {rtype}")
+        missing = [key for key in _REQUIRED_KEYS[rtype] if key not in data]
+        if missing:
+            raise ValueError(
+                f"return_model of type {rtype!r} does not declare "
+                f"{', '.join(missing)}")
+        values = {key: data[key] for key in _REQUIRED_KEYS[rtype]}
+        if rtype == "stressed":
+            values["rate"] = values.pop("baseline_rate")
+        if rtype == "mean_reverting" and "n_years" in data:
+            values["n_years"] = data["n_years"]
+        return cls(type=rtype, **values)
+
+
+# What schema/defs/assumptions.json requires of each return model type.
+_REQUIRED_KEYS = {
+    "fixed": ("rate",),
+    "variable": ("rates", "fallback"),
+    "stochastic": ("mean", "sigma", "seed", "n_years"),
+    "mean_reverting": ("long_term_mean", "reversion_speed", "volatility",
+                       "initial", "seed"),
+    "stressed": ("baseline_rate", "crash_year", "crash_pct", "recovery_years"),
+}
 
 
 def _generate_stochastic_rates(mean: float, sigma: float, seed: int,
@@ -225,7 +234,7 @@ def _stressed_return(year: int, baseline_rate: float, crash_year: int,
                       crash_pct: float, recovery_years: int) -> float:
     """Compute stressed return for a single year."""
     if year == crash_year:
-        return crash_pct
+        return -crash_pct
     elif year > crash_year and year <= crash_year + recovery_years:
         recovery_progress = (year - crash_year) / recovery_years
         recovery_rate = baseline_rate + (1 - recovery_progress) * 0.05
@@ -263,7 +272,7 @@ def MeanRevertingReturn(long_term_mean: float = 0.07, reversion_speed: float = 0
 
 
 def StressedReturn(baseline_rate: float = 0.07, crash_year: int = 2,
-                    crash_pct: float = -0.40, recovery_years: int = 5) -> ReturnModel:
+                    crash_pct: float = 0.40, recovery_years: int = 5) -> ReturnModel:
     """Create a stressed return model."""
     return ReturnModel(type="stressed", rate=baseline_rate,
                         crash_year=crash_year, crash_pct=crash_pct,
@@ -332,62 +341,8 @@ def build_return_model(return_type: str = "fixed",
             type="stressed",
             rate=params.get('baseline_rate', rate),
             crash_year=params.get('crash_year', 2),
-            crash_pct=params.get('crash_pct', -0.40),
+            crash_pct=params.get('crash_pct', 0.40),
             recovery_years=params.get('recovery_years', 5),
         )
     else:
         raise ValueError(f"Unknown return_type: {return_type}")
-
-
-def build_return_model_from_config(config: dict) -> ReturnModel:
-    """Build a ReturnModel from input.json return_model section.
-
-    Per DP#14: scripts read a common config schema.
-    Supports all return model types plus the new stressed and mean_reverting types.
-
-    Args:
-        config: The 'return_model' section from input.json
-
-    Returns:
-        ReturnModel instance
-    """
-    rtype = config.get('type', 'fixed')
-
-    if rtype == 'fixed':
-        return ReturnModel(type="fixed", rate=config.get('rate', 0.07))
-    elif rtype == 'variable':
-        return ReturnModel(
-            type="variable",
-            rates=config.get('rates', []),
-            fallback=config.get('fallback', config.get('rate', 0.07))
-        )
-    elif rtype == 'stochastic':
-        return ReturnModel(
-            type="stochastic",
-            mean=config.get('mean', 0.07),
-            sigma=config.get('sigma', 0.15),
-            seed=config.get('seed', 42),
-            n_years=config.get('n_years', 50),
-        )
-    elif rtype == 'mean_reverting':
-        params = config.get('mean_reverting', {})
-        return ReturnModel(
-            type="mean_reverting",
-            long_term_mean=params.get('long_term_mean', config.get('mean', 0.07)),
-            reversion_speed=params.get('reversion_speed', 0.3),
-            volatility=params.get('volatility', 0.02),
-            initial=params.get('initial', config.get('rate', 0.07)),
-            seed=params.get('seed', 42),
-            n_years=config.get('n_years', 50),
-        )
-    elif rtype == 'stressed':
-        params = config.get('stressed', {})
-        return ReturnModel(
-            type="stressed",
-            rate=params.get('baseline_rate', config.get('rate', 0.07)),
-            crash_year=params.get('crash_year', 2),
-            crash_pct=params.get('crash_pct', -0.40),
-            recovery_years=params.get('recovery_years', 5),
-        )
-    else:
-        raise ValueError(f"Unknown return_model type: {rtype}")

@@ -293,9 +293,9 @@ class Optimizer:
     @staticmethod
     def _build_return_model(config: 'SimulationConfig') -> 'ReturnModel':
         """DP#21: Build return model from return_model_data, falling back to investment_return."""
-        from return_model import build_return_model_from_config, FixedReturn
+        from return_model import ReturnModel, FixedReturn
         if config.return_model_data:
-            return build_return_model_from_config(config.return_model_data)
+            return ReturnModel.from_dict(config.return_model_data)
         return FixedReturn(config.investment_return)
 
     def optimize(self, strategies: List[AllocationStrategy] = None,

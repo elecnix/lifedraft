@@ -6,7 +6,7 @@ Tests for Module Registry Auto-Include Updates (DP#16)
 Covers:
 - StressedReturn: crash+recovery modeling
 - build_return_model with stressed and mean_reverting types
-- build_return_model_from_config
+- ReturnModel.from_dict
 - Module registry auto-include for the sections that are still real
 - SCENARIO_SEED §3.2, §8.1 integration tests
 
@@ -24,7 +24,7 @@ import pytest
 from return_model import (
     ReturnModel, ReturnEngine, FixedReturn, VariableReturn, StochasticReturn, MeanRevertingReturn,
     StressedReturn,
-    build_return_model, build_return_model_from_config,
+    build_return_model,
 )
 
 
@@ -37,18 +37,18 @@ class TestStressedReturn:
 
     def test_crash_year_returns_crash_pct(self):
         """Crash year should return the crash percentage."""
-        model = StressedReturn(baseline_rate=0.07, crash_year=2, crash_pct=-0.40)
+        model = StressedReturn(baseline_rate=0.07, crash_year=2, crash_pct=0.40)
         assert model.return_for_year(2) == -0.40
 
     def test_pre_crash_returns_baseline(self):
         """Years before crash should return baseline."""
-        model = StressedReturn(baseline_rate=0.07, crash_year=2, crash_pct=-0.40)
+        model = StressedReturn(baseline_rate=0.07, crash_year=2, crash_pct=0.40)
         assert model.return_for_year(0) == 0.07
         assert model.return_for_year(1) == 0.07
 
     def test_recovery_rate_greater_than_crash(self):
         """Recovery years should have positive returns."""
-        model = StressedReturn(baseline_rate=0.07, crash_year=2, crash_pct=-0.40,
+        model = StressedReturn(baseline_rate=0.07, crash_year=2, crash_pct=0.40,
                                recovery_years=5)
         for yr in range(3, 7):
             rate = model.return_for_year(yr)
@@ -56,7 +56,7 @@ class TestStressedReturn:
 
     def test_post_recovery_returns_baseline(self):
         """After recovery period, returns should normalize."""
-        model = StressedReturn(baseline_rate=0.07, crash_year=2, crash_pct=-0.40,
+        model = StressedReturn(baseline_rate=0.07, crash_year=2, crash_pct=0.40,
                                recovery_years=5)
         # Year 10 should be back to baseline
         rate = model.return_for_year(10)
@@ -64,7 +64,7 @@ class TestStressedReturn:
 
     def test_2008_style_crash(self):
         """SCENARIO_SEED §8.1: -40% crash in year 1, 5-year recovery."""
-        model = StressedReturn(crash_year=1, crash_pct=-0.40, recovery_years=5)
+        model = StressedReturn(crash_year=1, crash_pct=0.40, recovery_years=5)
         assert model.return_for_year(0) == 0.07  # Pre-crash
         assert model.return_for_year(1) == -0.40  # Crash
         # Recovery years should be positive
@@ -76,7 +76,7 @@ class TestStressedReturn:
         model = StressedReturn()
         assert model.rate == 0.07
         assert model.crash_year == 2
-        assert model.crash_pct == -0.40
+        assert model.crash_pct == 0.40
         assert model.recovery_years == 5
 
 
@@ -97,7 +97,7 @@ class TestBuildReturnModel:
     def test_build_stressed(self):
         """Factory should create stressed return model."""
         model = build_return_model('stressed', stressed={
-            'crash_year': 1, 'crash_pct': -0.40, 'recovery_years': 5,
+            'crash_year': 1, 'crash_pct': 0.40, 'recovery_years': 5,
         })
         assert isinstance(model, ReturnModel)
         assert model.type == 'stressed'
@@ -115,42 +115,41 @@ class TestBuildReturnModel:
         assert rate0 > -0.5  # Reasonable range
 
     def test_build_from_config_fixed(self):
-        """build_return_model_from_config with fixed type."""
-        model = build_return_model_from_config({'type': 'fixed', 'rate': 0.06})
+        """ReturnModel.from_dict with fixed type."""
+        model = ReturnModel.from_dict({'type': 'fixed', 'rate': 0.06})
         assert isinstance(model, ReturnModel)
         assert model.type == 'fixed'
         assert model.rate == 0.06
 
     def test_build_from_config_stressed(self):
-        """build_return_model_from_config with stressed type."""
-        model = build_return_model_from_config({
+        """ReturnModel.from_dict with stressed type."""
+        model = ReturnModel.from_dict({
             'type': 'stressed',
-            'stressed': {
-                'crash_year': 2,
-                'crash_pct': -0.30,
-                'recovery_years': 3,
-            }
+            'baseline_rate': 0.07,
+            'crash_year': 2,
+            'crash_pct': 0.30,
+            'recovery_years': 3,
         })
         assert isinstance(model, ReturnModel)
         assert model.type == 'stressed'
         assert model.crash_year == 2
 
     def test_build_from_config_mean_reverting(self):
-        """build_return_model_from_config with mean_reverting type."""
-        model = build_return_model_from_config({
+        """ReturnModel.from_dict with mean_reverting type."""
+        model = ReturnModel.from_dict({
             'type': 'mean_reverting',
-            'mean_reverting': {
-                'long_term_mean': 0.07,
-                'reversion_speed': 0.25,
-                'volatility': 0.03,
-            }
+            'long_term_mean': 0.07,
+            'reversion_speed': 0.25,
+            'volatility': 0.03,
+            'initial': 0.07,
+            'seed': 42,
         })
         assert isinstance(model, ReturnModel)
         assert model.type == 'mean_reverting'
 
     def test_build_from_config_variable(self):
-        """build_return_model_from_config with variable type."""
-        model = build_return_model_from_config({
+        """ReturnModel.from_dict with variable type."""
+        model = ReturnModel.from_dict({
             'type': 'variable',
             'rates': [0.06, 0.07, 0.08],
             'fallback': 0.07,
@@ -179,7 +178,7 @@ class TestScenario81StressReturn:
 
     def test_crash_then_recovery(self):
         """-40% crash in year 1, recovery over 5 years."""
-        model = StressedReturn(crash_year=1, crash_pct=-0.40, recovery_years=5)
+        model = StressedReturn(crash_year=1, crash_pct=0.40, recovery_years=5)
         # Pre-crash
         assert model.return_for_year(0) > 0
         # Crash
