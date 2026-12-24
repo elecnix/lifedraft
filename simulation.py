@@ -1961,7 +1961,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         spouse_tfsa_room=_s_tfsa_room,
         # Issue #893: size the household FHSA budget against the TOTAL household
         # room/lifetime so a SECOND owner's FHSA is funded (the per-owner fill
-        # happens in rebuild_adult_fhsa). One owner => slot 0's values.
+        # happens in the ``fhsa`` rule). One owner => slot 0's values.
         fhsa_room=adult_fhsa_total_room(_canada),
         fhsa_lifetime_remaining=adult_fhsa_total_lifetime_remaining(_canada) if ctx.has_fhsa else 0,
         resp_eligible_children=sum(1 for c in ctx.resp_children if c.cesg_eligible(sim_year)),
