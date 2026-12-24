@@ -124,9 +124,10 @@ class TestTheCreditActuallyComputesForThoseYears:
         """The cap still binds: a high earner never exceeds the maximum."""
         for year, maxima in MAXIMA.items():
             got = quebec_work_premium(200_000, 5_000, year=year)
-            assert got <= maxima['single'] + 0.01, (
-                f"{year}: the premium {got:.2f} exceeds the person-alone maximum "
-                f"{maxima['single']}: the cap is not binding")
+            assert got == pytest.approx(maxima['single'], abs=0.01), (
+                f"{year}: family income 5,000 is below the threshold and work "
+                f"income is far past the phase-in, so the premium is the "
+                f"person-alone maximum {maxima['single']}, got {got:.2f}")
 
     def test_no_work_income_earns_nothing(self):
         for year in (2023, 2024, 2025, 2026):
