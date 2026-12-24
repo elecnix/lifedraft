@@ -891,11 +891,11 @@ def _print_headline_basis(cfg: Dict, ltv_max: float) -> None:
     is a maximum cash-out refinance: close to the opposite of "current". Naming
     the cash-out DOLLARS beside it makes the plan being ranked unmistakable.
 
-    Issue #846: this table, unlike the LTV EXPLORATION, does NOT yet honour
-    ``decisions.mortgage.refinance_options`` -- it pins to ``ltv_max`` for every
-    household. Stated rather than left to be discovered, so a household that
+    Issue #846: this table, unlike the LTV EXPLORATION, pins to ``ltv_max`` for
+    every household. Stated rather than left to be discovered, so a household that
     declared a no-cash-out option cannot read a max-cash-out ranking as its own
-    plan. Making the headline honour the declaration is real follow-up work (it
+    plan. When an option borrows exactly that much, the plan can be its own, and
+    the row's sentences say how it is repaid (#763). Making the headline honour the declaration is real follow-up work (it
     needs a decision about WHICH declared option the headline ranks at), not
     something to fake with a label.
     """
@@ -911,7 +911,8 @@ def _print_headline_basis(cfg: Dict, ltv_max: float) -> None:
               f"${_cashout_for_ltv(cfg, without_other_debts):,.0f}):")
         print(f"      a home-equity line with a drawn balance, or a secured line of credit.")
     declared = cfg.get('scenarios', {}).get('refinance', [])
-    if declared:
+    largest = _cashout_for_ltv(cfg, ltv_max)
+    if declared and not any(abs(o['cash_out'] - largest) < 0.5 for o in declared):
         print(f"  ⚠️  BASIS: ltv_max — NOT the {len(declared)} option(s) you declared at")
         print(f"      decisions.mortgage.refinance_options. See LTV EXPLORATION above for those,")
         print(f"      ranked head-to-head. These two tables model DIFFERENT plans (#845/#846).")

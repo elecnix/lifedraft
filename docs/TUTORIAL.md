@@ -619,7 +619,8 @@ non-deductible forever, s.18(11)).
 Each candidate is priced with its own term and split. The optimizer also tries
 amounts that no candidate borrows. Those are repaid over the term that all your
 candidates with a `cash_out` share, or over an assumed 25 years when the terms
-differ, and the report says which.
+differ, and the report says which. A split, a lag or a schedule applies to those
+amounts only when all your candidates with a `cash_out` declare the same one.
 
 This is the **complete** `ex4.json` — Example 3's contract with a second
 `refinance_options` candidate and a non-registered account (for the

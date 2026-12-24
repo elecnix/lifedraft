@@ -205,8 +205,8 @@ def refinance_row(cfg: dict, overlay: 'ScenarioOverlay', name_option: bool = Tru
                 else 'assumed')
         split = _shared_source(cfg, advance, (SPLIT,))
         timing = _shared_source(cfg, advance, _TIMING_KEYS)
-        notes = [_undeclared_term_note(cfg, cash_out, years, term, len(same))]
-        notes += _undeclared_advance_notes(advance, split, timing)
+        notes = [_undeclared_term_note(cfg, cash_out, years, term, same, advance)]
+        notes += _undeclared_advance_notes(cash_out, advance, split, timing)
     return {'refinance_amortization_years': years, 'refinance_amortization_source': term,
             'refinance_split_source': split, 'refinance_timing_source': timing,
             'refinance_advance': advance, 'refinance_notes': notes}
@@ -223,13 +223,24 @@ def _years(years: float) -> str:
 
 
 def _undeclared_term_note(cfg: dict, cash_out: float, years: float, source: str,
-                          same: int) -> str:
-    """``same`` counts the options that borrow this amount on other terms. It is 1
-    only for the continuous search, which uses one term for every amount."""
+                          same: List[Dict[str, Any]], advance: Dict[str, Any]) -> str:
+    """``same`` are the options that borrow this amount. The plan uses another
+    value than at least one of them, and the note names which."""
     declared = _declared(cfg)
-    lead = (f"None of your options borrows ${cash_out:,.0f}." if same == 0 else
-            f"One of your options borrows ${cash_out:,.0f} on other terms." if same == 1 else
-            f"Several of your options borrow ${cash_out:,.0f} on different terms.")
+    if same:
+        other = [name for name, differs in [
+            ('term', any(o['amortization_years'] != years for o in same)),
+            ('split', any(_only(o['advance'], (SPLIT,)) != _only(advance, (SPLIT,))
+                          for o in same)),
+            ('delay', any(_only(o['advance'], _TIMING_KEYS) != _only(advance, _TIMING_KEYS)
+                          for o in same))] if differs]
+        values = ' and '.join([', '.join(other[:-1]), other[-1]] if other[1:] else other)
+        lead = (f"One of your options borrows ${cash_out:,.0f}, but this plan uses another "
+                f"{values}." if len(same) == 1 else
+                f"Several of your options borrow ${cash_out:,.0f}, and they don't all use "
+                f"this plan's {values}.")
+    else:
+        lead = f"None of your options borrows ${cash_out:,.0f}."
     if source == 'all_options':
         return (f"{lead} It is repaid over {_years(years)}, the term of all your "
                 f"refinance options.")
@@ -245,10 +256,12 @@ def _undeclared_term_note(cfg: dict, cash_out: float, years: float, source: str,
             f"this amount.")
 
 
-def _undeclared_advance_notes(advance: Dict[str, Any], split: str, timing: str) -> List[str]:
+def _undeclared_advance_notes(cash_out: float, advance: Dict[str, Any], split: str,
+                              timing: str) -> List[str]:
     notes = []
     if split == 'all_options':
-        notes.append(f"The first ${advance[SPLIT]:,.0f} goes to the non-registered account, "
+        first = min(advance[SPLIT], cash_out)
+        notes.append(f"The first ${first:,.0f} goes to the non-registered account, "
                      f"as in all your refinance options.")
     elif split == 'left_out':
         notes.append("Your options do not all split the money the same way, so none of their "

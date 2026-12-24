@@ -703,8 +703,8 @@ def apply_ltv_overlay(config: 'SimulationConfig', ltv: float,
         (which would roughly double the implied payment on a near-payoff
         mortgage). The new amortization comes from
         ``refinance_amortization_years`` if supplied, else
-        ``config.refinance_amortization_years`` (sourced from a contract's
-        ``decisions.mortgage.refinance_options[].amortization_years``); if
+        ``config.refinance_amortization_years`` (the term that all of a
+        contract's options with a cash-out share, #763); if
         neither is available, raises ``MissingRefinanceAmortizationError``
         (DP#32) rather than silently inheriting ``config.amortization_years``.
       - ``cash_out`` is recorded on the returned config so callers can size
@@ -755,9 +755,9 @@ def apply_ltv_overlay(config: 'SimulationConfig', ltv: float,
             f"silently repaying it over the incumbent's remaining "
             f"{config.amortization_years}-year amortization overstates the "
             f"payment on a near-payoff mortgage by roughly 2x (#655). Set "
-            f"config.refinance_amortization_years (mapped from "
-            f"decisions.mortgage.refinance_options[].amortization_years), or "
-            f"pass refinance_amortization_years= explicitly."
+            f"config.refinance_amortization_years (which a contract sets when "
+            f"all its refinance options with a cash_out have the same "
+            f"amortization_years), or pass refinance_amortization_years= explicitly."
         )
 
     new_mortgage_balance = config.mortgage_balance + cash_out
