@@ -33,6 +33,7 @@ from charge_limits import (
     refuse_refinance_over_charge,
 )
 from config_access import _dict_to_json, resolve_return_rate, set_return_rate
+from mortgage_rates import renew_mortgage
 from trajectory_invariants import InvariantBreachedError
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,10 @@ class ScenarioOverlay:
     primary_income: Optional[float] = None
     spouse_income: Optional[float] = None
     mortgage_rate: float = 0.05  # DP#13: round-number placeholder
+    # Issue #762: the new contract's type and term, when this scenario renews the
+    # mortgage. None means the signed contract keeps its own.
+    mortgage_rate_type: Optional[str] = None
+    mortgage_term_years: Optional[float] = None
     use_readvanceable: bool = False
     deduct_later: bool = False
     investment_return: Optional[float] = None
@@ -127,8 +132,12 @@ class ScenarioOverlay:
                  draw_fraction: float = 0.0,
                  cpp_share: Optional[float] = None,
                  pension_split_pct: Optional[float] = None,
-                 deposit_product: Optional[Dict] = None):
+                 deposit_product: Optional[Dict] = None,
+                 mortgage_rate_type: Optional[str] = None,
+                 mortgage_term_years: Optional[float] = None):
         """Create a ScenarioOverlay."""
+        self.mortgage_rate_type = mortgage_rate_type
+        self.mortgage_term_years = mortgage_term_years
         self.label = label
         self.cash_out = cash_out
         self.resp_cash_out = resp_cash_out
@@ -174,6 +183,10 @@ class ScenarioOverlay:
 
         # mortgage_rate is always included (has a meaningful default)
         result['mortgage_rate'] = self.mortgage_rate
+        if self.mortgage_rate_type is not None:
+            result['mortgage_rate_type'] = self.mortgage_rate_type
+        if self.mortgage_term_years is not None:
+            result['mortgage_term_years'] = self.mortgage_term_years
 
         # Boolean flags
         if self.use_readvanceable:
@@ -255,6 +268,8 @@ class ScenarioOverlay:
             cpp_share=data.get('cpp_share'),
             pension_split_pct=data.get('pension_split_pct'),
             deposit_product=data.get('deposit_product'),
+            mortgage_rate_type=data.get('mortgage_rate_type'),
+            mortgage_term_years=data.get('mortgage_term_years'),
         )
 
     def to_json(self, path: str = None, indent: int = 2) -> str:
@@ -490,8 +505,9 @@ def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
         elif member['role'] == 'spouse' and overlay.spouse_income is not None:
             member['gross_income'] = overlay.spouse_income
 
-    # Override mortgage rate
-    cfg['property']['mortgage_rate'] = overlay.mortgage_rate
+    # Override mortgage rate, and its path when the scenario renews it (#762)
+    renew_mortgage(cfg['property'], overlay.mortgage_rate,
+                   overlay.mortgage_rate_type, overlay.mortgage_term_years)
 
     # Property values
     house_value = cfg['property']['house_value']

@@ -48,6 +48,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Dict, List, Optional
 
+from mortgage_rates import describe_path
+
 
 class Direction(Enum):
     """Which way a known approximation pushes the figure it biases."""
@@ -850,6 +852,57 @@ register(Approximation(
     issue='#685',
     applies=lambda ctx: bool(rate_path_conflicts(ctx.cfg)),
     findings=_describe_rate_path_conflicts,
+))
+
+
+# ── Issue #762: the rates after the signed one ──
+
+def _mortgage_rate_statement(ctx: FidelityContext) -> Optional[str]:
+    prop = ctx.cfg.get('property') if ctx.cfg else None
+    if prop is None or 'mortgage_rate_path' not in prop:
+        return None
+    return describe_path(prop['mortgage_rate_path'], prop['mortgage_rate'])
+
+
+def _unused_line_rates(ctx: FidelityContext) -> Optional[Dict]:
+    assumptions = ctx.cfg.get('assumptions') if ctx.cfg else None
+    return None if assumptions is None else assumptions.get('heloc_rate_path_unused')
+
+
+def _describe_unused_line_rates(ctx: FidelityContext) -> List[str]:
+    unused = _unused_line_rates(ctx)
+    later = ", ".join(f"{rate:.2%}" for rate in unused['later_rates'])
+    return [f"{unused['liability_id']}: {unused['signed_rate']:.2%} every year; "
+            f"declared for later years and not used: {later}"]
+
+
+register(Approximation(
+    id='mortgage_rate_path_is_a_belief',
+    summary=("The mortgage's later rates are the ones you declared, not a "
+             "contract, and the last one is kept to the end"),
+    biased_figure="mortgage interest and payments after the signed rate ends",
+    direction=Direction.UNKNOWN,
+    detail=("mortgage_rates.py, monthly_rates(): the signed rate applies for the "
+            "first year of a variable mortgage, or until a fixed one is renewed. "
+            "Then assumptions.rate_paths.mortgage applies, one rate per calendar "
+            "year."),
+    issue='#762',
+    applies=lambda ctx: _mortgage_rate_statement(ctx) is not None,
+    findings=lambda ctx: [_mortgage_rate_statement(ctx)],
+))
+
+register(Approximation(
+    id='heloc_rate_path_not_used',
+    summary=("The home-equity line stays at its signed rate: the later rates you "
+             "declared for it aren't used yet"),
+    biased_figure="the line's interest, and every plan that borrows on it",
+    direction=Direction.UNKNOWN,
+    detail=("contract_liabilities.py, unused_line_rates(): "
+            "assumptions.rate_paths.heloc is compared with the signed rate, and "
+            "no later year of it is charged."),
+    issue='#762',
+    applies=lambda ctx: _unused_line_rates(ctx) is not None,
+    findings=_describe_unused_line_rates,
 ))
 
 

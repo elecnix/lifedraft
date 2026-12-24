@@ -457,9 +457,9 @@ DEAD_ALLOWLIST = {
     # made them load-bearing: _reconcile_rate_paths reads every one of them to
     # detect a belief that contradicts a signed liability rate at year zero, and
     # the contradiction reaches the output as a model_fidelity Approximation.
-    # See CONSUMED below. They do NOT set the rate the engine charges -- that is
-    # liabilities[].rate, and #685 exists precisely because a rate_paths belief
-    # used to silently override it.)
+    # See CONSUMED below. The mortgage's also sets what is charged once the
+    # signed rate ends (#762). Neither replaces the signed rate, liabilities[].rate:
+    # #685 exists precisely because a belief used to silently override it.)
     "assumptions.retirement.drawdown_tax_mode": ("#579", "issue #579 deleted the gross-drawdown code "
         "path entirely -- the 'gross' vs 'net' switch has zero readers anywhere in the engine today "
         "(confirmed by grep); the schema keeps the field for documentation value only."),
@@ -706,9 +706,9 @@ CONSUMED = {
     "assumptions.return_beliefs.equity_sigma": ("risk_allocation.py", "beliefs[\"equity_sigma\"]"),
     "assumptions.return_beliefs.fixed_income_mean": ("risk_allocation.py", "beliefs[\"fixed_income_mean\"]"),
     "assumptions.return_beliefs.fixed_income_sigma": ("risk_allocation.py", "beliefs[\"fixed_income_sigma\"]"),
-    # ── assumptions.rate_paths.* (issue #685) ──
-    # Reconciled against the SIGNED rate on the matching liability, never used to
-    # set it. `.type` selects which leaf carries year zero (`.rate` for fixed,
+    # ── assumptions.rate_paths.* (issues #685, #762) ──
+    # The mortgage's rates are charged once the signed rate ends (#762). The
+    # line's are only reconciled against its SIGNED rate. `.type` selects which leaf carries year zero (`.rate` for fixed,
     # `.path[0]` for variable/forecast), and a disagreement with
     # liabilities[kind=X].rate is warned about at load and surfaced as a
     # model_fidelity Approximation naming both figures.
@@ -716,8 +716,8 @@ CONSUMED = {
     # its mortgage path is `fixed` -- .type/.rate -- and its heloc path is
     # `variable` -- .type/.path. `_rate_path_year0` reads whichever of .rate /
     # .path[0] the declared .type selects, so all four are load-bearing.)
-    "assumptions.rate_paths.mortgage.type": ("contract_liabilities.py", "if path[\"type\"] == \"fixed\":"),
-    "assumptions.rate_paths.mortgage.rate": ("contract_liabilities.py", "return path[\"rate\"]"),
+    "assumptions.rate_paths.mortgage.type": ("mortgage_rates.py", "is_list = path['type'] != 'fixed'"),
+    "assumptions.rate_paths.mortgage.rate": ("mortgage_rates.py", "else [path['rate']]"),
     "assumptions.rate_paths.heloc.type": ("contract_liabilities.py", "if path[\"type\"] == \"fixed\":"),
     "assumptions.rate_paths.heloc.path": ("contract_liabilities.py", "series = path[\"path\"]"),
     "assumptions.retirement.spending_target": ("contract_assumptions.py", "if retirement_cfg.get(\"spending_target\") is not None:"),
@@ -1085,22 +1085,19 @@ if "mortgage" in _EXAMPLE_LIABILITY_KINDS:
         "countries/canada/prepayment_privileges.py", "self.penalty_rate_basis not in PENALTY_RATE_BASES")
     CONSUMED["liabilities[kind=mortgage].prepayment_privileges.standard_variable_rate"] = (
         "countries/canada/prepayment_privileges.py", "self.standard_variable_rate is None")
-    # mortgage's own rate_type is parsed but never read: the engine's rate path is built from
-    # config.mortgage_rate alone (simulation.py) -- there is no "is this mortgage fixed or
-    # variable" branch anywhere downstream of the mapping.
-    DEAD_ALLOWLIST["liabilities[kind=mortgage].rate_type"] = ("#603", "the mortgage rate path "
-        "(simulation.py's build_rate_path) is built from config.mortgage_rate alone -- "
-        "rate_type is parsed but never read for the mortgage either.")
+    # Issue #762: these two decide how long the signed rate applies.
+    CONSUMED["liabilities[kind=mortgage].rate_type"] = (
+        "mortgage_rates.py", "if tranche['rate_type'] == 'variable':")
+    CONSUMED["liabilities[kind=mortgage].renewal_date"] = (
+        "mortgage_rates.py", "renewal = date.fromisoformat(tranche['renewal_date'])")
     CONSUMED["liabilities[kind=mortgage].amortization.years"] = ("contract_principal.py", 'prop_cfg["amortization_years"] = mortgage["amortization"]["years"]')
     DEAD_ALLOWLIST["liabilities[kind=mortgage].amortization.payment_monthly"] = ("#603",
         "maps to legacy property.current_payment_monthly, confirmed dead and deleted from the "
         "schema in Track C Phase 2a; still dead now (SimulationConfig.from_dict never reads "
         "prop.get('current_payment_monthly')).")
-    DEAD_ALLOWLIST["liabilities[kind=mortgage].renewal_date"] = ("#603", "maps to legacy "
-        "property.renewal_date, confirmed dead and deleted from the schema in Track C Phase 2a; "
-        "still dead now (SimulationConfig.from_dict never reads prop.get('renewal_date')).")
     DEAD_ALLOWLIST["liabilities[kind=mortgage].term_start_date"] = ("#603", "maps to legacy "
-        "property.contract_start_date -- same finding as liabilities[kind=mortgage].renewal_date.")
+        "property.contract_start_date, confirmed dead and deleted from the schema in Track C "
+        "Phase 2a; still dead now.")
 
 if "heloc" in _EXAMPLE_LIABILITY_KINDS:
     CONSUMED["liabilities[kind=heloc].collateral"] = ("contract_liabilities.py", 'liab.get("collateral") == collateral_id')
@@ -1382,6 +1379,31 @@ class SchemaCoverageTest(unittest.TestCase):
             f"(parsing is not consuming -- find where the value reaches a "
             f"decision instead): {offenders}",
         )
+
+    def test_every_rate_of_a_list_is_read(self):
+        """Issue #762: a citation is satisfied by code that reads only the first
+        rate of a list. Each rate must change what the loader hands on: for the
+        mortgage, the path that is charged; for the line, what the report says
+        isn't used yet."""
+        import input_contract
+        from test_input_contract import _load_example, _two_generation_subset
+
+        def load(kind, path):
+            doc = _two_generation_subset(_load_example())
+            signed = next(li for li in doc["liabilities"] if li["kind"] == kind)
+            signed["rate"], signed["rate_type"] = 0.05, "variable"
+            doc["assumptions"]["rate_paths"][kind] = {"type": "variable", "path": path}
+            cfg = input_contract.to_internal_config(doc)
+            return (cfg["property"]["mortgage_rate_path"] if kind == "mortgage"
+                    else cfg["assumptions"].get("heloc_rate_path_unused"))
+
+        for kind in ("mortgage", "heloc"):
+            flat = [0.05, 0.05, 0.05, 0.05]
+            for year in range(1, 4):
+                changed = list(flat)
+                changed[year] = 0.09
+                with self.subTest(kind=kind, year=year):
+                    self.assertNotEqual(load(kind, changed), load(kind, flat))
 
     def test_schema_files_present(self):
         """Sanity: the walker actually found the real files."""

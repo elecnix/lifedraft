@@ -3,10 +3,8 @@
 
 The ``--sensitivity`` report swept only the investment return. This adds a
 sweep over the *mortgage term rate* plus the break-even rate against a fixed
-reference. Because ``build_rate_path`` holds a variable rate flat for the whole
-term (see ``evaluate_overlay``), sweeping ``mortgage_rate`` is equivalent to
-sweeping the *average realized rate over the term* — the functions and output
-must say so.
+reference. It sweeps the rate the household signs; the later rates it declared
+follow the rule of issue #762, and the output must say so.
 
 These tests pin pure-function behavior with fabricated round-number data
 (DP#3, DP#4, DP#15), asserting invariants rather than magic numbers:
@@ -131,7 +129,7 @@ def test_sweep_returns_one_row_per_rate_with_swept_rate_recorded():
     )
     assert [r["mortgage_rate"] for r in rows] == rates
     # Each row carries the swept rate as its average-rate-over-term label key.
-    assert all(r["avg_rate_over_term"] == r["mortgage_rate"] for r in rows)
+    assert all(r["signed_rate"] == r["mortgage_rate"] for r in rows)
 
 
 def test_net_benefit_monotonically_non_increasing_in_mortgage_rate():

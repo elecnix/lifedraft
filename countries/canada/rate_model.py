@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from typing import List, Dict, Optional, Tuple
 from copy import deepcopy
 
+from mortgage_rates import monthly_rates
+
 # Thread 5: BoC data provider available for rate loading
 from countries.canada.boc_data import BoCDataProvider
 
@@ -93,8 +95,7 @@ class RatePath:
     
     def get_rate_month(self, month: int) -> float:
         """Get the rate for a given month index (0-based)."""
-        year = month / 12.0
-        return self.get_rate(int(year))
+        return self.get_rate(month / 12.0)
     
     @property
     def projection_years(self) -> int:
@@ -190,6 +191,22 @@ def build_rate_path(name: str, initial_rate: float, term_years: int,
             rate_idx += 1
     
     return RatePath(name=name, steps=steps, rate_type=rate_type)
+
+
+def mortgage_rate_path(config, name: str = "Mortgage") -> RatePath:
+    """The rate this household's mortgage pays over the projection (issue #762).
+
+    The one place it is built: ``optimize``, ``compare-scenarios`` and the
+    report's cash-flow page all call it, so one document has one path.
+    ``get_rate`` past the last step keeps the last rate.
+    """
+    changes = monthly_rates(config.mortgage_rate_path, config.mortgage_rate)
+    ends = [month for month, _ in changes[1:]]
+    ends.append(max(config.projection_years * 12, changes[-1][0] + 12))
+    return RatePath(
+        name=name, rate_type="variable",
+        steps=[RateStep(rate=rate, start_year=start / 12.0, end_year=end / 12.0)
+               for (start, rate), end in zip(changes, ends)])
 
 
 def build_broker_scenarios(current_rate: float = 0.05,

@@ -94,6 +94,7 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
         appreciation_rate=prop.get('appreciation_rate'),
         mortgage_balance=prop.get('mortgage_balance', 0),
         mortgage_rate=prop.get('mortgage_rate', 0.05),
+        mortgage_rate_path=prop.get('mortgage_rate_path'),
         # Issue #1075: absence-safe -- .get(key, 0.0) with a real 0
         # default: a household with no deductible tranche keeps 0.0
         # (DP#32), and a declared deductible balance / interest reaches
@@ -349,6 +350,8 @@ def config_to_dict(config: 'SimulationConfig') -> Dict:
                if config.appreciation_rate is not None else {}),
             'mortgage_balance': config.mortgage_balance,
             'mortgage_rate': config.mortgage_rate,
+            **({'mortgage_rate_path': config.mortgage_rate_path}
+               if config.mortgage_rate_path is not None else {}),
             # Issue #1075 (DP#24/DP#32): only re-emit when declared --
             # 0.0 round-trips to 'absent' (no deductible tranche), the
             # same absence-safe convention property.cash_out uses, so a

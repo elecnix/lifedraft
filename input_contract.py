@@ -91,6 +91,7 @@ from contract_decisions import (
 from contract_estate import _family_pre_window, _map_estate, map_insurance_premiums
 from contract_liabilities import (
     map_consumer_loans, map_loan_prepayments, map_mortgage_prepayment_privileges,
+    map_mortgage_rate_path,
     resolve_liability_facilities,
 )
 from contract_people import (
@@ -201,6 +202,9 @@ def to_internal_config(doc: Dict) -> Dict:
         else None)
     if prepayment_privileges is not None:
         prop_cfg["prepayment_privileges"] = prepayment_privileges
+    mortgage_rate_path = map_mortgage_rate_path(doc, mortgage, start_year)
+    if mortgage_rate_path is not None:
+        prop_cfg["mortgage_rate_path"] = mortgage_rate_path
 
     consumer_loans = map_consumer_loans(doc)
     loan_prepayments = map_loan_prepayments(doc, heloc, mortgage, horizon_end)

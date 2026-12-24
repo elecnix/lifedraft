@@ -14,6 +14,9 @@
   reports every place ``assumptions.rate_paths`` contradicts a SIGNED
   liability rate at year zero. A rate declared on a liability wins at year
   zero, always; the contradiction is surfaced, never silently resolved (#685).
+* **The rates after the signed one** -- ``map_mortgage_rate_path`` maps the
+  mortgage's declared path, which applies once the contract stops fixing the
+  rate, and refuses a variable mortgage whose list starts elsewhere (#762).
 """
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError
 from loan_prepayment import PRICED_SOURCES
+from mortgage_rates import ContradictoryMortgagePathError, declared_path
 
 
 def _find_liability(doc: Dict, kind: str, collateral_id: Optional[str] = None) -> Optional[Dict]:
@@ -57,6 +61,14 @@ def _find_liability(doc: Dict, kind: str, collateral_id: Optional[str] = None) -
             f"track #1075."
         )
     return matches[0] if matches else None
+
+
+def _rate_tranche(tranche: Dict) -> Dict:
+    """What decides how long one tranche's signed rate lasts (issue #762)."""
+    return {"balance": tranche["balance"]["amount"], "rate": tranche["rate"],
+            "rate_type": tranche["rate_type"],
+            "renewal_date": tranche["renewal_date"],
+            "as_of": tranche["balance"]["as_of"]}
 
 
 def _normalized_mortgage_facility(tranche: Dict) -> Dict:
@@ -102,6 +114,7 @@ def _normalized_mortgage_facility(tranche: Dict) -> Dict:
         "open": tranche.get("open", False),
         "renewal_date": tranche["renewal_date"],
         "prepayment_privileges": tranche.get("prepayment_privileges"),
+        "rate_tranches": [_rate_tranche(tranche)],
         "tranche_count": 1,
         "deductible_balance": balance if tranche.get("deductible") else 0.0,
         "deductible_interest": balance * tranche["rate"] if tranche.get("deductible") else 0.0,
@@ -258,6 +271,7 @@ def _aggregate_mortgage_facility(
     facility["balance"] = {"amount": total, "as_of": first["balance"]["as_of"]}
     facility["rate"] = weighted_rate
     facility["tranche_count"] = len(matches)
+    facility["rate_tranches"] = [_rate_tranche(m) for m in matches]
     facility["deductible_balance"] = sum(
         m["balance"]["amount"] for m in matches if m.get("deductible"))
     facility["deductible_interest"] = sum(
@@ -354,6 +368,35 @@ def _reconcile_rate_paths(rate_paths: Dict,
             "winner": "declared",
         })
     return conflicts
+
+
+def map_mortgage_rate_path(doc: Dict, mortgage: Optional[Dict],
+                           start_year: int) -> Optional[Dict]:
+    """``property.mortgage_rate_path``: what the mortgage pays, year by year.
+
+    None without a mortgage. Raises when a variable mortgage's declared list
+    starts at another rate than the signed one (issue #762).
+    """
+    if mortgage is None:
+        return None
+    try:
+        return declared_path(
+            doc["assumptions"]["rate_paths"]["mortgage"], mortgage, start_year)
+    except ContradictoryMortgagePathError as exc:
+        raise ContractAdaptationError(str(exc)) from exc
+
+
+def unused_line_rates(path: Dict, heloc: Optional[Dict]) -> Optional[Dict]:
+    """The home-equity line's declared later rates, which aren't used yet (#762).
+
+    None when there is no line, or when they equal the signed rate."""
+    if heloc is None:
+        return None
+    later = [path["rate"]] if path["type"] == "fixed" else path["path"][1:]
+    if all(rate == heloc["rate"] for rate in later):
+        return None
+    return {"liability_id": heloc["id"], "signed_rate": heloc["rate"],
+            "later_rates": list(later)}
 
 
 def resolve_liability_facilities(doc: Dict, principal: Optional[Dict]) -> tuple:

@@ -255,9 +255,7 @@ class Optimizer:
             adapter = CanadaAdapter(base_config)
         self.adapter = adapter
         self.return_model = return_model or self._build_return_model(base_config)
-        self.rate_path = rate_path or build_rate_path(
-            "Default", base_config.mortgage_rate, base_config.projection_years,
-            'variable', [base_config.mortgage_rate])
+        self.rate_path = rate_path or self.adapter.mortgage_rate_path(base_config)
         # Issue #627 item 3: build the configured HELOC rate path instead of
         # letting simulate_year_pure fall back to its hardcoded heloc_rate=0.05
         # default.

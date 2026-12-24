@@ -96,15 +96,8 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     cfg = build_overlay_config(base_cfg, overlay)
     config = SimulationConfig.from_dict(cfg)
     
-    # Build rate path using the scenario's mortgage rate
-    from countries.canada.rate_model import build_rate_path
-    rate_path = build_rate_path(
-        name=overlay.label[:40],
-        initial_rate=overlay.mortgage_rate,
-        term_years=config.projection_years,
-        rate_type='variable',
-        renewal_rates=[overlay.mortgage_rate],
-    )
+    from countries.canada.rate_model import mortgage_rate_path
+    rate_path = mortgage_rate_path(config)
     
     # Strategy allocation from discover_anchors
     if strategy_alloc is None:
@@ -161,6 +154,8 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     result['spouse_income'] = overlay.spouse_income
 
     result['mortgage_rate'] = overlay.mortgage_rate
+    result['mortgage_rate_type'] = overlay.mortgage_rate_type
+    result['mortgage_term_years'] = overlay.mortgage_term_years
     result['use_readvanceable'] = overlay.use_readvanceable
     result['deduct_later'] = overlay.deduct_later
     result['ltv'] = overlay.ltv
@@ -317,7 +312,9 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
     
     # Mortgage scenarios from discover_anchors
     mortgage_scenarios = [
-        (m['id'], m['label'], m['rate'])
+        (m['id'], m['label'], {'mortgage_rate': m['rate'],
+                               'mortgage_rate_type': m.get('type'),
+                               'mortgage_term_years': m.get('term_years')})
         for m in anchors['mortgage']
     ]
     
@@ -349,7 +346,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
 
     for refi_label, cash_out in refi_levels:
         for inc_id, inc_label, n_income, a_income in income_scenarios:
-            for mort_id, mort_label, mort_rate in mortgage_scenarios:
+            for mort_id, mort_label, mort_terms in mortgage_scenarios:
                 for use_readvanceable in sm_options:
                     for deduct_later in deduct_later_options:
                         for deposit_product in deposit_choices:
@@ -363,7 +360,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
                                 cash_out=cash_out,
                                 primary_income=n_income,
                                 spouse_income=a_income,
-                                mortgage_rate=mort_rate,
+                                **mort_terms,
                                 use_readvanceable=use_readvanceable,
                                 deduct_later=deduct_later,
                                 ltv=(orig_mortgage + cash_out) / house_value if house_value > 0 else 0,
@@ -397,7 +394,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
         for refi_label, cash_out in refi_levels:
             for inc_id, inc_label, n_income, a_income in income_scenarios:
                 # Only do base mortgage rate for RESP scenarios
-                for mort_id, mort_label, mort_rate in mortgage_scenarios[:1]:
+                for mort_id, mort_label, mort_terms in mortgage_scenarios[:1]:
                     for use_readvanceable in sm_options:
                         for deduct_later in deduct_later_options:
                             label = f"{inc_label} | {mort_label} | {refi_label} | {resp_label} | {'+SM' if use_readvanceable else 'no SM'} | {'+DL' if deduct_later else 'no DL'}"
@@ -407,7 +404,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
                                 resp_cash_out=resp_proceeds,
                                 primary_income=n_income,
                                 spouse_income=a_income,
-                                mortgage_rate=mort_rate,
+                                **mort_terms,
                                 use_readvanceable=use_readvanceable,
                                 deduct_later=deduct_later,
                                 ltv=(orig_mortgage + cash_out) / house_value if house_value > 0 else 0,
@@ -500,6 +497,8 @@ def build_all_overlays(base_cfg: dict, anchors: dict) -> List[Dict]:
                                     primary_income=inc.get("primary_income"),  # DP#18: None if not set → keeps base
                                     spouse_income=inc.get("spouse_income"),  # DP#18: None if not set → keeps base
                                     mortgage_rate=mort.get("rate", 0.05),  # DP#13: round-number placeholder
+                                    mortgage_rate_type=mort.get("type"),
+                                    mortgage_term_years=mort.get("term_years"),
                                     use_readvanceable=use_sm,
                                     deduct_later=deduct_later,
                                     retirement_age=overlay_ret_age,
@@ -604,12 +603,9 @@ def run_sensitivity(
 # Mortgage-rate (variable / fixed) sensitivity — issue #548
 # ──────────────────────────────────────────────────────
 #
-# Modeling note (issue #548): build_rate_path holds a variable rate FLAT at its
-# initial value for the whole term (countries/canada/rate_model.py emits a single
-# step at initial_rate for years 0..term, and evaluate_overlay passes
-# renewal_rates=[mortgage_rate]). So sweeping the mortgage term rate here is
-# exactly equivalent to sweeping the AVERAGE realized rate over the term — the
-# output labels it as such.
+# Modeling note (issues #548, #762): this sweeps the SIGNED rate. For a variable
+# mortgage the whole declared path moves with it; for a fixed one, only the years
+# before its renewal. With a flat path, the swept rate is also the average rate.
 
 def _mortgage_rate_range(
     base_cfg: dict, rate_range: Optional[List[float]] = None
@@ -637,8 +633,7 @@ def mortgage_rate_sweep(
     """Sweep the mortgage TERM rate for one anchor scenario (DP#3, DP#18).
 
     For each rate, overlay it on the anchor (everything else held fixed) and
-    evaluate. The swept rate is the average rate over the term (see module note),
-    recorded as ``avg_rate_over_term`` on each row.
+    evaluate. The swept rate is the signed one (see module note), recorded as ``signed_rate`` on each row.
 
     Pure function: same inputs → same rows. Reuses ``evaluate_overlay`` rather
     than re-implementing the simulation.
@@ -648,8 +643,7 @@ def mortgage_rate_sweep(
     for rate in rates:
         overlay = replace(anchor_overlay, mortgage_rate=rate)
         result = evaluate_overlay(base_cfg, overlay, strategy_alloc=strategy_alloc)
-        # The swept rate is held flat for the term, so it IS the average rate.
-        result["avg_rate_over_term"] = rate
+        result["signed_rate"] = rate
         rows.append(result)
     return rows
 
@@ -730,12 +724,12 @@ def run_mortgage_sensitivity(
     top3 = _top_baseline_rows(ranking)
 
     print(f"\n{'=' * 100}")
-    print("  🏦 MORTGAGE-RATE SENSITIVITY (average rate over the term)")
+    print("  🏦 MORTGAGE-RATE SENSITIVITY (signed rate)")
     print(f"{'=' * 100}")
     print(
-        "  Note: the model holds the term rate flat, so each swept rate equals\n"
-        "  the AVERAGE realized rate over the term (fixed-term, or a variable\n"
-        "  term whose average lands at this level)."
+        "  Note: this changes the rate you sign. A variable mortgage's later rates\n"
+        "  move with it. A fixed one pays it until renewal, then the rates you\n"
+        "  declared in assumptions.rate_paths.mortgage."
     )
     _print_anchor_scores(ranking, top3)
 
@@ -762,7 +756,7 @@ def run_mortgage_sensitivity(
             nb = r.get("net_benefit", 0)
             verdict = "✅" if nb > 0 else "❌"
             print(
-                f"    {r['avg_rate_over_term']:>15.2%}  ${nb:>12,.0f}  {verdict:>8}"
+                f"    {r['signed_rate']:>15.2%}  ${nb:>12,.0f}  {verdict:>8}"
             )
 
         # Break-even vs the best fixed option = the best-ranked of the other
@@ -1176,14 +1170,11 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
     """
     from scipy_optimizer import ScipyOptimizer
     from return_model import ReturnModel
-    from countries.canada.rate_model import build_rate_path
+    from countries.canada.rate_model import mortgage_rate_path
     from strategy import AllocationStrategy, StrategyType
 
     config = SimulationConfig.from_dict(base_cfg)
-    rp = build_rate_path(
-        "Current variable", config.mortgage_rate,
-        config.projection_years, 'variable', [config.mortgage_rate],
-    )
+    rp = mortgage_rate_path(config)
     # The declared belief about returns, which is also what the engine evaluates
     # the optimum under. The investment_return scalar is not it.
     return_model = ReturnModel.from_dict(config.return_model_data)
@@ -1407,7 +1398,7 @@ def main():
     )
     parser.add_argument(
         "--mortgage-sensitivity", action="store_true",
-        help="Enable mortgage-rate (average rate over the term) sensitivity "
+        help="Enable mortgage-rate (the rate you sign) sensitivity "
              "sweep + break-even rate vs the best alternative. Range comes from "
              "sensitivity_overlays.mortgage_rates in input.json (DP#2).",
     )

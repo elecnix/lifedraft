@@ -57,7 +57,7 @@
             "resolved_by": "No document fixes a rate decades out -- only your CURRENT signed rate is a fact (see liability.rate). Narrow this by your lender's renewal offer or a published rate sheet for the term you're about to take; the years beyond that term remain a belief.",
             "question": "What rate will this borrowing actually carry over the horizon?"
           } },
-        "path": { "type": "array", "items": { "$ref": "#/$defs/rate" } }
+        "path": { "type": "array", "items": { "$ref": "#/$defs/rate" }, "description": "One rate per calendar year, starting with the year of as_of. The last one is kept to the end of the projection." }
       },
       "allOf": [
         { "if": { "properties": { "type": { "const": "fixed" } } }, "then": { "required": ["rate"] } },
@@ -225,7 +225,7 @@
             "mortgage": { "$ref": "#/$defs/rate_path" },
             "heloc": { "$ref": "#/$defs/rate_path" }
           },
-          "description": "One canonical HELOC-rate spelling, replacing the four in #595B (heloc.rate / assumptions.heloc_rate / property.mortgage_rate / property.heloc_rate)."
+          "description": "What each borrowing costs once its contract stops fixing the rate. The mortgage: a variable one uses its path from the second year, and a list must start at the signed rate, or the document is refused; a fixed one uses its path from its renewal_date, and earlier values aren't used. A path of type fixed is one rate for every later year. The home-equity line stays at its signed rate for now: its later rates aren't used yet, and the report says so (#762)."
         },
         "retirement": { "$ref": "#/$defs/retirement_beliefs" },
         "mortality": { "type": "array", "items": { "$ref": "#/$defs/mortality_belief" } },

@@ -70,7 +70,7 @@ Every value is fabricated (round figures, role-based ids `p1`, `p2`, `ca`,
 
 What the engine chose on its own (DP#16 auto-detection, nothing the document
 declares) is recorded in `report.json` under `run`, read from the engine
-objects: strategy `Readvanceable Mortgage Priority`, rate path `Default`,
+objects: strategy `Readvanceable Mortgage Priority`, rate path `Mortgage`,
 `use_readvanceable` true, `deduct_later` false.
 
 ## Engine vs publication

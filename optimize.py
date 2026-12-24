@@ -5,7 +5,7 @@ Mortgage Refinance + Smith Manoeuvre Strategy Optimizer
 Thin CLI that delegates to modular engines:
   - countries/canada/strategies.py: discover_strategies() for strategy enumeration (DP#6)
   - simulation.py: FamilySimulation for year-by-year projection (DP#3, DP#8)
-  - rate_model.py: build_rate_path for mortgage rate paths
+  - rate_model.py: mortgage_rate_path, the mortgage's rate over the projection
 
 NOTE: The old evaluate_strategy() and generate_strategies() have been
 removed. Use evaluate_strategy_with_simulation() and discover_strategies()
@@ -49,7 +49,7 @@ from member_config import find_member_by_role  # DP#25 (#998): data-layer helper
 # Importing simulation_deps configures the injection point at import time.
 import simulation_deps  # noqa: F401  (import side-effect: configures scenario_discovery)
 from countries.canada.rate_model import (
-    RatePath, build_rate_path,
+    RatePath, mortgage_rate_path,
 )
 # Issue #232 slice 5: compute_min_extraction / print_cashout_report are the ONLY
 # static production edges into countries.canada.cashout_optimizer. The reach
@@ -92,6 +92,7 @@ from decumulation import (
     summarize_drawdown_shortfall, worst_drawdown_shortfall, ranking_key,
 )
 import model_fidelity
+from mortgage_rates import renew_mortgage
 from datetime import date as _date
 
 import os
@@ -2248,14 +2249,7 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
                 if not strat.prioritize_readvanceable
             }
 
-        # Build rate path from config
-        rate_path = build_rate_path(
-            name="Current variable",
-            initial_rate=config.mortgage_rate,
-            term_years=config.projection_years,
-            rate_type='variable',
-            renewal_rates=[config.mortgage_rate],
-        )
+        rate_path = mortgage_rate_path(config)
 
         # issue #735: what fraction of margin_available is actually drawn
         # and invested at year 0 is a DECISION, not a constant -- the
@@ -2433,13 +2427,7 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
     if not discovered:
         return None
 
-    rate_path = build_rate_path(
-        name="Current variable",
-        initial_rate=config.mortgage_rate,
-        term_years=config.projection_years,
-        rate_type='variable',
-        renewal_rates=[config.mortgage_rate],
-    )
+    rate_path = mortgage_rate_path(config)
     # issue #735: undrawn by default, same fix as run_optimization/
     # GridOptimizer -- this A/B (deduct-now vs. deduct-later) comparison
     # does not itself sweep a draw-fraction dimension (it is not ranking
@@ -2718,7 +2706,8 @@ def apply_anchor_preset(cfg: Dict, anchor_name: str, discovered_anchors: Dict = 
     cfg = deepcopy(cfg)
     if 'mortgage_rate' in anchor:
         if 'property' in cfg:
-            cfg['property']['mortgage_rate'] = anchor['mortgage_rate']
+            renew_mortgage(cfg['property'], anchor['mortgage_rate'],
+                           anchor.get('type'), anchor.get('term_years'))
     # DP#9/#595-B (epic #603 Track C Phase 2): this used to also write
     # cfg['heloc']['rate'] -- the losing spelling of the HELOC-rate
     # duplicate. heloc.rate had no production reader even before the
@@ -2842,6 +2831,8 @@ def run_rate_comparison(cfg: Dict, input_path: str, discovered_anchors: Dict) ->
             best['anchor_name'] = anchor_name
             best['anchor_label'] = anchor.get('label', anchor_name)
             best['mortgage_rate'] = anchor.get('mortgage_rate', 0)
+            best['mortgage_rate_type'] = anchor.get('type')
+            best['mortgage_term_years'] = anchor.get('term_years')
             best['heloc_rate'] = anchor.get('heloc_rate', anchor.get('mortgage_rate', 0))
             best['source'] = anchor.get('source', 'unknown')
 

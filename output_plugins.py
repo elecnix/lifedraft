@@ -30,6 +30,7 @@ from html import escape
 from typing import Dict, List, Optional, Any, Tuple
 
 import model_fidelity
+from mortgage_rates import mortgage_terms
 from report_fields import Fields
 
 
@@ -1941,7 +1942,7 @@ class HtmlReport(OutputReport):
             refinance_amortization_fallback,
         )
         from simulation_config import SimulationConfig
-        from countries.canada.rate_model import build_rate_path
+        from countries.canada.rate_model import mortgage_rate_path
 
         # Build overlay from best result
         # DP#18: Only set income if explicitly provided; None means no change from base
@@ -1960,13 +1961,8 @@ class HtmlReport(OutputReport):
             spouse_income=result.opt_num('spouse_income', absent=None, reason=(
                 'a swept row that never set a spouse income means the base '
                 'income applies, not a $0 earner')),
-            # The same DP#13 placeholder optimize.py's overlay carries (#655):
-            # a swept LTV level is not a declared rate.
             draw_fraction=_draw_fraction(result),
-            mortgage_rate=result.opt_num('mortgage_rate', absent=0.05, reason=(
-                'a swept refinance level is not a declared mortgage rate, so '
-                'the mini-projection runs at the same 5% placeholder the '
-                'overlay itself uses (#655, DP#13)')),
+            **mortgage_terms(best_result, self.base_cfg),
             use_readvanceable=result.flag('readvanceable_mortgage'),
             deduct_later=result.flag('deduct_later'),
             refinance_amortization_years=refinance_amortization_fallback(self.base_cfg),
@@ -1974,14 +1970,6 @@ class HtmlReport(OutputReport):
 
         cfg = build_overlay_config(self.base_cfg, overlay)
         temp_config = SimulationConfig.from_dict(cfg)
-
-        rate_path = build_rate_path(
-            name="cashflow",
-            initial_rate=overlay.mortgage_rate,
-            term_years=temp_config.projection_years,
-            rate_type='variable',
-            renewal_rates=[overlay.mortgage_rate],
-        )
 
         try:
             from simulation import FamilySimulation
@@ -1994,7 +1982,7 @@ class HtmlReport(OutputReport):
             config=temp_config,
             adapter=adapter,
             strategy=strategy,
-            rate_path=rate_path,
+            rate_path=mortgage_rate_path(temp_config),
             use_readvanceable=overlay.use_readvanceable,
             deduct_later=overlay.deduct_later,
             line_draw=temp_config.line_draw(overlay.draw_fraction),

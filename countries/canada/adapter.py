@@ -31,7 +31,7 @@ from countries.canada.provinces.quebec.quebec_deduction import (
     QuebecDeductionTracker, compute_sm_qc_benefit,
 )
 from countries.canada.rate_model import (
-    RatePath, HELOCPath, ReadvanceableMortgage, build_rate_path, amortization_schedule,
+    RatePath, HELOCPath, ReadvanceableMortgage, build_rate_path, mortgage_rate_path, amortization_schedule,
     annual_summary, monthly_payment,
 )
 from countries.canada.strategies import (
@@ -230,6 +230,10 @@ class CanadaAdapter:
             additional_rates = []
         return build_rate_path(name, initial_rate, term_years, rate_type, additional_rates)
     
+    def mortgage_rate_path(self, config):
+        """The declared mortgage's rate over the projection (issue #762)."""
+        return mortgage_rate_path(config)
+
     def build_heloc_path(self, rate_path, heloc_rate: Optional[float] = None):
         """Build a Canadian HELOC rate path.
 

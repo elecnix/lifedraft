@@ -28,7 +28,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError
-from contract_liabilities import _reconcile_rate_paths
+from contract_liabilities import _reconcile_rate_paths, unused_line_rates
 
 logger = logging.getLogger(__name__)
 
@@ -188,13 +188,23 @@ def apply_rate_path_reconciliation(assumptions_cfg: Dict[str, Any], assumptions:
     # So the contract loader no longer writes the decision channel at all.
     # The signed rate reaches the engine and every optimizer/report consumer
     # by the one spelling that is a fact — property.heloc_rate, mapped from
-    # liabilities[kind=heloc].rate above. `rate_paths` keeps its real job
-    # (what the borrowing costs AFTER the current term; there is no
-    # year-over-year rate PATH in the engine to consume that yet) and gains
-    # a real one it never had: it is now RECONCILED against the contract,
-    # and a disagreement about year zero is reported instead of silently won.
-    rate_conflicts = _reconcile_rate_paths(
-        assumptions["rate_paths"], {"mortgage": mortgage, "heloc": heloc})
+    # liabilities[kind=heloc].rate above. `rate_paths` keeps its real job, what
+    # the borrowing costs AFTER the current term: the mortgage's is used (#762),
+    # the line's isn't yet, and the report says so. A disagreement about year
+    # zero is reported instead of silently won.
+    #
+    # Issue #762: a variable mortgage's list that starts at another rate was
+    # refused before this point (map_mortgage_rate_path), and a fixed mortgage's
+    # single rate is a belief about its renewal, which contradicts nothing. What
+    # is left to report on the mortgage is a fixed one's list, whose rates before
+    # the renewal aren't used.
+    rate_paths = assumptions["rate_paths"]
+    rate_conflicts = _reconcile_rate_paths(rate_paths, {
+        "mortgage": mortgage if rate_paths["mortgage"]["type"] != "fixed" else None,
+        "heloc": heloc})
+    unused = unused_line_rates(rate_paths["heloc"], heloc)
+    if unused is not None:
+        assumptions_cfg["heloc_rate_path_unused"] = unused
     if rate_conflicts:
         # Read back by model_fidelity.rate_path_conflicts() so the JSON/HTML/
         # console reports name the same figures this warning does -- a warning

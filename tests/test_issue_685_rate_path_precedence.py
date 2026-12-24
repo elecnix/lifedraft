@@ -162,8 +162,9 @@ class ContradictionIsNeverSilentTest(unittest.TestCase):
         self.assertIn("WINS", blob)                # and which one won
 
     def test_contradiction_is_recorded_on_the_config(self):
+        """A list says what this year costs, so it can contradict the contract."""
         cfg = ic.to_internal_config(
-            _doc(mortgage_path={"type": "fixed", "rate": STALE_BELIEF_RATE}))
+            _doc(mortgage_path={"type": "forecast", "path": [STALE_BELIEF_RATE]}))
         conflicts = model_fidelity.rate_path_conflicts(cfg)
         self.assertEqual(len(conflicts), 1)
         self.assertEqual(conflicts[0], {
@@ -173,6 +174,12 @@ class ContradictionIsNeverSilentTest(unittest.TestCase):
             "believed_rate": STALE_BELIEF_RATE,
             "winner": "declared",
         })
+
+    def test_one_rate_for_a_fixed_mortgage_is_its_renewal(self):
+        """Issue #762: it applies from the renewal, so it contradicts nothing."""
+        cfg = ic.to_internal_config(
+            _doc(mortgage_path={"type": "fixed", "rate": STALE_BELIEF_RATE}))
+        self.assertEqual(model_fidelity.rate_path_conflicts(cfg), [])
 
     def test_approximation_surfaces_and_names_both_figures(self):
         cfg = ic.to_internal_config(

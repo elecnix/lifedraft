@@ -497,6 +497,12 @@ _CODE_ANCHORS = {
     # can never fire, which is exactly the staleness this test exists to catch.
     'rate_path_contradicts_signed_rate': (
         'contract_liabilities.py', 'def _reconcile_rate_paths('),
+    # Issue #762: the mortgage's declared later rates, and the line's, which
+    # nothing charges yet.
+    'mortgage_rate_path_is_a_belief': (
+        'mortgage_rates.py', 'def monthly_rates('),
+    'heloc_rate_path_not_used': (
+        'contract_liabilities.py', 'def unused_line_rates('),
     # Issue #707: a runtime ruin, not a code approximation -- but it is
     # produced by real code (the per-year shortfall recorded in
     # apply_retirement_drawdown), and this anchor proves that code still

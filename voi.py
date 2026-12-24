@@ -187,6 +187,7 @@ from optimize import run_optimization
 import contract_errors
 import contract_schema
 import process_pool
+from mortgage_rates import move_declared_list
 
 
 OAT_LIMITATION = (
@@ -533,6 +534,14 @@ def _mapped_config(doc: Dict) -> Dict:
 
 
 def _with_value(doc: Dict, pointer: str, value: Any) -> Dict:
+    """``doc`` with ``value`` at ``pointer``, as a new document. Changing a
+    variable mortgage's signed rate moves its declared list with it (#762)."""
+    new_doc = _with_leaf(doc, pointer, value)
+    move_declared_list(doc, new_doc, pointer)
+    return new_doc
+
+
+def _with_leaf(doc: Dict, pointer: str, value: Any) -> Dict:
     """Pure JSON-Pointer set. Delegates to provenance (#660) when that module is
     importable, so both tracks share one pointer implementation; falls back to a
     local set only on the new-user path (no sidecar, module not installed), which

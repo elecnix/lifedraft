@@ -619,8 +619,8 @@ def _convert_mortgage_scenarios(mortgage_scenarios, cfg) -> List[dict]:
             'id': scenario.get('id', 'unknown'),
             'label': scenario.get('label', 'Mortgage scenario'),
             'rate': rate,
-            'type': scenario.get('type', 'variable'),
-            'term_years': scenario.get('term_years', 1)
+            'type': scenario.get('type'),
+            'term_years': scenario.get('term_years')
         })
     return result
 
@@ -659,8 +659,9 @@ def _discover_mortgage_scenarios(cfg: dict) -> List[dict]:
             'id': 'current',
             'label': 'Current mortgage rate',
             'rate': current_rate,
-            'type': 'variable',
-            'term_years': 1
+            # Not a renewal: the signed contract keeps its own type and term.
+            'type': None,
+            'term_years': None
         })
     
     return result

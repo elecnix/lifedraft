@@ -8,7 +8,7 @@ Rendered by `tools/examples.py::render_simulation_markdown` from report.json (si
 |---|---|
 | deduct_later | false |
 | projection_years | 50 |
-| rate_path | Default |
+| rate_path | Mortgage |
 | retirement_ages | [{"id": "p1", "retirement_age": 60, "role": "primary"}, {"id": "p2", "retirement_age": 60, "role": "spouse"}] |
 | start_year | 2026 |
 | strategy | Readvanceable Mortgage Priority |

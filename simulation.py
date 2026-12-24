@@ -2422,9 +2422,7 @@ class FamilySimulation:
         self.adapter = adapter
         
         self.strategy = strategy or adapter.get_default_strategy()
-        self.rate_path = rate_path or adapter.build_rate_path(
-            "Default", config.mortgage_rate, 10, 'variable', [config.mortgage_rate]
-        )
+        self.rate_path = rate_path or adapter.mortgage_rate_path(config)
         # Issue #654: the household's OWN declared HELOC rate
         # (SimulationConfig.heloc_rate, mapped from
         # liabilities[kind=heloc].rate) wins outright -- it is NEVER

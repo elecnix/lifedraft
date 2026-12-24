@@ -356,6 +356,10 @@ class JurisdictionAdapter(Protocol):
         """Build a mortgage rate path."""
         ...
     
+    def mortgage_rate_path(self, config) -> RatePathProtocol:
+        """The declared mortgage's rate over the projection (issue #762)."""
+        ...
+
     def build_heloc_path(self, rate_path: RatePathProtocol,
                           heloc_rate: float = None) -> HELOCPathProtocol:
         """Build a HELOC rate path.

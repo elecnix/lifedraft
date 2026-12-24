@@ -109,6 +109,10 @@ class SimulationConfig:
     # amortization schedule, the ONE place that knows the year's remaining
     # allowance and whether a future repayment closes the loan.
     mortgage_prepayment_privileges: Optional[Dict] = None
+    # Issue #762: the declared path of the mortgage's rate, in the form that
+    # mortgage_rates.py documents. None = no path declared, so mortgage_rate
+    # applies for the whole projection.
+    mortgage_rate_path: Optional[Dict] = None
     ltv_max: float = 0.80
     amortization_years: int = 25
     margin_available: float = 200000

@@ -2,8 +2,8 @@
   "engine_entry": "input_contract.load_and_map -> SimulationConfig.from_dict -> FamilySimulation(config, adapter=CanadaAdapter(config)).run()",
   "mode": "simulate",
   "projection": {
-    "full_report_bytes": 393741,
-    "full_report_digest": "sha256:c62dd6f04f91b40b63377f86c06481d7613c14a4421802769cd364338afff2fc",
+    "full_report_bytes": 393742,
+    "full_report_digest": "sha256:856cf2a2720cbb672ca01503125b89954858e82f39ae09c0dd0a701c3b0abed5",
     "function": "tools/examples.py::project_simulation",
     "series_columns": [
       "year",
@@ -33,7 +33,7 @@
   "run": {
     "deduct_later": false,
     "projection_years": 50,
-    "rate_path": "Default",
+    "rate_path": "Mortgage",
     "retirement_ages": [
       {
         "id": "p1",
