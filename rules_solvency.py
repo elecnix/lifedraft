@@ -22,6 +22,7 @@ from liquidation_waterfall import months_covered, reserve_target
 from owned_accounts import (
     Account, Group, Kind, accounts_in_progress, lif_room_left, store_in_progress)
 from rule_registry import RuleContext, YearWorkingState, rule
+from rules_debt import private_loan_interest_cash
 
 
 def _still_locked(ctx: 'RuleContext', kind: str) -> float:
@@ -421,8 +422,11 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # service is exactly the essential outflow the principal mortgage, consumer
     # loans, and installments already are, and the #758 reserve/runway target
     # is sized against the same combined figure.
+    # Issue #712: so is the interest on money borrowed from an individual.
+    _, private_loan_interest_paid = private_loan_interest_cash(ctx.config)
     consumer_debt_service = (ws.consumer_loan_payment + ws.installment_payment
-                             + ws.second_property_mortgage_payment)
+                             + ws.second_property_mortgage_payment
+                             + private_loan_interest_paid)
     # Issue #760: dated, finite-term living-cost segments layered ON TOP OF the
     # perpetual `living_costs` scalar (a private-school tuition that ENDS when a
     # child ages out, childcare, a term expense that stops). Each active segment

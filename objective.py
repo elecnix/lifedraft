@@ -1081,6 +1081,7 @@ def _debt_payments(r: YearResult) -> float:
     savings into the home."""
     return (r.mortgage_payment + r.second_property_mortgage_payment
             + r.consumer_loan_payment + r.installment_payment
+            + r.private_loan_interest_paid
             + r.heloc_servicing_funded)
 
 

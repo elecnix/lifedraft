@@ -37,6 +37,7 @@ from typing import Dict, List, Optional, Tuple
 from copy import deepcopy
 
 from owned_accounts import OwnedAccounts
+from rules_debt import private_loan_interest_cash
 from rules_first_home import repay_home_buyers_plan, withdraw_for_first_home
 from simulation_config import SimulationConfig
 from year_result import YearResult
@@ -1275,7 +1276,8 @@ class SimState:
                                  # exactly the outflow a reserve exists to
                                  # bridge. Omitting it understates the target
                                  # the way omitting the car payment would.
-                                 + _annual_installment_service(config)),
+                                 + _annual_installment_service(config)
+                                 + private_loan_interest_cash(config)[1]),
         )
         held_in = config.emergency_reserve_held_in
 
@@ -2969,6 +2971,7 @@ def simulate_year_pure(
         # payment is 0 in every year the plan is not yet active or has ended.
         installment_balance=installment_balance,
         installment_payment=ws.installment_payment,
+        private_loan_interest_paid=private_loan_interest_cash(config)[1],
         # Issue #967: mid-horizon mortgages -- the total balance (folded into
         # total_debt above), this year's payment / interest, and the principal
         # originated this year (an inflow in the purchase year). All 0 for a

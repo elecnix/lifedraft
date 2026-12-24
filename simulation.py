@@ -1576,6 +1576,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     from canada_state_accessors import (
         adult_rrsp_slot, adult_tfsa_slot,
     )
+    from rules_debt import private_loan_interest_cash
     from rules_solvency import dated_cash_in_year
 
     cfg = ctx.config
@@ -1756,12 +1757,10 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # (DP#9). 0.0 for a no-income member.
     primary_taxable_income = _adult_tax['primary']['taxable_income']
     spouse_taxable_income = _adult_tax['spouse']['taxable_income']
-    # Issue #813: the family-loan interest is an INTRA-HOUSEHOLD transfer
-    # (borrower pays lender), so it NETS TO ZERO in household cash income -- only
-    # its TAX effects remain (lender taxed on the interest, borrower gets a
-    # deduction when use=investment). The taxes above are computed on the
-    # interest-adjusted taxable income, but after_tax_income stays on BASE
-    # income so the transfer does not invent or destroy household cash.
+    # Issues #813 and #712: the interest on a private loan already changed the taxes
+    # above. The cash that the couple receives from someone else is added below, and
+    # what it pays is a debt payment in the cash check. Between the two adults,
+    # no cash moves.
     # Issue #701 (Step 5): summed per adult over config.adults() -- byte-
     # identical to the former primary+spouse sum for the two-adult household.
     # Issue #693: a rental's NET rental income (operating income - deductible
@@ -1798,7 +1797,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # exactly the couple, so this sum is byte-identical to the pre-#899 one.
     after_tax_income = sum(
         _after_tax_by_role[adult['role']] for adult in cfg.adults()
-        if adult['role'] in ('primary', 'spouse'))
+        if adult['role'] in ('primary', 'spouse')) + private_loan_interest_cash(cfg)[0]
 
     # ── Epic #841 bite 2 / issue #812: a child's OWN income funds a child's
     # OWN accounts. Carve each child's OWN savings out of the household
@@ -2949,6 +2948,7 @@ class FamilySimulation:
             adult_rrsp_slot,
             adult_tfsa_slot,
         )
+        from rules_debt import private_loan_interest_cash
         from rules_solvency import dated_cash_in_year
         from strategy import StrategyEngine
         
@@ -3111,10 +3111,8 @@ class FamilySimulation:
             # + the tax provider; after_tax_income below is PRE-credit, and the
             # rule + apply_solvency restore the POST-credit figure on
             # YearResult (byte-identical to the annual path).
-            # Issue #813: the family-loan interest is an intra-household
-            # transfer that nets to zero in household cash income; only its tax
-            # effects remain (tax computed on interest-adjusted taxable income
-            # above, after_tax_income stays on base income).
+            # Issues #813 and #712: the interest received on a private loan is added
+            # below (see the annual path).
             # Issue #701 (Step 5): summed per adult over config.adults().
             # Issue #693: a rental's NET rental income is real household cash
             # (paid by an outside tenant), so it IS added to after-tax income
@@ -3139,7 +3137,7 @@ class FamilySimulation:
             # byte-identical for a two-adult household.
             after_tax_income = sum(
                 _after_tax_by_role[adult['role']] for adult in cfg.adults()
-                if adult['role'] in ('primary', 'spouse'))
+                if adult['role'] in ('primary', 'spouse')) + private_loan_interest_cash(cfg)[0]
 
             # ── Monthly allocation: compute 12 monthly allocations, accumulate into annual totals ──
             # Issue #616: a declared return is what the full year earns, in both

@@ -543,6 +543,8 @@ class YearResult:
     # is). Both 0 for a household with no installment plan.
     installment_balance: float = 0.0
     installment_payment: float = 0.0
+    # Issue #712: interest paid this year on money borrowed from an individual.
+    private_loan_interest_paid: float = 0.0
 
     # Issue #967: mid-horizon mortgages originated by properties'
     # `purchase.financing`. The outstanding balance (the sum of each financed
