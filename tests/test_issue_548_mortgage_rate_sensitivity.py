@@ -306,7 +306,8 @@ def test_break_even_reference_is_the_best_ranked_alternative(monkeypatch, capsys
 
     monkeypatch.setattr(simulate, "break_even_mortgage_rate", record)
     ranking = rank_results([
-        _result_row("short", 90000.0, exhausted=True),
+        _result_row("short", 90000.0, exhausted=True,
+                    drawdown_shortfall={"exhausted": True, "total_unmet": 1000.0}),
         _result_row("cashes-resp", 50000.0, resp_cash_out=20000.0),
         _result_row("first", 20000.0),
         _result_row("second", 10000.0),

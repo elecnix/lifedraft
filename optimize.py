@@ -91,6 +91,7 @@ from runway import (
 from decumulation import (
     summarize_drawdown_shortfall, worst_drawdown_shortfall, ranking_key,
 )
+from ranking import ranking_basis
 import model_fidelity
 from datetime import date as _date
 
@@ -906,7 +907,10 @@ def _print_estate_ranking(results_sorted: List[Dict], results: List[Dict]) -> No
     print(f"  This ranks the SAME strategies by max_after_tax_estate: the ITA s.70(5)/s.146(8.8) deemed")
     print(f"  disposition applied to the terminal balance sheet, given those elections.")
 
-    estate_sorted = sorted(results, key=lambda r: r.get('after_tax_estate', 0), reverse=True)
+    estate_sorted = sorted(
+        results, key=lambda r: ranking_key(r, r.get('after_tax_estate', 0)), reverse=True)
+    for sentence in ranking_basis(estate_sorted):
+        print(f"  ⚠️  {sentence}")
     print(f"\n  {'#':<3} {'Strategy':<55} {'Net benefit':>13} {'After-tax estate':>18}")
     print(f"  {'-' * 95}")
     for i, r in enumerate(estate_sorted):
@@ -3387,6 +3391,8 @@ def main():
         key=lambda r: ranking_key(r, r.get('objective_score', r.get('net_benefit', 0))),
         reverse=True)
     _print_headline_basis(cfg, ltv_max)
+    for sentence in ranking_basis(results_sorted):
+        print(f"  ⚠️  {sentence}")
     if n_income_scenarios > 1:
         print(f"  ({n_income_scenarios} income scenarios from decisions.income[] — see "
               f"RECOMMENDATION BY INCOME SCENARIO below)")
