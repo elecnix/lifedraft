@@ -25,7 +25,6 @@ Usage:
 from tax_data import default_tax_provider
 import argparse
 import json
-import math
 import os
 import sys
 
@@ -807,7 +806,9 @@ def run_monte_carlo(
 ) -> List[Dict]:
     """Monte Carlo simulation for top scenarios.
 
-    Runs stochastic return paths and reports P10/P50/P90 and P(loss).
+    Every path draws a new return for each projected year, around the plan's
+    declared mean (issue #606). ``return_sigma`` is how much one year varies.
+    Reports P10/P50/P90 and P(loss).
     """
     print(f"\n{'=' * 100}")
     print(f"  🎲 MONTE CARLO: {n_paths} stochastic paths (top scenarios)")
@@ -820,8 +821,8 @@ def run_monte_carlo(
         return []
     _print_anchor_scores(ranking, top3)
     print("  Paths are measured in net benefit.")
+    print(f"  Each year of a path draws its own return, with a volatility of {return_sigma:.1%}.")
 
-    annual_vol = return_sigma
     rng = np.random.default_rng(seed)
 
     mc_summary = []
@@ -834,17 +835,22 @@ def run_monte_carlo(
 
         candidate = _candidate(r)
         plan_cfg = build_overlay_config(base_cfg, candidate.overlay)
-        base_return = declared_mean_return(
-            plan_cfg, SimulationConfig.from_dict(plan_cfg).projection_years)
+        years = SimulationConfig.from_dict(plan_cfg).projection_years
+        base_return = declared_mean_return(plan_cfg, years)
+        # A return set by the plan is already the mean of the draws. Left in the
+        # overlay, it would replace them.
+        overlay = replace(candidate.overlay, investment_return=None)
 
         path_results = []
         for _ in range(n_paths):
-            mu = math.log(1 + base_return) - 0.5 * annual_vol ** 2
-            annual_ret = math.exp(rng.normal(mu, annual_vol)) - 1
-
-            overlay = replace(candidate.overlay, investment_return=annual_ret)
+            # Lognormal: no year loses more than everything. The shift keeps the
+            # mean of the draws at base_return.
+            shocks = rng.normal(-0.5 * return_sigma ** 2, return_sigma, size=years)
+            returns = base_return + (1 + base_return) * np.expm1(shocks)
+            path_cfg = {**base_cfg, "return_model": {
+                "type": "variable", "rates": returns.tolist(), "fallback": base_return}}
             sim_result = evaluate_overlay(
-                base_cfg, overlay, strategy_alloc=candidate.strategy_alloc)
+                path_cfg, overlay, strategy_alloc=candidate.strategy_alloc)
             path_results.append(sim_result["net_benefit"])
 
         path_results.sort()
@@ -1429,7 +1435,7 @@ def main():
     )
     parser.add_argument(
         "--return-sigma", type=float, default=0.15,
-        help="Annual return volatility for Monte Carlo (default: 0.15)",
+        help="Volatility of the return drawn for each year in Monte Carlo (default: 0.15)",
     )
     parser.add_argument(
         "--retirement-ages", action="store_true",
