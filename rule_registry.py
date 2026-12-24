@@ -233,6 +233,8 @@ class RuleContext:
     # household's pre-retirement years price the gain at the lowest bracket).
     primary_taxable_income: float = 0.0
     spouse_taxable_income: float = 0.0
+    # Issue #376: both spouses' moving-expense deduction this year (AMT base).
+    moving_expenses_deducted: float = 0.0
     # Issue #437: the after-tax rate at which the non-reg pot DISTRIBUTES
     # currently-taxed income (interest/dividends/foreign) that is reinvested
     # in-place -- the part of the after-tax distribution that is new cost

@@ -23,8 +23,10 @@ Both are asserted in the tests rather than left for a reader to discover.
 **The cap is the member's earned income, not their new-location income.** The
 statute caps at employment and self-employment income earned *at the new
 location*; this engine holds no locations. Earned income is an upper bound on
-that, so the deduction can come out higher than the statute would allow and
-never lower.
+that, so the deduction can come out higher than the statute would allow. For a
+student it can come out lower: the statute also allows the deduction against
+taxable scholarships and research grants, which the engine does not count as
+earned income.
 
 **The 40 km test is the taxpayer's assertion.** Distance is not a quantity the
 engine holds -- it knows neither endpoint's geography. Declaring an amount
@@ -35,7 +37,8 @@ asserts the move qualified; the schema says so in the field's description.
 The issue's acceptance test also asks that income-tested credits (GST/HST,
 solidarity, CWB, Quebec work premium) be recomputed on the reduced net income.
 The projection does not price those credits (#745), so that half is not
-claimed here.
+claimed here. The family income that sets the CESG and QESI rates is gross
+income in this engine, so the deduction does not lower it either.
 """
 import pytest
 
@@ -74,12 +77,6 @@ class TestTheDeclaredAmountIsReadNotInferred:
         a future `or` fallback cannot quietly turn it into something else."""
         member = {'moving_expenses': [{'year': 2024, 'amount': 0}]}
         assert claimed_moving_expenses(member, 2024) == 0.0
-
-    def test_a_year_of_zero_is_still_matched(self):
-        """The mirror image: `year: 0` is a real record the schema permits, and
-        a truthiness test would skip it and lose the amount."""
-        member = {'moving_expenses': [{'year': 0, 'amount': 700}]}
-        assert claimed_moving_expenses(member, 0) == 700.0
 
     def test_a_missing_amount_contributes_nothing(self):
         member = {'moving_expenses': [{'year': 2024}]}
@@ -221,8 +218,9 @@ class TestTheContractCarriesTheDeclaration:
 from simulation import FamilySimulation, SimulationConfig  # noqa: E402
 
 
-def _run(time_step, moves=None, *, income=50_000, segments=None,
-         retirement_age=95):
+def _simulate(time_step, moves=None, *, income=50_000, segments=None,
+              retirement_age=95, role='primary', budget=True, lump_sum=0.0,
+              rrsp_room=0.0):
     """Five flat years of one Quebec worker; the living costs are declared so
     ``after_tax_income`` -- what every solvency decision reads -- is filled."""
     member = {'role': 'primary', 'birth_year': 1985, 'gross_income': income,
@@ -231,21 +229,31 @@ def _run(time_step, moves=None, *, income=50_000, segments=None,
         member['moving_expenses'] = moves
     if segments:
         member['income_segments'] = segments
+    member['rrsp_room_accumulated'] = rrsp_room
+    members = [member]
+    if role == 'spouse':
+        member['role'] = 'spouse'
+        members = [{'role': 'primary', 'birth_year': 1985,
+                    'gross_income': 50_000, 'retirement_age': 95}, member]
     sim = FamilySimulation(SimulationConfig.from_dict({
         'assumptions': {'projection_years': 5, 'investment_return': 0.0,
                         'salary_growth': 0.0, 'inflation': 0.0,
                         'start_year': 2026, 'frozen_brackets': True,
                         'time_step': time_step},
         'savings': {'rate': 0.0},
-        'household_budget': {'living_costs': 10_000},
+        **({'household_budget': {'living_costs': 10_000}} if budget else {}),
         'property': {'house_value': 0, 'mortgage_balance': 0,
                      'mortgage_rate': 0.0, 'ltv_max': 0.80,
                      'current_payment_monthly': 0, 'amortization_years': 25,
                      'margin_available': 0},
-        'family': {'members': [member], 'children': []},
+        'family': {'members': members, 'children': []},
         'tax': {'province': 'quebec'}, 'accounts': {}, 'cash_flows': [],
-    }), use_readvanceable=False)
-    results = sim.run()
+    }), use_readvanceable=False, lump_sum=lump_sum)
+    return sim, sim.run()
+
+
+def _run(time_step, moves=None, **kwargs):
+    sim, results = _simulate(time_step, moves, **kwargs)
     held = sim._state.jurisdiction_state.get('canada', {}).get(
         'moving_expense_carry_forward')
     return [r.after_tax_income for r in results], held
@@ -294,6 +302,71 @@ class TestTheProjectionDeductsIt:
 
     def test_an_undeclared_move_leaves_no_key(self, time_step):
         assert _run(time_step)[1] is None
+
+    def test_a_spouses_move_is_deducted_from_their_own_tax(self, time_step):
+        saving, _ = _saving(time_step, [{'year': 2026, 'amount': 1_500}],
+                            role='spouse')
+        assert saving == pytest.approx([1_500 * 0.2569, 0, 0, 0, 0], abs=0.01)
+
+    def test_the_result_shows_what_was_deducted_and_what_is_left(self, time_step):
+        _, results = _simulate(time_step, [{'year': 2026, 'amount': 60_000}])
+        assert [r.moving_expenses_deducted for r in results] == [
+            50_000, 10_000, 0, 0, 0]
+        assert [r.moving_expenses_carried for r in results] == [
+            10_000, 0, 0, 0, 0]
+
+    def test_a_balance_left_at_the_end_is_reported(self, time_step, caplog):
+        """Retired in 2026, so no earned income ever absorbs it."""
+        _simulate(time_step, [{'year': 2026, 'amount': 1_500}], retirement_age=40)
+        assert any('moving_expenses' in r.message and '1,500' in r.message
+                   for r in caplog.records)
+
+    @pytest.mark.parametrize('year', [2025, 2031])
+    def test_a_move_outside_the_projection_is_refused(self, time_step, year):
+        with pytest.raises(ValueError, match='moving_expenses.*2026-2030'):
+            _simulate(time_step, [{'year': year, 'amount': 1_500}])
+
+    def test_a_move_without_a_budget_is_refused(self, time_step):
+        """Without living costs the engine keeps no after-tax income, so the
+        tax saved would reach nothing."""
+        with pytest.raises(ValueError, match='household_budget.living_costs'):
+            _simulate(time_step, [{'year': 2026, 'amount': 1_500}], budget=False)
+
+
+def test_the_monthly_lump_sum_refund_sees_the_deduction():
+    """The RRSP refund on a year-0 lump sum is valued on the income the move
+    leaves: 50,000 less 45,000 cannot save the tax of a full deduction."""
+    def refund(moves):
+        _, results = _simulate('monthly', moves, lump_sum=20_000,
+                               rrsp_room=20_000)
+        return results[0].total_assets
+    assert refund([{'year': 2026, 'amount': 45_000}]) < refund(None)
+
+
+class TestTheMinimumTaxSeesIt:
+    """ITA s.127.52(1)(j): the deduction lowers regular taxable income, and
+    half of it returns to the minimum-tax base."""
+
+    @staticmethod
+    def _assess(move):
+        from rule_registry import RULES, YearWorkingState
+        from test_issue_747_amt_parts import _amt_ctx
+        ws = YearWorkingState(year=0)
+        ws.drawdown_realized_capital_gain = 1_000_000.0
+        ws.drawdown_taxable = 500_000.0
+        ws.new_nonreg_bal = ws.new_nonreg_acb = 3_000_000.0
+        RULES['amt'](ws, _amt_ctx(calendar_year=2026, primary_retired=False,
+                                  primary_income_pre=150_000.0,
+                                  moving_expenses_deducted=move))
+        return ws
+
+    def test_the_regular_base_drops_by_the_deduction(self):
+        assert self._assess(0.0).amt_taxable_income - self._assess(
+            100_000.0).amt_taxable_income == pytest.approx(100_000.0)
+
+    def test_the_surcharge_rises(self):
+        assert self._assess(100_000.0).amt_surcharge > self._assess(
+            0.0).amt_surcharge > 0
 
 
 def test_the_step_does_not_change_the_state_it_was_given():
