@@ -6,6 +6,8 @@ main() {
   local py=$1 old=$2 new=$3 out e k side dir
   out=$(mktemp -d) || return 1
   mkdir "$out/home"
+  # One worker: with more, their warnings reach the log in any order.
+  export OPTIMIZE_WORKERS=1
   for e in minimal-two-adult single-run-two-adult; do
     for side in old new; do
       dir=$old; [ "$side" = new ] && dir=$new
