@@ -807,7 +807,8 @@ def run_monte_carlo(
     """Monte Carlo simulation for top scenarios.
 
     Every path draws a new return for each projected year, around the plan's
-    declared mean (issue #606). ``return_sigma`` is how much one year varies.
+    declared mean (issue #606). ``return_sigma`` is the standard deviation of
+    one year's log return.
     Reports P10/P50/P90 and P(loss).
     """
     print(f"\n{'=' * 100}")
@@ -843,7 +844,7 @@ def run_monte_carlo(
 
         path_results = []
         for _ in range(n_paths):
-            # Lognormal: no year loses more than everything. The shift keeps the
+            # Lognormal, so no drawn return is below -100%. The shift keeps the
             # mean of the draws at base_return.
             shocks = rng.normal(-0.5 * return_sigma ** 2, return_sigma, size=years)
             returns = base_return + (1 + base_return) * np.expm1(shocks)
