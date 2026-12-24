@@ -525,6 +525,21 @@ register(Approximation(
 
 
 register(Approximation(
+    id='line_on_another_property_is_unused',
+    summary=("The line of credit secured by a cottage or a rental has nothing drawn on it, "
+             "and no plan here borrows on it. Its limit isn't used"),
+    biased_figure='the plans compared, which leave out borrowing on that line',
+    direction=Direction.UNKNOWN,
+    detail=("The model draws on one line only: the one secured by the home. A line on another "
+            "property is refused once money is drawn on it, because the document doesn't say "
+            "how it is repaid. Declare the amount drawn as a mortgage on that property."),
+    issue='#661',
+    applies=lambda ctx: any(prop.get('has_an_unused_line')
+                            for prop in ctx.cfg.get('properties', [])),
+))
+
+
+register(Approximation(
     id='estate_is_a_point_in_time_valuation',
     summary=("The estate is valued at ONE date — the projection horizon — so the interval "
              "between the first and second death is not modelled: assets that roll to a "

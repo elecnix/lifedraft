@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from property_ownership import purchase_loan, value_in
+from property_ownership import value_in
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
@@ -38,9 +38,8 @@ from rule_registry import RuleContext, YearWorkingState, rule
 #             (property_ownership.value_in, which the yearly equity and the
 #             estate read too, so a property sold at its appreciated value realizes
 #             exactly the equity it would have contributed had it been held);
-#   D       = secured_share + owed_at_year_end  (the debts owed at the start,
-#             plus what is left of the loan that bought the property and of the
-#             line of credit it secures);
+#   D       = owed_at_year_end  (what is left of the property's mortgage and of
+#             the line of credit it secures);
 #   E       = P_gross - D                  (its part of net worth);
 #   T       = capital-gains tax on (P_gross - acb_share), apportioned by the
 #             PRE taxable_fraction, banded against the owner's taxable income;
@@ -241,9 +240,8 @@ def _property_disposition_for(
     property's sale year (a strict no-op for every other year and every
     property held to the horizon -- DP#32).
 
-    The sale repays the debts owed at the start (``secured_share``) and
-    ``owed_at_year_end``: what is left of the mortgage taken out to buy the
-    property, and of the line of credit it secures (#667)."""
+    The sale repays ``owed_at_year_end``: what is left of the property's mortgage and
+    of the line of credit it secures (#667, #661)."""
     sale = prop.get('sale')
     if sale is None or sale['year'] != cal_year:
         return {'p_gross': 0.0, 'p_net': 0.0, 'disposition_tax': 0.0,
@@ -252,7 +250,6 @@ def _property_disposition_for(
         opening_rental_ucc = {}  # a direct unit-test caller (no UCC ledger)
     p_gross = value_in(prop, cal_year, start_year)
     acb_share = prop['acb_share']
-    secured_share = prop['secured_share']
     selling_costs = sale['selling_costs']
 
     # PRE-apportioned, per-owner-banded capital-gains tax on the realized
@@ -273,8 +270,7 @@ def _property_disposition_for(
     disposition_tax += _disposition_cca_recapture_tax(
         prop, p_gross, cal_year, brackets,
         primary_taxable_income, spouse_taxable_income, opening_rental_ucc)
-    p_net = (p_gross - secured_share - owed_at_year_end - selling_costs
-             - disposition_tax)
+    p_net = p_gross - owed_at_year_end - selling_costs - disposition_tax
     return {'p_gross': p_gross, 'p_net': p_net,
             'disposition_tax': disposition_tax, 'realized_gain': realized_gain}
 
@@ -374,9 +370,8 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     total_gain = 0.0
     balances = list(ws.new_second_property_mortgage_balances)
     for i, prop in props_in_sale_year:
-        owed = 0.0
-        if purchase_loan(prop) > 0.0:
-            owed += balances[i]
+        owed = balances[i] if balances else 0.0
+        if balances:
             balances[i] = 0.0
         if prop.get('secures_credit_line'):
             owed += ws.new_credit_facility_balance
@@ -425,8 +420,7 @@ def _principal_disposition_for(
     ``YearWorkingState`` (``new_mortgage_balance`` / ``new_heloc_balance`` /
     ``new_sm_heloc``, and ``new_credit_facility_balance`` when the home secures
     the separate line), not a config-time snapshot -- the principal's mortgage
-    AMORTIZES in the engine (unlike a non-principal property's static
-    ``secured_share``), so a snapshot would under-state the retired debt and
+    AMORTIZES in the engine, so a snapshot would under-state the retired debt and
     break the conservation identity. The gain (``value_share - acb_share``)
     is apportioned by the PRE taxable_fraction (ITA s.40(2)(b)) and banded
     against each owner's taxable income, reusing

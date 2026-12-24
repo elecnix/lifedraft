@@ -80,14 +80,19 @@ class PropertyEquityReachesNetWorth(unittest.TestCase):
         self.base = _two_generation_subset(_load_example())  # principal only
         contract_schema.validate_contract(self.base)
 
-    def test_net_equity_is_added_to_terminal_total_assets(self):
-        """A cottage worth 400k with a 250k mortgage lifts the household's
-        annual net worth by exactly its 150k net equity."""
+    def test_value_and_mortgage_both_reach_the_opening_balance_sheet(self):
+        """A cottage worth 400k with a 250k mortgage opens the projection with its
+        value in the assets and its mortgage in the debts: 150k of net worth."""
         with_cottage = _add_owned_cottage(self.base, value=400000,
                                            mortgage_balance=250000)
         contract_schema.validate_contract(with_cottage)
-        delta = _terminal_total_assets(with_cottage) - _terminal_total_assets(self.base)
-        self.assertAlmostEqual(delta, 150000.0, places=6)
+        with_state, without = (
+            SimState.initial(SimulationConfig.from_dict(ic.to_internal_config(doc)))
+            for doc in (with_cottage, self.base))
+        self.assertAlmostEqual(
+            with_state.total_assets() - without.total_assets(), 400000.0, places=6)
+        self.assertAlmostEqual(
+            with_state.total_debt() - without.total_debt(), 250000.0, places=6)
 
     def test_mortgage_free_property_contributes_its_full_value(self):
         """With no mortgage, the whole value is equity."""
@@ -102,11 +107,11 @@ class PropertyEquityReachesNetWorth(unittest.TestCase):
                                           mortgage_balance=250000)
         legacy = ic.to_internal_config(with_cottage)
         self.assertIn("properties", legacy)
-        equities = [p["net_equity"] for p in legacy["properties"]]
-        self.assertEqual(equities, [150000.0])
+        self.assertEqual([p["value_share"] for p in legacy["properties"]], [400000.0])
         cfg = SimulationConfig.from_dict(legacy)
         state = SimState.initial(cfg)
-        self.assertEqual(state.property_equities, [150000.0])
+        self.assertEqual(state.property_equities, [400000.0])
+        self.assertEqual(state.second_property_mortgage_balances, [250000.0])
 
 
 class TestAbsenceIsNoOp(unittest.TestCase):

@@ -120,7 +120,7 @@ def _household(properties=None):
 
 def _cottage(carrying_costs=None):
     prop = {"id": "cottage_a", "kind": "recreational",
-            "net_equity": COTTAGE_NET_EQUITY,
+            "value_share": COTTAGE_NET_EQUITY,
             "owner_roles": {"primary": 1.0, "spouse": 0.0}}
     if carrying_costs is not None:
         prop["carrying_costs"] = {"annual_amount": carrying_costs}
@@ -129,7 +129,7 @@ def _cottage(carrying_costs=None):
 
 def _bought_property():
     return {"id": "bought_a", "kind": "recreational",
-            "net_equity": PURCHASE_NET_EQUITY,
+            "value_share": PURCHASE_NET_EQUITY,
             "owner_roles": {"primary": 1.0, "spouse": 0.0},
             "purchase": {"year": PURCHASE_YEAR,
                          "closing_costs": PURCHASE_CLOSING}}

@@ -328,12 +328,14 @@ def test_costs_in_percent_follow_the_value_since_the_purchase():
 
 
 def test_a_partly_owned_property_counts_its_share_of_the_debt():
-    """Half of 400,000 less half of 300,000. Someone else owns the other half."""
-    doc = household(second_property(bought=False, owner={'joint': [
-        {'person': 'p1', 'pct': 0.5}, {'person': 'p3', 'pct': 0.5}]}),
-        loans=[home_loan(), owed_at_the_start()])
-    result = run(doc)[START]
-    assert result.total_assets - accounts(result) == pytest.approx(50_000, abs=0.01)
+    """Half of 400,000 and half of the 288,000 left after a year. Someone else owns
+    the other half and owes the other half."""
+    half = {'joint': [{'person': 'p1', 'pct': 0.5}, {'person': 'p3', 'pct': 0.5}]}
+    cottage = second_property(bought=False, owner=half)
+    clear = run(household(cottage))[START]
+    owing = run(household(cottage, loans=[owed_at_the_start(owner=half)]))[START]
+    assert owing.total_assets - accounts(owing) == pytest.approx(200_000, abs=0.01)
+    assert owing.total_debt - clear.total_debt == pytest.approx(144_000, abs=0.01)
 
 
 def test_a_loan_larger_than_the_price_is_refused():

@@ -37,7 +37,7 @@ from typing import Dict, List, Optional, Tuple
 from copy import deepcopy
 
 from owned_accounts import OwnedAccounts
-from property_ownership import owned_at_year_end, value_in
+from property_ownership import loan_in, owned_at_year_end, value_in
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #688: reserve sizing is pure, jurisdiction-agnostic arithmetic and
@@ -730,6 +730,12 @@ def _annual_consumer_loan_service(config: SimulationConfig) -> float:
     return sum(loan['payment_monthly'] * 12 for loan in config.consumer_loans)
 
 
+def _annual_property_loan_service(config: SimulationConfig) -> float:
+    """The first year's payments on the mortgages of the rentals and cottages (#661)."""
+    loans = [loan_in(prop, config.start_year) for prop in config.properties]
+    return sum(loan['payment'] for loan in loans if loan is not None)
+
+
 def _annual_installment_service(config: SimulationConfig) -> float:
     """The year-0 annual payment on the household's fixed-term installment
     obligations (issue #759) -- the installment half of the "essential
@@ -826,47 +832,14 @@ def _carve_from_canada(held_in: str, canada_state: dict, amount: float) -> None:
 
 
 def _property_equity_for_year(prop: Dict, cal_year: int, start_year: int) -> float:
-    """Issue #696 (epic #690 bite 5): a non-principal property's net-equity
-    contribution to the balance sheet in calendar ``cal_year``.
+    """What a rental or a cottage adds to the assets in ``cal_year``: its value.
 
-    A property with a dated mid-horizon purchase (``prop['purchase']['year']``,
-    mapped by ``contract_property._map_owned_properties``) is NOT yet owned before
-    that year, so it contributes ZERO equity until then and its full
-    ``net_equity`` from the purchase year onward. The mortgage that bought it is
-    counted apart, with the household's debts (#663).
-    A property with no ``purchase`` is held from year 0 (the #692 static
-    figure).
-
-    Issue #956 bite A -- APPRECIATION: when the property declares an
-    ``appreciation_rate`` (a real annual growth rate, e.g. 0.03), its GROSS
-    value compounds at that rate from the year ownership begins (the purchase
-    year for a dated purchase, else ``start_year``), and the equity is the
-    appreciated value less the secured mortgage. Absence-safe (DP#32): an absent
-    or 0.0 rate returns the static #692 ``net_equity`` unchanged and never reads
-    ``value_share``/``secured_share`` -- so a household that declares no
-    appreciation (incl. the golden fixture) is byte-identical to today. In the
-    ownership year itself (``years_held == 0``) the appreciated value equals the
-    gross value, so equity equals ``net_equity`` -- appreciation accrues only
-    from the NEXT year. A debt owed at the start is held at its declared snapshot this bite
-    (amortization is a follow-up lever); appreciation -- the dominant driver of
-    real-estate TIMING -- is what bite A adds.
-
-    Issue #956 bite B -- SALE: a property with a dated mid-horizon sale
-    (``prop['sale']['year']``, mapped by ``contract_property._map_owned_properties``)
-    contributes ZERO equity from its sale year ONWARD (``cal_year >= sale_year``);
-    in the sale year the property leaves the balance sheet and its net proceeds
-    replace it in the portfolio (invested by the sale-year handler in the tax +
-    proceeds layer built on top of this bite). The sale gate is placed AFTER the
-    purchase gate and BEFORE the appreciation branch so it WINS over both: a
-    sold property has no equity regardless of appreciation. Absence-safe (DP#32):
-    a property with no ``sale`` is held to the horizon and the gate never fires,
-    byte-identical to #692/#696."""
+    Nothing before its purchase or from the year of its sale. Its mortgage is counted
+    apart, with the household's debts (#663, #661).
+    """
     if not owned_at_year_end(prop, cal_year):
         return 0.0
-    rate = prop.get('appreciation_rate')
-    if rate is None or rate == 0.0:
-        return prop['net_equity']
-    return value_in(prop, cal_year, start_year) - prop['secured_share']
+    return value_in(prop, cal_year, start_year)
 
 
 @dataclass
@@ -1397,7 +1370,8 @@ class SimState:
                                  # exactly the outflow a reserve exists to
                                  # bridge. Omitting it understates the target
                                  # the way omitting the car payment would.
-                                 + _annual_installment_service(config)),
+                                 + _annual_installment_service(config)
+                                 + _annual_property_loan_service(config)),
         )
         held_in = config.emergency_reserve_held_in
 
@@ -1523,22 +1497,15 @@ class SimState:
             # issue #696: a property with a dated mid-horizon purchase is not yet
             # owned at the start year, so its opening equity is ZERO until its
             # purchase year (_property_equity_for_year); a property held from
-            # year 0 seeds its full net_equity, byte-identical to #692.
+            # year 0 seeds its full value.
             property_equities=[
                 _property_equity_for_year(prop, config.start_year, config.start_year)
                 for prop in config.properties],
-            # Issue #967: seed each financed property's mid-horizon mortgage
-            # balance at 0.0 -- the mortgage ORIGINATES at its purchase year,
-            # not at year 0 (it does not exist before its origination year),
-            # so the year-0 balance is zero for every financed property. The
-            # `second_property_mortgage` rule originates the balance from the
-            # precomputed schedule in the purchase year. A property with no
-            # financing also carries 0.0 here, so the list matches
-            # config.properties in length (parallel-by-index). An all-zero list
-            # for a household with no financed property -> total_debt
-            # unchanged (DP#32).
+            # The mortgage already owed on each property (#661). One taken out for a
+            # later purchase starts in the year of that purchase, so it is 0 here.
             second_property_mortgage_balances=[
-                0.0 for _prop in config.properties],
+                prop['opening_loan']['mortgage_amount'] if 'opening_loan' in prop
+                else 0.0 for prop in config.properties],
             jurisdiction_state={'canada': canada_state},
         )
 
@@ -1588,7 +1555,7 @@ class SimState:
             # unsecured, but still a liability against the estate. Folded in
             # so net_assets and the balance sheet see the whole picture.
             sum(self.consumer_loan_balances) +
-            # The mortgages taken out to buy a rental or a cottage later (#663).
+            # The mortgages on the rentals and cottages (#663, #661).
             sum(self.second_property_mortgage_balances)
         )
 
@@ -2784,9 +2751,7 @@ def simulate_year_pure(
         # issue #692: the couple's non-principal property net equities join the
         # annual balance sheet. issue #696: recomputed for THIS calendar year so
         # a property bought mid-horizon contributes zero until its purchase year
-        # and its net_equity from then on (_property_equity_for_year); a property
-        # held from year 0 has a constant net_equity, so this is byte-identical
-        # to carrying #692's static figure forward (DP#32).
+        # and its value from then on (_property_equity_for_year).
         property_equities=[
             _property_equity_for_year(prop, cal_year, config.start_year)
             for prop in config.properties],

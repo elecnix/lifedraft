@@ -50,8 +50,7 @@ import contract_schema
 
 def _doc_with_cottage(purchase=None, sale=None):
     """Minimal contract doc: the couple (p1/p2) jointly owns a cottage worth
-    500k with a 300k mortgage secured against it (net_equity 200k at the
-    couple's 100% share). Optional ``purchase``/``sale`` are attached when
+    500k, with a 300k mortgage already owed on it unless it is bought later. Optional ``purchase``/``sale`` are attached when
     given. The cottage is the ONLY property -> it lives at index 0, so
     ``sweep.resolve_leaf(doc, "properties.0.purchase.year")`` resolves."""
     prop = {
@@ -78,7 +77,7 @@ def _doc_with_cottage(purchase=None, sale=None):
             "amortization": {"years": 20, "payment_monthly": 1500},
             "renewal_date": "2029-06-01",
             "term_start_date": "2024-06-01",
-        }],
+        }] if purchase is None else [],
     }
 
 

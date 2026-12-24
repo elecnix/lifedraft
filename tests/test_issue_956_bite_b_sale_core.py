@@ -349,18 +349,14 @@ class ProceedsGrowAfterTheSaleYear(unittest.TestCase):
 
 class ConservationHoldsAcrossBothLegs(unittest.TestCase):
     """The conservation identity has two variable legs beyond the no-mortgage
-    no-appreciation baseline: the mortgage discharge (secured_share, the debt
-    retired) and the appreciated gross value (P_gross compounds year over
+    no-appreciation baseline: the mortgage discharge (the balance owed that
+    year) and the appreciated gross value (P_gross compounds year over
     year). Both must conserve money exactly."""
 
-    def test_with_a_mortgage_secured_share_retired(self):
-        """A cottage with a 200k mortgage: the secured_share (200k) is
-        discharged at sale. P_net = P_gross - secured_share - selling_costs - T.
-        The conservation identity still holds exactly: the sell vs hold drop
-        in the sale year is -(selling_costs + T) (the mortgage discharge is
-        neutral -- it converts secured debt to cash paid out, net-zero on the
-        balance sheet since both the asset and the debt were already netted in
-        equity)."""
+    def test_with_a_mortgage_the_balance_is_repaid(self):
+        """A cottage with a 200k mortgage: the sale repays what is left of it.
+        The drop in net worth between selling and holding, in the sale year, is
+        still -(selling_costs + T): repaying a debt with cash changes neither."""
         base = _base_doc()
         hold = _run(_add_cottage(base, mortgage_balance=200000))
         sell = _run(_add_cottage(base, sale=_SALE_2031,
@@ -371,19 +367,17 @@ class ConservationHoldsAcrossBothLegs(unittest.TestCase):
             self.assertEqual(
                 sell[i].total_assets, hold[i].total_assets,
                 f"year {i} (before sale, with mortgage): diverged")
-        # The sale-year drop is exactly the friction (the mortgage discharge
-        # is balance-sheet-neutral: equity was value - secured, so retiring
-        # secured alongside the sale does not change the drop vs the no-
-        # mortgage case -- only the friction leaves the household).
         selling_costs = float(_COTTAGE_SELLING_COSTS)
         tax = sell[n].sale_disposition_tax
         expected_drop = -(selling_costs + tax)
-        actual_drop = sell[n].total_assets - hold[n].total_assets
+        self.assertGreater(hold[n].total_debt, sell[n].total_debt)
+        actual_drop = ((sell[n].total_assets - sell[n].total_debt)
+                       - (hold[n].total_assets - hold[n].total_debt))
         self.assertAlmostEqual(
             actual_drop, expected_drop, places=4,
             msg=f"with a mortgage: sale-year drop ({actual_drop}) != "
                 f"-(selling_costs {selling_costs} + tax {tax}) = "
-                f"{expected_drop} -- the secured_share discharge is not "
+                f"{expected_drop} -- the repayment is not "
                 f"balance-sheet-neutral")
 
     def test_with_appreciation_p_gross_compounds(self):

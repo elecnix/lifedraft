@@ -543,7 +543,6 @@ def evaluate_strategy_with_simulation(
         'rrsp_refusal': rrsp_refusal,
         'rrsp_deduction_carry_forward': rrsp_carry_forward,
         'runway': runway.to_dict(),
-        'total_invested': final.total_assets + final.total_debt - final.non_reg_balance,
         'TFSA': final.total_tfsa,
         'RRSP': final.primary_rrsp,
         'Spousal_RRSP': final.spousal_rrsp,

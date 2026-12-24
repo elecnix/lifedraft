@@ -382,15 +382,22 @@ def resolve_liability_facilities(doc: Dict, principal: Optional[Dict]) -> tuple:
     # refuse loudly even when they share one collateral, never silently fold
     # a rental/cottage debt into the family home's balance (DP#32; see
     # _aggregate_mortgage_facility).
+    # A debt secured by another declared property belongs to that property
+    # (``contract_property``), so neither fallback may take it for the home's (#661).
+    others = {prop["id"] for prop in doc.get("properties", [])
+              if principal is None or prop["id"] != principal["id"]}
+    not_elsewhere = {**doc, "liabilities": [
+        liab for liab in doc.get("liabilities", [])
+        if liab.get("collateral") not in others]}
     mortgage = None
     if principal is not None:
         mortgage = _aggregate_mortgage_facility(
             doc, principal["id"], aggregate_tranches=True)
     if mortgage is None:
         mortgage = _aggregate_mortgage_facility(
-            doc, None, aggregate_tranches=False)
+            not_elsewhere, None, aggregate_tranches=False)
     heloc = _find_liability(doc, "heloc", principal["id"] if principal else None) \
-        or _find_liability(doc, "heloc")
+        or _find_liability(not_elsewhere, "heloc")
     # issue #689: a revolving line of credit, secured or not. NOT looked up
     # by collateral_id the way mortgage/heloc are above -- a line_of_credit
     # is not necessarily tied to `principal` at all (that is the whole point

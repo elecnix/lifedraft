@@ -159,7 +159,7 @@ class RentalIncomeReachesTaxableIncome(unittest.TestCase):
         rental = next(p["rental"] for p in legacy["properties"] if "rental" in p)
         self.assertEqual(rental["gross_rent_annual"], 30000)
         self.assertEqual(rental["expenses_annual"], 8000)
-        self.assertAlmostEqual(rental["mortgage_interest_annual"], 10000.0)
+        self.assertAlmostEqual(rental["financing_schedule"][0]["interest"], 10000.0)
         self.assertEqual(rental["owner_roles"], {"primary": 0.5, "spouse": 0.5})
 
 

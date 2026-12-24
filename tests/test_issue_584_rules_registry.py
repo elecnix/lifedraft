@@ -882,9 +882,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
     sale_property = {
         'id': 'cottage',
         'kind': 'recreational',
-        'net_equity': 200_000.0,        # value_share - secured_share
         'value_share': 500_000.0,       # couple's share of gross value
-        'secured_share': 300_000.0,     # couple's share of the mortgage
         'acb_share': 400_000.0,         # couple's share of ACB (a 100k gain)
         'sale': {
             'year': 2026,               # sold in this scenario's calendar year
@@ -998,9 +996,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
     financed_property = {
         'id': 'rental_fin',
         'kind': 'rental',
-        'net_equity': 100_000.0,      # the down payment (value - mortgage)
         'value_share': 400_000.0,
-        'secured_share': 300_000.0,
         'purchase': {
             'year': 2026,
             'closing_costs': 10_000.0,

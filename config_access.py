@@ -134,8 +134,8 @@ _INTERNAL_ROOT_ALLOWED_KEYS = {
     # (DP#32).
     'superficial_loss_substitute_pairs',
     # Issue #692 (epic #690 bite 1): the couple's NON-principal real properties
-    # (a cottage, a rental) as a first-class {id, kind, net_equity} list. Their
-    # net equity reaches the annual balance sheet (SimulationConfig.properties
+    # (a cottage, a rental) as a first-class {id, kind, value_share} list. Their
+    # value reaches the annual balance sheet (SimulationConfig.properties
     # -> SimState.property_equities -> total_assets); before this seam only the
     # single principal residence's value was carried, dropping every other one.
     'properties',

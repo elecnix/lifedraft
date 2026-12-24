@@ -244,9 +244,7 @@ class TestPersistenceAndSurfacing(unittest.TestCase):
         cfg_dict.setdefault('properties', []).append({
             'id': 'cottage',
             'kind': 'recreational',
-            'net_equity': 200_000.0,
             'value_share': 500_000.0,
-            'secured_share': 300_000.0,
             'acb_share': 400_000.0,       # a $100k accrued gain
             'sale': {
                 'year': 2026,

@@ -11,7 +11,7 @@ or, for the home, ``{'sale': config.principal_sale}``.
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 
 def owned_from(prop: Dict[str, Any], start_year: int) -> int:
@@ -54,15 +54,30 @@ def value_in(prop: Dict[str, Any], calendar_year: int, start_year: int) -> float
     return prop['value_share'] * ((1.0 + rate) ** years_held)
 
 
-def purchase_loan(prop: Dict[str, Any]) -> float:
-    """The couple's share of the mortgage taken out to buy the property later.
+def loan_of(prop: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The couple's share of the mortgage on the property, with its yearly schedule:
+    the one it already owes (#661), or the one taken out to buy it later (#967).
 
-    ``net_equity`` and ``secured_share`` leave it out: they only hold the debts
-    owed when the projection starts. This loan is a debt of its own, with its
-    yearly balance in ``second_property_mortgage_balances`` (#663).
+    Its balance is a debt of its own, in ``second_property_mortgage_balances``.
     """
-    financing = prop.get('purchase', {}).get('financing')
-    return 0.0 if financing is None else financing['mortgage_amount']
+    opening = prop.get('opening_loan')
+    if opening is not None:
+        return opening
+    return prop.get('purchase', {}).get('financing')
+
+
+def loan_in(prop: Dict[str, Any], calendar_year: int) -> Optional[Dict[str, float]]:
+    """That year's line of the schedule. None before the loan and once it is repaid."""
+    loan = loan_of(prop)
+    if loan is None:
+        return None
+    return next((year for year in loan['schedule'] if year['year'] == calendar_year), None)
+
+
+def down_payment(prop: Dict[str, Any]) -> float:
+    """What the household pays for a property bought later: the price less the loan."""
+    loan = loan_of(prop)
+    return prop['value_share'] - (0.0 if loan is None else loan['mortgage_amount'])
 
 
 def credit_line_is_closed(config, calendar_year: int) -> bool:

@@ -113,7 +113,7 @@ class MapperEmitsSale(unittest.TestCase):
     def test_selling_costs_taken_at_the_couples_share(self):
         """A property the couple owns HALF of (a child owns the other half):
         the couple's share of selling costs is taken, the same share its
-        net_equity is taken at (#692)."""
+        value is taken at (#692)."""
         doc = _doc_with_cottage(sale={"date": "2031-06-30", "selling_costs": 20000})
         doc["properties"][0]["owner"] = {
             "joint": [{"person": "p1", "pct": 0.25},
@@ -133,7 +133,7 @@ class MapperEmitsSale(unittest.TestCase):
 class MapperCarriesSharesWhenSaleDeclared(unittest.TestCase):
     """A sale needs the SAME couple-share gross value, secured mortgage, and
     adjusted cost base the appreciation branch needs -- so the mapper carries
-    value_share / secured_share / acb_share whenever appreciation_rate OR sale
+    value_share / acb_share and the loan whenever appreciation_rate OR sale
     is declared. The tax + proceeds layer consumes all three."""
 
     def test_shares_emitted_when_sale_declared_no_rate(self):
@@ -142,9 +142,8 @@ class MapperCarriesSharesWhenSaleDeclared(unittest.TestCase):
             start_year=2026)[0]
         self.assertNotIn("appreciation_rate", entry)      # no rate declared
         self.assertEqual(entry["value_share"], 500000)    # couple owns 100%
-        self.assertEqual(entry["secured_share"], 300000)
+        self.assertEqual(entry["opening_loan"]["mortgage_amount"], 300000)
         self.assertEqual(entry["acb_share"], 500000)      # acb == value here
-        self.assertEqual(entry["net_equity"], 200000)
         self.assertIn("sale", entry)
 
     def test_acb_share_reflects_a_real_cost_base(self):
@@ -169,7 +168,7 @@ class MapperCarriesSharesWhenSaleDeclared(unittest.TestCase):
 
     def test_shares_taken_at_the_couples_share(self):
         """The couple owns half -> every share (value, secured, acb) is halved,
-        the same share net_equity is taken at."""
+        since the child owes half of the loan too."""
         doc = _doc_with_cottage(sale={"date": "2031-06-30"}, acb=400000)
         doc["properties"][0]["owner"] = {
             "joint": [{"person": "p1", "pct": 0.25},
@@ -178,13 +177,13 @@ class MapperCarriesSharesWhenSaleDeclared(unittest.TestCase):
         doc["liabilities"][0]["owner"] = doc["properties"][0]["owner"]
         entry = contract_property._map_owned_properties(doc, "p1", "p2", start_year=2026)[0]
         self.assertEqual(entry["value_share"], 250000)    # half of 500k
-        self.assertEqual(entry["secured_share"], 150000)  # half of 300k
+        self.assertEqual(entry["opening_loan"]["mortgage_amount"], 150000)  # half of 300k
         self.assertEqual(entry["acb_share"], 200000)      # half of 400k
 
 
 class MapperBiteAStillCarriesShares(unittest.TestCase):
     """Bite A's guarantee is preserved: appreciation_rate ALONE (no sale) still
-    carries value_share / secured_share, and now acb_share too, so a property
+    carries value_share, acb_share and the loan, so a property
     that appreciates but is never sold has its gain inputs available."""
 
     def test_rate_alone_carries_all_three_shares(self):
@@ -193,7 +192,7 @@ class MapperBiteAStillCarriesShares(unittest.TestCase):
             start_year=2026)[0]
         self.assertEqual(entry["appreciation_rate"], 0.03)
         self.assertEqual(entry["value_share"], 500000)
-        self.assertEqual(entry["secured_share"], 300000)
+        self.assertEqual(entry["opening_loan"]["mortgage_amount"], 300000)
         self.assertEqual(entry["acb_share"], 400000)
         self.assertNotIn("sale", entry)
 
@@ -207,10 +206,9 @@ class MapperAlwaysCarriesTheShares(unittest.TestCase):
             start_year=2026)[0]
         self.assertNotIn("appreciation_rate", entry)
         self.assertEqual(entry["value_share"], 500000)
-        self.assertEqual(entry["secured_share"], 300000)
+        self.assertEqual(entry["opening_loan"]["mortgage_amount"], 300000)
         self.assertIn("acb_share", entry)
         self.assertNotIn("sale", entry)
-        self.assertEqual(entry["net_equity"], 200000)
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -224,20 +222,20 @@ class EquityGatedBySaleYear(unittest.TestCase):
     regardless of appreciation)."""
 
     def test_normal_equity_before_sale_year(self):
-        prop = {"net_equity": 60000.0, "sale": {"year": 2031}}
+        prop = {"value_share": 60000.0, "sale": {"year": 2031}}
         self.assertEqual(_property_equity_for_year(prop, 2030, 2026), 60000.0)
         # And the appreciation branch computes normally before the sale year --
         # the sale gate has NOT fired. In 2030 (years_held 4 from start_year
-        # 2026) the equity is the APPRECIATED value, not the static net_equity.
-        prop_appr = {"net_equity": 60000.0, "appreciation_rate": 0.03,
-                     "value_share": 500000, "secured_share": 300000,
+        # 2026) the equity is the APPRECIATED value, not the opening value.
+        prop_appr = {"appreciation_rate": 0.03,
+                     "value_share": 500000,
                      "sale": {"year": 2031}}
         self.assertAlmostEqual(
             _property_equity_for_year(prop_appr, 2030, 2026),
-            500000 * 1.03 ** 4 - 300000, places=6)
+            500000 * 1.03 ** 4, places=6)
 
     def test_zero_from_sale_year_onward(self):
-        prop = {"net_equity": 60000.0, "sale": {"year": 2031}}
+        prop = {"value_share": 60000.0, "sale": {"year": 2031}}
         self.assertEqual(_property_equity_for_year(prop, 2031, 2026), 0.0)
         self.assertEqual(_property_equity_for_year(prop, 2040, 2026), 0.0)
 
@@ -245,20 +243,20 @@ class EquityGatedBySaleYear(unittest.TestCase):
         """A property that appreciates AND is sold: the sale gate returns 0.0
         from the sale year, never the appreciated value (the proceeds replace
         the equity in the portfolio, handled by the tax + proceeds layer)."""
-        prop = {"net_equity": 200000.0, "appreciation_rate": 0.03,
-                "value_share": 500000, "secured_share": 300000,
+        prop = {"appreciation_rate": 0.03,
+                "value_share": 500000,
                 "sale": {"year": 2031}}
         # Before the sale year: appreciation computes normally.
         self.assertAlmostEqual(
             _property_equity_for_year(prop, 2030, 2026),
-            500000 * 1.03 ** 4 - 300000, places=6)
+            500000 * 1.03 ** 4, places=6)
         # From the sale year: 0.0 regardless of appreciation.
         self.assertEqual(_property_equity_for_year(prop, 2031, 2026), 0.0)
         self.assertEqual(_property_equity_for_year(prop, 2032, 2026), 0.0)
 
     def test_no_sale_is_unconditional(self):
         """A property with no sale is held to the horizon: the gate never fires."""
-        prop = {"net_equity": 60000.0}
+        prop = {"value_share": 60000.0}
         self.assertEqual(_property_equity_for_year(prop, 2026, 2026), 60000.0)
         self.assertEqual(_property_equity_for_year(prop, 2076, 2026), 60000.0)
 
@@ -269,7 +267,7 @@ class SaleAndPurchaseGatesCompose(unittest.TestCase):
     first; the sale gate fires after it)."""
 
     def test_purchase_then_sale_timeline(self):
-        prop = {"net_equity": 60000.0,
+        prop = {"value_share": 60000.0,
                 "purchase": {"year": 2028}, "sale": {"year": 2033}}
         self.assertEqual(_property_equity_for_year(prop, 2027, 2026), 0.0)   # not yet bought
         self.assertEqual(_property_equity_for_year(prop, 2028, 2026), 60000.0)  # purchase year

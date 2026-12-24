@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from property_ownership import owned_during
+from property_ownership import loan_in, loan_of, owned_during
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
@@ -449,24 +449,14 @@ def apply_installments(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.installment_payment = total_payment
     return total_payment > 0
 
-# Issue #967: a one-spelling accessor for a property's mid-horizon
-# `purchase.financing` block -- returns None when the property has no
-# purchase OR the purchase declares no financing. An explicit `is None` test
-# on the purchase (never `p.get('purchase') or {}`, DP#32 forbids that shape
-# -- a property that means "no purchase" carries None, not an empty dict that
-# a `or {}` would launder into a real one). Used by the servicing rule's
-# fast no-op check and by the rule body so the two read the same field
-def _prop_financing(prop: Dict[str, Any]):
-    purchase = prop.get('purchase')
-    if purchase is None:
-        return None
-    return purchase.get('financing')
 
 @rule('second_property_mortgage')
 def apply_second_property_mortgage(ws: YearWorkingState,
                                    ctx: RuleContext) -> bool:
     """Issue #967: service each mid-horizon mortgage originated by a property's
-    ``purchase.financing``.
+    ``purchase.financing``, and each mortgage already owed when the projection
+    starts (#661). The second has its balance in the opening state, so it brings no
+    new loan. The rest is the same.
 
     A property bought mid-horizon (#696/Bite B) is equity-financed today:
     the full value leaves the portfolio as the down payment. When the
@@ -511,8 +501,7 @@ def apply_second_property_mortgage(ws: YearWorkingState,
     fold claims.
 
     Absence-safe (DP#32): a household with no financed property (the golden
-    fixture -- every property is either held from year 0 or equity-financed at
-    purchase) has an all-zero opening balance list and no financing block on
+    fixture: nothing is owed on any second property) has an all-zero opening balance list and no financing block on
     any property -- the rule is a strict no-op, every output stays at its
     seeded 0.0, and the golden invariant is unchanged by construction.
 
@@ -532,7 +521,7 @@ def apply_second_property_mortgage(ws: YearWorkingState,
     # have the identical shape: their guard only bites when their config list
     # is non-empty. Carry the opening balances through unchanged (a no-op).
     has_any_financing = any(
-        _prop_financing(p) is not None
+        loan_of(p) is not None
         for p in props)
     if not has_any_financing:
         ws.new_second_property_mortgage_balances = list(opening)
@@ -556,7 +545,7 @@ def apply_second_property_mortgage(ws: YearWorkingState,
     total_interest = 0.0
     total_originated = 0.0
     for prop, opening_bal in zip(props, opening):
-        financing = _prop_financing(prop)
+        financing = loan_of(prop)
         if financing is None:
             # No financing on this property: the balance stays 0 (it never
             # originates), and nothing is serviced. Parallel-by-index holds.
@@ -567,7 +556,6 @@ def apply_second_property_mortgage(ws: YearWorkingState,
             # Sold in an earlier year: the sale repaid the balance (#667).
             new_balances.append(0.0)
             continue
-        schedule = financing['schedule']
         # ORIGINATION: in the purchase year the mortgage originates at the
         # schedule's first entry's opening_balance (== the couple-share
         # mortgage_amount). Before the purchase year the balance is 0 (the
@@ -579,11 +567,7 @@ def apply_second_property_mortgage(ws: YearWorkingState,
         # schedule starts at origination_year and stops at payoff (or the
         # horizon); a year past the last entry means the mortgage has paid
         # off -- balance 0, nothing to service.
-        slice_ = None
-        for entry in schedule:
-            if entry['year'] == cal_year:
-                slice_ = entry
-                break
+        slice_ = loan_in(prop, cal_year)
         if slice_ is None:
             # Past payoff: the balance is whatever remains (0 once paid off;
             # an amortization that exactly hits 0 at the term leaves 0 here).

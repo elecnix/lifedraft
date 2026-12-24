@@ -531,6 +531,12 @@ def _owner_shares(owner) -> Dict[str, float]:
     return {owner: 1.0}
 
 
+def share_of(people, owner) -> float:
+    """How much of an account, a property or a debt belongs to ``people`` (0..1)."""
+    return sum(share for person, share in _owner_shares(owner).items()
+               if person in people)
+
+
 # ── Account-kind coverage (issue #647): every one of the schema's twelve
 # ``account_kind`` values must either reach the engine or refuse loudly --
 # no silent drop may remain expressible (DP#32).

@@ -1187,6 +1187,16 @@ def _attribution_checks_for(
     return out
 
 
+def _rental_interest(rental: Dict, sim_year: int) -> float:
+    """The year's interest on a rental's mortgage, for the whole property.
+
+    The schedule holds the couple's share of the loan (#967, #661).
+    """
+    year = next((year for year in rental.get('financing_schedule', ())
+                 if year['year'] == sim_year), None)
+    return 0.0 if year is None else year['interest'] / sum(rental['owner_roles'].values())
+
+
 def _rental_income_for(
         cfg, sim_year: int, primary_member: dict, spouse_member: dict,
         opening_ucc_by_prop: Dict[str, float]
@@ -1220,12 +1230,9 @@ def _rental_income_for(
     (gross - expenses) to ADD to taxable income and of the deductible mortgage
     interest to SUBTRACT. ``primary_cash``/``spouse_cash`` are what the rental
     brings each role in real cash (the rent is paid by an outside tenant), which
-    the caller adds to after-tax income. The interest on a mortgage taken out for
-    a later purchase lowers the tax but not this cash: the household pays it once,
-    inside the payment of the ``second_property_mortgage`` rule (#663). A mortgage
-    owed at the start has no payment yet (#661), so its interest still comes off
-    the cash here. One that takes the place of the home's mortgage has a payment
-    and pays its interest twice (#655). All zero when
+    the caller adds to after-tax income. The interest lowers the tax but not this
+    cash: the household pays it once, inside the payment of the
+    ``second_property_mortgage`` rule (#663, #661). All zero when
     no couple-owned rental property is declared (the golden household -- a no-op,
     DP#32).
 
@@ -1263,36 +1270,10 @@ def _rental_income_for(
         rental = prop.get('rental')
         if not rental:
             continue  # a cottage/vacant land carries equity only, no rental income
-        # Issue #967: a financed rental's mortgage interest is DEDUCTIBLE
-        # under s.20(1)(c), but the mortgage ORIGINATES at the purchase year
-        # -- the static `mortgage_interest_annual` (built from year-0
-        # secured_liabs) is $0 for a financed rental. The per-year interest
-        # lives on the `financing_schedule` carried by the rental block (a
-        # reference to the financing block's precomputed amortization
-        # schedule). Add the dynamic interest for `sim_year` to the deduction
-        # so a rental bought with a mortgage deducts its serviced interest
-        # each year (ITA s.20(1)(c)). A rental with no `financing_schedule`
-        # (held from year 0, or equity-financed) reads the static
-        # `mortgage_interest_annual` only, byte-identical to #693 (DP#32). The
-        # schedule covers origination-to-payoff; a year outside the schedule
-        # (before purchase, or after payoff) contributes 0 -- the before-
-        # purchase gate above already skipped pre-purchase years, and after
-        # payoff the interest is genuinely 0.
         roles = rental['owner_roles']
         p_frac = roles.get('primary', 0.0)
         s_frac = roles.get('spouse', 0.0)
-        mortgage_interest = rental['mortgage_interest_annual']
-        interest_in_the_payment = 0.0
-        fin_schedule = rental.get('financing_schedule')
-        if fin_schedule:
-            for entry in fin_schedule:
-                if entry['year'] == sim_year:
-                    # The schedule holds the couple's share of the loan. The
-                    # other figures here are for the whole property, and each
-                    # owner's share is taken below.
-                    interest_in_the_payment = entry['interest'] / (p_frac + s_frac)
-                    mortgage_interest += interest_in_the_payment
-                    break
+        mortgage_interest = _rental_interest(rental, sim_year)
         effect = classify_rental_income(
             rental['gross_rent_annual'],
             rental['expenses_annual'],
@@ -1301,8 +1282,7 @@ def _rental_income_for(
         s_op += effect.operating_income * s_frac
         p_ded += effect.deductible_interest * p_frac
         s_ded += effect.deductible_interest * s_frac
-        cash = (effect.operating_income - effect.deductible_interest
-                + interest_in_the_payment)
+        cash = effect.operating_income
         p_cash += cash * p_frac
         s_cash += cash * s_frac
         # Issue #694: Capital Cost Allowance, if this property elected it. The
@@ -1365,7 +1345,7 @@ def _short_term_rental_facts(cfg, sim_year: int) -> Tuple[float, bool]:
         effect = classify_str_income(
             rental['gross_rent_annual'],
             rental['expenses_annual'],
-            rental['mortgage_interest_annual'])
+            _rental_interest(rental, sim_year))
         str_income += effect.net_business_income
         registration_required = (
             registration_required or effect.gst_hst_registration_required)

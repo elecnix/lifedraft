@@ -42,7 +42,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import input_contract as ic
 from contract_property import _annual_amortization_schedule
-from property_ownership import purchase_loan
+from property_ownership import loan_of
 from simulation_config import SimulationConfig
 from simulation import FamilySimulation
 
@@ -154,16 +154,16 @@ class ContractMappingTest(unittest.TestCase):
         doc = _add_rental(self.base, financing=_FINANCING)
         legacy = ic.to_internal_config(doc)
         prop = legacy["properties"][0]
-        self.assertAlmostEqual(prop["net_equity"], _VALUE)
-        self.assertAlmostEqual(purchase_loan(prop), _MORTGAGE_AMOUNT)
+        self.assertAlmostEqual(prop["value_share"], _VALUE)
+        self.assertAlmostEqual(loan_of(prop)['mortgage_amount'], _MORTGAGE_AMOUNT)
 
     def test_no_financing_is_equity_financed_byte_identical(self):
-        """Without financing, net_equity is the FULL value (the couple owns
+        """Without financing, value_share is the FULL value (the couple owns
         100%) -- the equity-financed #696 behaviour, byte-identical."""
         doc = _add_rental(self.base)  # no financing
         legacy = ic.to_internal_config(doc)
         prop = legacy["properties"][0]
-        self.assertAlmostEqual(prop["net_equity"], _VALUE)
+        self.assertAlmostEqual(prop["value_share"], _VALUE)
         self.assertNotIn("financing", prop["purchase"])
 
 
@@ -458,10 +458,10 @@ class HalfOwnerFinancingTest(unittest.TestCase):
         doc["properties"][-1]["owner"] = half_owner
         legacy = ic.to_internal_config(doc)
         prop = legacy["properties"][0]
-        # The couple owns 50% -> mortgage_amount and net_equity are taken at 50%.
+        # The couple owns 50% -> mortgage_amount and value_share are taken at 50%.
         self.assertAlmostEqual(prop["purchase"]["financing"]["mortgage_amount"],
                                _MORTGAGE_AMOUNT * 0.5)
-        self.assertAlmostEqual(prop["net_equity"], _VALUE * 0.5)
+        self.assertAlmostEqual(prop["value_share"], _VALUE * 0.5)
 
 
 class AmortizationScheduleHelperTest(unittest.TestCase):

@@ -79,11 +79,11 @@ def test_an_owner_of_half_deducts_the_interest_on_their_half():
 
 
 def test_a_rental_mortgaged_at_the_start_pays_its_interest_once():
-    """It has no mortgage payment yet (#661), so the rent pays the interest."""
-    loan = {**owed_at_the_start(), 'rate': 0.05}
+    """Its payment is 24,000 a year and contains the interest, which lowers the tax."""
+    loan = {**owed_at_the_start(monthly=2_000), 'rate': 0.05}
     rental = second_property('rental', bought=False)
-    clear = run(household(rental, loans=[home_loan()]))
-    owing = run(household(rental, loans=[home_loan(), loan]))
-    assert owing[START].debt_service == clear[START].debt_service
-    assert accounts(clear[START]) - accounts(owing[START]) == pytest.approx(
-        INTEREST - tax_saved(INTEREST), abs=0.01)
+    clear = run(household(rental, loans=[home_loan()]))[START]
+    owing = run(household(rental, loans=[home_loan(), loan]))[START]
+    assert owing.debt_service - clear.debt_service == pytest.approx(24_000, abs=0.01)
+    assert accounts(clear) - accounts(owing) == pytest.approx(
+        24_000 - tax_saved(owing.second_property_mortgage_interest), abs=0.01)

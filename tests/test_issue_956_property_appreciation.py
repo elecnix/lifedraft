@@ -25,39 +25,35 @@ import contract_property
 class TestAppreciationMath(unittest.TestCase):
     """The per-year equity function — where ranking correctness lives."""
 
-    P = {'net_equity': 200000, 'appreciation_rate': 0.03,
-         'value_share': 500000, 'secured_share': 300000}
+    P = {'appreciation_rate': 0.03, 'value_share': 500000}
 
-    def test_no_rate_is_static_net_equity(self):
-        # DP#32: absent rate ⇒ the #692 static figure, never reads value_share
-        self.assertEqual(_property_equity_for_year({'net_equity': 100000}, 2030, 2026), 100000)
+    def test_no_rate_is_the_static_value(self):
+        self.assertEqual(_property_equity_for_year({'value_share': 400000}, 2030, 2026), 400000)
 
-    def test_zero_rate_is_static_net_equity(self):
-        p = {'net_equity': 100000, 'appreciation_rate': 0.0,
-             'value_share': 400000, 'secured_share': 300000}
-        self.assertEqual(_property_equity_for_year(p, 2030, 2026), 100000)
+    def test_zero_rate_is_the_static_value(self):
+        p = {'appreciation_rate': 0.0, 'value_share': 400000}
+        self.assertEqual(_property_equity_for_year(p, 2030, 2026), 400000)
 
-    def test_value_compounds_mortgage_static(self):
-        # 500k value @3% for 3yr, less the static 300k mortgage
+    def test_value_compounds(self):
+        # 500k value @3% for 3yr
         got = _property_equity_for_year(self.P, 2029, 2026)
-        self.assertAlmostEqual(got, 500000 * 1.03 ** 3 - 300000, places=6)
+        self.assertAlmostEqual(got, 500000 * 1.03 ** 3, places=6)
 
-    def test_ownership_year_equals_net_equity(self):
-        # years_held == 0 ⇒ appreciated value == gross value ⇒ equity == net_equity;
-        # the purchase-year down payment (= net_equity) is therefore unaffected.
-        self.assertEqual(_property_equity_for_year(self.P, 2026, 2026), 200000)
+    def test_ownership_year_equals_the_value(self):
+        # years_held == 0, so the value hasn't grown yet.
+        self.assertEqual(_property_equity_for_year(self.P, 2026, 2026), 500000)
 
     def test_negative_rate_depreciates(self):
         p = dict(self.P, appreciation_rate=-0.05)
         self.assertAlmostEqual(_property_equity_for_year(p, 2028, 2026),
-                               500000 * 0.95 ** 2 - 300000, places=6)
+                               500000 * 0.95 ** 2, places=6)
 
     def test_dated_purchase_bases_on_purchase_year(self):
         p = dict(self.P, purchase={'year': 2028})
         self.assertEqual(_property_equity_for_year(p, 2027, 2026), 0.0)          # not yet owned
-        self.assertEqual(_property_equity_for_year(p, 2028, 2026), 200000)       # purchase year == net_equity
+        self.assertEqual(_property_equity_for_year(p, 2028, 2026), 500000)       # purchase year == the value
         self.assertAlmostEqual(_property_equity_for_year(p, 2030, 2026),         # 2yr after purchase
-                               500000 * 1.03 ** 2 - 300000, places=6)
+                               500000 * 1.03 ** 2, places=6)
 
 
 def _doc_with_cottage(appreciation_rate=None):
@@ -78,7 +74,8 @@ def _doc_with_cottage(appreciation_rate=None):
         "liabilities": [{
             "kind": "mortgage", "collateral": "cottage",
             "owner": {"joint": [{"person": "p1", "pct": 0.5}, {"person": "p2", "pct": 0.5}]},
-            "balance": {"amount": 300000},
+            "id": "cottage_mortgage", "balance": {"amount": 300000}, "rate": 0.05,
+            "amortization": {"years": 20, "payment_monthly": 1980},
         }],
     }
 
@@ -89,16 +86,14 @@ class TestMapperCarriesShares(unittest.TestCase):
             start_year=2026)[0]
         self.assertEqual(entry["appreciation_rate"], 0.03)
         self.assertEqual(entry["value_share"], 500000)     # couple owns 100%
-        self.assertEqual(entry["secured_share"], 300000)
-        self.assertEqual(entry["net_equity"], 200000)
+        self.assertEqual(entry["opening_loan"]["mortgage_amount"], 300000)
 
     def test_no_rate_carries_the_shares_and_no_rate(self):
         entry = contract_property._map_owned_properties(_doc_with_cottage(None), "p1", "p2",
             start_year=2026)[0]
         self.assertNotIn("appreciation_rate", entry)
         self.assertEqual(entry["value_share"], 500000)     # the estate reads it (#760)
-        self.assertEqual(entry["secured_share"], 300000)
-        self.assertEqual(entry["net_equity"], 200000)
+        self.assertEqual(entry["opening_loan"]["mortgage_amount"], 300000)
 
 
 class TestSweepable(unittest.TestCase):

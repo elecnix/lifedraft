@@ -68,10 +68,7 @@ def _map_principal_sale(principal: Optional[Dict], mortgage: Optional[Dict],
         `acb` means "no accrued gain yet" (bought at value) -> `value_share`
         (the disposition gain collapses to 0, DP#32: never 0.0 as a fallback).
 
-    `secured_share` is NOT carried: the principal's mortgage AMORTIZES in the
-    engine (the non-principal path's `secured_share` is a static snapshot of
-    a mortgage the engine does not amortize -- it cannot amortize, the
-    non-principal mortgage is not in the amortization schedule). The debt
+    The mortgage is NOT carried: it AMORTIZES in the engine. The debt
     discharged at the principal's sale is the LIVE year-N balance the rule
     reads off `YearWorkingState` (`new_mortgage_balance` / `new_heloc_balance`
     / `new_sm_heloc`, and `new_credit_facility_balance` when the home secures the
@@ -251,10 +248,8 @@ def map_property_config(principal: Optional[Dict], mortgage: Optional[Dict],
     # so the optimizer can rank sell-TIMING. Exactly the same shape Bite B
     # carries on a non-principal `sale`: {year, selling_costs, owner_roles,
     # designated_principal_residence_years, value_share, acb_share} -- the
-    # rule reads these off the config. `secured_share` is NOT carried here:
-    # the principal's mortgage AMORTIZES (the non-principal path's static
-    # `secured_share` is a snapshot of a mortgage the engine does not
-    # amortize), so the discharged debt is the LIVE year-N balance the rule
+    # rule reads these off the config. The mortgage is NOT carried here:
+    # it AMORTIZES, so the discharged debt is the LIVE year-N balance the rule
     # reads off `ws` at the sale year, not a config-time snapshot.
 
     principal_sale = _map_principal_sale(

@@ -578,9 +578,8 @@ class SimulationConfig:
 
     # Issue #692 (epic #690 bite 1): the couple's NON-principal real properties
     # -- a cottage, a rental -- each a dict of static facts {id, kind,
-    # net_equity} produced by input_contract._map_owned_properties. Their net
-    # equity (value - mortgage secured against that property, at the couple's
-    # ownership share) is added to the annual balance sheet: SimState.initial
+    # value_share} produced by input_contract._map_owned_properties. Their
+    # value, at the couple's ownership share, is added to the annual balance sheet: SimState.initial
     # seeds SimState.property_equities from this list and total_assets() sums
     # them in. Before this seam only the single principal residence's value was
     # carried (prop_cfg -> house_value), so a declared cottage/rental was absent

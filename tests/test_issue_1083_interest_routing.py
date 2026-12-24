@@ -113,10 +113,9 @@ def _retiree_with_rental_cfg(projection_years=8, birth_year=1956):
         # prologue's _rental_income_for reads, owned 100% by the primary.
         "properties": [{
             "id": "rental_a", "kind": "rental",
-            "net_equity": 500_000,
+            "value_share": 500_000,
             "rental": {"gross_rent_annual": RENT_GROSS,
                        "expenses_annual": RENT_EXPENSES,
-                       "mortgage_interest_annual": 0.0,
                        "owner_roles": {"primary": 1.0, "spouse": 0.0}},
         }],
         "assumptions": {"start_year": 2026, "projection_years": projection_years,

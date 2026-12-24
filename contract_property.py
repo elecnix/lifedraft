@@ -1,7 +1,7 @@
 """The NON-principal ``properties[]``: the cottage, the rental, the plex.
 
 ``_map_owned_properties`` carries every property the couple owns onto the
-annual balance sheet as a ``{id, kind, net_equity}`` entry (issue #692), plus
+annual balance sheet as a ``{id, kind, value_share}`` entry (issue #692), plus
 whatever dynamics the document declares on it: appreciation (#956 bite A), a
 dated purchase with financing (#696/#967), a dated sale (#956 bites B/C),
 recurring carrying costs (#1010), a funding sweep (#1011), and rental income
@@ -22,7 +22,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError, ImpossibleDatesError
-from contract_people import _owner_shares
+from contract_people import _owner_shares, share_of
 
 
 def _find_property(doc: Dict, kind: str) -> Optional[Dict]:
@@ -60,7 +60,8 @@ def _owned_at_death(prop: Dict, terminal_year: Optional[int]) -> bool:
 def _annual_amortization_schedule(principal: float, annual_rate: float,
                                  amortization_years: float,
                                  origination_year: int,
-                                 projection_years: int) -> List[Dict[str, float]]:
+                                 projection_years: int,
+                                 monthly: Optional[float] = None) -> List[Dict[str, float]]:
     """Issue #967: a mid-horizon mortgage's ANNUAL amortization schedule,
     one entry per calendar year from ``origination_year`` to the payoff year
     (or the projection horizon, whichever comes first).
@@ -86,12 +87,17 @@ def _annual_amortization_schedule(principal: float, annual_rate: float,
     degenerate path ``monthly_payment`` takes. The schedule stops at the
     payoff year (``end_balance <= 0``); entries past it are NOT emitted, so a
     mortgage that pays off before the horizon contributes nothing after.
+
+    ``monthly`` is the payment a loan already owed declares (#661). It replaces the
+    annuity, and the loan then ends when it is repaid, not at the end of the term.
     """
     from countries.canada.rate_model import monthly_payment
     schedule: List[Dict[str, float]] = []
     if principal <= 0 or amortization_years <= 0:
         return schedule
-    monthly = monthly_payment(principal, annual_rate, amortization_years)
+    declared_payment = monthly is not None
+    if not declared_payment:
+        monthly = monthly_payment(principal, annual_rate, amortization_years)
     annual_payment = monthly * 12.0
     balance = principal
     # A mortgage cannot outlive its amortization term: count the payoff year
@@ -105,7 +111,7 @@ def _annual_amortization_schedule(principal: float, annual_rate: float,
             break
         interest = balance * annual_rate
         # The final year of the declared term: close the loan exactly.
-        if term_years is not None and i + 1 >= term_years:
+        if not declared_payment and term_years is not None and i + 1 >= term_years:
             payment = balance + interest
         else:
             payment = min(annual_payment, balance + interest)
@@ -123,12 +129,79 @@ def _annual_amortization_schedule(principal: float, annual_rate: float,
     return schedule
 
 
+def _opening_loan(doc: Dict, prop: Dict, couple: List[str], start_year: int,
+                  projection_years: int) -> Optional[Dict[str, Any]]:
+    """The mortgage the couple already owes on a rental or a cottage (#661).
+
+    Its share of the loan is the borrowers', not the property's owners'. Several
+    mortgages on the property are added together, year by year. The payments are the
+    declared ones. ``None`` when nothing is owed.
+    """
+    amount, by_year = 0.0, {}
+    for debt in doc.get("liabilities", []):
+        if debt.get("collateral") != prop["id"] or debt["balance"]["amount"] <= 0:
+            continue
+        if debt["kind"] == "heloc":
+            raise ContractAdaptationError(
+                f"The line of credit {debt['id']!r} has {debt['balance']['amount']:,.0f} "
+                f"drawn on it and is secured by {prop['id']!r}, which isn't the home. "
+                f"The document doesn't say how it is repaid. Declare it as a mortgage "
+                f"on {prop['id']!r} instead (kind `mortgage`), with its rate and its "
+                f"`amortization`: the years of repayment and the monthly payment.")
+        if debt["kind"] != "mortgage":
+            continue
+        if prop.get("purchase") is not None:
+            raise ContractAdaptationError(
+                f"The mortgage {debt['id']!r} is already owed on {prop['id']!r}, which is "
+                f"bought later. If the property is already owned, remove its `purchase`. "
+                f"Otherwise, move the loan to `purchase.financing`.")
+        if prop["kind"] == "rental" and _owner_shares(debt["owner"]) != _owner_shares(prop["owner"]):
+            raise ContractAdaptationError(
+                f"The mortgage {debt['id']!r} on the rental {prop['id']!r} isn't owed by "
+                f"the property's owners in the same shares. Its interest lowers a "
+                f"borrower's tax on the rent, and the model can't tell whose. Give both "
+                f"the same `owner`.")
+        share = share_of(couple, debt["owner"])
+        balance, monthly = debt["balance"]["amount"], debt["amortization"]["payment_monthly"]
+        if 12 * monthly <= balance * debt["rate"]:
+            raise ContractAdaptationError(
+                f"The mortgage {debt['id']!r} is never repaid: its payments of "
+                f"{12 * monthly:,.0f} a year don't cover its interest of "
+                f"{balance * debt['rate']:,.0f}. Correct its balance, rate or payment.")
+        amount += balance * share
+        for year in _annual_amortization_schedule(
+                balance * share, debt["rate"], debt["amortization"]["years"],
+                start_year, projection_years, monthly=monthly * share):
+            total = by_year.setdefault(year["year"], dict.fromkeys(year, 0.0))
+            total.update({name: total[name] + figure for name, figure in year.items()
+                          if name != "year"}, year=year["year"])
+    if amount <= 0:
+        return None
+    return {"mortgage_amount": amount, "origination_year": start_year,
+            "schedule": [by_year[year] for year in sorted(by_year)]}
+
+
+def _refuse_a_loan_on_someone_elses_property(doc: Dict, prop: Dict,
+                                             couple: List[str]) -> None:
+    """The couple's debt would disappear with a property that isn't theirs (#661)."""
+    for debt in doc.get("liabilities", []):
+        if (debt["kind"] in ("mortgage", "heloc") and debt["balance"]["amount"] > 0
+                and debt.get("collateral") == prop["id"]
+                and share_of(couple, debt["owner"]) > 0):
+            raise ContractAdaptationError(
+                f"{debt['id']!r} is owed by the couple and secured by {prop['id']!r}, "
+                f"which belongs to someone else. If the couple really pays it, declare it "
+                f"as a `personal_loan` with no `collateral`, with its rate and its "
+                f"`amortization`. Otherwise, correct the `owner` of the debt or of the "
+                f"property.")
+
+
 def _map_owned_properties(doc: Dict, primary_id: str,
                           spouse_id: Optional[str],
                           projection_years: int = 0, *, start_year: int,
                           family_pre_window: Optional[int] = None) -> List[Dict[str, Any]]:
     """Every NON-principal real property the couple owns, as a first-class
-    ``{id, kind, net_equity}`` list for the ANNUAL balance sheet (issue #692,
+    ``{id, kind, value_share}`` list for the ANNUAL balance sheet (issue #692,
     epic #690 bite 1).
 
     Before this seam the annual side (``prop_cfg`` -> ``house_value``) read
@@ -144,11 +217,8 @@ def _map_owned_properties(doc: Dict, primary_id: str,
     reaches the annual side via ``prop_cfg`` (LTV / charge math) and is not
     what #692 reports dropped. Counting it here too would double it.
 
-    ``net_equity`` is the couple's share of ``value - (mortgage/heloc secured
-    against THIS property)``. It is a STATIC balance-sheet figure this bite:
-    rental income (#693), CCA (#694), the per-year PRE allocation (#695), a
-    mid-horizon purchase (#696) and STR (#697) are later bites that give the
-    property dynamics -- deliberately not modelled here.
+    Each entry holds the couple's share of the value. A mortgage already owed on the
+    property is a debt of its own, ``opening_loan``, repaid every year (#661).
     """
     couple = [pid for pid in (primary_id, spouse_id) if pid is not None]
     principal = _find_property(doc, "principal")
@@ -159,21 +229,10 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         shares = _owner_shares(prop["owner"])
         couple_share = sum(frac for pid, frac in shares.items() if pid in couple)
         if couple_share <= 0:
-            continue  # someone else's property (e.g. the grandparents' cottage)
-        # A mortgage/HELOC whose collateral is THIS property reduces its
-        # equity. Such a facility is not the principal residence's charge, so
-        # it never reached mortgage_balance/heloc_balance (those are looked up
-        # by the principal's id) -- netting it here is the only place this
-        # property's financing is accounted for, so there is no double count.
-        secured_liabs = [
-            liab for liab in doc.get("liabilities", [])
-            if liab["kind"] in ("mortgage", "heloc")
-            and liab.get("collateral") == prop["id"]
-        ]
-        secured = sum(liab["balance"]["amount"] for liab in secured_liabs)
-        # A mortgage taken out for a later purchase (purchase.financing) is NOT in
-        # `secured`: it doesn't exist at the start, and its yearly balance is
-        # counted with the household's debts once it does (#663).
+            # Someone else's property, such as the grandparents' cottage.
+            _refuse_a_loan_on_someone_elses_property(doc, prop, couple)
+            continue
+        opening_loan = _opening_loan(doc, prop, couple, start_year, projection_years)
         purchase = prop.get("purchase")
         financing = (purchase.get("financing")
                      if purchase is not None else None)
@@ -199,17 +258,19 @@ def _map_owned_properties(doc: Dict, primary_id: str,
                     f"{prop['value']['amount']:,.0f} with a mortgage of "
                     f"{financed_principal:,.0f}. A purchase can't borrow more than "
                     f"the price. Lower the mortgage_amount.")
-        net_equity = (prop["value"]["amount"] - secured) * couple_share
         entry: Dict[str, Any] = {
             "id": prop["id"],
             "kind": prop["kind"],
-            "net_equity": net_equity,
         }
         if any(liab["kind"] == "line_of_credit" and liab.get("collateral") == prop["id"]
                for liab in doc.get("liabilities", [])):
             entry["secures_credit_line"] = True
-        # The couple's share of the value, of the debts owed at the start and of the
-        # cost, and how much of it belongs to the first adult. The equity, the
+        if any(liab["kind"] == "heloc" and liab.get("collateral") == prop["id"]
+               for liab in doc.get("liabilities", [])):
+            entry["has_an_unused_line"] = True
+        if opening_loan is not None:
+            entry["opening_loan"] = opening_loan
+        # The couple's share of the value and of the cost, and how much of it belongs to the first adult. The equity, the
         # sale, the yearly costs and the estate all read them (#760).
         #
         # `acb` is a bare number or null. A null means "no gain yet": a property
@@ -221,7 +282,6 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         cc_fraction = (carrying_costs.get("fraction_of_value")
                        if carrying_costs is not None else None)
         entry["value_share"] = prop["value"]["amount"] * couple_share
-        entry["secured_share"] = secured * couple_share
         acb = prop.get("acb")
         entry["acb_share"] = (entry["value_share"] if acb is None
                               else acb * couple_share)
@@ -299,8 +359,7 @@ def _map_owned_properties(doc: Dict, primary_id: str,
             # rental deduction fold, by construction. Carried on the entry's
             # `purchase` block (mirroring how the year/closing_costs ride
             # there) so the fold's servicing rule can find it. The principal
-            # is taken at the couple's share, mirroring liability.balance and
-            # the `secured` netting above. Emitted only when `financing` is
+            # is taken at the couple's share. Emitted only when `financing` is
             # present, so an equity-financed purchase round-trips byte-
             # identical to #696 (DP#32). `owner_roles` is the couple's
             # owner->role split (mirroring the rental/sale mapping) so the
@@ -375,7 +434,7 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         # (its equity gates to zero from that year on, see
         # `_property_equity_for_year`), and the tax + proceeds layer built on
         # top of this bite invests the net proceeds (value_share less
-        # secured_share, selling_costs, and disposition tax) into the
+        # the balance owed, selling_costs, and disposition tax) into the
         # portfolio. The calendar year is derived from the date exactly as a
         # cash_flow's is (int(date[:4]), mirroring the purchase mapping).
         # `selling_costs` is read explicitly -- never `sc or 0.0` (DP#32 forbids
@@ -391,7 +450,7 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         # spouse reports their share of the gain on their OWN return and it
         # bands against THAT spouse's taxable income (the same per-owner split
         # the rental `owner_roles` field below drives for net rental income).
-        # The gain inputs above (value_share / secured_share / acb_share) are
+        # The gain inputs above (value_share / acb_share) are
         # the COUPLE'S aggregate share; the per-owner split is carried here as
         # `owner_roles` (mirroring the rental mapping's spelling exactly) so
         # the disposition rule can apportion the gain to each owner without
@@ -457,18 +516,13 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         # INCOME (gross rent - operating expenses, ITA/CRA T776) taxable at the
         # owner's marginal rate, and the mortgage interest on it is DEDUCTIBLE
         # (ITA s.20(1)(c)) because the property earns income. Carry the declared
-        # T776 facts, the annual interest on the debt secured against THIS
-        # property (balance x rate -- the same facilities netted from equity
-        # above), and the couple's OWNER->ROLE split so the fold can attribute
+        # T776 facts, the yearly schedule of its mortgage, and the couple's OWNER->ROLE split so the fold can attribute
         # the income/deduction to each taxed member. `rental` is emitted only
         # for a kind=rental property that actually declares `rental` facts;
         # absent otherwise, so a cottage (kind=recreational) carries equity only
         # and every non-rental household round-trips byte-identically (DP#32).
         rental = prop.get("rental")
         if prop["kind"] == "rental" and rental is not None:
-            mortgage_interest = sum(
-                liab["balance"]["amount"] * liab["rate"] for liab in secured_liabs
-            )
             owner_roles = {
                 role: shares.get(pid, 0.0)
                 for role, pid in (("primary", primary_id), ("spouse", spouse_id))
@@ -477,27 +531,16 @@ def _map_owned_properties(doc: Dict, primary_id: str,
             entry["rental"] = {
                 "gross_rent_annual": rental["gross_rent_annual"],
                 "expenses_annual": rental["expenses_annual"],
-                "mortgage_interest_annual": mortgage_interest,
                 "owner_roles": owner_roles,
             }
-            # Issue #967: a financed rental's mortgage interest is DEDUCTIBLE
-            # under s.20(1)(c), but the mortgage ORIGINATES at the purchase
-            # year -- so the static `mortgage_interest_annual` above (built
-            # from year-0 secured_liabs) is $0 for a financed rental (the
-            # mortgage did not exist at year 0). The per-year interest lives
-            # on the financing block's precomputed schedule; carry a REFERENCE
-            # to it on the rental block so `simulation._rental_income_for` can
-            # add the dynamic interest for `sim_year` to the deduction. A
-            # rental with no financing (held from year 0, or equity-financed
-            # at purchase) has no `financing` here -> the rental fold reads
-            # the static `mortgage_interest_annual` only, byte-identical to
-            # #693 (DP#32). A cottage (kind=recreational) has no `rental`
-            # block at all, so its financed interest never reaches the rental
-            # deduction -- non-deductible by construction, as required.
-            fin_ref = (entry.get("purchase", {}).get("financing")
-                       if purchase is not None else None)
-            if fin_ref is not None:
-                entry["rental"]["financing_schedule"] = fin_ref["schedule"]
+            # The interest of each year is deductible (ITA s.20(1)(c)). It comes from
+            # the schedule of the mortgage taken out for the purchase (#967), or of
+            # the one already owed (#661). A cottage has no ``rental`` block, so its
+            # interest is never deducted.
+            loan = (opening_loan if purchase is None else
+                    entry["purchase"].get("financing"))
+            if loan is not None:
+                entry["rental"]["financing_schedule"] = loan["schedule"]
             # Issue #694 (epic #690 bite 3): an optional Capital Cost Allowance
             # election. When declared, the fold depreciates the building against
             # rental income each year (lowering taxable income, tracking the
@@ -537,8 +580,7 @@ def _map_owned_properties(doc: Dict, primary_id: str,
                 require_str_permitted(
                     short_term["jurisdiction"], short_term["citq_registered"])
                 effect = classify_str_income(
-                    rental["gross_rent_annual"], rental["expenses_annual"],
-                    mortgage_interest)
+                    rental["gross_rent_annual"], rental["expenses_annual"], 0.0)
                 entry["rental"]["short_term"] = {
                     "jurisdiction": short_term["jurisdiction"],
                     "citq_registered": short_term["citq_registered"],

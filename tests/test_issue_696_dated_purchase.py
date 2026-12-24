@@ -46,6 +46,13 @@ import contract_property
 import contract_schema
 
 
+def _financed(purchase, loan):
+    """The purchase, with a loan taken out for it."""
+    return {**purchase, "financing": {
+        "mortgage_amount": loan, "rate": 0.05, "rate_type": "fixed",
+        "amortization_years": 20}}
+
+
 def _add_cottage(doc, value=300000, mortgage_balance=0, purchase=None,
                  owner=None):
     """A recreational property the PRIMARY COUPLE (p1/p2) jointly owns, with an
@@ -148,16 +155,16 @@ class PropertyEquityGatedByPurchaseYear(unittest.TestCase):
     until the year it is bought; a property with no purchase is unconditional."""
 
     def test_zero_before_purchase_year(self):
-        prop = {"net_equity": 60000.0, "purchase": {"year": 2031}}
+        prop = {"value_share": 60000.0, "purchase": {"year": 2031}}
         self.assertEqual(_property_equity_for_year(prop, 2030, 2026), 0.0)
 
     def test_full_equity_from_purchase_year_onward(self):
-        prop = {"net_equity": 60000.0, "purchase": {"year": 2031}}
+        prop = {"value_share": 60000.0, "purchase": {"year": 2031}}
         self.assertEqual(_property_equity_for_year(prop, 2031, 2026), 60000.0)
         self.assertEqual(_property_equity_for_year(prop, 2040, 2026), 60000.0)
 
     def test_no_purchase_is_unconditional(self):
-        prop = {"net_equity": 60000.0}
+        prop = {"value_share": 60000.0}
         self.assertEqual(_property_equity_for_year(prop, 2026, 2026), 60000.0)
 
 
@@ -173,8 +180,7 @@ class PurchasedPropertyIsInertBeforePurchase(unittest.TestCase):
     def test_trajectory_identical_to_absent_before_purchase(self):
         without = _run(self.base)
         with_buy = _run(_add_cottage(self.base, value=300000,
-                                     mortgage_balance=240000,
-                                     purchase=_PURCHASE_2031))
+                                     purchase=_financed(_PURCHASE_2031, 240000)))
         for i in range(_PURCHASE_YEAR_INDEX):
             self.assertEqual(with_buy[i].total_assets, without[i].total_assets,
                              f"year index {i} (before purchase) diverged")
@@ -235,11 +241,12 @@ class DownPaymentAndClosingCostsAreCharged(unittest.TestCase):
         # closing costs 20000 -> total purchase outflow 80000.
         without = _run(self.base)
         with_buy = _run(_add_cottage(
-            self.base, value=300000, mortgage_balance=240000,
-            purchase={"date": "2031-06-30", "closing_costs": 20000}))
+            self.base, value=300000, purchase=_financed(
+                {"date": "2031-06-30", "closing_costs": 20000}, 240000)))
         K = _PURCHASE_YEAR_INDEX
         # Before AND after the purchase year: the same spending as the household
-        # that made no purchase (a one-time event, not a recurring cost).
+        # that made no purchase (a one-time event). The loan's payments are debt
+        # service, counted apart.
         self.assertAlmostEqual(
             with_buy[K - 1].solvency_spending_outflow,
             without[K - 1].solvency_spending_outflow, places=6)
@@ -268,18 +275,17 @@ class TestAbsenceIsNoOp(unittest.TestCase):
             self.assertNotIn("purchase", prop)
 
     def test_held_from_year_zero_trajectory_unchanged(self):
-        """A cottage held from year 0 must still add exactly its static net
-        equity to the terminal balance sheet (the #692 invariant): the #696
-        per-year recompute is a no-op when no purchase is declared."""
+        """A cottage held from year 0 with nothing owed adds exactly its value,
+        every year (the #692 invariant): the #696 per-year recompute is a no-op
+        when no purchase is declared."""
         without = _run(self.base)
-        held = _run(_add_cottage(self.base, value=400000,
-                                 mortgage_balance=250000))
+        held = _run(_add_cottage(self.base, value=400000))
         delta = held[-1].total_assets - without[-1].total_assets
-        self.assertAlmostEqual(delta, 150000.0, places=6)
+        self.assertAlmostEqual(delta, 400000.0, places=6)
         # And identical every year, not just terminally.
         for i in range(len(without)):
             self.assertAlmostEqual(held[i].total_assets - without[i].total_assets,
-                                   150000.0, places=6)
+                                   400000.0, places=6)
 
 
 if __name__ == "__main__":

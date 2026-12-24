@@ -288,7 +288,7 @@ class OverlayTest(unittest.TestCase):
 
     def test_all_cash_is_equity_financed(self):
         prop = self._overlayed("all_cash")
-        self.assertAlmostEqual(prop["net_equity"], _VALUE)  # full value
+        self.assertAlmostEqual(prop["value_share"], _VALUE)  # full value
         self.assertNotIn("financing", prop["purchase"])
         # A rental with no financing has no financing_schedule (reads the
         # static year-0 mortgage interest, $0 for a purchase).
@@ -296,7 +296,7 @@ class OverlayTest(unittest.TestCase):
 
     def test_mortgage_originates_at_down_payment(self):
         prop = self._overlayed("mortgage_20")
-        self.assertAlmostEqual(prop["net_equity"], _VALUE)
+        self.assertAlmostEqual(prop["value_share"], _VALUE)
         fin = prop["purchase"]["financing"]
         # mortgage_amount = value * (1 - down_pct), couple share (100% here).
         self.assertAlmostEqual(fin["mortgage_amount"], _VALUE * 0.80)
@@ -310,13 +310,13 @@ class OverlayTest(unittest.TestCase):
         self.assertEqual(fin["schedule"][0]["year"], 2031)
         self.assertAlmostEqual(fin["schedule"][0]["opening_balance"],
                                _VALUE * 0.80)
-        self.assertAlmostEqual(prop["secured_share"], 0.0)
+        self.assertNotIn("opening_loan", prop)
         # The rental block's financing_schedule reference is kept in sync.
         self.assertIs(prop["rental"]["financing_schedule"], fin["schedule"])
 
     def test_mortgage_50_down(self):
         prop = self._overlayed("mortgage_50")
-        self.assertAlmostEqual(prop["net_equity"], _VALUE)
+        self.assertAlmostEqual(prop["value_share"], _VALUE)
         self.assertAlmostEqual(prop["purchase"]["financing"]["mortgage_amount"],
                                _VALUE * 0.50)
 

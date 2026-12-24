@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Tuple
 
 from liquidation_waterfall import months_covered, reserve_target
 from property_ownership import (
-    credit_line_is_closed, owned_during, purchase_loan, value_in,
+    credit_line_is_closed, down_payment, owned_during, value_in,
 )
 from rule_registry import RuleContext, YearWorkingState, rule
 
@@ -75,8 +75,7 @@ def _property_purchase_outflow_in_year(config, calendar_year: int) -> float:
     for prop in config.properties:
         purchase = prop.get('purchase')
         if purchase is not None and purchase['year'] == calendar_year:
-            total += (prop['net_equity'] - purchase_loan(prop)
-                      + purchase['closing_costs'])
+            total += down_payment(prop) + purchase['closing_costs']
     return total
 
 
@@ -515,7 +514,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     #    declared a working-budget scalar. The old gate sat BEFORE the
     #    identity's outflow terms, so it deleted those obligations wholesale
     #    while the balance-sheet side of the same facts still landed (the
-    #    property's net_equity entered total_assets): equity credited, cash
+    #    property's value entered total_assets): equity credited, cash
     #    never leaving -- money invented from nothing.
     #
     # So the gate's SPAN is narrowed: it no longer guards the whole identity,

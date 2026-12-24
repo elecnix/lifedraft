@@ -135,7 +135,6 @@
       "sm_deductible_debt": 422500.0,
       "strategy": "smith_deduct_later + Bracket-filling (draw registered up to a target bracket, then TFSA)",
       "total_debt": 724656.6681964714,
-      "total_invested": 10035911.266230278,
       "use_readvanceable": true
     },
     {
@@ -169,7 +168,6 @@
       "sm_deductible_debt": 0.0,
       "strategy": "no_readvance",
       "total_debt": 302156.66819647135,
-      "total_invested": 3208731.695872293,
       "use_readvanceable": false
     }
   ],
@@ -267,8 +265,8 @@
     }
   ],
   "projection": {
-    "full_report_bytes": 16005483,
-    "full_report_digest": "sha256:e5c16d12d4346b366ac5d5dcd364104bc012d41fcf1af38b25e7b547947fddf5",
+    "full_report_bytes": 16004356,
+    "full_report_digest": "sha256:821ffe1846fc7331cca69fdf7d467f6795b20de6ad0e783eaf7f60a308d08e6a",
     "function": "tools/examples.py::project_report",
     "key_year_columns": [
       "year",
@@ -384,8 +382,7 @@
       "sm_10yr_savings": 35595.900087391936,
       "sm_deductible_debt": 422500.0,
       "strategy": "smith_deduct_later + Bracket-filling (draw registered up to a target bracket, then TFSA)",
-      "total_debt": 724656.6681964714,
-      "total_invested": 10035911.266230278
+      "total_debt": 724656.6681964714
     },
     {
       "Non_Reg": 6244599.398048508,
@@ -415,8 +412,7 @@
       "sm_10yr_savings": 35595.900087391936,
       "sm_deductible_debt": 422500.0,
       "strategy": "smith_deduct_later + RRSP-meltdown (spend registered first, preserve TFSA)",
-      "total_debt": 724656.6681964714,
-      "total_invested": 10030649.544479921
+      "total_debt": 724656.6681964714
     },
     {
       "Non_Reg": 5346021.578422088,
@@ -446,8 +442,7 @@
       "sm_10yr_savings": 35595.900087391936,
       "sm_deductible_debt": 422500.0,
       "strategy": "smith_deduct_later + Non-registered-first (realize taxable investments first)",
-      "total_debt": 724656.6681964714,
-      "total_invested": 10769874.357010761
+      "total_debt": 724656.6681964714
     },
     {
       "Non_Reg": 8742343.914000697,
@@ -477,8 +472,7 @@
       "sm_10yr_savings": 35595.900087391936,
       "sm_deductible_debt": 422500.0,
       "strategy": "smith_deduct_later",
-      "total_debt": 724656.6681964714,
-      "total_invested": 7662004.001160394
+      "total_debt": 724656.6681964714
     },
     {
       "Non_Reg": 8742343.914000697,
@@ -508,8 +502,7 @@
       "sm_10yr_savings": 35595.900087391936,
       "sm_deductible_debt": 422500.0,
       "strategy": "smith_deduct_later + TFSA-first (spend tax-free, preserve registered)",
-      "total_debt": 724656.6681964714,
-      "total_invested": 7662004.001160394
+      "total_debt": 724656.6681964714
     },
     {
       "Non_Reg": 8883056.421578951,
@@ -539,8 +532,7 @@
       "sm_10yr_savings": 39894.36822525997,
       "sm_deductible_debt": 422500.0,
       "strategy": "readvance_priority",
-      "total_debt": 724656.6681964714,
-      "total_invested": 7426775.478690829
+      "total_debt": 724656.6681964714
     },
     {
       "Non_Reg": 5636996.833420206,
@@ -570,8 +562,7 @@
       "sm_10yr_savings": 38481.63072791957,
       "sm_deductible_debt": 422500.0,
       "strategy": "readvance_priority + Bracket-filling (draw registered up to a target bracket, then TFSA)",
-      "total_debt": 746563.0266407155,
-      "total_invested": 9741224.583965851
+      "total_debt": 746563.0266407155
     },
     {
       "Non_Reg": 5472269.007007616,
@@ -601,8 +592,7 @@
       "sm_10yr_savings": 38481.63072791957,
       "sm_deductible_debt": 422500.0,
       "strategy": "readvance_priority + RRSP-meltdown (spend registered first, preserve TFSA)",
-      "total_debt": 746563.0266407155,
-      "total_invested": 9735962.862215495
+      "total_debt": 746563.0266407155
     },
     {
       "Non_Reg": 4684847.40074344,
@@ -632,8 +622,7 @@
       "sm_10yr_savings": 38481.63072791957,
       "sm_deductible_debt": 422500.0,
       "strategy": "readvance_priority + Non-registered-first (realize taxable investments first)",
-      "total_debt": 746563.0266407155,
-      "total_invested": 10486543.742958816
+      "total_debt": 746563.0266407155
     },
     {
       "Non_Reg": 8093227.633692351,
@@ -663,8 +652,7 @@
       "sm_10yr_savings": 38481.63072791957,
       "sm_deductible_debt": 422500.0,
       "strategy": "readvance_priority",
-      "total_debt": 746563.0266407155,
-      "total_invested": 7378673.387108448
+      "total_debt": 746563.0266407155
     },
     {
       "Non_Reg": 8093227.633692351,
@@ -694,8 +682,7 @@
       "sm_10yr_savings": 38481.63072791957,
       "sm_deductible_debt": 422500.0,
       "strategy": "readvance_priority + TFSA-first (spend tax-free, preserve registered)",
-      "total_debt": 746563.0266407155,
-      "total_invested": 7378673.387108448
+      "total_debt": 746563.0266407155
     },
     {
       "Non_Reg": 7859720.94461845,
@@ -725,8 +712,7 @@
       "sm_10yr_savings": 35362.88399419501,
       "sm_deductible_debt": 422500.0,
       "strategy": "smith_deduct_later",
-      "total_debt": 746563.0266407155,
-      "total_invested": 7587170.953916396
+      "total_debt": 746563.0266407155
     },
     {
       "Non_Reg": 5416243.025470277,
@@ -756,8 +742,7 @@
       "sm_10yr_savings": 34188.996302826665,
       "sm_deductible_debt": 422500.0,
       "strategy": "readvance_priority + Bracket-filling (draw registered up to a target bracket, then TFSA)",
-      "total_debt": 724656.6681964714,
-      "total_invested": 8999100.752706507
+      "total_debt": 724656.6681964714
     },
     {
       "Non_Reg": 4483377.0633575255,
@@ -787,8 +772,7 @@
       "sm_10yr_savings": 34188.996302826665,
       "sm_deductible_debt": 422500.0,
       "strategy": "readvance_priority + Non-registered-first (realize taxable investments first)",
-      "total_debt": 724656.6681964714,
-      "total_invested": 9830251.589453608
+      "total_debt": 724656.6681964714
     },
     {
       "Non_Reg": 5261847.908793561,
@@ -818,8 +802,7 @@
       "sm_10yr_savings": 34188.996302826665,
       "sm_deductible_debt": 422500.0,
       "strategy": "readvance_priority + RRSP-meltdown (spend registered first, preserve TFSA)",
-      "total_debt": 724656.6681964714,
-      "total_invested": 8993839.03095615
+      "total_debt": 724656.6681964714
     },
     {
       "Non_Reg": 7488610.043176756,
@@ -849,8 +832,7 @@
       "sm_10yr_savings": 34188.996302826665,
       "sm_deductible_debt": 422500.0,
       "strategy": "readvance_priority",
-      "total_debt": 724656.6681964714,
-      "total_invested": 7096563.4612270845
+      "total_debt": 724656.6681964714
     },
     {
       "Non_Reg": 7488610.043176756,
@@ -880,8 +862,7 @@
       "sm_10yr_savings": 34188.996302826665,
       "sm_deductible_debt": 422500.0,
       "strategy": "readvance_priority + TFSA-first (spend tax-free, preserve registered)",
-      "total_debt": 724656.6681964714,
-      "total_invested": 7096563.4612270845
+      "total_debt": 724656.6681964714
     },
     {
       "Non_Reg": 7215202.7784325825,
@@ -911,8 +892,7 @@
       "sm_10yr_savings": 31484.784424443966,
       "sm_deductible_debt": 422500.0,
       "strategy": "smith_deduct_later",
-      "total_debt": 724656.6681964714,
-      "total_invested": 7234110.610899025
+      "total_debt": 724656.6681964714
     },
     {
       "Non_Reg": 8356344.335640284,
@@ -942,8 +922,7 @@
       "sm_10yr_savings": 0.0,
       "sm_deductible_debt": 0.0,
       "strategy": "no_readvance",
-      "total_debt": 302156.66819647135,
-      "total_invested": 3208731.695872293
+      "total_debt": 302156.66819647135
     },
     {
       "Non_Reg": 8419267.367168171,
@@ -973,8 +952,7 @@
       "sm_10yr_savings": 0.0,
       "sm_deductible_debt": 0.0,
       "strategy": "balanced",
-      "total_debt": 302156.66819647135,
-      "total_invested": 3164759.414327884
+      "total_debt": 302156.66819647135
     },
     {
       "Non_Reg": 7632299.982616395,
@@ -1004,8 +982,7 @@
       "sm_10yr_savings": 0.0,
       "sm_deductible_debt": 0.0,
       "strategy": "no_readvance",
-      "total_debt": 324063.02664071554,
-      "total_invested": 3134417.5854575858
+      "total_debt": 324063.02664071554
     },
     {
       "Non_Reg": 7693484.090249305,
@@ -1035,8 +1012,7 @@
       "sm_10yr_savings": 0.0,
       "sm_deductible_debt": 0.0,
       "strategy": "balanced",
-      "total_debt": 324063.02664071554,
-      "total_invested": 3056949.0227649687
+      "total_debt": 324063.02664071554
     },
     {
       "Non_Reg": 7365808.097671144,
@@ -1066,8 +1042,7 @@
       "sm_10yr_savings": 0.0,
       "sm_deductible_debt": 0.0,
       "strategy": "no_readvance",
-      "total_debt": 302156.66819647135,
-      "total_invested": 2899558.8918181546
+      "total_debt": 302156.66819647135
     },
     {
       "Non_Reg": 7514359.854141814,
@@ -1097,8 +1072,7 @@
       "sm_10yr_savings": 0.0,
       "sm_deductible_debt": 0.0,
       "strategy": "balanced",
-      "total_debt": 302156.66819647135,
-      "total_invested": 2727024.070678399
+      "total_debt": 302156.66819647135
     }
   ],
   "situation": {
