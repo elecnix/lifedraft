@@ -11,7 +11,7 @@ not changing code.
 References:
     countries/canada/docs/GOVERNMENT_REFERENCES.md — Federal/Provincial Tax Brackets entries
     Federal brackets: https://www.canada.ca/en/revenue-agency/services/tax/individuals/frequently-asked-questions-individuals/canadian-income-tax-rates-individuals-tax-years.html
-    CPP contribution rates / YMPE: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/cpp-contributions.html
+    CPP contribution rates / YMPE: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
     MP/DB/RRSP/DPSP limits and YMPE by year:
         https://www.canada.ca/en/revenue-agency/services/tax/registered-plans-administrators/pspa/mp-rrsp-dpsp-tfsa-limits-ympe.html
     TFSA dollar limits by year:
@@ -29,7 +29,7 @@ Usage:
 
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Tuple
 
 # ── Jurisdiction fallback registry (DP#25/DP#10, issue #240) ─────────────
@@ -124,6 +124,13 @@ class TaxBracket:
     label: str = ""
 
 
+# Contribution figures every ``cpp_published_ahead`` year must hold (#589).
+_CPP_PUBLISHED_FIGURES = (
+    "cpp_max_pensionable", "cpp_exemption", "cpp_rate",
+    "cpp2_max_pensionable", "cpp2_rate",
+)
+
+
 @dataclass
 class TaxYearData:
     """All tax data for a specific year + jurisdiction."""
@@ -141,9 +148,13 @@ class TaxYearData:
     # ── CPP2 (second additional CPP) parameters (DP#20, DP#12) ──
     cpp2_max_pensionable: float = 0.0    # CPP2 YAMPE / YMPE2 (second earnings ceiling)
     cpp2_rate: float = 0.0               # CPP2 contribution rate (4% since 2024)
+    # Contribution figures published before the rest of their tax year (#589).
+    # Maps each year to the fields above that it replaces. A projection starts
+    # from the newest one at or before its target year.
+    cpp_published_ahead: Dict[int, Dict[str, float]] = field(default_factory=dict)
     cpp_max_benefit_65: float = 0.0  # Max CPP retirement benefit at age 65 (DP#20)
     # ── QPP-specific parameters (DP#52, issue #52) ──
-    qpp_rate: float = 0.0                # QPP contribution rate (6.40% for 2026, higher than CPP 5.95%)
+    qpp_rate: float = 0.0                # QPP contribution rate (6.30% for 2026, higher than CPP 5.95%)
     qpp_max_benefit_65: float = 0.0      # Max QPP retirement benefit at age 65
     qpp_survivor_flat_rate: float = 0.0   # QPP survivor flat-rate component (annual)
     oas_annual_max: float = 0.0       # OAS maximum annual amount (DP#20)
@@ -290,6 +301,29 @@ class TaxYearData:
     # If empty, falls back to the built-in CRA factors.
     rrif_min_withdrawal_rates: Dict[int, float] = field(default_factory=dict)
     source: str = ""  # "gov", "cache", "fallback"
+
+    def __post_init__(self):
+        """Refuse a published year that is not complete (DP#32, #589).
+
+        A missing figure would keep the base year's value without a word. A
+        jurisdiction with its own pension plan (``qpp_rate`` set) must publish
+        that plan's rate too.
+        """
+        required = set(_CPP_PUBLISHED_FIGURES)
+        if self.qpp_rate:
+            required.add("qpp_rate")
+        for year, figures in self.cpp_published_ahead.items():
+            if not isinstance(year, int) or year <= self.year:
+                raise ValueError(
+                    f"cpp_published_ahead for {self.country}/{self.province} "
+                    f"takes years after {self.year}, not {year!r}")
+            wrong = sorted(name for name in required | set(figures)
+                           if name not in required or not figures.get(name))
+            if wrong:
+                raise ValueError(
+                    f"cpp_published_ahead[{year}] for {self.country}/{self.province} "
+                    f"must hold exactly {sorted(required)}, each above zero; "
+                    f"check {wrong}")
 
 
 class TaxDataProvider:
@@ -509,7 +543,7 @@ class TaxDataProvider:
         not a hardcoded constant.
         
         CPP2 was introduced in 2024 with a second earnings ceiling (YMPE2)
-        above the regular YMPE. For 2023, CPP2 existed but YMPE2 = YMPE.
+        above the regular YMPE. For 2023 the second ceiling equals the first.
         
         Sources:
             https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
@@ -528,7 +562,7 @@ class TaxDataProvider:
         This replaces the module-level CPP_MAX_PENSIONABLE constant.
         
         Sources:
-            https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/cpp-contributions.html
+            https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
         """
         data = self._load_year(year, country, "federal")
         if data.cpp_max_pensionable > 0:
@@ -800,7 +834,14 @@ class TaxDataProvider:
             indexation_rate = self.indexation_rate
         years_ahead = target_year - base.year
         factor = (1 + indexation_rate) ** years_ahead
-        
+
+        # Contribution ceilings and rates start from the newest published year,
+        # which can be later than the base year of the brackets (#589).
+        cpp_year = max((y for y in base.cpp_published_ahead if y <= target_year),
+                       default=base.year)
+        cpp_base = replace(base, **base.cpp_published_ahead.get(cpp_year, {}))
+        cpp_factor = (1 + indexation_rate) ** (target_year - cpp_year)
+
         def escalate_brackets(brackets: List[TaxBracket]) -> List[TaxBracket]:
             return [
                 TaxBracket(
@@ -821,12 +862,12 @@ class TaxDataProvider:
             provincial_abatement=base.provincial_abatement,
             rrsp_limit=round(base.rrsp_limit * factor, 2) if base.rrsp_limit else 0,
             tfsa_limit=round(base.tfsa_limit * factor, 2) if base.tfsa_limit else 0,
-            cpp_max_pensionable=round(base.cpp_max_pensionable * factor, 2) if base.cpp_max_pensionable else 0,
-            cpp_rate=base.cpp_rate,
-            cpp_exemption=round(base.cpp_exemption * factor, 2) if base.cpp_exemption else 0,
-            cpp2_max_pensionable=round(base.cpp2_max_pensionable * factor, 2) if base.cpp2_max_pensionable else 0,
-            cpp2_rate=base.cpp2_rate,
-            qpp_rate=base.qpp_rate,
+            cpp_max_pensionable=round(cpp_base.cpp_max_pensionable * cpp_factor, 2) if cpp_base.cpp_max_pensionable else 0,
+            cpp_rate=cpp_base.cpp_rate,
+            cpp_exemption=cpp_base.cpp_exemption,  # a fixed amount, not indexed (#589)
+            cpp2_max_pensionable=round(cpp_base.cpp2_max_pensionable * cpp_factor, 2) if cpp_base.cpp2_max_pensionable else 0,
+            cpp2_rate=cpp_base.cpp2_rate,
+            qpp_rate=cpp_base.qpp_rate,
             qpp_max_benefit_65=round(base.qpp_max_benefit_65 * factor, 2) if base.qpp_max_benefit_65 else 0,
             qpp_survivor_flat_rate=round(base.qpp_survivor_flat_rate * factor, 2) if base.qpp_survivor_flat_rate else 0,
             fhsa_limit=round(base.fhsa_limit * factor, 2) if base.fhsa_limit else 0,

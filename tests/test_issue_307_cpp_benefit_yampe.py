@@ -70,16 +70,11 @@ class TestBenefitSideCeiling:
         assert _published_range(2026) * 0.04 == pytest.approx(416, abs=0.005)
 
     def test_agrees_with_the_contribution_side(self):
-        """Both sides read the same statutory ceiling (issue #307).
-
-        2026 is the exception: the contribution-side row still carries 81,900
-        and is corrected in #315, which cannot be asserted here without
-        pinning a known-wrong number. It is pinned to the CRA figure above.
-        """
+        """Both sides read the same statutory ceiling (issue #307)."""
         from tax_data import default_tax_provider
 
         provider = default_tax_provider()
-        for year in (2024, 2025):
+        for year in CRA_AYMPE:
             assert (CPP_OAS_BY_YEAR[year]["cpp2_max_pensionable"]
                     == provider.get_cpp2_max_pensionable(year))
 
@@ -105,6 +100,21 @@ class TestCPP2BenefitProRation:
         assert cpp2_benefit(
             band + 50000, start_age=65, year=2026
         ) == pytest.approx(CPP2_MAX_BENEFIT, rel=1e-9)
+
+
+class TestNoSecondCeilingBefore2024:
+    """CPP2 began in 2024, so 2023 has no band between the two ceilings.
+
+    The CRA table of second ceilings starts at 2024. 2023's only ceiling is
+    $66,600.
+    """
+
+    def test_2023_earnings_above_the_ceiling_accrue_no_cpp2(self):
+        assert cpp2_benefit(1900, start_age=65, year=2023) == 0
+
+    def test_2023_has_no_band(self):
+        row = CPP_OAS_BY_YEAR[2023]
+        assert row["cpp2_max_pensionable"] == row["cpp_max_pensionable"] == 66600
 
 
 class TestEstimatorUsesThePublishedCeiling:

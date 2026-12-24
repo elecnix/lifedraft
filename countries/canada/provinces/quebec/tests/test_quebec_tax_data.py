@@ -93,8 +93,8 @@ class TestQuebecQPP(unittest.TestCase):
     """QPP rates and max benefit (higher than CPP) — DP#17."""
 
     def test_qpp_rate_higher_than_cpp(self):
-        # QPP rate 6.40% vs CPP rate 5.95%
-        self.assertEqual(QuebecTaxData.year_2026().qpp_rate, 0.0640)
+        # QPP rate 6.30% vs CPP rate 5.95%
+        self.assertEqual(QuebecTaxData.year_2026().qpp_rate, 0.0630)
         self.assertEqual(QuebecTaxData.year_2026().cpp_rate, 0.0595)
         self.assertGreater(QuebecTaxData.year_2026().qpp_rate,
                            QuebecTaxData.year_2026().cpp_rate)

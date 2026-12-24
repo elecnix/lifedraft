@@ -75,7 +75,7 @@
     "countries/canada/renewal_model.py": 3,
     "countries/canada/rental_income.py": 0,
     "countries/canada/resp_rules.py": 24,
-    "countries/canada/retirement.py": 15,
+    "countries/canada/retirement.py": 14,
     "countries/canada/retirement_transition.py": 2,
     "countries/canada/rrsp_deduction.py": 0,
     "countries/canada/self_employed_contributions.py": 0,
