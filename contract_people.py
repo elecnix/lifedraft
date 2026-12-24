@@ -763,6 +763,9 @@ def _map_member(doc: Dict, person_id: str, role: str,
     income_stops = _employment_income_stops(p, as_of)
     if income_stops:
         member["income_stops"] = income_stops
+    moving_expenses = _moving_expenses(p, person_id, as_of)
+    if moving_expenses:
+        member["moving_expenses"] = moving_expenses
     if p.get("birth_date"):
         member["birth_year"] = int(p["birth_date"][:4])
     # Note (issue #100): a person admitted as a SIMULATED ADULT member must have
@@ -1013,6 +1016,28 @@ def _map_member(doc: Dict, person_id: str, role: str,
     return member
 
 
+def _moving_expenses(p: Dict, person_id: str, as_of: str) -> List[Dict]:
+    """Issue #376: a person's declared moves, or ``[]`` when none.
+
+    A move dated before the ``as_of`` year is refused (DP#32): the projection
+    starts in that year, so it would never be deducted, and what is left of it
+    after the returns already filed is not something this field can say.
+    """
+    moves = p.get("moving_expenses")
+    if not moves:
+        return []
+    first_year = int(as_of[:4])
+    for move in moves:
+        if move["year"] < first_year:
+            raise ContractAdaptationError(
+                f"person {person_id!r} declares moving_expenses for "
+                f"{move['year']}, before the projection's first year "
+                f"({first_year}). It would never be deducted, so it is refused "
+                f"rather than dropped (issue #376, DP#32)."
+            )
+    return [{"year": m["year"], "amount": m["amount"]} for m in moves]
+
+
 # Issue #525: the credits a real return carries. `medical_expenses` and
 # `donations` are declared GROSS (the engine applies its own threshold and rate
 # structure through `tax_calc.medical_expense_credit` /
@@ -1174,6 +1199,12 @@ def _map_child(doc: Dict, person_id: str,
             f"parent's own credits block -- that is where a real return claims "
             f"them."
         )
+    if p.get("moving_expenses"):
+        raise ContractAdaptationError(
+            f"Person {person_id!r} is modelled as a dependent child and declares "
+            f"moving_expenses. A child is not taxed as an individual, so the "
+            f"deduction would reduce no tax (issue #376, DP#32)."
+        )
     return child
 
 
@@ -1323,6 +1354,13 @@ def map_members(doc: Dict, primary_id: str, spouse_id: Optional[str],
                 f"spouse's tax only; an additional adult's tax is computed "
                 f"outside its reach, so these credits would change no tax "
                 f"(issue #525, DP#32). Refusing rather than dropping them."
+            )
+        if extra.get("moving_expenses"):
+            raise ContractAdaptationError(
+                f"Person {xid!r} is modelled as an additional accumulating "
+                f"adult and declares moving_expenses. The deduction and its "
+                f"carry-forward are kept for the primary and the spouse only, "
+                f"so it would be silently dropped (issue #376, DP#32)."
             )
         members.append(extra)
     return members

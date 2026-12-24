@@ -840,6 +840,58 @@ def _member_year_income(base_amount: float, member: Dict, calendar_year: int,
     )
 
 
+def _moving_expense_deductions(
+        sim_year: int, primary_member: dict, spouse_member: dict,
+        primary_earned: float, spouse_earned: float,
+        carry_forward: Dict[str, float],
+) -> Tuple[float, float, Dict[str, float]]:
+    """Issue #376: each taxed member's moving-expense deduction for
+    ``sim_year``, and the balances left to carry -- computed ONCE for both
+    time-steps (DP#9).
+
+    Each member's declared moves plus their opening ``carry_forward`` are
+    capped at their own EARNED income (employment and self-employment), the
+    kinds ITA s.62(1)(c) allows the deduction against. The statute narrows it
+    further to income at the NEW location, which this engine does not know.
+
+    Pure (DP#3). Returns ``(primary_deduction, spouse_deduction, balances)``;
+    ``balances`` holds only the roles with something still outstanding.
+    """
+    from countries.canada.moving_expenses import (
+        claimed_moving_expenses, moving_expense_deduction,
+    )
+    deductions, balances = [], {}
+    for role, member, earned in (
+            ('primary', primary_member, primary_earned),
+            ('spouse', spouse_member, spouse_earned)):
+        deduction, remaining = moving_expense_deduction(
+            claimed_moving_expenses(member, sim_year), earned,
+            carry_forward.get(role, 0.0))
+        deductions.append(deduction)
+        if remaining > 0.0:
+            balances[role] = remaining
+    return deductions[0], deductions[1], balances
+
+
+def _moving_carry_forward(state) -> Dict[str, float]:
+    """Issue #376: the opening unused moving-expense balance, by role."""
+    return state.jurisdiction_state.get('canada', {}).get(
+        'moving_expense_carry_forward', {})
+
+
+def _set_moving_carry_forward(state, balances: Dict[str, float]) -> None:
+    """Store the closing balances, and REMOVE the key once nothing is left.
+
+    ``jurisdiction_state`` is copied from year to year, so a spent balance that
+    is merely not rewritten would be deducted again every later year.
+    """
+    canada = state.jurisdiction_state.setdefault('canada', {})
+    if balances:
+        canada['moving_expense_carry_forward'] = balances
+    else:
+        canada.pop('moving_expense_carry_forward', None)
+
+
 def _private_loan_interest_for(
         cfg, sim_year: int, primary_member: dict, spouse_member: dict
 ) -> Tuple[float, float, float, float]:
@@ -1711,11 +1763,19 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # Issue #530: the employment/self-employment slices join the income/loan
     # maps here, so the engine's tax calculator computes the credits and the
     # payroll bases on the REAL figures (see the per-adult loop below).
+    # Issue #376: the moving-expense deduction joins the same taxable-income
+    # adjustment. The move's cash cost is the household's declared spending.
+    _p_move_ded, _s_move_ded, _moving_balances = _moving_expense_deductions(
+        sim_year, primary_member, spouse_member,
+        primary_earned_income, spouse_earned_income,
+        _moving_carry_forward(state))
     (_income_by_role, _loan_by_role, _employment_by_role,
      _self_employment_by_role) = _adult_maps(
         primary_income, spouse_income,
-        (_p_loan_inc + _p_rent_op, _p_loan_ded + _p_rent_ded + _p_rent_cca),
-        (_s_loan_inc + _s_rent_op, _s_loan_ded + _s_rent_ded + _s_rent_cca),
+        (_p_loan_inc + _p_rent_op,
+         _p_loan_ded + _p_rent_ded + _p_rent_cca + _p_move_ded),
+        (_s_loan_inc + _s_rent_op,
+         _s_loan_ded + _s_rent_ded + _s_rent_cca + _s_move_ded),
         primary_self_emp, spouse_self_emp, _extra_specs)
     _adult_tax = _income_tax_by_adult(
         cfg, _income_by_role, _loan_by_role, year_brackets,
@@ -2343,6 +2403,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     result.cca_claimed = _total_cca
     result.rental_ucc = _rental_ucc
     next_state.jurisdiction_state.setdefault('canada', {})['rental_ucc'] = _rental_ucc
+    _set_moving_carry_forward(next_state, _moving_balances)
     # Issue #697 (epic #690 bite 6): surface the SHORT-TERM-rental (Airbnb)
     # facts. `str_business_income` is the STR subset of `net_rental_income`
     # (business income, ITA s.9); `gst_hst_registration_required` is True when
@@ -3080,11 +3141,19 @@ class FamilySimulation:
                 provider=self.tax_provider)
             # Issue #530: the employment/self-employment slices join the
             # income/loan maps (see simulate_year's identical block).
+            # Issue #376: the moving-expense deduction joins the same taxable-income
+            # adjustment. The move's cash cost is the household's declared spending.
+            _p_move_ded, _s_move_ded, _moving_balances = _moving_expense_deductions(
+                sim_year, primary_member, spouse_member,
+                primary_earned_income, spouse_earned_income,
+                _moving_carry_forward(state))
             (_income_by_role, _loan_by_role, _employment_by_role,
              _self_employment_by_role) = _adult_maps(
                 primary_income, spouse_income,
-                (_p_loan_inc + _p_rent_op, _p_loan_ded + _p_rent_ded + _p_rent_cca),
-                (_s_loan_inc + _s_rent_op, _s_loan_ded + _s_rent_ded + _s_rent_cca),
+                (_p_loan_inc + _p_rent_op,
+                 _p_loan_ded + _p_rent_ded + _p_rent_cca + _p_move_ded),
+                (_s_loan_inc + _s_rent_op,
+                 _s_loan_ded + _s_rent_ded + _s_rent_cca + _s_move_ded),
                 primary_self_emp, spouse_self_emp, _extra_specs)
             _adult_tax = _income_tax_by_adult(
                 cfg, _income_by_role, _loan_by_role, year_brackets,
@@ -3493,6 +3562,7 @@ class FamilySimulation:
             result.cca_claimed = _total_cca
             result.rental_ucc = _rental_ucc
             state.jurisdiction_state.setdefault('canada', {})['rental_ucc'] = _rental_ucc
+            _set_moving_carry_forward(state, _moving_balances)
             # Issue #697 (bite 6): surface the STR (Airbnb) facts (see
             # simulate_year's identical block). Inert for a household with no STR.
             result.str_business_income, result.gst_hst_registration_required = (
