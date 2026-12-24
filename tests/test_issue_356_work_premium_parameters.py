@@ -101,7 +101,8 @@ class TestTheCreditActuallyComputesForThoseYears:
         """The CFFP's 2024 reference case: a person alone with 25,000 of
         employment income and a Quebec net income of 20,905 receives 295.
 
-        This is the case that pins the ORDER and the rates: the premium is the
+        This is the case that pins the ORDER and the reduction rate (the growth
+        rate is pinned by the phase-in case below): the premium is the
         maximum (1,152.34, reached because 11.6% of the 22,600 of work income
         above the 2,400 exclusion exceeds it) less 10% of the net income above
         the one-adult threshold 12,334 -> 1,152.34 - 857.10 = 295.24.
