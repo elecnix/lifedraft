@@ -199,20 +199,23 @@ def test_break_even_and_every_scenario_keep_their_own_plan(evaluated, run, under
 
     assert {overlay.label for overlay, _, _ in evaluated} == set(plans)
     if under_test == "mortgage_rate":
-        # One swept rate per plan, and the rest from the break-even searches.
-        assert len(evaluated) > len(plans)
+        # One swept rate per plan, and the rest from its break-even search.
+        labels = [overlay.label for overlay, _, _ in evaluated]
+        assert all(labels.count(label) > 1 for label in plans)
     for overlay, strategy, _ in evaluated:
         chosen, chosen_strategy = plans[overlay.label]
         assert _differences(chosen, overlay, under_test) == {}
         assert strategy == chosen_strategy
 
 
-def test_return_sweep_rows_name_the_return_and_the_plan():
+def test_return_sweep_tests_the_returns_it_names():
     household = _household()
-    (swept,) = simulate.run_sensitivity(
-        household, [_row(household)], ANCHORS, return_range=[0.04])
-    assert swept["label"] == "r=4% | Chosen plan"
-    assert swept["sensitivity_return"] == 0.04
+    swept = simulate.run_sensitivity(
+        household, [_row(household)], ANCHORS, return_range=[0.04, 0.08])
+    assert [r["label"] for r in swept] == ["r=4% | Chosen plan", "r=8% | Chosen plan"]
+    assert [r["sensitivity_return"] for r in swept] == [0.04, 0.08]
+    assert [r["candidate"].overlay.investment_return for r in swept] == [0.04, 0.08]
+    assert swept[0]["net_benefit"] < swept[1]["net_benefit"]
 
 
 @pytest.mark.parametrize("run", [
@@ -346,6 +349,16 @@ def test_optimize_rows_carry_the_plan_the_optimizer_scored(refinances, loan):
         for name in ("mortgage_balance", "mortgage_rate", "cash_out",
                      "margin_available", "amortization_years"):
             assert getattr(derived, name) == pytest.approx(getattr(expected, name)), name
+
+
+def test_optimize_rows_carry_their_own_choices():
+    rows, _ = simulate.run_scipy_optimization(
+        _household(), {"strategy": [CHOSEN_STRATEGY], "sm_options": [True, False],
+                       "deduct_later_options": [True, False]})
+    choices = [(r["candidate"].overlay.use_readvanceable,
+                r["candidate"].overlay.deduct_later) for r in rows]
+    assert choices == [(True, True), (True, False), (False, True), (False, False)]
+    assert choices == [(r["use_readvanceable"], r["deduct_later"]) for r in rows]
 
 
 def test_optimize_rows_are_swept_as_themselves(evaluated):
