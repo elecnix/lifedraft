@@ -156,8 +156,8 @@ class TestOutputPlugins(unittest.TestCase):
         self.assertIn("## Top 2 Scenarios", output)
         # GFM table structure (header separator row) is present.
         self.assertIn("| --- |", output)
-        # The scenario label reaches the table verbatim.
-        self.assertIn("No Refinance | Yes (Readvanceable) | No", output)
+        # The scenario label fills one cell: its bars are escaped, or they would add cells.
+        self.assertIn(r"No Refinance \| Yes (Readvanceable) \| No", output)
         # The "Best per category" label is DERIVED (issue #789 / DP#9), so it
         # uses the space-joined form, not a pass-through of a stale row label.
         self.assertIn("Maximum Refinance (80%) Yes (Readvanceable) No", output)
@@ -169,6 +169,26 @@ class TestOutputPlugins(unittest.TestCase):
         output = MarkdownReport(results, self.cfg, title="YBY").render()
         self.assertIn("## Year-by-Year Breakdown", output)
         self.assertIn("### Balances", output)
+
+    def test_markdown_year_by_year_heading_shows_the_label_as_typed(self):
+        """A label may hold characters that Markdown reads as formatting."""
+        results, _ = self._results_with_series()
+        results[0]['label'] = "<b> _Plan_ #"
+        output = MarkdownReport(results, self.cfg, title="YBY").render()
+        self.assertIn(r"#1 Scenario: &lt;b> \_Plan\_ \#", output)
+
+    def test_markdown_schedule_keeps_each_text_on_one_line(self):
+        """The schedule is a code block, which a line of three backticks would end."""
+        results = [dict(self.results[0], label="Plan\n```\nB", deduction_schedule={
+            'primary': {
+                'contributions': [{'id': "c\n```\nd", 'year': 2026, 'amount': 5_000.0,
+                                   'deduct_from_year': 2026, 'claims': []}],
+                'opening_undeducted': 0.0, 'floor': None, 'best': None,
+                'as_declared': {'tax_saved': 0.0}, 'savings_flow_rrsp': 0.0}})]
+        output = MarkdownReport(results, self.cfg, title="S").render()
+        self.assertEqual(output.splitlines().count("```"), 2)
+        self.assertIn("  (#1 scenario: Plan ``` B)", output)
+        self.assertIn("contribution c ``` d: $5,000", output)
 
     def test_markdown_write_to_file(self):
         """write_report(fmt=MARKDOWN, ...) writes a Markdown file (issue #814)."""
