@@ -597,14 +597,10 @@ def apply_sourcing_overlay(property_cfg: dict, structure: Dict) -> dict:
     ALREADY had a cash-out refinance booked on it by ``apply_overlay``.
 
     This is the composition ``apply_structure_overlay`` cannot do. That
-    function re-splits ``mortgage_balance + margin_available`` and books the
-    WHOLE split as ``mortgage_balance`` debt -- correct when the property's
-    combined secured position is entirely drawn, wrong the moment
-    ``apply_overlay`` has just advanced ``cash_out`` and left undrawn room
-    beside it. Composing the two naively books the leftover room as mortgage
-    debt (money from nowhere) and, at ``draw_fraction > 0``, invests the same
-    borrowed dollar twice. Measured on ``schema/example.json``'s own
-    numbers, the naive composition mis-booked $100,000 of debt.
+    function keeps the mortgage as it is and only sizes the line -- correct
+    without a cash-out, wrong once ``apply_overlay`` has put ``cash_out`` on
+    the mortgage: a structure that takes the surplus from the line would still
+    leave it on the mortgage.
 
     The question this DOES answer -- the irreversible notary-day one #849
     opens with -- is **where the surplus comes from at a FIXED registered
