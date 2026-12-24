@@ -62,10 +62,14 @@ def _alone(value):
     if isinstance(value, dict):
         if "joint" in value:
             return "p1"
-        return {key: _alone(item) for key, item in value.items()}
+        kept = {key: _alone(item) for key, item in value.items()}
+        for heir in ("beneficiary", "successor_holder"):
+            if kept.get(heir) == "p2":
+                kept[heir] = None
+        return kept
     if isinstance(value, list):
         kept = [_alone(item) for item in value]
-        return [item for item in kept if '"p2"' not in json.dumps(item)]
+        return [item for item in kept if 'p2"' not in json.dumps(item)]
     return value
 
 
