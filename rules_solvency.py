@@ -890,6 +890,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # position, not the gain with the loss floored away). The negative side
     # is still reported separately in ``solvency_realized_loss`` above.
     ws.solvency_realized_gain = sum(step.realized_gain for step in result.steps)
+    # A loss is not income: it reaches the carry-forward pool through the signed
+    # gain above.
+    ws.solvency_taxable = (max(0.0, ws.solvency_realized_gain)
+                           * ctx.config.capital_gains_inclusion + registered_drawn)
     ws.solvency_liquidations = [
         {'source': step.source, 'gross_drawn': step.gross_drawn,
          'net_proceeds': step.net_proceeds, 'tax': step.tax,

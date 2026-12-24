@@ -73,7 +73,8 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     Reads: ``drawdown_realized_capital_gain`` + ``solvency_realized_gain`` (the
     year's 100%-inclusion realized gain, #754), ``sm_interest_deduction`` (the
     year's booked s.20(1)(c) deductions, half added back -- #142),
-    ``drawdown_taxable`` /
+    ``drawdown_taxable`` / ``heloc_servicing_taxable`` /
+    ``loan_prepayment_taxable`` / ``solvency_taxable`` /
     ``lif_withdrawal`` / government retirement income (already on ws), this
     year's grown employment income off ``ctx``, and the opening minimum-tax
     credit balances (``ctx.amt_credit_opening`` / ``ctx.qc_imr_credit_opening``).
@@ -139,7 +140,8 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # salary were still coming in, wrongly suppressing the very AMT the gain owes.
     # The taxable (50%-included) slice of the drawdown's realized gain already
     # lives inside drawdown_taxable (#754), so it is NOT re-added. The HELOC
-    # servicing sale and the loan prepayment sale (#513) publish theirs apart.
+    # servicing sale, the loan prepayment sale (#513) and the forced sales of the
+    # cash check (#556) publish theirs apart.
     employment_income = 0.0
     if not ctx.primary_retired:
         employment_income += ctx.primary_income_pre
@@ -150,6 +152,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         + ws.drawdown_taxable
         + ws.heloc_servicing_taxable
         + ws.loan_prepayment_taxable
+        + ws.solvency_taxable
         + ws.lif_withdrawal
         + ws.cpp_income
         + ws.oas_income

@@ -907,6 +907,10 @@ class YearWorkingState:
     # not the gain with the loss floored away). The negative side is still
     # reported separately in ``solvency_realized_loss``.
     solvency_realized_gain: float = 0.0
+    # Issue #556: what the forced sales add to the year's taxable income, which
+    # apply_amt counts: the included part of the gain, and every dollar drawn
+    # from a registered account.
+    solvency_taxable: float = 0.0
     solvency_liquidations: list = field(default_factory=list)
     solvency_credit_facility_unrepresentable: bool = False
     solvency_ruined: bool = False
