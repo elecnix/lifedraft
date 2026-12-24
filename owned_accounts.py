@@ -8,8 +8,8 @@ reads ``account.owners``.
 
 - ``each``, ``total`` and ``capacity`` always ask for a ``group``, so an extra
   adult's or a child's money can't be counted as the couple's by accident. Only
-  ``total_without_children`` doesn't. A person's group comes from their role in
-  the config, never from their position in a store.
+  ``couple_total`` doesn't. A person's group comes from their role in the
+  config, never from their position in a store.
 - Room belongs to a person, not to an account. A spousal RRSP contribution uses
   the contributor's RRSP room and lands in the other spouse's account.
 - The methods that change something return a new collection (DP#26).
@@ -20,15 +20,13 @@ Not here: the reserve, the deposit product and the readvance investments, which
 the state holds outside its account stores, and a standalone labour-sponsored
 fund, whose balance the engine doesn't hold at all (#643).
 
-The storage format is unchanged: ``from_state`` reads the existing stores.
+``from_state`` reads the stores and changes none of them.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
-
-from member_config import find_member_by_role
 
 
 class Kind(Enum):
@@ -120,7 +118,7 @@ class OwnedAccounts:
 
         ``config`` says who is in the couple, who is an extra adult, and which
         child each entry of the children's store belongs to: the state records
-        none of it. Without a config only the adults' accounts and the shared
+        none of it. Without a config only the couple's accounts and the shared
         pots are read, no account has a group, and a method that needs one raises."""
         from canada_state_accessors import _canada_fhsa_limits
 
@@ -167,6 +165,10 @@ class OwnedAccounts:
                                 state.non_reg_balance, NonRegTerms(state.non_reg_acb)))
 
         if config is not None:
+            for pid, e in canada.get('extra_adult_accounts', {}).items():
+                for kind in (Kind.RRSP, Kind.TFSA):
+                    add(kind, pid, e[f'{kind.value}_balance'])
+                    limits[pid, kind] = Limits(e[f'{kind.value}_room'])
             stored = canada.get('child_accounts', [])
             if stored and len(stored) != len(config.children):
                 raise ValueError(f'{len(stored)} children have accounts in the state, and the '
@@ -197,11 +199,10 @@ class OwnedAccounts:
     def total(self, group: Group, kind: Optional[Kind] = None) -> float:
         return sum(a.balance for a in self.each(group, kind))
 
-    def total_without_children(self) -> float:
-        """Every adult's accounts and the shared pots. This is the one total that
-        needs no config, because it doesn't tell the couple from an extra adult.
-        For the couple's money, use ``total(Group.COUPLE)``."""
-        return sum(a.balance for a in self._accounts if a.group is not Group.CHILDREN)
+    def couple_total(self) -> float:
+        """``total(Group.COUPLE)`` that also answers without a config: an account
+        read without one has no group, and is the couple's or a shared pot."""
+        return sum(a.balance for a in self._accounts if a.group in (None, Group.COUPLE))
 
     def limits(self, person_id: str, kind: Kind) -> Limits:
         """A spousal RRSP has no room of its own: it answers with the person's
@@ -308,9 +309,8 @@ def _child_id(child: dict, index: int) -> str:
 
 
 def _groups(config) -> Dict[str, Group]:
-    couple = [find_member_by_role(config.family_members, role) for role in ('primary', 'spouse')]
-    people = [(m.get('id', m.get('role')), Group.COUPLE if any(m is c for c in couple)
-               else Group.EXTRA_ADULTS) for m in config.adults()]
+    people = [(m.get('id', m.get('role')), group) for group, members in (
+        (Group.COUPLE, config.couple()), (Group.EXTRA_ADULTS, config.extra_adults())) for m in members]
     people += [(_child_id(child, i), Group.CHILDREN) for i, child in enumerate(config.children)]
     groups = dict(people)
     if len(groups) != len(people):

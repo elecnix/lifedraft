@@ -136,6 +136,11 @@ def _adults(**own):
                            for p, amount in own.items()}}
 
 
+def _extra(**rrsp):
+    return {p: {'rrsp_balance': amount, 'rrsp_room': 1, 'tfsa_balance': 0, 'tfsa_room': 0}
+            for p, amount in rrsp.items()}
+
+
 def _child(base):
     """A child's stored accounts, where no two figures are equal."""
     fields = ('rrsp_balance', 'tfsa_balance', 'fhsa_balance', 'non_reg_balance', 'non_reg_acb',
@@ -147,7 +152,8 @@ def test_an_extra_adult_and_a_child_are_never_counted_with_the_couple():
     config = SimulationConfig(
         family_members=[*COUPLE_CONFIG.family_members, {'id': 'p3', 'role': 'adult'}],
         children=[{'id': 'c1'}, {'id': 'c2'}])
-    state = _stores(**_adults(p1=100, p2=200, p3=4_000), child_accounts=[_child(10), _child(50)])
+    state = _stores(**_adults(p1=100, p2=200), extra_adult_accounts=_extra(p3=4_000),
+                    child_accounts=[_child(10), _child(50)])
     accounts = OwnedAccounts.from_state(state, config)
     assert accounts.total(COUPLE) == 300
     assert accounts.total(EXTRA) == 4_000
@@ -156,15 +162,15 @@ def test_an_extra_adult_and_a_child_are_never_counted_with_the_couple():
     assert accounts.each(CHILDREN, Kind.NON_REG)[1].terms.cost_base == 54
     assert (accounts.limits('c2', Kind.TFSA).room, accounts.limits('c2', Kind.FHSA)) == (
         56, Limits(room=57, lifetime_limit=58))
-    # The household's own total has always had the extra adults, not the children.
-    assert state.total_assets() == 4_300
-    assert accounts.total_without_children() == 4_300
+    # The household's own total has neither the extra adults (#647) nor the children.
+    assert state.total_assets() == accounts.couple_total() == 300
 
 
 def test_an_adult_is_not_the_spouse_because_they_come_second():
     config = SimulationConfig(family_members=[
         {'id': 'p1', 'role': 'primary'}, {'id': 'p3', 'role': 'adult'}])
-    accounts = OwnedAccounts.from_state(_stores(**_adults(p1=100, p3=4_000)), config)
+    accounts = OwnedAccounts.from_state(
+        _stores(**_adults(p1=100), extra_adult_accounts=_extra(p3=4_000)), config)
     assert (accounts.total(COUPLE), accounts.total(EXTRA)) == (100, 4_000)
 
 

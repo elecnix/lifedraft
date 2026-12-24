@@ -8,6 +8,8 @@ from #699, in canonical adult order (primary first). Same seam pattern as the
 RRSP store (Step 2). For two adults it holds exactly the same money, so this is
 a pure representation change (the golden invariant guards behaviour).
 """
+import pytest
+
 from countries.canada.adapter import CanadaAdapter
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
@@ -99,27 +101,15 @@ def test_emergency_reserve_held_in_tfsa_reads_and_carves_the_store():
     assert canada['adult_tfsa']['spouse']['balance'] == 50_000
 
 
-def test_rebuild_carries_a_third_adult_forward_as_a_fresh_copy():
-    """The two-slot WorkingState compute only drives adults 0 and 1; any further
-    adult in the store (admitted only at Step 8/#698) must be carried forward
-    unchanged by ``rebuild_adult_tfsa`` -- and as a FRESH dict, never the prior
-    entry mutated in place (the writeback contract). Exercises the else branch
-    that no two-adult household reaches."""
-    third = {'balance': 42_000.0, 'room': 7_000.0}
-    prior = {
-        'primary': {'balance': 40_000.0, 'room': 20_000.0},
-        'spouse': {'balance': 60_000.0, 'room': 30_000.0},
-        'child_a': third,
-    }
-    new_store = rebuild_adult_tfsa(
-        prior, primary_balance=44_000.0, primary_room=21_000.0,
-        spouse_balance=66_000.0, spouse_room=31_000.0)
-    # slots 0/1 take the fresh WorkingState scalars; the third adult is carried
-    # forward with the same money but as a new object (not aliased to `third`).
-    assert new_store['primary'] == {'balance': 44_000.0, 'room': 21_000.0}
-    assert new_store['spouse'] == {'balance': 66_000.0, 'room': 31_000.0}
-    assert new_store['child_a'] == third
-    assert new_store['child_a'] is not third
+def test_rebuild_refuses_a_third_adult():
+    """The second entry is read as the spouse's, so any other adult has a store of
+    their own (#664). One found here would lose the year's result."""
+    entry = {'balance': 1.0, 'room': 1.0}
+    with pytest.raises(ValueError, match="'third'"):
+        rebuild_adult_tfsa(
+            {'primary': entry, 'spouse': entry, 'third': entry},
+            primary_balance=2.0, primary_room=2.0,
+            spouse_balance=3.0, spouse_room=3.0)
 
 
 # NOTE (#700 Step 4): the 'fhsa' reserve-carve moved from the removed flat

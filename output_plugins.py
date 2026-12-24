@@ -1613,8 +1613,8 @@ class HtmlReport(OutputReport):
         child_rows = family.rows('children') if family.has('children') else []
         primary = member_rows[0] if member_rows else Fields(
             {}, report=report, where='family.members[<primary>] [not declared]')
-        spouse = member_rows[1] if len(member_rows) > 1 else Fields(
-            {}, report=report, where='family.members[<spouse>] [not declared]')
+        spouse = next((m for m in member_rows if m.raw().get('role') == 'spouse'), Fields(
+            {}, report=report, where='family.members[<spouse>] [not declared]'))
 
         # Annual savings from the contract's declared rate (DP#13: no hardcoded
         # default). Issue #483: the pre-fix 20% was a reporter's opinion, not the

@@ -546,8 +546,8 @@ def apply_adult_first_home_purchases(prior_adult_hbp: dict,
     their own $60k. The down payment lands in the household non-registered cash
     (all three pots are counted in ``total_assets``, so net worth is conserved).
 
-    Pure (DP#26): mutates nothing. ``adult_ids`` is the adult member ids in
-    canonical order (primary first); its index is the RRSP slot. ``rrsp_by_slot``
+    Pure (DP#26): mutates nothing. ``adult_ids`` is the couple's ids,
+    primary first; its index is the RRSP slot. ``rrsp_by_slot``
     is ``{0: primary_own, 1: spouse_own}``. ``prior_adult_hbp`` is
     ``{buyer_id: {'slot': int, ...hbp record...}}`` carried from the prior year.
     Returns ``(fhsa_balance, rrsp_by_slot, non_reg_balance, non_reg_acb,
@@ -594,15 +594,16 @@ def apply_adult_first_home_purchases(prior_adult_hbp: dict,
             new_adult_hbp, fhsa_closed)
 
 
-def step_extra_adult_accounts(prior_adult_rrsp: dict, prior_adult_tfsa: dict,
+def step_extra_adult_accounts(prior_accounts: dict,
                               extra_specs: list, investment_return: float,
                               rrsp_annual_limit: float,
                               tfsa_annual_limit: float) -> list:
     """Grow each ADDITIONAL accumulating adult's OWN RRSP/TFSA by one projection
     year (issue #899 part a).
 
-    ``extra_specs`` is one dict per adult beyond the primary couple (the store
-    slots >= 2)::
+    ``prior_accounts`` is ``canada['extra_adult_accounts']``, by person id. An
+    adult without an entry there raises: opening them at 0 would lose their money
+    (#664). ``extra_specs`` is one dict per adult beyond the primary couple::
 
         {'id': <stable entity id>, 'earned_income': float, 'savings': float}
 
@@ -634,12 +635,11 @@ def step_extra_adult_accounts(prior_adult_rrsp: dict, prior_adult_tfsa: dict,
     out = []
     for spec in extra_specs:
         aid = spec['id']
-        rrsp_e = prior_adult_rrsp.get(aid, {})
-        tfsa_e = prior_adult_tfsa.get(aid, {})
-        rrsp_bal = rrsp_e.get('own', 0.0)
-        rrsp_room = rrsp_e.get('own_room', 0.0)
-        tfsa_bal = tfsa_e.get('balance', 0.0)
-        tfsa_room = tfsa_e.get('room', 0.0)
+        if aid not in prior_accounts:
+            raise ValueError(f'extra_adult_accounts has no entry for {aid!r}, who is an extra adult')
+        prior = prior_accounts[aid]
+        rrsp_bal, rrsp_room = prior['rrsp_balance'], prior['rrsp_room']
+        tfsa_bal, tfsa_room = prior['tfsa_balance'], prior['tfsa_room']
         savings = max(0.0, spec['savings'])
         rrsp_contrib = min(savings, rrsp_room, rrsp_annual_limit)
         savings -= rrsp_contrib
@@ -1258,26 +1258,31 @@ class SimState:
                 'room': spouse.get('tfsa_room_accumulated', 0),
             }
 
-        # Issue #899 (part a): seed each ADDITIONAL accumulating adult (beyond
-        # the primary couple) into the per-adult RRSP/TFSA stores as slots >= 2.
+        # Issue #899 (part a): open the accounts of each ADDITIONAL accumulating
+        # adult. They have a store of their own (#664): the rules read the second
+        # entry of adult_rrsp and adult_tfsa as the spouse's, and a household
+        # without a spouse would hand them an extra adult's money.
         # These adults are admitted by input_contract only when they are pure
         # accumulators across the horizon (retired/benefit-drawing extras are
         # refused to #901), so only their OWN RRSP/TFSA opening balances + room
         # are seeded here -- no spousal-annuitant / FHSA / LIRA / LIF slot, which
         # the accumulation-only compute (step_extra_adult_accounts) does not
-        # drive. For a two-adult household config.adults()[2:] is empty, so this
-        # loop never runs and the stores are byte-identical to the pre-#899 seed.
-        for extra in config.adults()[2:]:
-            _xid = extra.get('id', extra.get('role'))
-            adult_rrsp[_xid] = {
-                'own': extra.get('rrsp_balance', 0),
-                'own_room': extra.get('rrsp_room_accumulated', 0),
-                'spousal_as_annuitant': 0.0,
-            }
-            adult_tfsa[_xid] = {
-                'balance': extra.get('tfsa_balance', 0),
-                'room': extra.get('tfsa_room_accumulated', 0),
-            }
+        # drive.
+        extra_adult_accounts = {
+            extra.get('id', extra.get('role')): {
+                'rrsp_balance': extra.get('rrsp_balance', 0),
+                'rrsp_room': extra.get('rrsp_room_accumulated', 0),
+                'tfsa_balance': extra.get('tfsa_balance', 0),
+                'tfsa_room': extra.get('tfsa_room_accumulated', 0),
+            } for extra in config.extra_adults()}
+        # The purchase step takes the couple and the child step the children, so
+        # any other buyer would be ignored in silence.
+        buyers = {m.get('id', m.get('role')) for m in config.couple()} | {
+            child.get('id') for child in config.children}
+        for purchase in config.first_home_purchases:
+            if purchase['buyer'] not in buyers:
+                raise ValueError(f"first_home_purchases: {purchase['buyer']!r} is neither the "
+                                 'primary, the spouse nor a child')
 
         # Issue #700/#643/#704: seed the per-adult FHSA / LIRA / LIF stores.
         #
@@ -1342,6 +1347,7 @@ class SimState:
         canada_state.update({
             'adult_rrsp': adult_rrsp,
             'adult_tfsa': adult_tfsa,
+            'extra_adult_accounts': extra_adult_accounts,
             'resp_balances': resp_balances,
             'resp_contributions': resp_contributions,
             'resp_cesg': resp_cesg,
@@ -1566,9 +1572,10 @@ class SimState:
         """
         canada = self.jurisdiction_state.get('canada', {})
         return (
-            # Issue #602: every adult's accounts and the shared pots. The
-            # children's own accounts are not in the household's total.
-            OwnedAccounts.from_state(self).total_without_children() +
+            # Issue #602: the couple's accounts and the shared pots, as in the
+            # yearly results. An extra adult's (#647) and a child's own accounts
+            # are not in the household's total.
+            OwnedAccounts.from_state(self).couple_total() +
             canada.get('sm_investment_balance', 0) +
             self.emergency_reserve_balance +
             # Issue #936: the deposit-product balance, counted here exactly ONCE.
@@ -1765,9 +1772,8 @@ def _seed_undeducted_rrsp_ledger(config: SimulationConfig) -> list:
         if amount > 0:
             ledger.extend(_undeducted_seed_entries(
                 config, member, amount, role))
-    for extra in config.adults():
-        if (extra.get('role') not in ('primary', 'spouse')
-                and 'rrsp_undeducted_contributions' in extra):
+    for extra in config.extra_adults():
+        if 'rrsp_undeducted_contributions' in extra:
             raise ValueError(
                 f"Adult {extra.get('id', extra.get('role'))!r} declares "
                 f"rrsp_undeducted_contributions, but the RRSP deduction ledger "
@@ -2199,11 +2205,10 @@ class YearInputs:
     # child's liability (DP#18). None -> no loans; loan_funded_principal stays 0.
     child_loan_amounts: Optional[list] = None
     # Issue #899 (part a): the precomputed end-of-year OWN RRSP/TFSA for each
-    # ADDITIONAL accumulating adult (store slots >= 2), one dict per extra adult
+    # ADDITIONAL accumulating adult, one dict per extra adult
     # from step_extra_adult_accounts (the prologue computes it where income/tax/
     # brackets are available). None/[] for a two-adult household -> nothing is
-    # written back over the carried-forward slots -> byte-identical (the golden
-    # invariant reads the two-slot YearResult total, not the store).
+    # written back (the golden invariant reads the two-slot YearResult total).
     extra_adult_accounts: Optional[list] = None
     # epic #795 bite 3 (DP#26): inputs for the registered `tuition_credit`
     # rule. The prologue used to compute the tuition credit inline (own
@@ -2516,7 +2521,9 @@ def simulate_year_pure(
     # The child fold (below) handles a CHILD buyer; the two share the same
     # per-account step (DP#9). Absent any declared adult purchase AND any carried
     # HBP (the golden household) this leaves every ws pot UNTOUCHED (DP#32).
-    _adult_ids = [a.get('id', a.get('role')) for a in config.adults()]
+    # The couple only: the position is the RRSP slot, and slot 1 is the spouse's
+    # (#664). SimState.initial refuses any other adult as a buyer.
+    _adult_ids = [a.get('id', a.get('role')) for a in config.couple()]
     _prior_adult_hbp = _prior_c.get('adult_hbp', {})
     if config.first_home_purchases or _prior_adult_hbp:
         (ws.new_fhsa_bal, _rrsp_by_slot, ws.new_nonreg_bal, ws.new_nonreg_acb,
@@ -2700,25 +2707,13 @@ def simulate_year_pure(
             new_canada['child_accounts'], config.children,
             config.first_home_purchases, cal_year)
 
-    # ── Issue #899 (part a): write each ADDITIONAL accumulating adult's OWN
-    # end-of-year RRSP/TFSA into the per-adult store (slots >= 2) ──
-    # rebuild_adult_rrsp/tfsa above carried these slots FORWARD at their opening
-    # balances (the two-slot compute drives only slots 0/1); the prologue's
-    # precomputed accumulation (each adult's OWN after-tax income -> their OWN
-    # RRSP/TFSA, grown -- step_extra_adult_accounts) replaces them here. None/
-    # empty for a two-adult household -> no store write -> byte-identical.
+    # ── Issue #899 (part a): each ADDITIONAL accumulating adult's OWN end-of-year
+    # RRSP/TFSA, which the prologue computed (step_extra_adult_accounts) ──
     if extra_adult_accounts:
-        _rrsp_store = dict(new_canada['adult_rrsp'])
-        _tfsa_store = dict(new_canada['adult_tfsa'])
-        for _e in extra_adult_accounts:
-            _aid = _e['id']
-            _rrsp_store[_aid] = {'own': _e['rrsp_balance'],
-                                 'own_room': _e['rrsp_room'],
-                                 'spousal_as_annuitant': 0.0}
-            _tfsa_store[_aid] = {'balance': _e['tfsa_balance'],
-                                 'room': _e['tfsa_room']}
-        new_canada['adult_rrsp'] = _rrsp_store
-        new_canada['adult_tfsa'] = _tfsa_store
+        new_canada['extra_adult_accounts'] = {
+            e['id']: {field: e[field] for field in (
+                'rrsp_balance', 'rrsp_room', 'tfsa_balance', 'tfsa_room')}
+            for e in extra_adult_accounts}
 
     # ── Issue #747: persist the closing minimum-tax credit balances ──
     # The `amt` rule wrote the surviving AMT / Quebec-IMR credits (after this

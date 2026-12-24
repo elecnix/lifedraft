@@ -704,8 +704,8 @@ class YearResult:
     child_accounts: List[Dict] = field(default_factory=list)
 
     # Issue #899 (part a): end-of-year snapshot of each ADDITIONAL accumulating
-    # adult's OWN RRSP/TFSA (the adults beyond the primary couple -- slots >= 2
-    # of the per-adult stores). One dict per extra adult, keyed by the same
+    # adult's OWN RRSP/TFSA (the adults beyond the primary couple, from
+    # canada['extra_adult_accounts']). One dict per extra adult, keyed by the same
     # stable entity id the storage layer uses. Threaded here as REPORTING data,
     # mirroring child_accounts: NOT summed into the two-slot total_assets (so a
     # two-adult household carries an empty list here and every existing objective

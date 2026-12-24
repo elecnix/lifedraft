@@ -1461,7 +1461,7 @@ def _income_tax_by_adult(config, income_by_role, loan_by_role, brackets, *,
 def _extra_adult_specs(cfg, sim_year: int, salary_growth: float, year: int, *,
                        tax_year: int, provider) -> list:
     """Issue #899 (part a): for each ADDITIONAL accumulating adult (the adults
-    beyond the primary couple -- ``config.adults()[2:]``), the year's income,
+    beyond the primary couple -- ``config.extra_adults()``), the year's income,
     its earned-income component (RRSP-room base), the individually-computed tax
     (Canada has no joint filing), and the OWN after-tax savings available to
     invest this year.
@@ -1477,7 +1477,7 @@ def _extra_adult_specs(cfg, sim_year: int, salary_growth: float, year: int, *,
     pre-retirement grown employment figure -- no drawdown path.
     """
     specs = []
-    for adult in cfg.adults()[2:]:
+    for adult in cfg.extra_adults():
         adult_year = _member_year_income(
             adult.get('gross_income', 0.0), adult, sim_year, salary_growth, year)
         income, earned = adult_year.income, adult_year.earned
@@ -2213,12 +2213,12 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
 
     # Issue #899 (part a): grow each additional accumulating adult's OWN
     # RRSP/TFSA from their OWN after-tax savings (computed above) against the
-    # opening per-adult store slots (>= 2). Empty for a two-adult household ->
+    # opening ``extra_adult_accounts`` store (#664). Empty for a two-adult household ->
     # nothing is written back inside simulate_year_pure -> byte-identical.
     from simulation_state import step_extra_adult_accounts as _step_extra_adults
     _opening_canada = state.jurisdiction_state.get('canada', {})
     extra_adult_accounts = _step_extra_adults(
-        _opening_canada.get('adult_rrsp', {}), _opening_canada.get('adult_tfsa', {}),
+        _opening_canada.get('extra_adult_accounts', {}),
         _extra_specs, ctx.return_model.return_for_year(year), rrsp_limit, tfsa_limit)
 
     result, next_state = simulate_year_pure(
@@ -3385,7 +3385,7 @@ class FamilySimulation:
             from simulation_state import step_extra_adult_accounts as _step_extra_adults
             _opening_canada = state.jurisdiction_state.get('canada', {})
             extra_adult_accounts = _step_extra_adults(
-                _opening_canada.get('adult_rrsp', {}), _opening_canada.get('adult_tfsa', {}),
+                _opening_canada.get('extra_adult_accounts', {}),
                 _extra_specs, inv_return, rrsp_limit, tfsa_limit)
 
             result, state = simulate_year_pure(
