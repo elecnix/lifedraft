@@ -219,7 +219,7 @@ from simulation import FamilySimulation, SimulationConfig  # noqa: E402
 
 
 def _simulate(time_step, moves=None, *, income=50_000, segments=None,
-              retirement_age=95, role='primary', budget=True, lump_sum=0.0,
+              retirement_age=95, role='primary', budget=10_000, lump_sum=0.0,
               rrsp_room=0.0):
     """Five flat years of one Quebec worker; the living costs are declared so
     ``after_tax_income`` -- what every solvency decision reads -- is filled."""
@@ -241,7 +241,8 @@ def _simulate(time_step, moves=None, *, income=50_000, segments=None,
                         'start_year': 2026, 'frozen_brackets': True,
                         'time_step': time_step},
         'savings': {'rate': 0.0},
-        **({'household_budget': {'living_costs': 10_000}} if budget else {}),
+        **({} if budget is None else
+           {'household_budget': {'living_costs': budget}}),
         'property': {'house_value': 0, 'mortgage_balance': 0,
                      'mortgage_rate': 0.0, 'ltv_max': 0.80,
                      'current_payment_monthly': 0, 'amortization_years': 25,
@@ -329,16 +330,31 @@ class TestTheProjectionDeductsIt:
     def test_a_move_without_a_budget_is_refused(self, time_step):
         """Without living costs the engine keeps no after-tax income, so the
         tax saved would reach nothing."""
-        with pytest.raises(ValueError, match='household_budget.living_costs'):
-            _simulate(time_step, [{'year': 2026, 'amount': 1_500}], budget=False)
+        for budget in (None, 0):
+            with pytest.raises(
+                    ValueError, match='household_budget.annual_living_costs'):
+                _simulate(time_step, [{'year': 2026, 'amount': 1_500}],
+                          budget=budget)
+
+    def test_a_very_large_move_owes_minimum_tax(self, time_step):
+        """450,000 less a 400,000 move is taxed like 50,000, but half the
+        deduction returns to the minimum-tax base: 250,000 is above the
+        exemption, 50,000 would not be."""
+        move = [{'year': 2026, 'amount': 400_000}]
+        _, plain = _simulate(time_step, income=450_000)
+        _, moved = _simulate(time_step, move, income=450_000)
+        assert plain[0].amt_surcharge == 0
+        assert moved[0].amt_surcharge > 0
+        assert moved[1].amt_surcharge == 0
 
 
-def test_the_monthly_lump_sum_refund_sees_the_deduction():
+@pytest.mark.parametrize('role', ['primary', 'spouse'])
+def test_the_monthly_lump_sum_refund_sees_the_deduction(role):
     """The RRSP refund on a year-0 lump sum is valued on the income the move
     leaves: 50,000 less 45,000 cannot save the tax of a full deduction."""
     def refund(moves):
         _, results = _simulate('monthly', moves, lump_sum=20_000,
-                               rrsp_room=20_000)
+                               rrsp_room=20_000, role=role)
         return results[0].total_assets
     assert refund([{'year': 2026, 'amount': 45_000}]) < refund(None)
 
@@ -388,3 +404,25 @@ def test_the_step_does_not_change_the_state_it_was_given():
     assert opening.jurisdiction_state['canada'][
         'moving_expense_carry_forward'] == {'primary': 500.0}
     assert 'moving_expense_carry_forward' not in closing.jurisdiction_state['canada']
+
+
+@pytest.mark.parametrize('mode', ['grid', 'dp', 'monte_carlo', 'scipy'])
+def test_every_optimizer_refuses_a_move_it_would_never_deduct(mode):
+    """Two of them score a failed run as -inf, which would hide the refusal."""
+    from dp_optimizer import DPOptimizer
+    from monte_carlo_optimizer import MonteCarloOptimizer
+    from optimizer import Optimizer
+    from scipy_optimizer import ScipyOptimizer
+    from countries.canada.strategies import STRATEGY_BALANCED
+    sim, _ = _simulate('yearly')
+    config = sim.config
+    config.family_members[0]['moving_expenses'] = [{'year': 2050, 'amount': 1_500}]
+    with pytest.raises(ValueError, match='moving_expenses.*2026-2030'):
+        if mode == 'grid':
+            Optimizer(config)._run_simulation(config, STRATEGY_BALANCED, False, False)
+        elif mode == 'dp':
+            DPOptimizer(config).optimize([STRATEGY_BALANCED])
+        elif mode == 'monte_carlo':
+            MonteCarloOptimizer(config, n_simulations=1).optimize([STRATEGY_BALANCED])
+        else:
+            ScipyOptimizer(config).optimize([STRATEGY_BALANCED])

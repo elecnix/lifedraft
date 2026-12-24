@@ -2406,7 +2406,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     next_state.jurisdiction_state.setdefault('canada', {})['rental_ucc'] = _rental_ucc
     _set_moving_carry_forward(next_state, _moving_balances)
     result.moving_expenses_deducted = _p_move_ded + _s_move_ded
-    result.moving_expenses_carried = sum(_moving_balances.values())
+    result.moving_expenses_carried = sum(_moving_balances.values(), 0.0)
     # Issue #697 (epic #690 bite 6): surface the SHORT-TERM-rental (Airbnb)
     # facts. `str_business_income` is the STR subset of `net_rental_income`
     # (business income, ITA s.9); `gst_hst_registration_required` is True when
@@ -3585,7 +3585,7 @@ class FamilySimulation:
             state.jurisdiction_state.setdefault('canada', {})['rental_ucc'] = _rental_ucc
             _set_moving_carry_forward(state, _moving_balances)
             result.moving_expenses_deducted = _p_move_ded + _s_move_ded
-            result.moving_expenses_carried = sum(_moving_balances.values())
+            result.moving_expenses_carried = sum(_moving_balances.values(), 0.0)
             # Issue #697 (bite 6): surface the STR (Airbnb) facts (see
             # simulate_year's identical block). Inert for a household with no STR.
             result.str_business_income, result.gst_hst_registration_required = (
