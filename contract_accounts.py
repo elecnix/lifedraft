@@ -249,6 +249,7 @@ def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
         kind = acc["kind"]
         if kind not in _GROWTH_POT_KINDS:
             continue
+        kind = _POT_OF_KIND.get(kind, kind)
         amount = acc["balance"]["amount"]
         kind_totals[kind] = kind_totals.get(kind, 0.0) + amount
         # Issue #826 (DP#7/#10/#12/#13): a product flag resolves the
@@ -313,15 +314,15 @@ def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
             non_flagged_ids.setdefault(kind, []).append(acc["id"])
         mfee = acc.get("management_fee")
         if mfee is not None:
-            g = mgmt_fee.setdefault(kind, {"_balance": 0.0,
-                                           "_weighted_sum": 0.0,
-                                           "_max": 0.0})
+            g = mgmt_fee.setdefault(acc["kind"], {"_balance": 0.0,
+                                                  "_weighted_sum": 0.0,
+                                                  "_max": 0.0})
             g["_balance"] += amount
             g["_weighted_sum"] += amount * mfee
             if mfee > g["_max"]:
                 g["_max"] = mfee
         else:
-            has_non_mgmt[kind] = True
+            has_non_mgmt[acc["kind"]] = True
         lu = acc.get("locked_until")
         if lu is None and product_rules is not None:
             lu = product_rules.locked_until
@@ -334,7 +335,7 @@ def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
             owner = people.get(owner_id) if owner_id else None
             if owner is None:
                 raise ContractAdaptationError(
-                    f"Account {acc['id']!r} (kind={kind}) declares "
+                    f"Account {acc['id']!r} (kind={acc['kind']}) declares "
                     f"locked_until but its owner {owner_id!r} is not in the "
                     f"document's people -- the unlock AGE cannot be computed "
                     f"without a birth date (DP#1/DP#32, issue #823)."
@@ -342,7 +343,7 @@ def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
             birth_date = owner.get("birth_date")
             if not birth_date:
                 raise ContractAdaptationError(
-                    f"Account {acc['id']!r} (kind={kind}) declares "
+                    f"Account {acc['id']!r} (kind={acc['kind']}) declares "
                     f"locked_until but its owner {owner_id!r} has no "
                     f"birth_date -- the unlock AGE cannot be computed from "
                     f"a missing birth date (DP#1/DP#32, issue #823)."
@@ -456,15 +457,23 @@ def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
             "mer_mixed_pot": mer_mixed_pot}
 
 
+#: Issue #671: the engine holds one locked-in pot, so a LIRA, a LIF, and a LIRA
+#: that becomes a LIF share one key for the facts declared on them, except the
+#: management fee (#658).
+_LOCKED_IN_POT = "lira"
+_POT_OF_KIND = {"lif": _LOCKED_IN_POT}
+
+
 #: Issue #917: the registered kinds whose composition the engine reads back --
 #: exactly the pots PortfolioConfig.registered_wht_drag (#641/#912) and the
 #: asset-location optimizer (#473) act on. non_reg is threaded by its own block
 #: (its composition reaches the engine through the non-reg after-tax path).
+#: A LIF is in the lira pot (#671).
 #: Issue #912 added fhsa/lira/lif: registered_wht_drag now reads their holdings
 #: and the fhsa/lira_lif growth rules subtract the resulting WHT drag, so
 #: threading their composition here lands on a read key (no longer a dead write,
 #: DP#18).
-_REGISTERED_COMPOSITION_KINDS = ("rrsp", "tfsa", "fhsa", "lira", "lif")
+_REGISTERED_COMPOSITION_KINDS = ("rrsp", "tfsa", "fhsa", "lira")
 
 
 def _blend_registered_holdings(accs: List[Dict]) -> List[Dict]:
@@ -504,10 +513,14 @@ def _registered_composition_accounts(doc: Dict, products: Dict) -> Dict[str, Dic
     """
     accounts_in: Dict[str, Dict] = {}
     for kind in _REGISTERED_COMPOSITION_KINDS:
-        accs = [a for a in doc.get("accounts", [])
-                if a["kind"] == kind and a.get("holdings")]
-        if not accs:
+        pot = [a for a in doc.get("accounts", [])
+               if _POT_OF_KIND.get(a["kind"], a["kind"]) == kind]
+        declared = [a for a in pot if a.get("holdings")]
+        if not declared:
             continue
+        # Issue #671: a LIRA that declares no holdings still counts in the
+        # balance the holdings of a LIF are weighed against, and the reverse.
+        accs = pot if kind == _LOCKED_IN_POT else declared
         accounts_in[kind] = {"holdings": _blend_registered_holdings(accs)}
     if not accounts_in:
         return {}
