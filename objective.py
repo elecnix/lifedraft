@@ -1117,23 +1117,18 @@ _SUCCESS_TOL = 1e-6
 
 
 def _probability_success(results: List[YearResult], cfg: Dict) -> float:
-    """Per-path success indicator: 1.0 if the plan met every declared target
-    across the horizon, 0.0 otherwise.
+    """Per-path success indicator: 1.0 if the plan paid for every declared
+    target across the horizon, 0.0 otherwise.
 
-    Issue #728 (DP#22): "probability the plan meets its targets." A plan year
-    FAILS its targets if either shortfall fired:
+    Issue #728 (DP#22): "probability the plan meets its targets." A year fails
+    when something stays UNPAID, not when savings or credit had to pay it:
 
-      - ``drawdown_shortfall`` (> 0): the retirement drawdown could not fund
-        the declared ``drawdown_net_target`` spending need because every
-        drawable account was exhausted (issue #707). A year with no drawdown
-        requested (``drawdown_net_target`` ≈ 0) has ``drawdown_shortfall`` ≈ 0
-        and is NOT a failure -- the household declared no spending need that
-        year.
-      - ``solvency_shortfall`` (> 0): the cash-flow identity
-        ``after_tax_income + drawdown_net_delivered >= debt_service +
-        living_costs + contributions`` was breached (issue #679). A year the
-        solvency rule did not run (no living costs and no other bill to check
-        -- DP#16) has ``solvency_shortfall`` ≈ 0 and is NOT a failure.
+      - In a year that the cash check ran (``solvency_engaged``, issue #679), it
+        looked at every bill, the retirement spending target included. The year
+        fails when ``solvency_covered`` is less than ``solvency_shortfall``.
+      - In any other year, only the retirement withdrawal can show a miss. The
+        year fails when ``drawdown_shortfall`` is positive, because every account
+        it could draw on was empty (issue #707).
 
     The plan SUCCEEDS iff NO year failed. This is a per-path binary -- the
     deterministic GridOptimizer scores a scenario 1.0 or 0.0, and
@@ -1152,7 +1147,10 @@ def _probability_success(results: List[YearResult], cfg: Dict) -> float:
     or ``max_net_benefit`` to rank a target-less household.
     """
     for r in results:
-        if r.drawdown_shortfall > _SUCCESS_TOL or r.solvency_shortfall > _SUCCESS_TOL:
+        unpaid = r.solvency_shortfall - r.solvency_covered
+        if not r.solvency_engaged:
+            unpaid += r.drawdown_shortfall
+        if unpaid > _SUCCESS_TOL:
             return 0.0
     return 1.0
 
@@ -1442,10 +1440,9 @@ MAX_PROBABILITY_SUCCESS = ObjectiveFunction(
     fn=_probability_success,
     description=(
         "Maximize the probability the plan meets its targets (issue #728, "
-        "DP#22/DP#29). Per-path score is 1.0 if NO year had a "
-        "``drawdown_shortfall`` (retirement spending unmet, #707) or "
-        "``solvency_shortfall`` (cash-flow identity breached, #679), else "
-        "0.0. Deterministic (single-path) optimizers score a scenario 1.0 / "
+        "DP#22/DP#29). Per-path score is 1.0 if no year left a bill or the "
+        "retirement spending target unpaid, else 0.0. A gap that savings or "
+        "credit covered is paid. Deterministic (single-path) optimizers score a scenario 1.0 / "
         "0.0; MonteCarloOptimizer aggregates the N per-path indicators into "
         "P(success) under the return model (reproducible seeds, DP#23). A "
         "household that declared no targets trivially succeeds on every path "
