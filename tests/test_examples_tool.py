@@ -48,6 +48,17 @@ SIM = REPO_ROOT / "examples" / "lifedraft" / "single-run-two-adult"
 
 
 # ------------------------------------------------------------------ fixtures
+def _compare_with_engine(example: Path, json_text: str, md_text: str) -> list[str]:
+    """Compare committed reports with REAL engine output, by the guard's rule:
+    exact bytes under CANONICAL_PYTHON, ``compare_reports_near`` elsewhere,
+    because floats drift by one ulp across Python minor versions. Tests that
+    use fabricated reports call the two comparisons directly instead.
+    Problems come back report.json first on every version."""
+    if ex.is_canonical_python():
+        return ex.compare_reports(example, json_text, md_text)
+    return sorted(ex.compare_reports_near(example, json_text, md_text))
+
+
 def _year_row(year: int, total_assets: int) -> dict:
     row = {column: 0 for column in ex.KEY_YEAR_COLUMNS}
     row.update(year=year, total_assets=total_assets, ruined=False)
@@ -1470,12 +1481,19 @@ def test_cli_simulate_once_writes_full_document(tmp_path, monkeypatch):
     assert set(doc["run"]) == {"strategy", "rate_path", "use_readvanceable", "deduct_later",
                                "start_year", "projection_years", "retirement_ages"}
     assert len(doc["year_by_year"]) == doc["run"]["projection_years"] > 0
-    # Canonical bytes: compact, sorted, and the committed digest pins them.
+    # Compact, sorted bytes on every version.
     assert raw == json.dumps(doc, sort_keys=True, separators=(",", ":"),
                              ensure_ascii=False).encode("utf-8")
-    committed = json.loads((SIM / "report.json").read_text())["projection"]
-    assert committed["full_report_digest"] == "sha256:" + hashlib.sha256(raw).hexdigest()
-    assert committed["full_report_bytes"] == len(raw)
+    # The document projects to the committed reports...
+    report = ex.project_simulation(doc, full_bytes=raw)
+    assert _compare_with_engine(SIM, ex.dump_report_json(report),
+                                ex.render_simulation_markdown(report)) == []
+    # ...and the committed digest pins its exact bytes, under the version that
+    # wrote the digest.
+    if ex.is_canonical_python():
+        committed = json.loads((SIM / "report.json").read_text())["projection"]
+        assert committed["full_report_digest"] == "sha256:" + hashlib.sha256(raw).hexdigest()
+        assert committed["full_report_bytes"] == len(raw)
 
 
 def test_cli_simulate_once_runs_under_non_canonical_python(tmp_path, monkeypatch):
@@ -1525,9 +1543,10 @@ def sim_regenerated(tmp_path_factory):
 def test_simulate_example_unsabotaged_copy_matches(tmp_path, sim_regenerated):
     example = _sim_tree(tmp_path)
     assert ex.static_problems(example) == []
-    assert ex.compare_reports(example, *sim_regenerated) == []
-    assert sim_regenerated == ((SIM / "report.json").read_text(),
-                               (SIM / "report.md").read_text())
+    assert _compare_with_engine(example, *sim_regenerated) == []
+    if ex.is_canonical_python():
+        assert sim_regenerated == ((SIM / "report.json").read_text(),
+                                   (SIM / "report.md").read_text())
 
 
 def test_simulate_sabotage_hand_edited_report_json_number_fails(tmp_path, sim_regenerated):
@@ -1538,8 +1557,14 @@ def test_simulate_sabotage_hand_edited_report_json_number_fails(tmp_path, sim_re
     digit = re.search(r"\d", text[at + 15:]).start() + at + 15
     edited = text[:digit] + str((int(text[digit]) + 1) % 10) + text[digit + 1:]
     (example / "report.json").write_text(edited)
-    problems = ex.compare_reports(example, *sim_regenerated)
+    problems = _compare_with_engine(example, *sim_regenerated)
     assert len(problems) == 1
+    # The message shows the edited number beside the engine's, so the edit was
+    # caught, not some other difference in the same file.
+    engine_value = json.loads(sim_regenerated[0])["terminal"]["total_assets"]
+    edited_value = json.loads(edited)["terminal"]["total_assets"]
+    assert edited_value != engine_value
+    assert repr(edited_value) in problems[0] and repr(engine_value) in problems[0]
     assert "lifedraft/single-run-two-adult/report.json differs" in problems[0]
     assert "Never hand-edit a report" in problems[0]
     assert "tools/examples.py regen examples/lifedraft/single-run-two-adult" in problems[0]
@@ -1551,7 +1576,7 @@ def test_simulate_sabotage_hand_edited_report_md_number_fails(tmp_path, sim_rege
     at = text.index("| total_assets | ") + len("| total_assets | ")
     edited = text[:at] + str((int(text[at]) + 1) % 10) + text[at + 1:]
     (example / "report.md").write_text(edited)
-    problems = ex.compare_reports(example, *sim_regenerated)
+    problems = _compare_with_engine(example, *sim_regenerated)
     assert len(problems) == 1 and "report.md differs" in problems[0]
     assert "tools/examples.py regen examples/lifedraft/single-run-two-adult" in problems[0]
 
@@ -1619,7 +1644,7 @@ def test_simulate_sabotage_mode_flip_without_regen_fails(tmp_path):
     meta["mode"] = "optimize"
     (example / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
     assert ex.static_problems(example) == []
-    problems = ex.compare_reports(example, *ex.regenerate(example, workers=1))
+    problems = _compare_with_engine(example, *ex.regenerate(example, workers=1))
     assert len(problems) == 2
     assert "report.json differs" in problems[0] and "report.md differs" in problems[1]
 
@@ -1637,10 +1662,10 @@ def test_simulate_sabotage_multi_candidate_retirement_age_refused(tmp_path):
 
 
 def test_simulate_sabotage_input_change_without_regen_fails(tmp_path, sim_regenerated):
-    """The byte guard sees what the engine computes, not only committed text."""
+    """The guard sees what the engine computes, not only committed text."""
     example = _sim_tree(tmp_path)
     doc = json.loads((example / "input.json").read_text())
     doc["accounts"][0]["balance"]["amount"] += 1000
     (example / "input.json").write_text(json.dumps(doc, indent=2) + "\n")
-    problems = ex.compare_reports(example, *ex.regenerate(example, workers=1))
+    problems = _compare_with_engine(example, *ex.regenerate(example, workers=1))
     assert len(problems) == 2
