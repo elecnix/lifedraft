@@ -330,19 +330,17 @@ def quebec_worker_deduction(
 
     Args:
         work_income: Eligible work income (employment + net self-employment).
-        year: Tax year. A year whose Quebec data carries no rate or cap RAISES
-            (see below) rather than deducting nothing.
+        year: Tax year. The provider projects the indexed cap for years after
+            the last published one and gives years before the first its row.
         provider: Optional TaxDataProvider.
 
     Returns:
         The deduction, ``min(rate x work_income, cap)``, never negative.
 
-    A missing year fails LOUDLY (issue #341 asks for it): a zero rate or a zero
-    cap means the year's parameters were never published or never loaded, and
-    returning 0.0 there would quietly over-tax every working Quebec household in
-    that year -- a deduction silently omitted, which is the shape of defect this
-    engine exists to refuse. The cap is year-versioned data, so an unlisted year
-    is a data gap, not a deliberate zero.
+    A record with no rate or cap RAISES (issue #341 asks for it): returning 0.0
+    would silently over-tax every working Quebec household. This guards the
+    record's contents, not the year: the provider resolves every year to some
+    Quebec record.
     """
     data = _get_quebec_data(year, provider)
     rate = data.qc_worker_deduction_rate
