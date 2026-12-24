@@ -22,7 +22,7 @@ import copy
 import json
 
 from countries.canada.adapter import CanadaAdapter
-from objective import compute_after_tax_estate
+from objective import compute_after_tax_estate, objective_cfg
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from member_config import find_member_by_role
@@ -102,15 +102,7 @@ def estate_of(results, cfg):
     rather than one brackets year fixed across every retirement age/drawdown
     combination the caller compares).
     """
-    obj_cfg = {
-        'property': {'house_value': cfg.house_value},
-        'tax': {'province': cfg.province, 'start_year': cfg.start_year},
-        # epic #603 Track C Phase 2c (#600): the DECLARED estate elections --
-        # the spousal-rollover election in particular, which this script's whole
-        # RRSP-meltdown-vs-TFSA-first comparison is sensitive to.
-        'estate': cfg.estate_data,
-    }
-    return compute_after_tax_estate(results, obj_cfg)
+    return compute_after_tax_estate(results, objective_cfg(cfg))
 
 
 def money(x):
