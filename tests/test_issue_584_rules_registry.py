@@ -103,7 +103,7 @@ EXPECTED_RULE_NAMES = frozenset({
     'credits',                     # issue #525: the credits a real return carries (medical expenses, donations, Quebec solidarity) priced by the engine's own credit rules; was unrepresentable in the contract
     'solvency',                    # issue #679: cash-flow identity + forced-liquidation waterfall
     'superficial_loss',            # issue #141: ITA s.53(1)(c) deny a loss whose household repurchase lands in the annualized window + defer the denial into the repurchased pot's ACB under s.53(1)(f)
-    'capital_loss',                # issue #140: settle the year's signed net capital position against the capital-loss carry-forward pool (same-year offset + carry-forward; never against ordinary income)
+    'capital_loss',                # issue #140: close the year's pool of capital losses: less what lowered a sale's tax, plus the losses allowed (never against ordinary income)
     'amt',                         # issue #710: year-end Alternative Minimum Tax assessment (max(regular, AMT)) over the year's realized capital gains
 })
 
@@ -233,20 +233,16 @@ EXPECTED_RULE_ORDER = (
     'credits',
     'solvency',
     # issue #141: ITA s.53(1)(c) superficial-loss anti-avoidance. Runs AFTER
-    # 'solvency' (whose forced-liquidation waterfall is one of the two
+    # 'solvency' (whose forced-liquidation waterfall is one of the
     # security-disposition paths whose signed realized figure can carry a
-    # loss) and BEFORE 'capital_loss' (whose settlement must see the position
-    # NET of what this rule intercepted: denied + pended removed, released
-    # added back one step late). Denies a loss whose household repurchase
+    # loss) and BEFORE 'capital_loss' (which adds to the pool only the losses
+    # this rule allowed). Denies a loss whose household repurchase
     # lands in the same or the immediately following annual step (the
     # annualized 61-day window, disclosed in model_fidelity) and defers the
     # denial into the repurchased pot's ACB under s.53(1)(f).
     'superficial_loss',
-    # issue #140: the capital-loss carry-forward ledger settles the year's
-    # SIGNED net capital position against the pool. Runs AFTER 'solvency'
-    # (the waterfall's forced liquidations are the last dispositions whose
-    # signed realized gains/losses the position reads) and BEFORE 'amt'
-    # (whose minimum-amount base must see the NET capital position).
+    # issue #140: closes the year's pool of capital losses. Runs AFTER
+    # 'superficial_loss', which decides which losses are allowed.
     'capital_loss',
     # issue #710: the AMT assessment runs DEAD LAST -- it is a year-end
     # assessment over ALL of the year's realized income, so it must run after
@@ -1024,9 +1020,8 @@ def test_every_rule_fires_somewhere_in_representative_households():
 
     # ── Scenario P: the SAME cottage sale (issue #956 bite B) but with a
     # capital-loss carry-forward pool seeded in jurisdiction_state (issue
-    # #140: the `capital_loss` rule). The pool -- carried in from a prior
-    # year's net capital loss -- shelters the sale year's net capital gain
-    # (carry-forward semantics), so the rule has an observable effect in
+    # #140: the `capital_loss` rule). The sale pays its full tax, so the pool
+    # stays, and the rule reports a pool that isn't empty in
     # this scenario and correctly stays a no-op in every OTHER one (no pool
     # and no realized capital gains/losses). Round numbers, role-based
     # names (DP#4/#15).

@@ -8,11 +8,9 @@ destroyed. See ``superficial_loss.py`` for the arithmetic and the
 annualized-window abstraction (disclosed via model_fidelity).
 
 Position relative to the fold: runs AFTER ``solvency`` (whose forced-
-liquidation waterfall is one of the two security-disposition paths whose
-signed realized figure can carry a loss) and BEFORE ``capital_loss`` (whose
-settlement must see the position NET of what this rule intercepted: denied
-and pended losses are removed from it, released pended losses are added
-back into it).
+liquidation waterfall is one of the three security-disposition paths whose
+signed realized figure can carry a loss) and BEFORE ``capital_loss``, which
+adds to the pool only the losses this rule allowed.
 
 One module per government program (DP#10). The registered-sweep contract
 tests ``tests/test_issue_584_rules_registry.py`` pin this rule in
@@ -28,14 +26,16 @@ from rule_registry import RuleContext, YearWorkingState, rule
 def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """Issue #141: deny a superficial loss; defer it into repurchase ACB.
 
-    The year's realized LOSS on security dispositions is the signed net of
-    the two paths that can net below cost:
+    The year's realized LOSS on security dispositions adds up each path's own
+    loss, over the three that can sell below cost:
 
     - ``ws.solvency_realized_gain`` -- the forced-liquidation waterfall
       (unfloored for #140: a below-ACB forced sale realizes a genuine loss);
-    - ``ws.sm_unwind_realized_gain`` -- the liquidate-to-target SM unwind.
+    - ``ws.sm_unwind_realized_gain`` -- the liquidate-to-target SM unwind
+      (its price floors a loss at zero for now, #140);
+    - ``ws.loan_prepayment_realized_gain`` -- a sale that repays a loan early.
 
-    A negative signed net is a loss subject to the window. The REPURCHASE
+    Each loss is subject to the window. The REPURCHASE
     side of the window is the household's re-acquisition of securities in
     this step:
 
@@ -68,10 +68,9 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     the next step (denied there if that step repurchases, released into
     that step's settlement otherwise).
 
-    ``ws.superficial_loss_position_adjustment`` carries the net correction
-    the ``capital_loss`` rule must fold into the year's signed position:
-    +(denied + pended) removes losses the raw ws fields still embed,
-    -(released) adds a prior step's loss back in, one step late.
+    ``ws.capital_loss_allowed`` is the rest: the losses, held over or new, that
+    are neither denied nor held. The ``capital_loss`` rule adds them to the pool.
+    So each loss is allowed, denied or held, exactly once.
 
     DP#32: with no realized loss and no pending entries the rule writes
     0.0/[] and returns False -- a strict no-op, so the golden invariant is
@@ -82,9 +81,12 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """
     from superficial_loss import classify_window
 
-    realized_loss_raw = max(
-        0.0, -(ws.solvency_realized_gain + ws.sm_unwind_realized_gain
-               + ws.loan_prepayment_realized_gain))
+    # Each sale's own loss. One sale's gain doesn't cancel another's loss: that
+    # gain already paid its full tax (#140).
+    realized_loss_raw = sum(
+        max(0.0, -gain) for gain in (ws.solvency_realized_gain,
+                                     ws.sm_unwind_realized_gain,
+                                     ws.loan_prepayment_realized_gain))
     repurchase = (ws.non_reg_alloc
                   + ws.principal_sale_proceeds_invested
                   + ws.sm_readvanced)
@@ -103,7 +105,7 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.superficial_loss_acb_added = denied  # s.53(1)(f) deferral
     ws.superficial_loss_pended = pended
     ws.superficial_loss_released = released
-    ws.superficial_loss_position_adjustment = denied + pended - released
+    ws.capital_loss_allowed = (realized_loss_raw if substitutes_declared else 0.0) + released
     if denied > 0.0:
         ws.new_nonreg_acb += denied
 

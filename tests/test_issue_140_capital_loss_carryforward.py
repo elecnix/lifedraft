@@ -1,11 +1,8 @@
 """Issue #140: the capital-loss carry-forward ledger.
 
-The taxable path floors a realized capital LOSS at zero
-(``liquidation_waterfall.capital_gains_cost`` floors the taxable gain), so a
-loss realized below ACB evaporates instead of sheltering a later gain. These
-tests pin the ledger: a net capital loss is recorded in taxable-basis
-(included) dollars, offsets capital gains -- same year or carried forward --
-and NEVER deducts against ordinary income.
+A capital loss is recorded in taxable-basis (included) dollars once it is
+allowed, then carried forward. It lowers the tax on a later gain, and NEVER
+deducts against ordinary income. The pool falls only by what lowered a tax.
 
 Carryback is deliberately out of scope: this is a forward-only projection.
 """
@@ -26,137 +23,34 @@ from rule_registry import RULES, RuleContext, YearWorkingState
 INCLUSION = 0.5
 
 
-class TestBelowACBDispositionReachesTaxPath:
-    def test_below_acb_disposition_loss_is_recorded(self):
-        # A forced sale of a pot sitting below its cost basis realizes a
-        # signed LOSS at the waterfall seam (#679). Issue #140: that loss
-        # must reach the tax path -- recorded into the carry-forward pool
-        # in taxable-basis dollars (a $40k raw loss at 50% inclusion is
-        # $20k of includable loss).
-        pool_after, loss_offset = settle_year(
-            opening_pool=0.0, net_capital_position=-40_000.0, inclusion=INCLUSION)
-        assert pool_after == pytest.approx(20_000.0)
-        # A pure-loss year with an empty opening pool offset nothing.
-        assert loss_offset == 0.0
+class TestSettleYear:
+    """The pool at the end of a year, in includable dollars."""
 
+    def test_an_allowed_loss_joins_the_pool(self):
+        assert settle_year(opening_pool=10_000.0, used=0.0, added=20_000.0) == 30_000.0
 
-class TestLoudGuards:
-    """DP#32: absent or nonsense input fails loudly, never defaults."""
+    def test_the_pool_falls_by_what_lowered_a_tax(self):
+        assert settle_year(opening_pool=10_000.0, used=8_000.0, added=0.0) == 2_000.0
 
-    def test_negative_pool_is_refused(self):
-        # The pool only ever accumulates losses; a negative opening pool is
-        # corrupt state -- refuse it rather than silently pricing against it.
+    def test_a_year_that_uses_nothing_leaves_the_pool(self):
+        assert settle_year(opening_pool=25_000.0, used=0.0, added=0.0) == 25_000.0
+
+    def test_this_years_loss_does_not_replace_what_was_used(self):
+        assert settle_year(opening_pool=10_000.0, used=10_000.0, added=5_000.0) == 5_000.0
+
+    @pytest.mark.parametrize('amounts', [(-1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, -1.0)])
+    def test_a_negative_amount_is_refused(self, amounts):
         with pytest.raises(ValueError, match='negative'):
-            settle_year(opening_pool=-1.0, net_capital_position=10_000.0,
-                        inclusion=INCLUSION)
+            settle_year(*amounts)
 
-    def test_inclusion_out_of_range_is_refused(self):
-        # An inclusion rate outside [0, 1] is not a rate -- refuse both
-        # directions rather than inventing a taxable basis from it.
-        for bad in (-0.1, 1.5):
-            with pytest.raises(ValueError, match='inclusion'):
-                settle_year(opening_pool=0.0, net_capital_position=10_000.0,
-                            inclusion=bad)
-
-
-class TestSameYearOffset:
-    def test_loss_offsets_same_year_gain_before_pool_grows(self):
-        # (b) A $50k loss and a $20k gain realized in the SAME year net to
-        # a $30k raw loss; the $20k gain was offset by the same-year loss
-        # (includable: $10k against $10k), so only the EXCESS $30k raw
-        # loss ($15k includable) joins the pool. If the whole $50k loss
-        # joined the pool instead, the same-year gain would be sheltered
-        # twice -- once now and again by the carried pool later.
-        net_position = 20_000.0 - 50_000.0
-        pool_after, loss_offset = settle_year(
-            opening_pool=0.0, net_capital_position=net_position,
-            inclusion=INCLUSION)
-        assert pool_after == pytest.approx(15_000.0)
-        assert loss_offset == 0.0
-
-    def test_pool_shelters_same_year_net_gain(self):
-        # (b) the other half: a carried pool offsets THIS year's net gain
-        # dollar-for-dollar in taxable-basis dollars, up to the gain.
-        pool_after, loss_offset = settle_year(
-            opening_pool=10_000.0, net_capital_position=16_000.0,
-            inclusion=INCLUSION)
-        # $8k includable gain; the $10k pool shelters all of it.
-        assert loss_offset == pytest.approx(8_000.0)
-        assert pool_after == pytest.approx(2_000.0)
-
-    def test_pool_offset_capped_at_gain(self):
-        # The offset never exceeds the year's includable gain: the unused
-        # pool remainder survives the year untouched.
-        pool_after, loss_offset = settle_year(
-            opening_pool=10_000.0, net_capital_position=4_000.0,
-            inclusion=INCLUSION)
-        assert loss_offset == pytest.approx(2_000.0)
-        assert pool_after == pytest.approx(8_000.0)
-
-
-class TestCarryForward:
-    def test_unused_loss_carries_forward_and_shelters_later_gain(self):
-        # (c) Year 1: a net loss joins the pool. Year 2: a net gain is
-        # sheltered by the carried pool dollar-for-dollar (includable
-        # dollars), and only the excess gain is taxed.
-        pool_y1, _ = settle_year(
-            opening_pool=0.0, net_capital_position=-60_000.0,
-            inclusion=INCLUSION)
-        assert pool_y1 == pytest.approx(30_000.0)
-
-        # Year 2: a $44k raw gain ($22k includable) against the $30k pool.
-        pool_y2, loss_offset = settle_year(
-            opening_pool=pool_y1, net_capital_position=44_000.0,
-            inclusion=INCLUSION)
-        assert loss_offset == pytest.approx(22_000.0)
-        assert pool_y2 == pytest.approx(8_000.0)
-
-        # Year 3: the $8k pool remainder shelters the first $8k of the
-        # $16k includable gain, then the pool is exhausted.
-        pool_y3, loss_offset_y3 = settle_year(
-            opening_pool=pool_y2, net_capital_position=32_000.0,
-            inclusion=INCLUSION)
-        assert loss_offset_y3 == pytest.approx(8_000.0)
-        assert pool_y3 == pytest.approx(0.0)
-
-
-class TestNeverAgainstOrdinaryIncome:
-    def test_pool_survives_a_no_gain_year(self):
-        # (d) A year with employment income and NO capital transactions
-        # (net position 0 -- the ledger sees capital gains only) must not
-        # burn the pool: a capital loss never deducts against ordinary
-        # income, so the pool carries forward intact.
-        pool_after, loss_offset = settle_year(
-            opening_pool=25_000.0, net_capital_position=0.0,
-            inclusion=INCLUSION)
-        assert loss_offset == 0.0
-        assert pool_after == pytest.approx(25_000.0)
-
-    def test_loss_year_never_returns_an_offset(self):
-        # (d) A net-loss year can never return a positive offset: the loss
-        # is recorded, not applied -- and it is not applied against the
-        # year's ordinary income either (which settle_year never even
-        # receives as an input).
-        pool_after, loss_offset = settle_year(
-            opening_pool=40_000.0, net_capital_position=-12_000.0,
-            inclusion=INCLUSION)
-        assert loss_offset == 0.0
-        assert pool_after == pytest.approx(46_000.0)
-
-    def test_offset_never_exceeds_capital_position(self):
-        # (d) Whatever the pool, the applied offset is bounded by the
-        # year's includable CAPITAL gain -- it can never spill onto the
-        # ordinary income that sits beside it on the return.
-        _, loss_offset = settle_year(
-            opening_pool=1_000_000.0, net_capital_position=2_000.0,
-            inclusion=INCLUSION)
-        assert loss_offset == pytest.approx(1_000.0)
+    def test_using_more_than_the_pool_held_is_refused(self):
+        with pytest.raises(ValueError, match='used 11000.0 of a pool that held 10000.0'):
+            settle_year(opening_pool=10_000.0, used=11_000.0, added=0.0)
 
 
 class TestCapitalLossRule(unittest.TestCase):
-    """The registered `capital_loss` rule: settle the year's signed net
-    capital position against the pool, net of what the pricing layer
-    already sheltered (consumed exactly once). Driven directly, as the
+    """The registered `capital_loss` rule: the pool falls by what the pricing
+    layer sheltered and grows by the losses allowed. Driven directly, as the
     epic-#795 bite tests drive their registered rules."""
 
     @staticmethod
@@ -174,6 +68,7 @@ class TestCapitalLossRule(unittest.TestCase):
             'accounts': {},
             'tax': {'province': 'qc'},
         })
+        cfg.capital_gains_inclusion = inclusion
         return RuleContext(
             year=0, calendar_year=2026, allocations={}, config=cfg,
             investment_return=0.0, mortgage_rate=0.0, heloc_rate=0.0,
@@ -187,30 +82,41 @@ class TestCapitalLossRule(unittest.TestCase):
             drawdown_net_target=0.0, retiree_marginal_rate=0.0,
             drawdown_bracket_target=None, drawdown_other_taxable_income=0.0)
 
-    def test_loss_year_grows_the_pool(self):
-        # A below-ACB forced liquidation (solvency_realized_gain, signed)
-        # settles into the pool: $40k raw loss -> $20k includable added.
+    def test_an_allowed_loss_grows_the_pool(self):
+        # $40k raw loss -> $20k includable added.
         ws = YearWorkingState(year=0)
-        ws.solvency_realized_gain = -40_000.0
+        ws.capital_loss_allowed = 40_000.0
         ws.opening_capital_loss_carryforward = 0.0
         fired = RULES['capital_loss'](ws, self._ctx())
         assert ws.new_capital_loss_carryforward == pytest.approx(20_000.0)
-        assert ws.capital_loss_offset_applied == 0.0
+        assert ws.capital_loss_added == pytest.approx(20_000.0)
         assert fired is True
 
+    def test_an_inclusion_rate_out_of_range_is_refused(self):
+        for bad in (-0.1, 1.5):
+            with pytest.raises(ValueError, match='inclusion rate out of range'):
+                RULES['capital_loss'](YearWorkingState(year=0), self._ctx(inclusion=bad))
+
+    def test_one_sales_gain_does_not_hide_anothers_loss(self):
+        # A loan prepayment sells at a loss of 30,000. The borrowed portfolio's
+        # gain of 20,000 paid its full tax, so the whole loss is held.
+        ws = YearWorkingState(year=0)
+        ws.loan_prepayment_realized_gain = -30_000.0
+        ws.sm_unwind_realized_gain = 20_000.0
+        RULES['superficial_loss'](ws, self._ctx())
+        assert ws.superficial_loss_pended == 30_000.0
+        assert ws.capital_loss_allowed == 0.0
+
     def test_pricing_consumed_slice_is_settled_once(self):
-        # The drawdown's lead tax-free slice already consumed $6k of the
-        # $10k pool against a $20k raw drawdown gain ($10k includable).
-        # Both the pool and the position enter settle_year net of the
-        # sheltered slice: pool 4k, position 20k - 12k = 8k raw ($4k
-        # includable) -> the remaining pool exactly exhausts against it.
+        # The drawdown's lead tax-free slice used $6k of the $10k pool. The
+        # rest of its gain paid its tax, so the other $4k stays.
         ws = YearWorkingState(year=0)
         ws.drawdown_realized_capital_gain = 20_000.0
         ws.opening_capital_loss_carryforward = 10_000.0
         ws.cg_loss_offset_used = 6_000.0
         fired = RULES['capital_loss'](ws, self._ctx())
-        assert ws.new_capital_loss_carryforward == pytest.approx(0.0)
-        assert ws.capital_loss_offset_applied == pytest.approx(4_000.0)
+        assert ws.new_capital_loss_carryforward == pytest.approx(4_000.0)
+        assert ws.capital_loss_added == 0.0
         assert fired is True
 
     def test_empty_pool_no_dispositions_is_a_strict_noop(self):
@@ -219,7 +125,7 @@ class TestCapitalLossRule(unittest.TestCase):
         ws = YearWorkingState(year=0)
         fired = RULES['capital_loss'](ws, self._ctx())
         assert ws.new_capital_loss_carryforward == 0.0
-        assert ws.capital_loss_offset_applied == 0.0
+        assert ws.capital_loss_added == 0.0
         assert fired is False
 
 
@@ -274,32 +180,22 @@ class TestPersistenceAndSurfacing(unittest.TestCase):
         )
         return result, new_state
 
-    def test_sale_gain_with_seeded_pool_offsets_and_carries(self):
-        # A $100k raw sale gain ($50k includable) against a $30k seeded pool:
-        # the pool shelters $30k of it and is exhausted -- nothing carries
-        # out of the year, and the applied offset equals the whole pool.
+    def test_a_property_sale_that_pays_full_tax_leaves_the_pool(self):
+        # The sale's $100k gain pays the same tax with or without the pool, so
+        # the pool carries forward whole, in the result and in the state.
+        without, _ = self._sale_run(seeded_pool=0.0)
         result, new_state = self._sale_run(seeded_pool=30_000.0)
-        assert result.capital_loss_offset_applied == pytest.approx(30_000.0)
-        assert result.capital_loss_carryforward == pytest.approx(0.0)
+        assert result.total_assets == without.total_assets
+        assert result.capital_loss_carryforward == 30_000.0
         assert (new_state.jurisdiction_state['canada']
-                ['capital_loss_carryforward']) == pytest.approx(0.0)
-
-    def test_excess_pool_carries_forward_in_state(self):
-        # A $60k pool against the same $50k-includable gain: $50k applied,
-        # and the unused $10k remainder carries forward in the persisted
-        # state (the pool that shelters a LATER year's gain).
-        result, new_state = self._sale_run(seeded_pool=60_000.0)
-        assert result.capital_loss_offset_applied == pytest.approx(50_000.0)
-        assert result.capital_loss_carryforward == pytest.approx(10_000.0)
-        assert (new_state.jurisdiction_state['canada']
-                ['capital_loss_carryforward']) == pytest.approx(10_000.0)
+                ['capital_loss_carryforward']) == 30_000.0
 
     def test_no_pool_no_dispositions_surfaces_zeros(self):
         # The golden path: nothing realized, nothing carried -- every new
         # YearResult field reads 0.0 and the persisted pool stays 0.0.
         result, new_state = self._sale_run(seeded_pool=0.0)
         assert result.capital_loss_carryforward == 0.0
-        assert result.capital_loss_offset_applied == 0.0
+        assert result.capital_loss_added == 0.0
         assert result.capital_loss_offset_priced == 0.0
         assert (new_state.jurisdiction_state['canada']
                 ['capital_loss_carryforward']) == 0.0

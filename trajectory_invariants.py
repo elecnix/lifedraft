@@ -194,6 +194,10 @@ RUN_PATH_INVARIANTS: tuple = (
     # Issue #601: the LIF minimum left its account and arrived nowhere, on every
     # run, and nothing noticed. No correct run can lose forced cash.
     'forced_withdrawals_accounted',
+    # Issue #140: a sale that paid its full tax used up past losses anyway.
+    'capital_loss_pool_conserved',
+    # ... and a sale whose loss no rule reads would lose it without a trace.
+    'capital_losses_accounted',
 )
 
 
@@ -1325,6 +1329,58 @@ def check_ruin_marks_terminal_figures(results, ctx):
 # ============================================================================
 # Minimum-tax shortfall surfaced (#1082).
 # ============================================================================
+
+@invariant('capital_loss_pool_conserved')
+def check_capital_loss_pool_conserved(results, ctx):
+    """The pool of past capital losses falls only by what lowered a sale's tax
+    (issue #140): this year's pool is last year's, less the part that sheltered
+    a sale, plus the losses added. The first year has no earlier row to compare.
+    """
+    tol = ctx.get('tolerance', 0.5)
+    start_year = ctx.get('start_year', 0)
+    violations = []
+    for i in range(1, len(results)):
+        prev, r = results[i - 1], results[i]
+        expected = (prev.capital_loss_carryforward - r.capital_loss_offset_priced
+                    + r.capital_loss_added)
+        if abs(r.capital_loss_carryforward - expected) > tol:
+            violations.append(Violation(
+                start_year + i,
+                f'the capital-loss pool is {r.capital_loss_carryforward:.2f}, but '
+                f'last year\'s pool, less what lowered a tax, plus the losses '
+                f'added, gives {expected:.2f}',
+                r.capital_loss_carryforward))
+    return violations
+
+
+@invariant('capital_losses_accounted')
+def check_capital_losses_accounted(results, ctx):
+    """The loss that a sale of securities reports is denied, held for a year or
+    allowed, exactly once (issue #140): last year's held loss plus this year's
+    losses equal what was denied, held and allowed. The first year can open with
+    a held loss that no row shows, so there the check only refuses a loss that
+    went missing.
+
+    It can't see a loss that isn't reported. Three sales of securities set theirs
+    to zero today: the planned withdrawal, the sale of the borrowed portfolio and
+    the sale that pays home-equity interest. So does the sale of a property. And
+    paying the minimum tax from investments worth less than they cost lowers
+    their cost to their value, which drops a loss not yet realized.
+    """
+    tol = ctx.get('tolerance', 0.5)
+    start_year = ctx.get('start_year', 0)
+    violations = []
+    for i, r in enumerate(results):
+        settled = r.superficial_loss_denied + r.superficial_loss_pended + r.capital_loss_allowed
+        due = r.realized_capital_loss + (results[i - 1].superficial_loss_pended if i else 0.0)
+        if due - settled > tol or (i and settled - due > tol):
+            violations.append(Violation(
+                start_year + i,
+                f'capital losses of {due:.2f} had to be denied, held or '
+                f'allowed, but {settled:.2f} were',
+                settled))
+    return violations
+
 
 @invariant('amt_minimum_tax_accounted')
 def check_amt_minimum_tax_accounted(results, ctx):

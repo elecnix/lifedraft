@@ -845,8 +845,8 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Issue #754: the realized-gain figure the year-end AMT base folds in.
     # Issue #140 UNFLOORED it: this is the SIGNED NET of every step's
     # realized gain/loss (a below-ACB forced sale realizes a genuine loss,
-    # and both the AMT base and the `capital_loss` ledger must see the net
-    # position, not the gain with the loss floored away). The negative side
+    # and the AMT base must see the net position, and `superficial_loss` the
+    # loss, not a gain with the loss floored away). The negative side
     # is still reported separately in ``solvency_realized_loss`` above.
     ws.solvency_realized_gain = sum(step.realized_gain for step in result.steps)
     ws.solvency_liquidations = [

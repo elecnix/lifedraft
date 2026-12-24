@@ -2907,7 +2907,7 @@ def simulate_year_pure(
         # Issue #140: ws.solvency_realized_gain is now the SIGNED NET of the
         # waterfall's realized gains/losses, so this base (and the `amt` rule's
         # fast no-op) sees the NET capital position -- a below-ACB forced sale's
-        # loss reduces it, exactly as a carried or same-year capital loss does.
+        # loss reduces it. A carried loss does not.
         realized_capital_gains=(ws.drawdown_realized_capital_gain
                                 + ws.solvency_realized_gain
                                 + ws.sale_realized_gain
@@ -3140,11 +3140,11 @@ def simulate_year_pure(
         primary_tuition_carryforward=ws.new_primary_tuition_carryforward,
         spouse_tuition_carryforward=ws.new_spouse_tuition_carryforward,
         # Issue #140: the capital-loss carry-forward ledger surfaced for
-        # transparency (the settled pool, the offset the rule applied this
-        # year, and the slice pricing already sheltered). All 0.0 for a
+        # transparency (the closing pool, the loss added to it this
+        # year, and the slice that pricing sheltered). All 0.0 for a
         # household with no losses (the golden path).
         capital_loss_carryforward=ws.new_capital_loss_carryforward,
-        capital_loss_offset_applied=ws.capital_loss_offset_applied,
+        capital_loss_added=ws.capital_loss_added,
         capital_loss_offset_priced=ws.cg_loss_offset_used,
         # Issue #570: the federal non-capital-loss ledger and this year's
         # creation/use/expiry, surfaced for transparency (DP#32). The
@@ -3169,6 +3169,15 @@ def simulate_year_pure(
         superficial_loss_acb_added=ws.superficial_loss_acb_added,
         superficial_loss_pended=ws.superficial_loss_pended,
         superficial_loss_released=ws.superficial_loss_released,
+        # Issue #140: read from the sales, not from the superficial_loss rule,
+        # so the yearly check finds a sale that the rule forgets.
+        realized_capital_loss=sum(max(0.0, -gain) for gain in (
+            ws.drawdown_realized_capital_gain - ws.sm_unwind_realized_gain,
+            ws.sm_unwind_realized_gain,
+            ws.solvency_realized_gain,
+            ws.heloc_servicing_realized_gain,
+            ws.loan_prepayment_realized_gain)),
+        capital_loss_allowed=ws.capital_loss_allowed,
         # Issue #137: surface the year-0 deployment-lag carry cost (computed
         # by FamilySimulation and passed through here) so output plugins can
         # render it. 0.0 in every year but year 0 (DP#32).
