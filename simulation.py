@@ -1189,7 +1189,7 @@ def _attribution_checks_for(
 def _rental_income_for(
         cfg, sim_year: int, primary_member: dict, spouse_member: dict,
         opening_ucc_by_prop: Dict[str, float]
-) -> Tuple[float, float, float, float, float, float, Dict[str, float]]:
+) -> Tuple[float, float, float, float, float, float, float, float, Dict[str, float]]:
     """Issue #693 (epic #690 bite 2): the per-taxed-member rental-income
     adjustments a declared rental property produces for ``sim_year`` -- computed
     ONCE for both time-steps (DP#9: one spelling, not two).
@@ -1214,12 +1214,17 @@ def _rental_income_for(
     ``contract_property._map_owned_properties``).
 
     Returns ``(primary_operating, spouse_operating, primary_interest_deduction,
-    spouse_interest_deduction, primary_cca, spouse_cca, new_ucc_by_prop)`` --
-    each role's share of the operating income (gross - expenses) to ADD to
-    taxable income and of the deductible mortgage interest to SUBTRACT. The
-    role's NET rental income (operating - deduction) is both taxed AND real
-    household cash (unlike an intra-household loan, the rent is paid by an
-    outside tenant), so the caller adds it to after-tax income too. All zero when
+    spouse_interest_deduction, primary_cash, spouse_cash, primary_cca,
+    spouse_cca, new_ucc_by_prop)`` -- each role's share of the operating income
+    (gross - expenses) to ADD to taxable income and of the deductible mortgage
+    interest to SUBTRACT. ``primary_cash``/``spouse_cash`` are what the rental
+    brings each role in real cash (the rent is paid by an outside tenant), which
+    the caller adds to after-tax income. The interest on a mortgage taken out for
+    a later purchase lowers the tax but not this cash: the household pays it once,
+    inside the payment of the ``second_property_mortgage`` rule (#663). A mortgage
+    owed at the start has no payment yet (#661), so its interest still comes off
+    the cash here. One that takes the place of the home's mortgage has a payment
+    and pays its interest twice (#655). All zero when
     no couple-owned rental property is declared (the golden household -- a no-op,
     DP#32).
 
@@ -1238,12 +1243,12 @@ def _rental_income_for(
     """
     props = getattr(cfg, 'properties', [])
     if not props:
-        return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, {}
+        return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, {}
 
     from countries.canada.rental_income import classify_rental_income
     from countries.canada.cca import cca_claim, ucc_after_claim
 
-    p_op = s_op = p_ded = s_ded = 0.0
+    p_op = s_op = p_ded = s_ded = p_cash = s_cash = 0.0
     p_cca = s_cca = 0.0
     new_ucc_by_prop: Dict[str, float] = {}
     for prop in props:
@@ -1272,24 +1277,33 @@ def _rental_income_for(
         # (before purchase, or after payoff) contributes 0 -- the before-
         # purchase gate above already skipped pre-purchase years, and after
         # payoff the interest is genuinely 0.
+        roles = rental['owner_roles']
+        p_frac = roles.get('primary', 0.0)
+        s_frac = roles.get('spouse', 0.0)
         mortgage_interest = rental['mortgage_interest_annual']
+        interest_in_the_payment = 0.0
         fin_schedule = rental.get('financing_schedule')
         if fin_schedule:
             for entry in fin_schedule:
                 if entry['year'] == sim_year:
-                    mortgage_interest += entry['interest']
+                    # The schedule holds the couple's share of the loan. The
+                    # other figures here are for the whole property, and each
+                    # owner's share is taken below.
+                    interest_in_the_payment = entry['interest'] / (p_frac + s_frac)
+                    mortgage_interest += interest_in_the_payment
                     break
         effect = classify_rental_income(
             rental['gross_rent_annual'],
             rental['expenses_annual'],
             mortgage_interest)
-        roles = rental['owner_roles']
-        p_frac = roles.get('primary', 0.0)
-        s_frac = roles.get('spouse', 0.0)
         p_op += effect.operating_income * p_frac
         s_op += effect.operating_income * s_frac
         p_ded += effect.deductible_interest * p_frac
         s_ded += effect.deductible_interest * s_frac
+        cash = (effect.operating_income - effect.deductible_interest
+                + interest_in_the_payment)
+        p_cash += cash * p_frac
+        s_cash += cash * s_frac
         # Issue #694: Capital Cost Allowance, if this property elected it. The
         # claim is capped at net rental income BEFORE CCA (op - deductible
         # interest, effect.net_rental_income) so it never creates a loss, and
@@ -1308,7 +1322,7 @@ def _rental_income_for(
             # role's CCA deduction offsets the income it earned.
             p_cca += claim * p_frac
             s_cca += claim * s_frac
-    return p_op, s_op, p_ded, s_ded, p_cca, s_cca, new_ucc_by_prop
+    return p_op, s_op, p_ded, s_ded, p_cash, s_cash, p_cca, s_cca, new_ucc_by_prop
 
 
 def _short_term_rental_facts(cfg) -> Tuple[float, bool]:
@@ -1681,6 +1695,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # ['rental_ucc']. _p_rent_cca/_s_rent_cca and the closing UCC are inert
     # (0.0 / {}) when no property elects CCA.
     (_p_rent_op, _s_rent_op, _p_rent_ded, _s_rent_ded,
+     _p_rent_cash, _s_rent_cash,
      _p_rent_cca, _s_rent_cca, _rental_ucc) = _rental_income_for(
         cfg, sim_year, primary_member, spouse_member,
         state.jurisdiction_state.get('canada', {}).get('rental_ucc', {}))
@@ -1764,8 +1779,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # income so the transfer does not invent or destroy household cash.
     # Issue #701 (Step 5): summed per adult over config.adults() -- byte-
     # identical to the former primary+spouse sum for the two-adult household.
-    # Issue #693: a rental's NET rental income (operating income - deductible
-    # interest) is REAL household cash -- the rent is paid by an outside tenant,
+    # Issue #693: the rental cash (see ``_rental_income_for``) is REAL
+    # household cash -- the rent is paid by an outside tenant,
     # not an intra-household transfer -- so unlike the loan interest above it IS
     # added to after-tax income (the tax on it is already in primary/spouse_tax,
     # computed on the rental-adjusted taxable income). Zero for a household with
@@ -1785,9 +1800,9 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     spouse_contrib_stack = _self_employed_contribution_stack(
         spouse_self_emp, cfg.province, sim_year)
     _after_tax_by_role = {
-        'primary': primary_income + (_p_rent_op - _p_rent_ded) - primary_tax_before
+        'primary': primary_income + _p_rent_cash - primary_tax_before
         - primary_contrib_stack + primary_tax_free,
-        'spouse': spouse_income + (_s_rent_op - _s_rent_ded) - spouse_tax_before
+        'spouse': spouse_income + _s_rent_cash - spouse_tax_before
         - spouse_contrib_stack + spouse_tax_free,
     }
     # Issue #899 (part a): the household solvency figure is the PRIMARY couple's
@@ -3056,6 +3071,7 @@ class FamilySimulation:
             # opening state here, exactly as the yearly path does, so monthly and
             # yearly agree (the parity tests). Inert (0.0 / {}) with no CCA.
             (_p_rent_op, _s_rent_op, _p_rent_ded, _s_rent_ded,
+             _p_rent_cash, _s_rent_cash,
              _p_rent_cca, _s_rent_cca, _rental_ucc) = _rental_income_for(
                 cfg, sim_year, primary_member, spouse_member,
                 state.jurisdiction_state.get('canada', {}).get('rental_ucc', {}))
@@ -3116,7 +3132,7 @@ class FamilySimulation:
             # effects remain (tax computed on interest-adjusted taxable income
             # above, after_tax_income stays on base income).
             # Issue #701 (Step 5): summed per adult over config.adults().
-            # Issue #693: a rental's NET rental income is real household cash
+            # Issue #693: the rental cash is real household cash
             # (paid by an outside tenant), so it IS added to after-tax income
             # (see the annual path). Zero for a household with no rental (DP#32).
             # Issue #978: the mandatory Quebec self-employed contribution stack
@@ -3129,9 +3145,9 @@ class FamilySimulation:
             spouse_contrib_stack = _self_employed_contribution_stack(
                 spouse_self_emp, cfg.province, sim_year)
             _after_tax_by_role = {
-                'primary': primary_income + (_p_rent_op - _p_rent_ded) - primary_tax_before
+                'primary': primary_income + _p_rent_cash - primary_tax_before
                 - primary_contrib_stack + primary_tax_free,
-                'spouse': spouse_income + (_s_rent_op - _s_rent_ded) - spouse_tax_before
+                'spouse': spouse_income + _s_rent_cash - spouse_tax_before
                 - spouse_contrib_stack + spouse_tax_free,
             }
             # Issue #899 (part a): household solvency is the PRIMARY couple's

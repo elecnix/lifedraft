@@ -146,8 +146,9 @@ class YearResult:
     # Issue #693 (epic #690 bite 2): a declared rental property's income for the
     # year. `net_rental_income` is gross rent minus operating expenses minus the
     # deductible mortgage interest (ITA s.20(1)(c)) -- the ordinary-income figure
-    # added to the owner's taxable income and to household after-tax cash (CRA
-    # form T776). `rental_interest_deductible` is the s.20(1)(c) mortgage-interest
+    # added to the owner's taxable income (CRA form T776). The cash can be higher:
+    # the interest of a mortgage taken out for a later purchase is paid inside its
+    # payment, not out of the rent (#663). `rental_interest_deductible` is the s.20(1)(c) mortgage-interest
     # deduction embedded in it, surfaced separately so the deductibility is
     # observable. Both 0.0 for a household that declares no couple-owned rental
     # (the golden path) -- a no-op there (DP#32).
