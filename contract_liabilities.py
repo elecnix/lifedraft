@@ -358,29 +358,37 @@ def _reconcile_rate_paths(rate_paths: Dict,
 
 
 def _refuse_unattributed_debt(doc: Dict, couple: Set[str]) -> None:
-    """Issue #595: without a principal residence, a mortgage or a home-equity
-    line must be secured on a property the household declares, and the couple
-    must owe it. Otherwise the run would charge them for a debt that isn't
-    theirs, or that nothing says they still have. A mortgage paid down to $0 is
-    nobody's debt, so it is left alone."""
+    """Issue #595: without a principal residence, a mortgage must be secured on
+    a property the household declares, and the couple must owe it. Otherwise the
+    run would charge them for a debt that isn't theirs, or that nothing says
+    they still have. A mortgage paid down to $0 is nobody's debt, so it is left
+    alone. A home-equity line is refused: its limit is checked against the
+    principal residence, so there is nothing to check it against (#656)."""
     properties = {prop["id"] for prop in doc["properties"]}
     for debt in doc["liabilities"]:
-        if debt["kind"] not in ("mortgage", "heloc") or (
-                debt["kind"] == "mortgage" and debt["balance"]["amount"] == 0):
+        if debt["kind"] == "heloc":
+            raise ContractAdaptationError(
+                f"heloc {debt['id']!r} can't be modelled: the household declares no "
+                f"principal residence, and a home-equity line on another property is "
+                f"not supported yet. Declare the principal residence if the household "
+                f"owns one. Otherwise remove the line, which leaves its "
+                f"${debt['balance']['amount']:,.0f} balance out of every result."
+            )
+        if debt["kind"] != "mortgage" or debt["balance"]["amount"] == 0:
             continue
         if debt["collateral"] not in properties:
             raise ContractAdaptationError(
-                f"{debt['kind']} {debt['id']!r} has collateral {debt['collateral']!r}, "
+                f"mortgage {debt['id']!r} has collateral {debt['collateral']!r}, "
                 f"which is not a declared property, and the household declares no "
                 f"principal residence. Set its collateral to the id of the property "
-                f"that secures it, declare that property, or remove the {debt['kind']}."
+                f"that secures it, declare that property, or remove the mortgage."
             )
         borrowers = _owner_shares(debt["owner"])
         if not any(share > 0 and person in couple for person, share in borrowers.items()):
             raise ContractAdaptationError(
-                f"{debt['kind']} {debt['id']!r} is owed by {sorted(borrowers)}, and not by "
+                f"mortgage {debt['id']!r} is owed by {sorted(borrowers)}, and not by "
                 f"{sorted(couple)}, whose debts this household carries. Correct its "
-                f"owner, or remove the {debt['kind']}."
+                f"owner, or remove the mortgage."
             )
 
 
