@@ -93,7 +93,7 @@ RRSP dollar limits, TFSA limits, YMPE, YAMPE (updated annually by CRA):
 
 ## Capital Gains Inclusion Rate
 - **ITA Section**: s.38, s.39, s.40
-- **Inclusion rate**: 50% (one-half) for individuals; 2/3 for gains realized after June 24, 2024 on properties other than excluded property
+- **Inclusion rate**: 50% (one-half) for individuals. Budget 2024 proposed 2/3 (above $250,000) for gains realized after June 24, 2024; the proposal was cancelled on March 21, 2025 and never enacted
 - **CRA reference**: https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/capital-gains.html
 
 ## Foreign Withholding Tax
