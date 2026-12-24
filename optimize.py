@@ -84,7 +84,7 @@ from objective import (
     estate_is_declared, _estate_call_args,
     OBJECTIVES, get_objective,
 )
-from liquidation_waterfall import summarize_solvency
+from liquidation_waterfall import assumed_spending, summarize_solvency
 from runway import (
     RunwayCurvePoint, absent_runway, shift_income_scenario_dates,
 )
@@ -497,7 +497,8 @@ def evaluate_strategy_with_simulation(
     # Exception: score = -inf` would swallow an exception here and rank a
     # RUINED strategy as merely a bad one, which is precisely the
     # "crashing is indistinguishable from bad" defect that bug is about.
-    solvency = summarize_solvency(results)
+    solvency = {**summarize_solvency(results),
+                'assumed_spending': assumed_spending(results, config.start_year)}
     # Issue #707: the decumulation shortfall verdict travels WITH the ranking
     # row, right beside `solvency`/`ruined`, so no caller can read
     # `net_benefit` without `exhausted` being right there beside it. Signalled

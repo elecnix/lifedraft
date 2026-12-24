@@ -62,16 +62,17 @@ def test_retirement_spending_paid_by_credit_is_a_success():
 
 @pytest.mark.parametrize('living_costs', [0.0, 30_000])
 def test_retirement_spending_that_nobody_pays_is_a_failure(living_costs):
-    """With 0.0 the cash check doesn't run, so only the withdrawal shows it."""
+    """The cash check charges the target, with or without living costs (#648)."""
     results = _run(savings=20_000, living_costs=living_costs, spending_target=40_000)
-    assert all(r.solvency_engaged is (living_costs > 0) for r in results)
+    assert all(r.solvency_shortfall > r.solvency_covered for r in results)
     assert MAX_PROBABILITY_SUCCESS.evaluate(results) == 0.0
 
 
 def test_a_plan_that_was_not_checked_has_no_verdict():
     """It can't miss a target it never declared, so its score says nothing. The
     solvency summary, which every report reads, says that it was not checked."""
-    results = _run(savings=40_000, income=60_000, birth_year=1990)
+    results = _run(savings=40_000, income=60_000, birth_year=1990,
+                   living_costs=None)
     solvency = summarize_solvency(results)
     assert solvency['engaged'] is False
     assert solvency['unchecked_reason'] is not None

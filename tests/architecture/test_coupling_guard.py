@@ -193,6 +193,8 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  294: #625 added living_costs_known, written by solvency for the reports.
     #  295: #720 added lif_drawn_by_owner, written by retirement_drawdown. Solvency
     #      reads it through owned_accounts.lif_room_left, which this scan doesn't see.
+    #  295: #648 removed solvency_engaged, because the check runs every year, and
+    #      added assumed_replacement_rate, written by retirement_income for the reports.
     assert total_fields == 295, (
         f"expected 295 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"

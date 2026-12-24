@@ -339,17 +339,21 @@ def _optimize_rows(household, use_readvanceable, deduct_later):
                     "deduct_later_options": [deduct_later]}, MAX_NET_BENEFIT)
 
 
-@pytest.mark.parametrize("refinances, loan", [
-    pytest.param(False, {}, id="keeps-its-loan"),
-    # A paid-off house: any LTV the optimizer picks above 0 is a new loan.
+@pytest.mark.parametrize("refinances, loan, years_younger", [
+    pytest.param(False, {}, 0, id="keeps-its-loan"),
+    # A paid-off house: any LTV the optimizer picks above 0 is a new loan. The two
+    # adults work until the end, so that their income pays for it.
     pytest.param(True, {"mortgage_balance": 0, "mortgage_rate": 0.04,
-                        "refinance_amortization_years": 20}, id="refinances"),
+                        "refinance_amortization_years": 20}, 20, id="refinances"),
 ])
-def test_optimize_rows_carry_the_plan_the_optimizer_scored(monkeypatch, refinances, loan):
+def test_optimize_rows_carry_the_plan_the_optimizer_scored(
+        monkeypatch, refinances, loan, years_younger):
     """Rows from ``--optimize`` name a real plan too: the current mortgage of
     each strategy, and the loan the optimizer scored for it."""
     household = _household()
     household["property"].update(loan)
+    for member in household["family"]["members"]:
+        member["birth_year"] += years_younger
     scored = []
     real = ScipyOptimizer.optimize
 

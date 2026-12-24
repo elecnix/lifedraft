@@ -865,11 +865,10 @@ must not move). A few concrete triggers in this codebase:
   repaid) until the asset-liability unwind coupling (#1037) / net_estate floor
   (#1065) lands.
 - **Cash-flow solvency** — `household_budget.annual_living_costs` is optional
-  and deliberately *not* in the top-level `required` list. A document that
-  omits it simply cannot express the solvency constraint; a document that
-  declares it engages `simulation_rules.apply_solvency`. Present-and-set is
-  what engages the check; the check is never silently skipped once the data
-  is there.
+  and deliberately *not* in the top-level `required` list. The check runs every
+  year either way, and charges debt payments, contributions and dated bills.
+  Without a budget, a working year leaves living costs out. The report then says
+  that solvency was not checked, and any shortfall it shows is the least it can be.
 
 The rule of thumb: **if you want a program to run, declare the account or
 fact that triggers it. If you want it off, omit that data.** Never write a `0`

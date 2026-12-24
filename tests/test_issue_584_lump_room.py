@@ -199,7 +199,7 @@ def _golden(time_step, lump_sum):
 @pytest.mark.parametrize('lump_sum', [0.0, 100_000.0])
 def test_the_golden_household_books_or_reports_every_allocated_dollar(time_step, lump_sum):
     results = _golden(time_step, lump_sum)
-    assert all(r.solvency_engaged for r in results), "non-vacuity"
+    assert any(r.contributions_total > 0 for r in results), "non-vacuity"
     assert_invariant('contributions_booked_or_refused', results, {'start_year': 2026})
 
 
@@ -215,7 +215,7 @@ def test_every_allocated_dollar_is_booked_or_reported_every_year(time_step, stra
         spouse={'tfsa_room_accumulated': 5_000.0, 'rrsp_room_accumulated': 5_000.0})
     results = FamilySimulation(config, strategy=strategy, use_readvanceable=False,
                                lump_sum=LUMP).run()
-    assert all(r.solvency_engaged for r in results), "non-vacuity"
+    assert any(r.contributions_total > 0 for r in results), "non-vacuity"
     assert_invariant('contributions_booked_or_refused', results, {'start_year': 2026})
 
 
@@ -244,12 +244,17 @@ def test_the_check_accepts_a_refusal_that_is_reported(field):
     assert_invariant('contributions_booked_or_refused', results, {'start_year': 2026})
 
 
-def test_the_check_skips_a_year_that_reports_no_booking():
-    """With no living costs the cash check doesn't run, so ``contributions_total``
-    is an uncomputed zero, not a year that lost its savings."""
+def test_the_check_reports_a_year_without_a_booking():
+    """No year is skipped (#648): a booking of 0 beside an allocation is lost money."""
+    results = _three_years()
+    results[1].contributions_total = 0.0
+    with pytest.raises(AssertionError, match=(
+            r'2027.*\$12,000\.00 was allocated, \$0\.00 booked')):
+        assert_invariant('contributions_booked_or_refused', results, {'start_year': 2026})
+
+
+def test_a_household_without_living_costs_books_its_contributions():
     results = FamilySimulation(_config(years=2, living_costs=0.0), strategy=TFSA,
                                use_readvanceable=False).run()
-    for r in results:
-        assert not r.solvency_engaged
-        assert r.contributions_total == 0.0 and sum(r.contributions.values()) > 0
+    assert all(r.contributions_total > 0 for r in results)
     assert_invariant('contributions_booked_or_refused', results, {'start_year': 2026})

@@ -95,7 +95,7 @@ spending under a shock), and both are documented as caveats via
   See ``runway_relies_on_uncollateralized_credit``.
 
 **Without a declared budget the bias turns around (#625).** A ruin caused by
-dated bills alone is still reported, but living costs were never counted, so the
+the known bills alone is still reported, but living costs were never counted, so the
 true runway is shorter. ``unengaged_reason`` then travels with the number, and the
 reports say so (``runway_leaves_costs_out``) in place of the first point.
 
@@ -181,8 +181,8 @@ class RunwayResult:
     least this long." Neither is a finding of safety beyond the horizon; the
     engine simply did not simulate further.
 
-    ``engaged`` is False when a year went unchecked or its living costs are
-    unknown, and no working-life ruin was found (issue #625), in which
+    ``engaged`` is False when the living costs of a year are unknown, or there is
+    no projection, and no working-life ruin was found (issue #625), in which
     case every other field is the honest absence and the caller MUST refuse
     to print a number (DP#32 — printing "0 months" for an un-engaged run is
     the most dangerous thing this metric could say).

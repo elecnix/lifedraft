@@ -54,7 +54,7 @@ YEAR = 2026
 # priced in the 2026 tax system).
 PRIMARY_INCOME = 120_000
 SPOUSE_INCOME = 80_000
-GOLDEN_TERMINAL = 11_621_510.459504452
+GOLDEN_TERMINAL = 10_725_233.112681072
 
 
 def _combined(income: float) -> list:
@@ -276,20 +276,21 @@ def test_a_self_employed_adult_is_not_charged_qpip_twice():
 # 5. The trajectory: unmoved for the golden household, moved where it bites.
 # ---------------------------------------------------------------------------
 
-def test_golden_household_is_unmoved_by_construction():
-    """The golden household's terminal assets do NOT move, and that is measured.
+def test_golden_household_pays_its_working_years_from_income():
+    """The corrected tax leaves the golden household's working years alone.
 
-    #530 anticipated a deliberate break here. It is not one: the prologue's tax
-    reaches the trajectory ONLY through the cash-flow identity
-    (``rules_solvency``), and the golden household declares no living-cost
-    budget, so the identity never engages. Its savings are a declared fraction
-    of GROSS income (``annual_savings = total_income * savings_rate``), which
-    the tax never touches -- so the corrected tax changes no allocation.
+    The tax reaches the trajectory only through the yearly cash check
+    (``rules_solvency``). The household declares no living costs, so its income
+    covers all that is owed, and nothing is sold. Its savings are a declared
+    fraction of GROSS income, which the tax never touches.
     """
     results = _run(golden_household_config())
 
     assert results[-1].total_assets == GOLDEN_TERMINAL
-    assert [r.after_tax_income for r in results[:5]] == [0.0] * 5
+    working = [r for r in results if not r.any_retired]
+    assert len(working) == 15
+    assert all(r.after_tax_income > 0 for r in working)
+    assert not any(r.solvency_shortfall for r in working)
 
 
 def test_the_fix_reaches_the_trajectory_where_the_identity_engages():

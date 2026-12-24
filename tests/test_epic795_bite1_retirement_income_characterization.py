@@ -43,6 +43,12 @@ declared yearly return monthly. This household's allocations are the same in bot
 time steps, so both now reproduce one trajectory, the yearly one, which did not
 move.
 
+Issue #648 INTENTIONALLY moved ``total_assets`` in years 20-28: the last mortgage
+payment (26,571) falls in year 20, when nobody works any more, and the yearly cash
+check now sells non-registered investments to pay it. In years 27 and 28 it also pays
+for the OAS taken back. The final value went from 4,179,242.44 to 4,135,645.35. No
+other column moved.
+
 Run: uv run pytest tests/test_epic795_bite1_retirement_income_characterization.py -q
 """
 
@@ -133,21 +139,21 @@ CHARACTERIZATION_BASELINE = [
     (17, 13200.0, 8908.0, 9000.0, 0.0, 0.0, 2347255.261684049),
     (18, 13200.0, 8908.0, 9000.0, 0.0, 0.0, 2508067.826726076),
     (19, 13200.0, 8908.0, 9000.0, 0.0, 0.0, 2678871.1595647824),
-    (20, 24000, 17816.0, 9000, 11184.0, 11184.0, 2827248.569174981),
-    (21, 24000, 17816.0, 9000, 11184.0, 11184.0, 2984461.5227488186),
+    (20, 24000, 17816.0, 9000, 11184.0, 11184.0, 2799583.4073076807),
+    (21, 24000, 17816.0, 9000, 11184.0, 11184.0, 2955210.9028618736),
     # Years 22-28: forced RRIF minimum priced progressively + OAS clawback
     # (#825), and #1001 nets the RRIF after-tax into the discretionary
     # drawdown target -- the mandatory minimum's after-tax proceeds fund
     # the net spending shortfall first, so drawdown_net_target drops to 0
     # (the RRIF covers it) and drawdown_income is the RRIF gross only (no
     # discretionary TFSA draw). total_assets rises (TFSA preserved).
-    (22, 24000, 17816.0, 9000, 55729.29382836383, 0.0, 3134486.4754357794),
-    (23, 24000, 17816.0, 9000, 57406.23894265369, 0.0, 3292756.860215862),
-    (24, 24000, 17816.0, 9000, 59140.97043722077, 0.0, 3459735.0311784847),
-    (25, 24000, 17816.0, 9000, 60923.209783042184, 0.0, 3635914.0379044837),
-    (26, 24000, 17816.0, 9000, 114042.859639776, 0.0, 3808058.424859629),
-    (27, 24000, 17760.92209999802, 9000, 117427.45600649116, 0.0, 3989006.9296306106),
-    (28, 24000, 17483.5372912493, 9000, 120873.59383512283, 0.0, 4179242.443042745),
+    (22, 24000, 17816.0, 9000, 55729.29382836383, 0.0, 3103559.5367872897),
+    (23, 24000, 17816.0, 9000, 57406.23894265369, 0.0, 3260057.534941243),
+    (24, 24000, 17816.0, 9000, 59140.97043722077, 0.0, 3425161.745876367),
+    (25, 24000, 17816.0, 9000, 60923.209783042184, 0.0, 3599359.3981208485),
+    (26, 24000, 17816.0, 9000, 114042.859639776, 0.0, 3769408.8814900983),
+    (27, 24000, 17760.92209999802, 9000, 117427.45600649116, 0.0, 3948087.348304645),
+    (28, 24000, 17483.5372912493, 9000, 120873.59383512283, 0.0, 4135645.3457354354),
 ]
 
 

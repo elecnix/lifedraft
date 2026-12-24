@@ -2079,9 +2079,8 @@ class YearInputs:
     # budget and this year's after-tax employment income, both required by
     # the cash-flow solvency identity (simulation_rules.apply_solvency).
     # Default 0.0 preserves pre-existing behavior exactly for every caller
-    # that does not supply them (DP#16: living_costs<=0 is the module's
-    # "not engaged" state -- see that rule's docstring for why this is not
-    # a DP#32 zero-as-fallback trap).
+    # that does not supply them. An undeclared budget arrives here as 0.0; the
+    # config's None is what tells it from a declared 0 (issue #648).
     living_costs: float = 0.0
     after_tax_income: float = 0.0
     # Issue #679: the portion of THIS year's contributions funded by borrowing
@@ -3069,11 +3068,9 @@ def simulate_year_pure(
         # Issue #679: solvency identity + forced-liquidation waterfall.
         after_tax_income=ws.solvency_after_tax_income,
         living_costs=ws.solvency_living_costs,
-        # Issue #195: the engine's own per-year "the solvency identity ran"
-        # decision, stamped by apply_solvency's narrowed gate and read by
-        # the reporting fold -- never re-inferred from output scalars (DP#11).
-        solvency_engaged=ws.solvency_engaged,
         living_costs_known=ws.living_costs_known,
+        retirement_spending_target=ws.retirement_spending_target,
+        assumed_replacement_rate=ws.assumed_replacement_rate,
         solvency_spending_outflow=ws.solvency_spending_outflow,
         solvency_discretionary_compressed=ws.solvency_discretionary_compressed,
         # Issue #760: this year's dated living-cost segment outflow charged in

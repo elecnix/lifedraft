@@ -1138,14 +1138,12 @@ def _probability_success(results: List[YearResult], cfg: Dict) -> float:
     target across the horizon, 0.0 otherwise.
 
     Issue #728 (DP#22): "probability the plan meets its targets." A year fails
-    when something stays UNPAID, not when savings or credit had to pay it:
+    when something stays UNPAID, not when savings or credit had to pay it.
 
-      - In a year that the cash check ran (``solvency_engaged``, issue #679), it
-        looked at every bill, the retirement spending target included. The year
-        fails when ``solvency_covered`` is less than ``solvency_shortfall``.
-      - In any other year, only the retirement withdrawal can show a miss. The
-        year fails when ``drawdown_shortfall`` is positive, because every account
-        it could draw on was empty (issue #707).
+    The cash check looks at every bill of every year, the spending target of a
+    retired year included (issues #679, #648). The year fails when
+    ``solvency_covered`` is less than ``solvency_shortfall``. Without a declared
+    budget, a working year fails only on the bills that are known.
 
     The plan SUCCEEDS iff NO year failed. This is a per-path binary -- the
     deterministic GridOptimizer scores a scenario 1.0 or 0.0, and
@@ -1155,18 +1153,13 @@ def _probability_success(results: List[YearResult], cfg: Dict) -> float:
     the return model's distribution. Reproducible per DP#23 because the MC
     seeds are reproducible (monte_carlo_optimizer.py ``seed_base + idx``).
 
-    A household that declared NO targets (no spending need, no living-cost
-    budget) trivially succeeds on every path -> P(success) = 1.0 for every
-    strategy. That is the honest answer: the absence of a target is not a
-    target the plan can miss (DP#32), and ranking such a household by
-    ``max_probability_success`` will tie every strategy at 1.0 -- which is
-    exactly what "you declared no targets" means. Use ``max_after_tax_income``
-    or ``max_net_benefit`` to rank a target-less household.
+    A household that declared no spending need and no living-cost budget fails
+    only when its debt payments, contributions or dated bills exceed its income.
+    If they never do, every strategy ties at 1.0, and that says nothing about
+    living costs. Use ``max_after_tax_income`` or ``max_net_benefit`` to rank it.
     """
     for r in results:
         unpaid = r.solvency_shortfall - r.solvency_covered
-        if not r.solvency_engaged:
-            unpaid += r.drawdown_shortfall
         if unpaid > _SUCCESS_TOL:
             return 0.0
     return 1.0
@@ -1462,10 +1455,9 @@ MAX_PROBABILITY_SUCCESS = ObjectiveFunction(
         "credit covered is paid. Deterministic (single-path) optimizers score a scenario 1.0 / "
         "0.0; MonteCarloOptimizer aggregates the N per-path indicators into "
         "P(success) under the return model (reproducible seeds, DP#23). A "
-        "household that declared no targets trivially succeeds on every path "
-        "(P=1.0 for all strategies) -- the honest answer to 'you declared no "
-        "targets'; rank such a household by max_after_tax_income or "
-        "max_net_benefit instead."
+        "household that declared no spending fails only on its known bills, "
+        "so its strategies can tie at P=1.0; rank such a household by "
+        "max_after_tax_income or max_net_benefit instead."
     ),
     rank_from_distribution=_p_success_from_distribution,
 )

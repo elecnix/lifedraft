@@ -366,35 +366,11 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     produced, because it may itself further reduce those very balances to
     fund a shortfall none of them checked for.
 
-    DP#16: a no-op (module not engaged) when ``ctx.living_costs <= 0`` and the
-    year has no dated expense, segment, purchase or property cost (#195, #625) --
-    the household's own budget was never supplied. This is NOT the DP#32
-    zero-as-fallback trap: no real household spends $0/year to live, so a
-    caller that never sets ``household_budget.annual_living_costs`` and one
-    that (nonsensically) declared it as exactly 0 are indistinguishable in
-    a way that matters -- there is no real "$0 living costs" case this
-    engine needs to represent, unlike OAS or a savings rate, which
-    genuinely can be zero. Absence of the input is absence of the
-    constraint (exactly the LTV explorer's house_value/mortgage_balance/
-    margin_available trigger-data pattern), not a value being silently
-    coerced.
-
-    Issue #195 NARROWED that no-op's span (the DP#16 principle itself is
-    untouched): the old gate sat before the identity's outflow terms, so an
-    undeclared budget also silently deleted every DECLARED third-party
-    obligation -- #696 purchases, #1010 carrying costs, #760 dated expense
-    segments -- while the balance-sheet side of the same facts still landed
-    (money invented from nothing). The no-op now fires only when the
-    household declares neither a living-cost budget NOR any real obligation:
-    the engine still never funds a budget shortfall nobody budgeted for,
-    but a declared carrying cost or a signed purchase is charged (and, on a
-    shortfall, waterfall-funded) unconditionally.
-
-    If even the full waterfall cannot cover the shortfall, the year is
-    marked ``ws.solvency_ruined = True`` -- a hard ruin, reported on
-    ``YearResult.ruined``, never silently absorbed (DP#32). This function
-    does not decide what a caller does with a ruined year; it only refuses
-    to pretend the shortfall did not happen.
+    Issue #648: runs every year. When ``household_budget.annual_living_costs`` is not
+    declared, a working year is charged for everything else it owes, and the year is
+    stamped ``living_costs_known`` False: a shortfall is real, and the lack of one
+    proves nothing. The budget term is absent, never coerced from a missing input
+    (DP#32), and an absent budget never reads as a solvent household.
 
     **Issue #689 closed the representability gap** (the waterfall's second
     step used to be structurally $0: ``personal_loan`` forbade a ``limit``
@@ -510,8 +486,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         _average = sum(seasonal_nondiscretionary_monthly) / 12.0
         ws.emergency_reserve_target += _reserve_months * (_peak - _average)
     # Issue #689: carries the credit facility's balance forward (with
-    # interest capitalized) EVERY year, including years this rule otherwise
-    # no-ops below (``living_costs`` undeclared, or no shortfall) -- a
+    # interest capitalized) EVERY year, including years without a shortfall -- a
     # balance drawn in an earlier shock year must not evaporate just because
     # a later year is solvent.
     ws.new_credit_facility_balance = ws.opening_credit_facility_balance * (
@@ -569,55 +544,23 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # waterfall. An expense is a committed bill: an income shock does not cut it.
     dated_cash_received, dated_cash_spent = dated_cash_in_year(
         ctx.config, ctx.calendar_year)
-    # Issue #195: the DP#16 no-op is NARROWED, not deleted. Two questions were
-    # conflated under one gate and deserve opposite answers:
-    #
-    # 1. Should the engine FUND a shortfall the household never declared a
-    #    budget for? NO -- when ``living_costs`` is undeclared there is no
-    #    budget-driven shortfall to fund, and a household with no declared
-    #    budget AND no declared third-party obligation still no-ops here
-    #    entirely (the gate below keeps that no-op).
-    # 2. Should the engine CHARGE an outflow owed to a third party? YES,
-    #    ALWAYS. A cottage's carrying costs, a signed property purchase, and a
-    #    dated expense segment are declared, dated facts with obligations of
-    #    their own -- they do not stop existing because the household never
-    #    declared a working-budget scalar. The old gate sat BEFORE the
-    #    identity's outflow terms, so it deleted those obligations wholesale
-    #    while the balance-sheet side of the same facts still landed (the
-    #    property's net_equity entered total_assets): equity credited, cash
-    #    never leaving -- money invented from nothing.
-    #
-    # So the gate's SPAN is narrowed: it no longer guards the whole identity,
-    # only the budget-driven case. When a real obligation is declared, the
-    # identity runs with ``living_costs`` contributing exactly what was
-    # declared (0.0 when undeclared -- the budget term is simply absent, not
-    # coerced), and any shortfall the REAL obligations create is funded
-    # through the same waterfall as every other spend. The ``<= 0``
-    # comparisons are threshold checks on computed obligations, not the DP#32
-    # zero-as-fallback pattern: nothing is coerced, and an explicitly-zero
-    # obligation is indistinguishable from an absent one only because neither
-    # leaves anything to charge.
-    if (ctx.living_costs <= 0
-            and seg_charged <= 0.0
-            and purchase_outflow <= 0.0
-            and carrying_cost_outflow <= 0.0
-            and dated_cash_spent <= 0.0):
-        return False
-    # Issue #195: the gate just DECIDED the identity runs this year -- stamp
-    # that fact here, once, so the reporting fold
-    # (liquidation_waterfall.summarize_solvency) reports ``engaged`` from the
-    # engine's own decision instead of re-inferring it from output scalars
-    # (DP#11: one fact, defined once, where it is computed). The stamp sits
-    # BEFORE the solvent early return below: a year the identity ran and
-    # found no shortfall is still an engaged year.
-    ws.solvency_engaged = True
-    # Issue #625: whether the spending charged below includes a living cost. A
-    # declared 0 counts, and so does a retired year, which charges its spending
-    # target. When False, a shortfall is real but the lack of one proves nothing.
-    ws.living_costs_known = (ctx.living_costs > 0 or ws.any_retired
-                             or ctx.config.living_costs is not None)
-
+    # Issue #648: the identity runs every year, without a condition. A gate that listed
+    # the bills which start it (#195, #625) missed the next one: debt payments, then
+    # contributions above the net income, were paid by nobody until some other bill
+    # started the check. An undeclared budget counts as no spending at all, so the
+    # shortfall found is then the least it can be, and ``living_costs_known`` says so.
     debt_service = ws.mort.get('total_payment', 0.0) + consumer_debt_service
+    # Issue #625: whether the spending charged below includes a living cost. When
+    # False, a shortfall is real but the lack of one proves nothing. A declared 0 is
+    # a known cost (DP#32). A retired year charges its spending target. Without a
+    # declared one, a target of 0 only means that no earlier income is known; a budget
+    # above 0 doesn't help there, because a retired year doesn't charge it.
+    declared_target = (ctx.config.retirement_data or {}).get('spending_target')
+    ws.living_costs_known = (
+        (ws.retirement_spending_target > 0 or declared_target is not None
+         or ctx.config.living_costs == 0)
+        if ws.any_retired else ctx.config.living_costs is not None or ctx.living_costs > 0)
+
     contributions = (
         ws.p_rrsp_actual + ws.s_rrsp_actual + ws.sp_rrsp_actual
         + ws.p_tfsa_actual + ws.sp_tfsa_actual + ws.non_reg_alloc

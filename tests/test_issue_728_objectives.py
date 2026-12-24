@@ -164,15 +164,6 @@ class TestMaxProbabilitySuccessDeterministic(unittest.TestCase):
         ]
         self.assertEqual(MAX_PROBABILITY_SUCCESS.evaluate(results), 1.0)
 
-    def test_drawdown_shortfall_fails(self):
-        """A year the drawdown could not fund the spending target (#707) fails
-        the plan."""
-        results = [
-            _retired_year(1, drawdown_shortfall=0),
-            _retired_year(2, drawdown_shortfall=25000),
-        ]
-        self.assertEqual(MAX_PROBABILITY_SUCCESS.evaluate(results), 0.0)
-
     def test_solvency_shortfall_fails(self):
         """A year the cash-flow identity was breached (#679) fails the plan."""
         results = [
@@ -194,8 +185,8 @@ class TestMaxProbabilitySuccessDeterministic(unittest.TestCase):
     def test_ranks_sensibly_deterministic(self):
         """Deterministic ranking: a scenario that meets its targets (1.0) ranks
         ahead of one that fails (0.0)."""
-        ok = [_retired_year(1, drawdown_shortfall=0)]
-        bad = [_retired_year(1, drawdown_shortfall=10000)]
+        ok = [_retired_year(1, solvency_shortfall=0)]
+        bad = [_retired_year(1, solvency_shortfall=10000)]
         ranked = sorted(
             [('ok', ok), ('bad', bad)],
             key=lambda kv: MAX_PROBABILITY_SUCCESS.evaluate(kv[1]), reverse=True)

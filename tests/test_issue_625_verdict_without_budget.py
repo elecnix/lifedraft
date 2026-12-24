@@ -28,7 +28,8 @@ from countries.canada.strategies import STRATEGY_BALANCED
 import sweep
 from optimize import _apply_income_scenario, evaluate_strategy_with_simulation
 from output_plugins import (
-    HtmlReport, MarkdownReport, TextReport, _print_income_scenario_report,
+    HtmlReport, MarkdownReport, TextReport, _assumed_spending_notes,
+    _print_decumulation_shortfall_report, _print_income_scenario_report,
     _print_structure_report)
 from liquidation_waterfall import summarize_solvency
 from runway import (
@@ -40,7 +41,6 @@ from test_issue_625_dated_cash_in_solvency import START, YEAR, _doc, _flow, _pol
 
 RATES = RatePath("flat", [RateStep(0.045, 0, 60)], "fixed")
 UNKNOWN = "living costs are not declared"
-NOTHING = "nothing to check"
 LIMIT = "the costs left out would make the money run out sooner"
 
 
@@ -183,17 +183,6 @@ def test_a_ruin_that_nothing_unchecked_precedes_is_not_called_a_limit(reports):
         assert "the true runway is shorter" not in text, name
 
 
-def test_a_ruin_after_unchecked_years_is_still_called_a_limit(reports):
-    """The same budget of 0, with two years before the ruin that had no bill. A guard:
-    leaving out the years after a ruin must not lose the ones before it."""
-    rows, console, rendered = reports(budget=0, flows=[_flow(-9_000_000)])
-    assert all(row["solvency"]["first_ruin_year"] == 3 for row in rows)
-    for name, text in {"console": console, **rendered}.items():
-        assert "2 of the 3 projection years up to the ruin were not checked" in text, name
-        assert LIMIT in text, name
-        assert "costs missing)" in text, name
-
-
 def test_a_shortfall_after_the_ruin_is_not_called_covered(reports):
     """The household saves again after the ruin, and pays the second bill with it."""
     rows, _, _ = reports(flows=[_flow(-9_000_000), _flow(-250_000, year=YEAR + 8)],
@@ -272,7 +261,7 @@ def test_a_note_prints_a_label_with_special_characters_as_typed(reports):
     assert "<code>household_budget.annual_living_costs</code>" in text
     text = rendered["MarkdownReport"]
     assert rf"- Pay &lt; rent & \*fees\*: {LIMIT}" in text
-    assert "(`household_budget.annual_living_costs`)" in text
+    assert "(`household_budget.annual_living_costs`, or" in text
 
 
 def test_a_finding_with_special_characters_prints_as_typed(reports, monkeypatch):
@@ -298,35 +287,23 @@ def test_a_single_figure_says_that_costs_are_missing():
 
 def test_a_bill_in_a_retired_year_does_not_hide_the_missing_budget(reports):
     _, console, _ = reports(flows=[_flow(-20_000, year=2050)], until_age=75)
-    assert "29 of 30 projection years were not checked" in console
-    assert "`household_budget.annual_living_costs`" in console
+    assert UNKNOWN in console
 
 
-def test_a_declared_budget_of_zero_is_a_declared_budget(reports):
-    rows, console, _ = reports(budget=0, policies=[_premium()])
+@pytest.mark.parametrize("policies", [
+    pytest.param([], id="no_bill"),
+    pytest.param([_policy(1_200, "2028-06-30")], id="a_bill_in_some_years"),
+    pytest.param([_premium()], id="a_bill_every_year")])
+def test_a_declared_budget_of_zero_gets_a_verdict(reports, policies):
+    """0 is a declared value, and every year is checked (#648)."""
+    rows, console, _ = reports(budget=0, policies=policies)
     assert all(row["solvency"]["engaged"] for row in rows)
     assert "NOT CHECKED" not in console
     assert "(UNCHECKED)" not in console
 
 
-def test_a_budget_of_zero_does_not_clear_the_years_without_a_bill(reports):
-    """Debt payments of those years were never compared with the income."""
-    rows, console, _ = reports(budget=0, policies=[_policy(1_200, "2028-06-30")])
-    assert not any(row["solvency"]["engaged"] for row in rows)
-    assert "projection years were not checked" in console
-    assert UNKNOWN not in console
-
-
-def test_no_bill_at_all_says_there_was_nothing_to_check(reports):
-    rows, console, rendered = reports()
-    _assert_not_checked(rows, console, rendered, NOTHING)
-    assert UNKNOWN not in console
-
-
-def test_a_budget_of_zero_alone_is_not_called_undeclared(reports):
-    rows, console, rendered = reports(budget=0)
-    _assert_not_checked(rows, console, rendered, "no declared working-life costs above zero")
-    assert UNKNOWN not in console
+def test_a_household_without_a_bill_or_a_budget_is_not_cleared(reports):
+    _assert_not_checked(*reports(), UNKNOWN)
 
 
 @pytest.mark.parametrize("declared", [True, False])
@@ -339,6 +316,119 @@ def test_the_retirement_target_is_a_known_living_cost(reports, declared):
     rows, console, _ = reports(policies=[_premium()], until_age=80, change=change)
     assert all(row["solvency"]["engaged"] for row in rows)
     assert "SOLVENCY NOT CHECKED" not in console
+
+
+def _spending(target=None, rate=None, retired=True):
+    """A change that declares the retirement spending this way, None for undeclared."""
+    def change(doc):
+        if retired:
+            _retired(doc)
+        doc["assumptions"]["retirement"].update(
+            spending_target=target, net_replacement_rate=rate)
+    return change
+
+
+def _assumed(row, year):
+    """The sentence the reports must print, with the run's own amount."""
+    first = next(y for y in row["year_by_year"] if y["retirement_spending_target"] > 0)
+    assert first["year"] == year - START + 1
+    return ("Retirement spending is an assumption: 65% of the net income before "
+            f"retirement, or ${first['retirement_spending_target']:,.0f} a year in "
+            f"{year}, the first retired year. To use your own amount, declare "
+            "`assumptions.retirement.spending_target`.")
+
+
+def _in_every_report(sentence, console, rendered):
+    assert console.count(sentence) == 1  # The scenarios share it.
+    for name in ("TextReport", "MarkdownReport"):
+        assert sentence in rendered[name], name
+    field = "assumptions.retirement.spending_target"
+    assert (sentence.replace(f"`{field}`", f"<code>{field}</code>")
+            in rendered["HtmlReport"])
+
+
+@pytest.mark.parametrize("cash, ruined", [(9_000_000, False), (-9_000_000, True)])
+def test_an_assumed_retirement_spending_is_named_beside_the_verdict(reports, cash, ruined):
+    """The same words whether the money lasts or not (#648)."""
+    rows, console, rendered = reports(
+        flows=[_flow(cash)], until_age=80, change=_spending())
+    for row in rows:
+        assert row["solvency"]["engaged"] and row["ruined"] is ruined
+        assert row["solvency"]["assumed_spending"] == _assumed(row, START)
+    _in_every_report(_assumed(rows[0], START), console, rendered)
+
+
+def test_an_assumed_retirement_spending_is_named_when_nothing_was_cleared(reports):
+    """Working years without a budget: the retired years still charge the assumption."""
+    rows, console, rendered = reports(until_age=75, change=_spending(retired=False))
+    first = next(y["year"] for y in rows[0]["year_by_year"] if y["any_retired"])
+    assert first > 1
+    _in_every_report(_assumed(rows[0], START + first - 1), console, rendered)
+
+
+@pytest.mark.parametrize("declared", [{"target": 40_000}, {"rate": 0.65}])
+def test_a_declared_retirement_spending_is_not_called_an_assumption(reports, declared):
+    """The corrected document loads, and the sentence is gone."""
+    rows, console, rendered = reports(until_age=80, change=_spending(**declared))
+    assert all(row["solvency"]["assumed_spending"] is None for row in rows)
+    for name, text in {"console": console, **rendered}.items():
+        assert "is an assumption" not in text, name
+
+
+def test_scenarios_that_differ_each_name_their_assumption(reports):
+    rows, _, _ = reports(until_age=80, change=_spending())
+    rows[1]["solvency"]["assumed_spending"] = None
+    notes = _assumed_spending_notes(rows[:2])
+    assert notes == [f"{rows[0]['label']}: {_assumed(rows[0], START)}"]
+
+
+def _forced_withdrawals_pay(doc):
+    _spending(60_000)(doc)
+    for person, birth in (("p1", "1952-03-14"), ("p2", "1952-09-02")):
+        next(p for p in doc["people"] if p["id"] == person)["birth_date"] = birth
+    for account in doc["accounts"]:
+        if account["kind"] == "rrsp":
+            account["balance"]["amount"] = 2_000_000
+
+
+def _spending_unknown(doc):
+    """Retired from the start, without an earlier income to assume a share of."""
+    _spending()(doc)
+    for person in doc["people"]:
+        for income in person.get("incomes", []):
+            income["amount"] = 0
+    del doc["decisions"]["income"][1:]
+
+
+@pytest.mark.parametrize("until_age, change", [
+    pytest.param(50, None, id="nobody_retires"),
+    pytest.param(80, _spending(1_000), id="income_covers_the_spending"),
+    pytest.param(85, _forced_withdrawals_pay, id="forced_withdrawals_cover_the_spending"),
+    pytest.param(80, _spending_unknown, id="the_spending_is_not_known")])
+def test_the_decumulation_notice_covers_every_case_it_is_printed_for(
+        reports, capsys, until_age, change):
+    rows, _, _ = reports(until_age=until_age, change=change)
+    _print_decumulation_shortfall_report(rows, {})
+    printed = " ".join(capsys.readouterr().out.split())
+    assert ("DECUMULATION NOT CHECKED -- the projection never sized a withdrawal to "
+            "retirement spending: no member retires within the horizon, their income and "
+            "forced withdrawals cover that spending, or it is not known.") in printed
+
+
+@pytest.mark.parametrize("cash, exhausted", [(9_000_000, False), (0, True)])
+def test_the_decumulation_section_names_the_assumption(reports, capsys, cash, exhausted):
+    rows, _, _ = reports(flows=[_flow(cash)] if cash else (), until_age=95, change=_spending())
+    assert all(row["drawdown_shortfall"]["exhausted"] is exhausted for row in rows)
+    _print_decumulation_shortfall_report(rows, {})
+    assert _assumed(rows[0], START) in " ".join(capsys.readouterr().out.split())
+
+
+def test_a_ruin_before_retirement_does_not_rest_on_the_assumption(reports):
+    rows, console, rendered = reports(
+        flows=[_flow(-9_000_000)], until_age=75, change=_spending(retired=False))
+    assert all(row["ruined"] and row["solvency"]["assumed_spending"] is None for row in rows)
+    for name, text in {"console": console, **rendered}.items():
+        assert "is an assumption" not in text, name
 
 
 def test_a_retirement_target_does_not_clear_the_working_years(reports):

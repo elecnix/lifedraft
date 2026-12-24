@@ -467,6 +467,7 @@ class TestSimStateJurisdictionOpaque(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations=allocs, config=config,
+                after_tax_income=120000,
                 investment_return=0.07, mortgage_rate=0.05, heloc_rate=0.05,
                 mortgage_data={'end_balance': 180000, 'total_payment': 14000,
                               'total_interest': 10000, 'total_principal': 4000},

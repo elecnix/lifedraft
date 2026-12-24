@@ -216,6 +216,8 @@ class TestReachesTheEngine(unittest.TestCase):
 # ============================================================================
 
 class TestUndrawnAtYearZero(unittest.TestCase):
+    """The household earns 90,000 after tax, so that it can pay its mortgage (#648).
+    With a bill and no income, the check would draw on the line."""
 
     def test_declared_undrawn_line_is_zero_interest_zero_invested(self):
         cfg = _base_config(credit_facility_limit=30_000, credit_facility_rate=0.0725)
@@ -227,6 +229,7 @@ class TestUndrawnAtYearZero(unittest.TestCase):
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
                 config=cfg, investment_return=0.05, primary_marginal_rate=0.30,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
+                after_tax_income=AFTER_TAX_WORKING,
             ),
         )
         self.assertEqual(result.credit_facility_balance, 0.0)
@@ -247,6 +250,7 @@ class TestUndrawnAtYearZero(unittest.TestCase):
                     allocations={'_primary_income': 95_000, '_annual_savings': 0},
                     config=cfg, investment_return=0.05, primary_marginal_rate=0.30,
                     mortgage_data=_mort_data(cfg.mortgage_balance),
+                    after_tax_income=AFTER_TAX_WORKING,
                 ),
             )
             self.assertEqual(result.credit_facility_balance, 0.0,

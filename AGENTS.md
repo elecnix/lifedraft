@@ -120,7 +120,14 @@ count, not just the named lines.)
 
 ### The golden invariant
 
-The 46-year golden household's terminal `total_assets` is **`11621510.459504452`** (moved by #576,
+The 46-year golden household's terminal `total_assets` is **`10725233.112681072`** (moved by #648,
+which runs the yearly cash check every year instead of only when a budget or a dated bill started
+it. The golden household declares no budget, so two costs were paid by nobody once it retired: in
+years 16 to 20, what income left of its $31,678 mortgage payment, and from year 22 on, the part of
+its Old Age Security that the government takes back. Both now come out of its non-registered
+investments, which lose the growth until year 46. Terminal assets fell by $896,277: $661,202 for
+the mortgage, $27,108 for the tax on what is sold to pay it, and $207,967 for the clawback. It
+previously read `11621510.459504452`, moved by #576,
 which reinvests the EAP/PSE proceeds of each study-year RESP withdrawal through the #569
 declared room-filling rule — TFSA first when it has at least as much room, then RRSP, then
 non-registered — instead of letting those dollars leave the projection; the golden household's

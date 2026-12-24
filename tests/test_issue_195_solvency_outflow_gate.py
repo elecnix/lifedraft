@@ -1,39 +1,15 @@
-"""Issue #195: `apply_solvency`'s `living_costs <= 0` early return strands
-every solvency-only outflow.
+"""Issue #195: a household without a declared budget still pays what it owes.
 
-`rules_solvency.apply_solvency` gates the WHOLE outflow computation behind
+The yearly cash check once stopped before it charged anything when
+``household_budget.annual_living_costs`` was missing. These bills were then never
+paid, while the assets that they buy still counted:
 
-    if ctx.living_costs <= 0:
-        return False
-
-The gate is deliberate and documented (DP#16: do not fund a shortfall the
-household never budgeted for) -- but it sits BEFORE the `spending_outflow`
-identity, so in a household that never declares
-`household_budget.living_costs`, every real third-party outflow that exists
-only as a term of that identity is silently never charged:
-
-  - #696  a dated mid-horizon PROPERTY PURCHASE (net_equity + closing costs),
-  - #1010 a non-principal property's recurring CARRYING COSTS,
-  - #760  dated `expense_segments`,
+  - #696  a dated property purchase (net equity and closing costs),
+  - #1010 the yearly carrying costs of a second property,
+  - #760  dated ``expense_segments``,
   - #142  management fees.
 
-The balance-sheet side of the same declared facts still lands (the property's
-`net_equity` enters `total_assets` via
-`simulation_state._property_equity_for_year`), so the household is credited
-equity it never paid for and carries assets whose costs never leave. Money
-is invented from nothing (DP#18 violated) -- the exact shape this engine was
-rebuilt to prevent.
-
-THESE TESTS ARE RED ON `main` BY DESIGN. They are the acceptance criterion
-for the #195 repair, written before the repair: the gate must be narrowed so
-real third-party outflows are charged unconditionally (a declared carrying
-cost and a signed purchase are obligations regardless of whether the
-household declared a working-budget scalar), while the shortfall-funding
-branch keeps its DP#16 no-op. Until that repair lands on this branch, these
-tests fail -- and they MUST be allowed to stay red in CI. Hiding them with
-xfail/skip would destroy the instrument.
-
-No xfail, no skip: a red test here is the deliverable.
+Since #648 the check runs every year.
 
 All fixtures use fabricated ids and round numbers, role-based names
 (DP#4/DP#15 -- no personal data, ever). Every scenario drives the live fold
@@ -41,6 +17,7 @@ All fixtures use fabricated ids and round numbers, role-based names
 """
 
 import copy
+import dataclasses
 import os
 import sys
 import unittest
@@ -109,9 +86,8 @@ def _household(properties=None):
             "composition": {"cdn_equity_pct": 0.6, "fixed_income_pct": 0.4},
             "yield": {"eligible_dividends": 0.015, "interest": 0.01}}}},
         "accounts": {"rrsp_annual_max": 0},
-        # Deliberately NO household_budget key: living_costs is undeclared,
-        # ctx.living_costs == 0.0 every year, the gate fires -- and on main
-        # strands every outflow below.
+        # Deliberately NO household_budget key: living_costs is undeclared, and
+        # every outflow below must still be charged.
         "savings": {"rate": SAVINGS_RATE},
         "tax": {"province": "qc"},
     }
@@ -266,21 +242,15 @@ class TestPurchaseOutflowChargedWithoutLivingCosts(unittest.TestCase):
             "even before the equity conversion is accounted for")
 
 
-class TestEngagedStampFollowsTheNarrowedGate(unittest.TestCase):
-    """#195 (reporting side): the check RUNS for an obligation-only household,
-    and each year it ran says so. #625: without a declared budget that gives no
-    clean verdict, because living costs were never counted, so the summary stays
-    unchecked and names what is missing.
-
-    The narrowed gate charges a declared carrying cost / signed purchase
-    even when no living-costs budget is declared, so the solvency identity
-    demonstrably ran -- liquidations may have fired, the year may even have
-    ruined, and a ruin is always reported. Whether a year was checked is the
-    engine's own stamp (``YearResult.solvency_engaged``, set by apply_solvency's
-    gate), and the fold reads it -- never re-inferred (DP#11).
+class TestABillWithoutABudgetGivesNoCleanVerdict(unittest.TestCase):
+    """#195 (reporting side): a declared carrying cost or purchase is charged in its
+    year without a living-costs budget. #625: that gives no clean verdict, because
+    living costs were never counted, so the summary stays unchecked and names what is
+    missing. A ruin is always reported. Whether the costs were known is the engine's
+    own stamp (``YearResult.living_costs_known``), which the fold reads (DP#11).
 
     Purchase-bound pin caveat: the bought-property run's terminal balance
-    sheet is not asserted here -- the pin only asserts the engagement flag,
+    sheet is not asserted here -- the pin only asserts the charges and the verdict,
     so it carries no dependence on modelled property appreciation never
     outpacing portfolio return plus liquidation drag.
     """
@@ -293,12 +263,13 @@ class TestEngagedStampFollowsTheNarrowedGate(unittest.TestCase):
 
     def test_carrying_cost_household_is_checked_every_year(self):
         results = _run(_household([_cottage(CARRYING_ANNUAL)]))
-        self.assertTrue(all(r.solvency_engaged for r in results))
+        for r in results:
+            self.assertAlmostEqual(r.solvency_spending_outflow, CARRYING_ANNUAL)
         self._assert_living_costs_missing(results)
 
     def test_purchase_household_is_checked_in_the_purchase_year(self):
         results = _run(_household([_bought_property()]))
-        self.assertEqual([i for i, r in enumerate(results) if r.solvency_engaged],
+        self.assertEqual([i for i, r in enumerate(results) if r.solvency_spending_outflow > 0],
                          [PURCHASE_INDEX])
         self._assert_living_costs_missing(results)
 
@@ -339,63 +310,35 @@ class TestControlOutflowsChargedWhenLivingCostsDeclared(unittest.TestCase):
             f"purchase outflow -- the fixture itself is broken, not #195")
 
 
-class TestDp16NoOpSurvivesForThePureHousehold(unittest.TestCase):
-    """The GREEN control for the OTHER half of the narrowed gate.
+class TestAHouseholdThatDeclaresNoBillIsChecked(unittest.TestCase):
+    """#648: the check has no gate left. This household owes no debt and no bill,
+    but it contributes more than its net income, and that money has to come from
+    somewhere."""
 
-    The repair must not over-correct into "always run the solvency
-    machinery". A household that declares NEITHER a living-costs budget
-    NOR any real third-party obligation has nothing to charge and nothing
-    to fund: the DP#16 no-op must still fire in every year of the fold,
-    and the trajectory must be byte-identical to the same household
-    declaring an explicit ``living_costs`` of 0 (an explicitly-zero budget
-    and an absent budget leave nothing to charge in exactly the same way).
-    """
-
-    def test_pure_household_still_hits_the_no_op(self):
-        """No budget, no properties, no purchase: the solvency identity must
-        never run -- no outflow charged, no shortfall funded, no liquidation,
-        and the report must say UNCHECKED (engaged=False), not safe."""
+    def test_contributions_above_the_net_income_are_funded_by_sales(self):
         results = _run(_household())
         for r in results:
-            self.assertEqual(
-                r.solvency_spending_outflow, 0.0,
-                f"year {r.year}: the pure household charged an outflow "
-                f"{r.solvency_spending_outflow!r} -- the narrowed gate no "
-                "longer no-ops for a household with nothing declared (#195 "
-                "over-correction)")
-            self.assertEqual(
-                r.solvency_shortfall, 0.0,
-                f"year {r.year}: the pure household funded a shortfall "
-                f"{r.solvency_shortfall!r} nobody budgeted for -- the DP#16 "
-                "no-op is gone")
-            self.assertEqual(
-                r.forced_liquidation_events, [],
-                f"year {r.year}: the pure household liquidated accounts "
-                "through the waterfall -- the DP#16 no-op is gone")
-            self.assertFalse(
-                r.ruined,
-                f"year {r.year}: the pure household was marked ruined -- "
-                "the solvency machinery ran where the DP#16 no-op should "
-                "have fired")
-        summary = summarize_solvency(results)
+            self.assertEqual(r.solvency_spending_outflow, 0.0)
+            self.assertAlmostEqual(
+                r.solvency_shortfall, r.contributions_total - r.after_tax_income, 2)
+        self.assertGreater(results[0].solvency_shortfall, 0.0)
+        self.assertTrue(results[0].forced_liquidation_events)
         self.assertFalse(
-            summary['engaged'],
-            "a household that never declared a budget or an obligation must "
-            "be reported as UNCHECKED, not as safely solvent (DP#32)")
+            summarize_solvency(results)['engaged'],
+            "a household that never declared a budget must stay UNCHECKED, "
+            "not read as safely solvent (DP#32)")
 
-    def test_explicit_zero_budget_is_byte_identical_to_absent_budget(self):
-        """Declaring ``living_costs: 0`` and omitting the key are the same
-        fact (zero is a value, not a fallback -- DP#32): both must no-op and
-        produce byte-identical trajectories."""
-        absent = _run(_household())
+    def test_a_zero_budget_differs_from_an_absent_one_only_by_being_known(self):
+        """0 is a declared value and an absent budget is not (DP#32). No amount
+        may differ, only what the report may conclude."""
         zero_cfg = copy.deepcopy(_household())
         zero_cfg["household_budget"] = {"living_costs": 0}
-        zero = _run(zero_cfg)
-        self.assertEqual(
-            repr(absent), repr(zero),
-            "an explicit living_costs of 0 produced a different trajectory "
-            "from an absent one -- zero was coerced or the gate treated the "
-            "two absences differently (DP#32/#195)")
+        absent = [dataclasses.asdict(r) for r in _run(_household())]
+        zero = [dataclasses.asdict(r) for r in _run(zero_cfg)]
+        for a, z in zip(absent, zero, strict=True):
+            self.assertEqual((a.pop('living_costs_known'), z.pop('living_costs_known')),
+                             (False, True))
+            self.assertEqual(a, z)
 
 
 if __name__ == "__main__":

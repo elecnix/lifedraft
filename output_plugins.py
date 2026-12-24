@@ -169,6 +169,12 @@ def _measured_runways(results: List[Dict], *, report: str) -> List[Dict]:
     return []
 
 
+def _scenario_of(row: Dict) -> Tuple[str, str]:
+    """``(id, label)`` of the income scenario a ranking row belongs to."""
+    label = row.get('income_scenario_label', row.get('label', 'this plan'))
+    return row.get('income_scenario_id', label), label
+
+
 def _unchecked_by_scenario(rows: List[Dict], verdict: str, key: str
                            ) -> List[Tuple[str, bool, str]]:
     """``(label, engaged, reason)`` of each scenario whose checks left something
@@ -176,8 +182,7 @@ def _unchecked_by_scenario(rows: List[Dict], verdict: str, key: str
     found: List[Tuple[str, bool, str]] = []
     seen = set()
     for row in rows:
-        label = row.get('income_scenario_label', row.get('label', 'this plan'))
-        scenario = row.get('income_scenario_id', label)
+        scenario, label = _scenario_of(row)
         facts = row.get(verdict)
         if scenario in seen or facts is None:
             continue
@@ -206,6 +211,16 @@ def _unchecked_notes(rows: List[Dict], verdict: str, key: str) -> List[str]:
                else "NOT CHECKED")
             + f" -- {reason}"
             for label, engaged, reason in _unchecked_by_scenario(rows, verdict, key)]
+
+
+def _assumed_spending_notes(rows: List[Dict]) -> List[str]:
+    """What the verdicts assume about retirement spending (issue #648): one sentence
+    when every scenario shares it, otherwise one for each scenario it applies to."""
+    found = _unchecked_by_scenario(rows, 'solvency', 'assumed_spending')
+    scenarios = {_scenario_of(row)[0] for row in rows}
+    if len({note for _, _, note in found}) == 1 and len(found) == len(scenarios):
+        return [found[0][2]]
+    return [f"{label}: {note}" for label, _, note in found]
 
 
 def _rigid_spend_caveat(rows: List[Dict], notes: List[str]) -> Optional[str]:
@@ -1197,6 +1212,7 @@ class TextReport(OutputReport):
         elif any('runway' in r for r in results):
             lines.append(f"\n  🛟 Runway (issue #758): NOT CHECKED -- "
                          f"{_unchecked_reasons(results, 'runway', 'unengaged_reason')}")
+        lines += [f"     {note}" for note in _assumed_spending_notes(results)]
 
         # Per-member savings plan (epic #841 bite 5): each family member's OWN
         # accounts, balances, room, and -- for a child savings subject -- the
@@ -2305,6 +2321,7 @@ class HtmlReport(OutputReport):
         interpolation inside an honest bracket; both travel to the reader."""
         rows_html = []
         runway_rows = _measured_runways(results, report=report)
+        assumed = [_html_code(note) for note in _assumed_spending_notes(results)]
         if not runway_rows:
             if any('runway' in r for r in results):
                 return f"""
@@ -2312,6 +2329,7 @@ class HtmlReport(OutputReport):
     <h2>🛟 Runway (issue #758)</h2>
     <p style="color:#a00;">NOT CHECKED — {_html_code(_unchecked_reasons(results, 'runway', 'unengaged_reason'))} This is NOT a
     finding of safety: the household has not been checked, not cleared.</p>
+    <p>{"<br>".join(assumed)}</p>
   </div>"""
             return ""
         for row in runway_rows:
@@ -2333,7 +2351,7 @@ class HtmlReport(OutputReport):
                 f"<tr><td>{html_text(row['label'])}</td><td><strong>{runway_txt}</strong></td>"
                 f"<td>{stress_txt}</td><td>{caveat_txt}</td></tr>")
         notes = _unchecked_notes(results, 'runway', 'unengaged_reason')
-        bias = [_html_code(note) for note in notes]
+        bias = [_html_code(note) for note in notes] + assumed
         caveat = _rigid_spend_caveat(runway_rows, notes)
         if caveat:
             bias.append(
@@ -2358,6 +2376,12 @@ class HtmlReport(OutputReport):
 # =============================================================================
 # Markdown Report (issue #814)
 # =============================================================================
+
+def _md_assumed_spending(rows: List[Dict]) -> List[str]:
+    """``_assumed_spending_notes`` as Markdown paragraphs."""
+    return [line for note in _assumed_spending_notes(rows)
+            for line in (_md_caveat(note), "")]
+
 
 def _md_table(headers: List[str], rows: List[List[str]]) -> str:
     """Render a GitHub-flavored Markdown table from string cells.
@@ -2626,6 +2650,7 @@ class MarkdownReport(OutputReport):
                     "distress stops both, so the true runway is longer. See the "
                     "model-fidelity section."]
             parts.append("")
+            parts += _md_assumed_spending(results)
         elif any('runway' in r for r in results):
             parts.append("## Runway")
             parts.append("")
@@ -2634,6 +2659,7 @@ class MarkdownReport(OutputReport):
                 f"NOT CHECKED — {reasons} This is NOT a "
                 "finding of safety: the household has not been checked, not cleared.")
             parts.append("")
+            parts += _md_assumed_spending(results)
 
         # Per-member savings plan (epic #841 bite 5): each family member's OWN
         # accounts, balances, room, and (for a child savings subject) the
@@ -3730,7 +3756,7 @@ def _print_decumulation_shortfall_report(results: List[Dict], cfg: Dict) -> None
     already carry as data.
 
     Skipped with a loud DP#32 notice when no scenario ever engaged the
-    drawdown (no member retired within the horizon, or no spending_target):
+    drawdown (no year sized a withdrawal to the retirement spending):
     "0 shortfall years" for a run that never checked is the most dangerous
     thing this section could print.
     """
@@ -3738,11 +3764,12 @@ def _print_decumulation_shortfall_report(results: List[Dict], cfg: Dict) -> None
                if shortfall_of(r) is not None
                and shortfall_of(r).get('engaged')]
     if not engaged:
-        print(f"  ℹ️  DECUMULATION NOT CHECKED -- no member retires within the "
-              f"horizon or no retirement.spending_target was declared, so the "
-              f"drawdown shortfall (issue #707) could not be evaluated. This is "
-              f"NOT a finding of safety: the household has not been checked, not "
-              f"cleared.")
+        print(f"  ℹ️  DECUMULATION NOT CHECKED -- the projection never sized a "
+              f"withdrawal to retirement spending: no member retires within the "
+              f"horizon, their income and forced withdrawals cover that spending, or "
+              f"it is not known. The drawdown shortfall (issue #707) was not "
+              f"evaluated. This is NOT a finding of safety: the household has not "
+              f"been checked, not cleared.")
         print()
         return
 
@@ -3758,6 +3785,8 @@ def _print_decumulation_shortfall_report(results: List[Dict], cfg: Dict) -> None
     if not exhausted:
         print(f"  ✅ No shortfall: every scenario that drew down met its net "
               f"spending target from its own assets through the horizon.")
+        for note in _assumed_spending_notes(engaged):
+            print(f"     {note}")
         print()
         return
 
@@ -3786,6 +3815,8 @@ def _print_decumulation_shortfall_report(results: List[Dict], cfg: Dict) -> None
                          where=f'shortfall of {label}')
             print(f"  {label:<40} {yr_txt:>15} ${gap.num('first_shortfall_gap'):>11,.0f} "
                   f"{int(gap.num('shortfall_years')):>15} ${gap.num('total_unmet'):>14,.0f}")
+    for note in _assumed_spending_notes(engaged):
+        print(f"  {note}")
     print()
 
 
@@ -3829,6 +3860,8 @@ def _print_solvency_report(winners: List[Dict]) -> None:
     if not engaged:
         print(f"  ℹ️  SOLVENCY NOT CHECKED -- {_unchecked_reasons(winners, 'solvency', 'unchecked_reason')}")
         print(f"      This is NOT a finding of solvency.")
+        for note in _assumed_spending_notes(winners):
+            print(f"      {note}")
         print()
         return
 
@@ -3852,7 +3885,8 @@ def _print_solvency_report(winners: List[Dict]) -> None:
         loss = verdict.num('forced_liquidation_realized_loss')
         print(f"  {w['label']:<28} {runway:>10} {first_txt:>15} {ruin_txt:>10} "
               f"${tax:>16,.0f} ${loss:>14,.0f}")
-    for note in _unchecked_notes(winners, 'solvency', 'unchecked_reason'):
+    for note in (_unchecked_notes(winners, 'solvency', 'unchecked_reason')
+                 + _assumed_spending_notes(winners)):
         print(f"  {note}")
 
     for w in engaged:

@@ -144,9 +144,8 @@ class RuleContext:
     # Issue #679: the household's own measured working-phase living-cost
     # budget and this year's after-tax employment income. Default 0.0
     # preserves pre-existing behaviour exactly for every caller that does
-    # not supply them -- see apply_solvency's docstring for why
-    # living_costs<=0 is this module's "not engaged" state, not a DP#32
-    # zero-as-fallback trap.
+    # not supply them. An undeclared budget arrives here as 0.0; the config's
+    # None is what tells it from a declared 0 (issue #648).
     living_costs: float = 0.0
     after_tax_income: float = 0.0
     # Issue #679: this year's contributions that were funded by BORROWING, not
@@ -878,15 +877,8 @@ class YearWorkingState:
     # ── solvency rule (issue #679) ──
     solvency_after_tax_income: float = 0.0
     solvency_living_costs: float = 0.0
-    # Issue #195: True in exactly the years apply_solvency's narrowed gate
-    # DECIDED to run the cash-flow identity (declared budget OR a real
-    # third-party obligation) -- the engine's own "the identity ran" fact,
-    # stamped once where that decision is made, so the reporting fold
-    # (liquidation_waterfall.summarize_solvency) reads it instead of
-    # re-inferring engagement from output scalars (DP#11). False in every
-    # no-op year: a fresh from_state() resets it each year.
-    solvency_engaged: bool = False
-    living_costs_known: Optional[bool] = None  # Issue #625: see YearResult
+    living_costs_known: bool = False  # Issue #625: see YearResult
+    assumed_replacement_rate: Optional[float] = None  # Issue #648: see YearResult
     solvency_debt_service: float = 0.0
     solvency_contributions: float = 0.0
     # Issue #761: the spending figure actually charged in the identity's

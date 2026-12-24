@@ -508,8 +508,8 @@ def _candidate_fields(prefix: str, result: Optional[Dict], identity=None) -> Dic
 # (``decumulation.summarize_drawdown_shortfall``) and the solvency summary
 # (``liquidation_waterfall.summarize_solvency``) both name their engagement flag
 # ``engaged``, so the solvency one is published as ``solvency_engaged``.
-# ``<prefix>_solvency_engaged`` False means that a year went unchecked or its
-# living costs are unknown (#625): ``<prefix>_ruined`` False is then "not checked", not
+# ``<prefix>_solvency_engaged`` False means that the living costs of
+# a year are unknown (#625): ``<prefix>_ruined`` False is then "not checked", not
 # "solvent" (DP#32), and the table prints it as such (#499).
 _DRAWDOWN_FIELDS = (
     ("engaged", "engaged", False),

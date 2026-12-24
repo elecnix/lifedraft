@@ -226,6 +226,8 @@ def _print_top_plan_warning(ranking: Ranking) -> None:
         said = ("Unpaid obligations were not checked" if not solvency['engaged']
                 else "Some costs were left out")
         print(f"  {said}: {solvency['unchecked_reason']}")
+    if solvency['assumed_spending'] is not None:
+        print(f"  {solvency['assumed_spending']}")
 
 
 def _top_baseline_rows(ranking: Ranking) -> List[RankedRow]:

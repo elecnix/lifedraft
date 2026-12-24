@@ -16,8 +16,8 @@ disability's start date:
 Both runs use the declared configuration (the contract's own strategy), not an
 optimizer winner: the question is about the household's money, not about a
 ranking. ``runway_months`` None with ``engaged`` True means the household never
-ruins within the horizon; ``engaged`` False means that a year went unchecked or
-its living costs are unknown, and no figure may be read (DP#32). Each run has its
+ruins within the horizon; ``engaged`` False means that the living
+costs of a year are unknown, and no figure may be read (DP#32). Each run has its
 own flag, because a ruin counts even without a budget and only one may have it (#625).
 """
 from __future__ import annotations

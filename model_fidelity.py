@@ -1189,8 +1189,8 @@ register(Approximation(
     direction=Direction.OVERSTATES,
     detail=("simulation_rules.apply_solvency charges only what is declared: "
             "without household_budget.annual_living_costs, a working year is "
-            "checked against its dated expenses, purchases and property costs "
-            "alone, and a year without any of them is not checked at all. "
+            "checked against its debt payments, contributions, fees, dated expenses, "
+            "purchases and property costs alone. "
             "runway.compute_runway still reports a ruin found that way, because "
             "it is real. Declare household_budget.annual_living_costs to measure "
             "the runway."),

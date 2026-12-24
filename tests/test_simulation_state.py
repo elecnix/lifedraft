@@ -538,7 +538,7 @@ class TestFHSASimulation(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                allocs, _make_config(), investment_return=0.07,
+                allocs, _make_config(), investment_return=0.07, after_tax_income=120000,
                 fhsa_contribution=8000,
                 mortgage_data=_mort_data(state),
             ),
@@ -644,7 +644,7 @@ class TestFHSASimulation(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                allocs, _make_config(), investment_return=0.07,
+                allocs, _make_config(), investment_return=0.07, after_tax_income=120000,
                 fhsa_contribution=8000,
                 mortgage_data=_mort_data(state),
             ),
@@ -712,7 +712,7 @@ class TestFHSASimulation(unittest.TestCase):
             0,
             inputs=_build_year_inputs(
                 {'_primary_income': 120000, '_primary_taxable_income': 120000, '_spouse_income': 50000, '_spouse_taxable_income': 50000},
-                _make_config(), investment_return=0.07, fhsa_contribution=8000, mortgage_data=_mort_data(state),
+                _make_config(), investment_return=0.07, after_tax_income=120000, fhsa_contribution=8000, mortgage_data=_mort_data(state),
             ),
         )
         self.assertAlmostEqual(_cf(new_state, 'fhsa_lifetime_used'), 40000)
@@ -737,7 +737,7 @@ class TestFHSASimulation(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                allocs, _make_config(), investment_return=0.07,
+                allocs, _make_config(), investment_return=0.07, after_tax_income=120000,
                 fhsa_contribution=8000,
                 mortgage_data=_mort_data(state),
             ),

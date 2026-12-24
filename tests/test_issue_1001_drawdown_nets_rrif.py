@@ -185,8 +185,9 @@ def test_golden_terminal_rose_above_pre_fix_value():
     lowered it from 9816435 to 9709753 because RESP contributions consume
     household wealth, and #306 raised it to 10830487.451331832 because the RRSP
     refund now reaches wealth instead of vanishing, and #576 raised it to
-    11621510.459504452 by keeping study-year RESP withdrawals in the projection), so an absolute-threshold guard like `terminal >
-    9766299` is brittle. The relative guard `terminal_1001_ON >
+    11621510.459504452 by keeping study-year RESP withdrawals in the projection, and #648 lowered
+    it to 10725233.112681072 because the yearly cash check runs in every year), so an
+    absolute-threshold guard like `terminal > 9766299` is brittle. The relative guard `terminal_1001_ON >
     terminal_1001_OFF` is robust: it checks that #1001's netting still
     produces its intended wealth gain regardless of other baseline moves."""
     from unittest.mock import patch
@@ -241,7 +242,7 @@ def test_golden_terminal_rose_above_pre_fix_value():
         f"#1001 should RAISE the golden terminal above the #1001-OFF value "
         f"(the bug lowered wealth); got #1001-ON={terminal_1001_on!r}, "
         f"#1001-OFF={terminal_1001_off!r}")
-    # Re-pin to the exact new value (moved by #1046's RESP funding).
-    assert terminal_1001_on == pytest.approx(11621510.459504452), (
-        f"golden terminal re-pin: expected 11621510.459504452, "
+    # Re-pin to the exact new value (last moved by #648).
+    assert terminal_1001_on == pytest.approx(10725233.112681072), (
+        f"golden terminal re-pin: expected 10725233.112681072, "
         f"got {terminal_1001_on!r}")
