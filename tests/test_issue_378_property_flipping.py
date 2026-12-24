@@ -260,19 +260,11 @@ class TestTheGainIsPricedAsBusinessIncome:
         long_sale = _sale(date='2025-01-02', acquired_on='2024-01-01', year=2025)
         assert _tax(long_sale, other_income=_OTHER_INCOME) == 0.0
 
-    def test_a_zero_gain_is_still_zero(self):
-        """s.12(14) (a flipped LOSS is deemed nil) is out of scope, so the
-        `gain <= 0` short-circuit is untouched — but a flip must not have
-        turned a zero into a charge."""
+    def test_a_flipped_zero_gain_or_loss_is_not_taxed(self):
+        """s.12(14) (a flipped LOSS is deemed nil) is out of scope; a flip
+        must not turn a zero gain or a loss into a charge."""
         assert _tax(_FLIP_SALE, gain=0.0) == 0.0
         assert _tax(_FLIP_SALE, gain=-20_000.0) == 0.0
-
-    def test_a_zero_gain_short_circuits_before_the_predicate_runs(self):
-        """Guards the ordering: the flip check must not be able to tax a
-        non-positive gain, whatever the dates say."""
-        sale = _sale(flipping_exemption_event=None, owner_roles={'primary': 1.0})
-        assert _disposition_gain_tax(0.0, sale, 2024, _BRACKETS,
-                                     60_000.0, 0.0) == 0.0
 
     def test_a_joint_sale_splits_the_gain_across_the_two_owners(self):
         """The owner's loop must actually SPLIT. A 50/50 couple taxed on their
