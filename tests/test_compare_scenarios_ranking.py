@@ -15,6 +15,7 @@ import html
 import io
 import json
 import logging
+import math
 import os
 import re
 import sys
@@ -123,7 +124,7 @@ def compare(tmp_path_factory):
         printed = io.StringIO()
         launches = []
 
-        def record(base_cfg, ranked, **options):
+        def record(*plans, **options):
             launches.append(options["n_paths"])
             return [{"label": "recorded", "p10": 1.0, "p50": 2.0, "p90": 3.0,
                      "p_loss": 0.0}]
@@ -448,25 +449,53 @@ def test_search_optimizes_the_declared_objective(compare):
     assert "Ranked by min_after_tax_estate" in report
 
 
-def test_search_scores_plans_as_the_engine_does(compare, monkeypatch):
-    """The declared return is 1%. A search under any other return, or any other
-    objective, would optimize a score its own row does not have."""
-    import scipy_optimizer
-    searched = []
-    real = scipy_optimizer.ScipyOptimizer.optimize
+@pytest.fixture
+def searches(monkeypatch):
+    """What each search of the run under test ended on, by the plan it varied:
+    (strategy, readvanceable, deduct later)."""
+    ended = {}
+    real = ScipyOptimizer.optimize
 
     def record(self, *args, **kwargs):
         results = real(self, *args, **kwargs)
-        searched.extend(found.score for found in results)
+        strategy, = kwargs["strategies"]
+        plan = strategy.name, kwargs["use_readvanceable"], kwargs["deduct_later"]
+        ended[plan], = results
         return results
 
-    monkeypatch.setattr(scipy_optimizer.ScipyOptimizer, "optimize", record)
+    monkeypatch.setattr(ScipyOptimizer, "optimize", record)
+    return ended
+
+
+def test_search_scores_plans_as_the_engine_does(compare, searches):
+    """The declared return is 1%. A search under any other return, or any other
+    objective, would optimize a score its own row does not have."""
     run = compare("--optimize", mortgage=100_000, returns=_fixed(0.01), **_LEVERED)
     refinanced = [r["objective_score"] for r in run.json["results"] if r["cash_out"] > 0]
     _shows(refinanced, "a refinance worth making")
+    searched = [found.score for found in searches.values()]
     for score in refinanced:
         assert any(score == pytest.approx(found, rel=1e-9) for found in searched), (
             f"no search scored a plan at {score:,.2f}: {searched}")
+
+
+def test_search_follows_the_declared_return(compare, searches):
+    """Two documents that differ only in the return they declare. One plan is
+    searched in both, and it has to score higher at 6% than at 3%. The winners
+    can be different plans, so comparing those would prove nothing."""
+    plan = "No Readvancing (Baseline)", False, False
+    found = {}
+    for rate in (0.03, 0.06):
+        searches.clear()
+        compare("--optimize", mortgage=340_000, returns=_fixed(rate), **_LEVERED)
+        _shows(plan in searches, f"a search of {plan} at {rate:.0%}")
+        found[rate] = searches[plan]
+        _shows(math.isfinite(found[rate].score), f"a search at {rate:.0%} that did not fail")
+    low, high = found[0.03], found[0.06]
+    _shows(low.optimal_params == high.optimal_params, "one loan-to-value at both returns")
+    assert low.score < high.score, (
+        f"at a declared 3% and 6%, the same plan scores {low.score:,.2f} and "
+        f"{high.score:,.2f}")
 
 
 def test_search_can_refinance_without_a_declared_refinance_option(compare):
