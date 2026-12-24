@@ -579,7 +579,7 @@ class PortfolioConfig:
         model), which maps fhsa->tfsa and lira/lif->rrsp regimes.
         """
         drag: Dict[str, float] = {}
-        for kind in ('rrsp', 'tfsa', 'fhsa', 'lira', 'lif'):
+        for kind in ('rrsp', 'tfsa', 'fhsa', 'lira'):
             acct = self.accounts.get(kind)
             if acct is None:
                 continue
