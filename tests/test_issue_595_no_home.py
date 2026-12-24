@@ -82,14 +82,6 @@ def _landlord():
     return doc
 
 
-def _landlord_with_line():
-    """Rents the home it lives in, and has a home-equity line on its rental."""
-    doc = _household(home=False, rental_mortgage=200_000, heloc=True)
-    line, = (debt for debt in doc["liabilities"] if debt["kind"] == "heloc")
-    line["collateral"] = "rental"
-    return doc
-
-
 def _no_declared_rate(doc):
     doc["decisions"]["mortgage"]["renewal_options"] = []
     return doc
@@ -100,7 +92,6 @@ _HOUSEHOLDS = {
     "renter_no_option": lambda: _household(home=False, refinances=[]),
     "landlord": _landlord,
     "outright": _household,
-    "landlord_with_line": _landlord_with_line,
     "outright_no_option": lambda: _no_declared_rate(_household(refinances=[])),
     "outright_no_rate": lambda: _no_declared_rate(_household()),
     "outright_with_line": lambda: _household(heloc=True),
@@ -295,24 +286,13 @@ def _load(tmp_path, doc):
     return input_contract.load_and_map(str(source))
 
 
-def test_a_line_on_another_property_can_still_be_borrowed_on(command):
-    run = command("landlord_with_line", "--mc", "1")
-    assert f"{_NO_HOME} It owes $200,000" in run.printed
-    assert "Margin:   $150,000" in run.printed and "Min LTV" not in run.printed
-    assert "Smith Manoeuvre options not offered" not in run.printed
-    assert {row["use_readvanceable"] for row in run.csv} == {"True", "False"}
-    assert {row["ltv"] for row in run.csv} == {""}
-
-
-@pytest.mark.parametrize("kind", ["mortgage", "heloc"])
-def test_a_grown_childs_debt_is_not_the_couples(tmp_path, kind):
-    """The child owns the flat and owes the debt on it."""
-    doc = _add_accumulator_adult(_landlord_with_line())
+def test_a_grown_childs_mortgage_is_not_the_couples(tmp_path):
+    """The child owns the flat and owes the mortgage on it."""
+    doc = _add_accumulator_adult(_household(home=False, rental_mortgage=200_000))
     doc["properties"][0]["owner"] = "ac"
-    debt, = (debt for debt in doc["liabilities"] if debt["kind"] == kind)
+    debt, = (debt for debt in doc["liabilities"] if debt["kind"] == "mortgage")
     debt["owner"] = "ac"
-    with pytest.raises(ContractAdaptationError,
-                       match=rf"{kind} '{debt['id']}' is owed by \['ac'\]"):
+    with pytest.raises(ContractAdaptationError, match=r"'mortgage_main' is owed by \['ac'\]"):
         _load(tmp_path, doc)
 
 
@@ -324,9 +304,15 @@ def test_a_parents_own_mortgage_on_a_childs_flat_is_kept(tmp_path):
     assert config_access.mortgage_owed(_load(tmp_path, doc)) == 200_000
 
 
-def test_a_line_that_no_property_secures_is_refused(tmp_path):
-    with pytest.raises(ContractAdaptationError, match="heloc 'heloc_main' has collateral"):
-        _load(tmp_path, _household(home=False, heloc=True))
+@pytest.mark.parametrize("rental_mortgage", [None, 200_000])
+def test_a_home_equity_line_with_no_home_is_refused(tmp_path, rental_mortgage):
+    doc = _household(home=False, rental_mortgage=rental_mortgage, heloc=True)
+    if rental_mortgage is not None:
+        line, = (debt for debt in doc["liabilities"] if debt["kind"] == "heloc")
+        line["collateral"] = "rental"
+    with pytest.raises(ContractAdaptationError,
+                       match="heloc 'heloc_main' can't be modelled.*not supported yet"):
+        _load(tmp_path, doc)
 
 
 def test_a_mortgage_paid_off_on_a_sold_home_is_accepted(tmp_path):
