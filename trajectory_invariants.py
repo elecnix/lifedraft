@@ -1212,9 +1212,9 @@ def check_cash_flow_solvency_identity(results, ctx):
     """The forced-liquidation waterfall must actually close the gap it
     computed, and the ``ruined`` flag must agree with whether it did.
 
-    A no-op in every year ``living_costs <= 0`` (simulation_rules
-    .apply_solvency's own DP#16 "not engaged" state -- see that rule's
-    docstring). In every year it IS engaged, this checks, purely from
+    Skips every year ``living_costs <= 0``, including the years that
+    simulation_rules.apply_solvency checked for another bill alone (#625).
+    In every other year, this checks, purely from
     ``YearResult``'s own reported fields (no re-derivation of contributions
     from allocations, which would duplicate ``apply_solvency``'s own
     arithmetic rather than independently checking its output):

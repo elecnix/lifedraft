@@ -519,6 +519,9 @@ _CODE_ANCHORS = {
     # anchored to the fold that produces them.
     'runway_treats_all_spend_as_rigid': (
         'runway.py', 'def compute_runway('),
+    # Issue #625: a ruin found while some costs were unknown keeps its reason.
+    'runway_leaves_costs_out': (
+        'runway.py', "'unengaged_reason': worst.get('unengaged_reason')"),
     'runway_compresses_discretionary_under_shock': (
         'rules_solvency.py', 'frac = ctx.config.discretionary_fraction'),
     'runway_counts_contributions_as_committed': (

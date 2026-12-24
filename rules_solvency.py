@@ -324,7 +324,8 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     produced, because it may itself further reduce those very balances to
     fund a shortfall none of them checked for.
 
-    DP#16: a no-op (module not engaged) when ``ctx.living_costs <= 0`` --
+    DP#16: a no-op (module not engaged) when ``ctx.living_costs <= 0`` and the
+    year has no dated expense, segment, purchase or property cost (#195, #625) --
     the household's own budget was never supplied. This is NOT the DP#32
     zero-as-fallback trap: no real household spends $0/year to live, so a
     caller that never sets ``household_budget.annual_living_costs`` and one
@@ -568,6 +569,11 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # BEFORE the solvent early return below: a year the identity ran and
     # found no shortfall is still an engaged year.
     ws.solvency_engaged = True
+    # Issue #625: whether the spending charged below includes a living cost. A
+    # declared 0 counts, and so does a retired year, which charges its spending
+    # target. When False, a shortfall is real but the lack of one proves nothing.
+    ws.living_costs_known = (ctx.living_costs > 0 or ws.any_retired
+                             or ctx.config.living_costs is not None)
 
     debt_service = ws.mort.get('total_payment', 0.0) + consumer_debt_service
     contributions = (

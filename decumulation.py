@@ -82,8 +82,8 @@ def summarize_drawdown_shortfall(results: Sequence) -> Dict:
       emergency reserve or a declared credit facility); or the balance left
       was positive yet could not cover the RRIF slice the year owed (#537), and
       the waterfall paid the rest; or the solvency
-      identity never ran (``solvency.engaged`` false: no budget and no declared
-      obligation), so nothing was there to mark the year ruined.
+      identity never ran in that year (no budget, no declared obligation), so
+      nothing was there to mark the year ruined.
 
     In a year that is both, ``total_unmet`` counts the spending gap only and
     ``uncovered_shortfall`` counts every uncovered outflow, so the second is at
