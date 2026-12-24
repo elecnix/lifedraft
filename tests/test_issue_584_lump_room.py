@@ -217,3 +217,39 @@ def test_every_allocated_dollar_is_booked_or_reported_every_year(time_step, stra
                                lump_sum=LUMP).run()
     assert all(r.solvency_engaged for r in results), "non-vacuity"
     assert_invariant('contributions_booked_or_refused', results, {'start_year': 2026})
+
+
+def _three_years():
+    return FamilySimulation(_config(years=3, salary_growth=0.0), strategy=TFSA,
+                            use_readvanceable=False).run()
+
+
+@pytest.mark.parametrize('extra, booked, gap', [
+    pytest.param(-700.0, r'11,300\.00', r'\+700\.00', id='a_dollar_reached_no_account'),
+    pytest.param(700.0, r'12,700\.00', r'-700\.00', id='a_dollar_was_booked_twice')])
+def test_the_check_reports_a_booking_that_differs(extra, booked, gap):
+    results = _three_years()
+    results[1].contributions_total += extra
+    with pytest.raises(AssertionError, match=(
+            rf'2027.*\$12,000\.00 was allocated, \${booked} booked and \$0\.00 '
+            rf'reported as refused; \${gap} is unaccounted for')):
+        assert_invariant('contributions_booked_or_refused', results, {'start_year': 2026})
+
+
+@pytest.mark.parametrize('field', ['own', 'spousal', 'spouse_own'])
+def test_the_check_accepts_a_refusal_that_is_reported(field):
+    results = _three_years()
+    results[1].contributions_total -= 700.0
+    setattr(results[1], f'rrsp_contribution_refused_{field}', 700.0)
+    assert_invariant('contributions_booked_or_refused', results, {'start_year': 2026})
+
+
+def test_the_check_skips_a_year_that_reports_no_booking():
+    """With no living costs the cash check doesn't run, so ``contributions_total``
+    is an uncomputed zero, not a year that lost its savings."""
+    results = FamilySimulation(_config(years=2, living_costs=0.0), strategy=TFSA,
+                               use_readvanceable=False).run()
+    for r in results:
+        assert not r.solvency_engaged
+        assert r.contributions_total == 0.0 and sum(r.contributions.values()) > 0
+    assert_invariant('contributions_booked_or_refused', results, {'start_year': 2026})
