@@ -268,7 +268,9 @@ def unchecked_reason(results: Sequence) -> Optional[str]:
     them, only a bad result means something, because the costs left out could only
     make it worse. So the reason also travels beside a ruin, and a shortfall found
     on the way is part of it. Nothing after the first ruin can move it, so the years
-    after it are not looked at."""
+    after it are not looked at. An empty projection was not checked either."""
+    if not results:
+        return "there is no projection to check."
     years = f"{len(results)} projection years"
     ruin = next((i for i, r in enumerate(results)
                  if getattr(r, 'ruined', False)), None)
@@ -364,7 +366,7 @@ def summarize_solvency(results: Sequence) -> Dict:
             'forced_liquidation_gross_by_source': {}, 'forced_liquidation_tax': 0.0,
             'forced_liquidation_realized_loss': 0.0, 'uncovered_shortfall': 0.0,
             'credit_facility_unrepresentable': False,
-            'unchecked_reason': 'there is no projection to check.',
+            'unchecked_reason': unchecked_reason(results),
         }
 
     reason = unchecked_reason(results)

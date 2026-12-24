@@ -29,7 +29,10 @@ from optimize import _apply_income_scenario, evaluate_strategy_with_simulation
 from output_plugins import (
     HtmlReport, MarkdownReport, TextReport, _print_income_scenario_report,
     _print_structure_report)
-from runway import RunwayCurvePoint, RunwayResult, format_curve_point, format_runway, worst_runway_summary
+from liquidation_waterfall import summarize_solvency
+from runway import (
+    RunwayCurvePoint, RunwayResult, compute_runway, format_curve_point, format_runway,
+    worst_runway_summary)
 from scenario_discovery import discover_anchors
 from simulation import SimulationConfig
 from test_issue_625_dated_cash_in_solvency import START, YEAR, _doc, _flow, _policy
@@ -64,7 +67,7 @@ def _retired(doc):
 def reports(tmp_path):
     """``run(...)`` -> (ranking rows, console text, the three rendered reports)."""
     def run(*, budget=None, flows=(), policies=(), purchase=False, until_age=50,
-            change=None):
+            change=None, empty=False):
         doc = _doc("yearly", 0.15, until_age, budget)
         doc["cash_flows"] = list(flows)
         doc["estate"]["life_insurance"] = list(policies)
@@ -84,6 +87,9 @@ def reports(tmp_path):
                 "income_scenario_id": scenario["id"], "label": scenario["label"],
                 "income_scenario_label": scenario["label"], "ltv": 0.0,
                 "cash_out": 0.0})
+            if empty:
+                rows[-1].update(solvency=summarize_solvency([]),
+                                runway=compute_runway([]).to_dict())
         # optimize.main records the worst runway for the model-fidelity section.
         cfg["assumptions"]["runway"] = worst_runway_summary(rows)
         console = io.StringIO()
@@ -112,6 +118,15 @@ def _assert_not_checked(rows, console, rendered, reason):
 
 def test_a_covered_premium_does_not_clear_the_household(reports):
     _assert_not_checked(*reports(policies=[_premium()]), UNKNOWN)
+
+
+def test_an_empty_projection_is_not_called_checked(reports):
+    """Both checks give one reason, and every report prints it."""
+    rows, console, rendered = reports(budget=78_000, empty=True)
+    empty = "there is no projection to check."
+    assert all(row["solvency"]["unchecked_reason"] == empty for row in rows)
+    assert all(row["runway"]["unengaged_reason"] == empty for row in rows)
+    _assert_not_checked(rows, console, rendered, empty)
 
 
 def test_a_covered_purchase_does_not_clear_the_household(reports):

@@ -281,7 +281,7 @@ def compute_runway(results: Sequence,
     un-engaged, not as "0 months of runway").
     """
     if not results:
-        return RunwayResult(engaged=False, unengaged_reason="empty trajectory")
+        return RunwayResult(engaged=False, unengaged_reason=unchecked_reason(results))
 
     # Resolve the calendar frame. YearResult.year is the 1-based projection
     # offset the engine stamps (year 1 == start_year, the first projection
