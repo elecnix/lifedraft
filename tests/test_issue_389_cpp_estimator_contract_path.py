@@ -137,6 +137,7 @@ class SilentZeroWarned(unittest.TestCase):
         # estimation would set cpp_monthly_estimated and silence the warn.
         for _inc in p1.get("incomes", []):
             _inc["kind"] = "other"
+            _inc["to"] = "2020-01-01"  # ended: passes #600
         # Age 55 as of 2026-07-12 — near retirement, no Statement/history/incomes.
         p1["birth_date"] = "1971-03-14"
 
@@ -161,6 +162,7 @@ class SilentZeroWarned(unittest.TestCase):
         p1.pop("earnings_history", None)
         for _inc in p1.get("incomes", []):
             _inc["kind"] = "other"
+            _inc["to"] = "2020-01-01"  # ended: passes #600
         # Explicit mid-40s (example p1 is ~46 as of 2026-07-12; pin it).
         p1["birth_date"] = "1980-03-14"
         try:
@@ -228,6 +230,7 @@ class AbsentHistoryIsNoOp(unittest.TestCase):
         self.assertIsNone(p1.get("entitlements"))
         for _inc in p1.get("incomes", []):
             _inc["kind"] = "other"
+            _inc["to"] = "2020-01-01"  # ended: passes #600
         # Suppress expected #389/#390 warning for this absence check.
         logging.getLogger("contract_people").setLevel(logging.ERROR)
         try:

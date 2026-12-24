@@ -97,6 +97,7 @@ from contract_people import (
     _find_primary_and_spouse, _horizon_end_year, _map_child,
     _map_registered_balances, _people_by_id, admit_people, map_members,
     stale_contribution_rooms,
+    refuse_unmodelled_incomes,
 )
 from contract_principal import map_property_config
 from contract_property import _find_property, _map_owned_properties
@@ -129,6 +130,8 @@ def to_internal_config(doc: Dict) -> Dict:
     ContractValidationError here, not a confusing KeyError three functions
     deep)."""
     validate_contract(doc)
+    # Issue #600: an income no reader maps is refused, never ignored.
+    refuse_unmodelled_incomes(doc)
     stale_rooms = stale_contribution_rooms(doc)
     primary_id, spouse_id = _find_primary_and_spouse(doc)
     # Issue #516: refuse a disability event the engine cannot carry, first.

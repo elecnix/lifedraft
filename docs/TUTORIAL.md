@@ -263,6 +263,12 @@ the schema forces you to get right:
   `self_employment`, `rental`, `investment`, `ei`, `other`) — `kind` is not
   decoration, it decides RRSP-room accrual and tax treatment. `from`/`to` are
   **dates** (DP#1), and `to: null` means *still ongoing*, not *unknown end*.
+  Only `employment` reaches the projection today. `rental`, `investment`, `ei`
+  and `other` are refused by name on a person
+  ([#620](https://github.com/elecnix/lifedraft/issues/620)): declare rent on the
+  property's `rental` block, and in a scenario an income override can
+  replace an employment income with EI for a period. `self_employment` is accepted but does not reach the projection yet
+  ([#599](https://github.com/elecnix/lifedraft/issues/599)).
 - An `account.holdings[].product` is a **key into `assumptions.products`**.
   If you name a product the registry does not define, the contract is
   refused. So adding a holding means also adding its product definition

@@ -123,6 +123,7 @@ class TestAbsenceIsNoOp(unittest.TestCase):
             for inc in person.get("incomes", []):
                 if inc.get("kind") in ("employment", "self_employment"):
                     inc["kind"] = "other"
+                    inc["to"] = "2020-01-01"  # ended: passes #600
         legacy = ic.to_internal_config(doc)
         primary = next(m for m in legacy["family"]["members"]
                        if m["role"] == "primary")

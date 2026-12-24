@@ -134,8 +134,9 @@ def disability_segments(doc: Dict, person_id: str) -> List[Dict[str, Any]]:
         raise ContractAdaptationError(
             f"decisions.disability starts on {start.isoformat()} (age "
             f"{event['start_age']} of {person_id!r}), before as_of "
-            f"{as_of.isoformat()}. A disability already under way is a current "
-            f"fact: declare it as the person's incomes (issue #516)."
+            f"{as_of.isoformat()}. A disability already in pay cannot be "
+            f"declared today: the engine does not model it (issues #516, "
+            f"#620)."
         )
     # duration_months >= 1 and the partial return's bounds are the schema's,
     # which to_internal_config checks on every call, swept values included.
