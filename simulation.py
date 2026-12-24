@@ -1574,7 +1574,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     )
     from canada_state_accessors import (
         adult_rrsp_slot, adult_tfsa_slot,
-        adult_fhsa_total_room, adult_fhsa_total_lifetime_remaining,
+        adult_fhsa_capacity,
     )
 
     cfg = ctx.config
@@ -1950,6 +1950,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         ]
 
     # ── Build FamilyState for strategy engine ──
+    _fhsa_capacity = adult_fhsa_capacity(_canada) if ctx.has_fhsa else 0
     family_state = FamilyState(
         primary_income=primary_income,
         spouse_income=spouse_income,
@@ -1959,11 +1960,11 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         spouse_rrsp_room=_s_rrsp_room,
         primary_tfsa_room=_p_tfsa_room,
         spouse_tfsa_room=_s_tfsa_room,
-        # Issue #893: size the household FHSA budget against the TOTAL household
-        # room/lifetime so a SECOND owner's FHSA is funded (the per-owner fill
-        # happens in the ``fhsa`` rule). One owner => slot 0's values.
-        fhsa_room=adult_fhsa_total_room(_canada),
-        fhsa_lifetime_remaining=adult_fhsa_total_lifetime_remaining(_canada) if ctx.has_fhsa else 0,
+        # Issues #893, #588: size the household FHSA budget by what every owner
+        # can take (the per-owner fill happens in the ``fhsa`` rule). That figure
+        # already applies each owner's room and lifetime limit, so it is both.
+        fhsa_room=_fhsa_capacity,
+        fhsa_lifetime_remaining=_fhsa_capacity,
         resp_eligible_children=sum(1 for c in ctx.resp_children if c.cesg_eligible(sim_year)),
         resp_annual_match_cap=ctx.resp_calc.cesg_contribution_max(sim_year),  # #1046: was 0, zeroed the min-term
         # Issue #534: the ceiling comes from CESG ROOM, so a stated share can
@@ -2647,13 +2648,9 @@ class FamilySimulation:
         # does not second-guess the zero -- and warnings.warn is a hard test
         # failure under this repo's filterwarnings=["error"] pytest config,
         # which would make it identical to a raise for every caller.
-        from canada_state_accessors import (
-            adult_fhsa_total_room,
-            adult_fhsa_total_lifetime_remaining,
-        )
+        from canada_state_accessors import adult_fhsa_capacity
         _canada = self._state.jurisdiction_state.get('canada', {})
-        if (adult_fhsa_total_room(_canada) > 0
-                and adult_fhsa_total_lifetime_remaining(_canada) > 0
+        if (adult_fhsa_capacity(_canada) > 0
                 and self.strategy.fhsa_pct <= 0):
             logger.warning(
                 "This household declares FHSA contribution room "
@@ -2960,8 +2957,7 @@ class FamilySimulation:
         from canada_state_accessors import (
             adult_rrsp_slot,
             adult_tfsa_slot,
-            adult_fhsa_total_room,
-            adult_fhsa_total_lifetime_remaining,
+            adult_fhsa_capacity,
         )
         from strategy import StrategyEngine
         
@@ -3219,6 +3215,7 @@ class FamilySimulation:
             # the year. The year-0 cash, the FHSA pass and the twelve months
             # below all draw on this one budget.
             _canada = state.jurisdiction_state.get('canada', {})
+            _fhsa_capacity = adult_fhsa_capacity(_canada) if self.has_fhsa else 0
             room_state = FamilyState(
                 primary_income=primary_income,
                 spouse_income=spouse_income,
@@ -3228,9 +3225,8 @@ class FamilySimulation:
                 spouse_rrsp_room=adult_rrsp_slot(_canada, 1)[1],
                 primary_tfsa_room=adult_tfsa_slot(_canada, 0)[1],  # #700: per-adult room
                 spouse_tfsa_room=adult_tfsa_slot(_canada, 1)[1],
-                fhsa_room=adult_fhsa_total_room(_canada) if self.has_fhsa else 0,  # #893: total household room
-                fhsa_lifetime_remaining=(
-                    adult_fhsa_total_lifetime_remaining(_canada) if self.has_fhsa else 0),
+                fhsa_room=_fhsa_capacity,  # #588: applies each owner's room and lifetime limit
+                fhsa_lifetime_remaining=_fhsa_capacity,
                 resp_eligible_children=sum(1 for c in self.resp_children if c.cesg_eligible(sim_year)),
                 resp_annual_match_cap=self.resp_calc.cesg_contribution_max(sim_year),  # #1046
                 resp_contribution_capacity=_resp_ceiling,

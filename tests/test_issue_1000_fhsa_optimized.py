@@ -6,7 +6,7 @@ the allocation gate is ``s.fhsa_pct > 0`` and every built-in strategy carried
 ``fhsa_pct=0.0`` -- so the optimizer's strategy search never tried a nonzero
 FHSA split, and declared room moved nothing for the whole horizon (DP#14:
 data that should trigger behaviour was inert). The engine knew about the room
-(``has_fhsa`` True, ``adult_fhsa_total_room`` 8000) and then routed nothing
+(``has_fhsa`` True, ``adult_fhsa_capacity`` 8000) and then routed nothing
 there -- exactly the "parsed, mapped, then never passed" class this repo
 exists to kill.
 

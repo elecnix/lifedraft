@@ -426,22 +426,17 @@ def adult_fhsa_total(canada: dict) -> float:
     return sum(e.get('balance', 0.0) for e in canada.get('adult_fhsa', {}).values())
 
 
-def adult_fhsa_total_room(canada: dict) -> float:
-    """Household FHSA contribution room summed over every owner (issue #893).
-    The strategy sizes the year's household FHSA budget against this TOTAL so a
-    SECOND owner's room is actually funded; the per-owner fill (each capped to
-    its own room) happens in the ``fhsa`` rule. For a one-owner household
-    this IS slot 0's room, so it is byte-identical to the old slot-0 read."""
-    return sum(max(0.0, e.get('room', 0.0))
-               for e in canada.get('adult_fhsa', {}).values())
+def adult_fhsa_capacity(canada: dict) -> float:
+    """What the household can still put in its FHSAs this year (issue #588).
 
-
-def adult_fhsa_total_lifetime_remaining(canada: dict) -> float:
-    """Household FHSA lifetime headroom summed over every owner (issue #893) --
-    the lifetime analogue of ``adult_fhsa_total_room``. One owner => slot 0's
-    lifetime remaining, byte-identical to the old slot-0 read."""
+    Each owner can take the smaller of their own room and what is left of their
+    own lifetime limit, and those amounts are added. The order matters: the
+    smaller of the two household totals is too high when one owner has room but
+    no lifetime amount left. This is the only place that computes it. The
+    ``fhsa`` rule then fills the owners in order, each to the same figure."""
     _limit = _canada_fhsa_limits()[2]
-    return sum(max(0.0, e.get('lifetime_limit', _limit) - e.get('lifetime_used', 0.0))
+    return sum(min(max(0.0, e.get('room', 0.0)),
+                   max(0.0, e.get('lifetime_limit', _limit) - e.get('lifetime_used', 0.0)))
                for e in canada.get('adult_fhsa', {}).values())
 
 
