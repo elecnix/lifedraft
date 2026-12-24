@@ -172,7 +172,7 @@ def to_internal_config(doc: Dict) -> Dict:
         projection_years = 100
 
     principal = _find_property(doc, "principal")
-    mortgage, heloc, credit_facility = resolve_liability_facilities(doc, principal)
+    mortgage, heloc, credit_facility = resolve_liability_facilities(doc, principal, couple)
 
     # Issue #969: the family-level PRE designation window (ITA s.40(2)(b)),
     # computed ONCE here so the principal sale and every non-principal sale
