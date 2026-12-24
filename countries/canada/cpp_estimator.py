@@ -8,10 +8,10 @@ and age-adjustment factors for start ages 60/65/70. Handles CPP2
 (second additional) tier where applicable.
 
 Design:
-- DP#3: Pure functions — same inputs → same outputs. No globals.
+- DP#3: Pure functions — same inputs → same outputs.
 - DP#10: One module per program — CPP estimator lives here.
 - DP#20: Uses year-versioned getters from retirement.py for 2023+.
-- DP#25: Imports from retirement.py (data layer) and core — never
+- DP#25: Imports from retirement.py and tax_data (data layer) — never
   imports from simulation or optimization layers.
 - DP#15: No personal data in defaults. All example data uses round numbers.
 
@@ -60,6 +60,9 @@ _MAX_DROPOUT_YEARS = 8
 # Minimum contributory period span (for sparse careers).
 # Without this, a single-year entry would appear as a full career at YMPE.
 _MIN_CONTRIBUTORY_SPAN = 40
+
+# The CPP began in 1966, so earlier years are not contributory years.
+_CPP_START_YEAR = 1966
 
 # CPP2 (second additional) introduced in 2024.
 _CPP2_START_YEAR = 2024
@@ -126,15 +129,25 @@ class CPPBenefitEstimate:
 
 # ── Year-level lookup helpers ────────────────────────────────────────────────
 
+def _contribution_ceilings(year: int):
+    """The tax year that contributions are charged on, for a year past the table.
+
+    Pensions and contributions must share one projection (#427). A pension
+    ceiling set lower than the contribution ceiling overstates the pension.
+    """
+    from tax_data import default_tax_provider
+    return default_tax_provider().get_year_data(year, "canada", "federal")
+
+
 def _ympe_for_year(year: int) -> float:
-    """Get YMPE for a given year."""
+    """Get YMPE for a given year, from 1966, when the CPP began."""
     if year in CPP_OAS_BY_YEAR:
         return CPP_OAS_BY_YEAR[year]["cpp_max_pensionable"]
     if year in _HISTORICAL_YMPE:
         return _HISTORICAL_YMPE[year]
-    # Future year: extrapolate at 2%/yr from latest historical
-    max_known = max(_HISTORICAL_YMPE.keys())
-    return _HISTORICAL_YMPE[max_known] * (1.02 ** (year - max_known))
+    if year < _CPP_START_YEAR:
+        raise ValueError(f"No CPP ceiling for {year}: the plan began in {_CPP_START_YEAR}")
+    return _contribution_ceilings(year).cpp_max_pensionable
 
 
 def _yampe_for_year(year: int) -> float:
@@ -143,7 +156,7 @@ def _yampe_for_year(year: int) -> float:
         return _ympe_for_year(year)
     if year in CPP_OAS_BY_YEAR and "cpp2_max_pensionable" in CPP_OAS_BY_YEAR[year]:
         return CPP_OAS_BY_YEAR[year]["cpp2_max_pensionable"]
-    return _ympe_for_year(year) * 1.14
+    return _contribution_ceilings(year).cpp2_max_pensionable
 
 
 def _max_benefit_for_year(year: int, plan: str = "cpp") -> float:
@@ -207,7 +220,7 @@ def compute_benefit_estimate(
     Pure function (DP#3): same (earnings, start_age, plan) → same result.
 
     Algorithm:
-    1. Filter valid years. Map year → (base_ratio, cpp2_ratio).
+    1. Filter valid years, from 1966. Map year → (base_ratio, cpp2_ratio).
     2. Determine contributory span: from first_data_year to last_data_year.
        If shorter than _MIN_CONTRIBUTORY_SPAN, pad BEFORE first_data_year
        (issue #390 — never zero-pad after the last known/projected year).
@@ -232,16 +245,16 @@ def compute_benefit_estimate(
     if not 60 <= start_age <= 70:
         return CPPBenefitEstimate()
 
-    # Filter to valid entries: income not None, YMPE > 0
+    # Filter to valid entries: from 1966, income not None
     year_data: dict[int, tuple[float, float]] = {}  # year → (base, cpp2)
     all_entry_years = set()
     for entry in earnings:
+        if entry.year < _CPP_START_YEAR:
+            continue
         all_entry_years.add(entry.year)
         if entry.employment_income is None:
             continue
         ympe = _ympe_for_year(entry.year)
-        if ympe <= 0:
-            continue
 
         income = entry.employment_income
         base_ratio = min(max(income, 0.0), ympe) / ympe

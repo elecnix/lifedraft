@@ -12,7 +12,7 @@ import unittest
 import warnings
 
 from simulation_config import SimulationConfig
-from return_model import FixedReturn, VariableReturn, build_return_model_from_config
+from return_model import FixedReturn, VariableReturn
 
 
 class TestInvestmentReturnDeprecation(unittest.TestCase):

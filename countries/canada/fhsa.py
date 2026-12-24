@@ -741,8 +741,8 @@ def fhsa_double_deduction_analysis(
     2. Withdraw from RRSP via HBP ($60k max) → tax-free loan
     3. Use both for down payment → maximize first-home savings
 
-    The HBP must be repaid over 15 years (starting 3rd year after
-    withdrawal). Failure to repay means the outstanding amount is
+    The HBP must be repaid over 15 years (starting the 2nd year after
+    withdrawal, or the 5th for a 2022-2025 withdrawal). Failure to repay means the outstanding amount is
     included in income.
 
     Args:

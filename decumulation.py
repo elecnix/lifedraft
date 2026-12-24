@@ -41,7 +41,7 @@ def summarize_drawdown_shortfall(results: Sequence) -> Dict:
           'engaged':            bool,   # any year asked for a drawdown (target > 0)
           'exhausted':          bool,   # any year recorded a drawdown_shortfall
           'first_shortfall_year': int | None,   # YearResult.year of the first shortfall
-          'first_shortfall_gap':  float,        # the gap that year (target - delivered)
+          'first_shortfall_gap':  float,        # that year's drawdown_shortfall
           'shortfall_years':    int,            # count of years with a shortfall
           'total_unmet':        float,          # sum of drawdown_shortfall across the trajectory
         }
@@ -53,6 +53,43 @@ def summarize_drawdown_shortfall(results: Sequence) -> Dict:
     codebase exists to prevent (DP#32), so the flag is returned first and the
     caller must branch on it -- exactly as ``summarize_solvency`` does for the
     cash-flow identity.
+
+    **What ``exhausted`` and ``total_unmet`` count (issues #491, #537).** Every
+    year of ``results`` is folded the same way, the final projected year
+    included: there is no horizon boundary in this fold. A year counts when its
+    ``drawdown_shortfall`` is positive, that is when the retirement SPENDING
+    TARGET went unfunded and the drawdown could not close the gap with anything
+    it could still draw. The unfunded spending is
+    ``(drawdown_net_target - drawdown_net_delivered)`` plus the part of the
+    forced-RRIF slice netted out of the target that never reached spending
+    (#1001), minus the part of that slice the remaining drawable balance
+    delivers when it is liquidated and its tax is paid (#537). Before #491 the
+    middle term was missing, so a year that ran out on the slice read
+    ``exhausted: false``; before #537 the last term was missing, so did a year
+    whose leftover balance could not cover the slice it owed.
+
+    These fields are NOT the solvency summary's ``ruined`` /
+    ``uncovered_shortfall`` (``liquidation_waterfall.summarize_solvency``), and
+    a trajectory may set one without the other, by design:
+
+    * ``ruined`` without ``exhausted``: the spending target was met, and an
+      outflow that is NOT retirement spending -- debt service, contributions, a
+      property purchase or carrying cost, a dated expense segment, management
+      fees -- could not be covered once the waterfall ran dry. The drawdown
+      did not run short; the household's other obligations did.
+    * ``exhausted`` without ``ruined``: the drawable accounts ran dry, but the
+      waterfall covered the gap from a source the drawdown does not draw (the
+      emergency reserve or a declared credit facility); or the balance left
+      was positive yet could not cover the RRIF slice the year owed (#537), and
+      the waterfall paid the rest; or the solvency
+      identity never ran (``solvency.engaged`` false: no budget and no declared
+      obligation), so nothing was there to mark the year ruined.
+
+    In a year that is both, ``total_unmet`` counts the spending gap only and
+    ``uncovered_shortfall`` counts every uncovered outflow, so the second is at
+    least the first when nothing but spending was owed. A reader locating a
+    sustainable spending level reads ``ruined``; ``exhausted`` answers the
+    narrower question "did the drawdown itself run out?".
     """
     if not results:
         return {

@@ -126,13 +126,6 @@ DECISIONS_NOT_WIRED = {
         "Two spellings of one fact (DP#9); the estate.* one wins. This block should be deleted "
         "or wired -- not left as a decision the engine cannot see.",
     ),
-    "decisions.mortgage.refinance_options[].ltv": (
-        "#601",
-        "scenario_discovery._convert_refinance_scenarios DERIVES ltv from cash_out and "
-        "house_value ((mortgage_balance + cash_out) / house_value) instead of reading the "
-        "stated one, so a declared ltv that disagrees with its own cash_out is silently "
-        "ignored. Two spellings of one fact (#595); the derived one wins.",
-    ),
     "decisions.resp_action[].cash_out": (
         "#603",
         "to_internal_config's resp_action_scenarios mapping carries only id/label; cash_out is "

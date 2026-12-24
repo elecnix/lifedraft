@@ -274,7 +274,7 @@ class TestTFSAFirstLowEarner(unittest.TestCase):
         retirement. Retirement income (CPP + OAS + pension) pushes the household
         above the OAS clawback threshold when RRSP/RRIF withdrawals are added.
         This makes the EFFECTIVE retirement MTR on RRSP withdrawals exceed the
-        contribution MTR, so TFSA-first produces higher terminal total_assets.
+        contribution MTR, so TFSA-first produces a higher after-tax terminal estate.
 
         Cross-check direction: at equal MTR, TFSA and RRSP are equivalent
         (after-tax value converges). When retirement MTR > contribution MTR,
@@ -334,15 +334,29 @@ class TestTFSAFirstLowEarner(unittest.TestCase):
         results_tfsa = _run(tfsa_strategy)
         results_rrsp = _run(rrsp_strategy)
 
-        tfsa_terminal = results_tfsa[-1].total_assets
-        rrsp_terminal = results_rrsp[-1].total_assets
+        # Compare what the household keeps AFTER the terminal deemed
+        # disposition. Pre-tax ``total_assets`` is not a valid comparison:
+        # it counts an RRSP dollar at face value, and since #306 the RRSP-first
+        # run also holds its refunds as TFSA/non-registered cash, so it leads on
+        # pre-tax assets (4.48M vs 4.28M) while trailing after tax.
+        from objective import compute_after_tax_estate
+        estate_cfg = {
+            'tax': {'province': 'quebec', 'start_year': 2026},
+            'assumptions': {'start_year': 2026}, 'estate': {},
+            'property': {'house_value': 0},
+            'family': {'members': [{'role': 'primary', 'birth_year': 1996}]},
+        }
+        tfsa_terminal = compute_after_tax_estate(
+            results_tfsa, estate_cfg).net_estate
+        rrsp_terminal = compute_after_tax_estate(
+            results_rrsp, estate_cfg).net_estate
 
         # -- Assertion on engine-produced values --
         # TFSA-first must beat RRSP-first when retirement MTR > contribution MTR.
         self.assertGreater(
             tfsa_terminal, rrsp_terminal,
-            f'TFSA-first terminal ({tfsa_terminal:,.2f}) must exceed '
-            f'RRSP-first terminal ({rrsp_terminal:,.2f}) when retirement MTR '
+            f'TFSA-first after-tax estate ({tfsa_terminal:,.2f}) must exceed '
+            f'RRSP-first ({rrsp_terminal:,.2f}) when retirement MTR '
             f'> contribution MTR',
         )
 

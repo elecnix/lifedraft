@@ -20,6 +20,7 @@ These tests pin pure-function behavior with fabricated round-number data
 import pytest
 
 from simulate import (
+    Candidate,
     _mortgage_rate_range,
     break_even_mortgage_rate,
     mortgage_rate_sweep,
@@ -255,6 +256,12 @@ def _result_row(label, net_benefit, **over):
         "strategy_id": "balanced",
     }
     row.update(over)
+    row["candidate"] = Candidate(
+        ScenarioOverlay(
+            label=label, mortgage_rate=row["mortgage_rate"],
+            use_readvanceable=row["use_readvanceable"],
+            investment_return=row["investment_return"], ltv=row["ltv"]),
+        {"id": "balanced", "label": "Balanced"})
     return row
 
 

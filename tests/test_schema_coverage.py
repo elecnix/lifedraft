@@ -343,14 +343,6 @@ DEAD_ALLOWLIST = {
         "sub-object, but to_internal_config's resp_composition aggregation (#647) reads only "
         "contributions_total/cesg_received/qesi_received -- the subscriber identities never reach a "
         "decision (the engine's RESP is a per-child balance list, not attributed to a subscriber)."),
-    "accounts[kind=resp].resp.beneficiaries": ("#603", "see accounts[kind=resp].resp.subscribers "
-        "above -- same non-consumption, same reason."),
-    "accounts[kind=resp].resp.clb_received": ("#603", "NOT folded into resp_composition's "
-        "contributions/cesg/qesi buckets (#647's aggregation sums only those three) -- a real gap: "
-        "CLB dollars land in resp_current_balance but get misclassified as investment_earnings when "
-        "the RESP later winds down (issue #578's EAP/PSE split), instead of taxed as a grant like "
-        "CESG/QESI. Narrower than #647's balance-drop (the dollar amount is still counted, only its "
-        "EAP-tax category is wrong) -- flagged here, not fixed in this PR; worth its own issue."),
     "accounts[kind=resp].owner.joint[].pct": ("#644", "was cited to _owner_shares' `return "
         "{j[\"person\"]: j[\"pct\"] ...}` -- one generic helper's keyword vouching for every kind "
         "that has a joint owner at once (#647's kind-blindness, surviving inside CONSUMED). "
@@ -428,12 +420,9 @@ DEAD_ALLOWLIST = {
         "consumer (optimize.py's discover_rate_anchors) synthesizes its own anchor key by slugifying "
         "the name, so a stated id has nowhere to land. Harmless, but genuinely unread -- said "
         "plainly rather than cited to a line that does not read it."),
-    "decisions.mortgage.refinance_options[].ltv": ("#601", "the contract states the target LTV "
-        "explicitly, but scenario_discovery._convert_refinance_scenarios DERIVES ltv from cash_out "
-        "and house_value instead (`ltv = (mortgage_balance + cash_out) / house_value`) -- so a "
-        "stated ltv that disagrees with its own cash_out would be silently ignored. Two spellings "
-        "of one fact (#595); the derived one wins. Left as-is rather than pick a winner in a PR "
-        "already this size."),
+    # decisions.mortgage.refinance_options[].ltv was listed here (#601/#595: a stated LTV the
+    # engine ignored in favour of the one it derives from cash_out). Issue #497 deleted the leaf
+    # from the schema: cash_out is the only quantity a refinance option declares.
     "decisions.mortgage.structure_options[].revolving_rate_type": ("#654", "mapped alongside "
         "revolving_rate to property.heloc_rate_type for round-trip completeness (DP#24), same as "
         "liabilities[kind=heloc].rate_type above -- but HELOCPath.get_heloc_rate returns fixed_rate "
@@ -558,7 +547,7 @@ CONSUMED = {
     "people[].incomes": ("contract_people.py", "for inc in person.get(\"incomes\", []):"),
     "people[].incomes[].id": ("contract_decisions.py", "person_income_ids = {"),
     "people[].incomes[].kind": ("contract_people.py", "if inc[\"kind\"] != \"employment\":"),
-    "people[].incomes[].amount": ("contract_people.py", "total += inc[\"amount\"]"),
+    "people[].incomes[].amount": ("contract_people.py", "return sum((inc[\"amount\"] for inc"),
     "people[].incomes[].from": ("contract_people.py", "if inc[\"from\"] and inc[\"from\"] > as_of:"),
     "people[].incomes[].to": ("contract_people.py", "if inc[\"to\"] and inc[\"to\"] < as_of:"),
     # Issue #767: employment-contract terms on an employment income. The
@@ -595,6 +584,17 @@ CONSUMED = {
     "accounts[kind=resp].resp.contributions_total": ("contract_accounts.py", "total_contrib = sum(a[\"resp\"][\"contributions_total\"] for a in resp_accounts)"),
     "accounts[kind=resp].resp.cesg_received": ("contract_accounts.py", "total_cesg = sum(a[\"resp\"][\"cesg_received\"] for a in resp_accounts)"),
     "accounts[kind=resp].resp.qesi_received": ("contract_accounts.py", "total_qesi = sum(a[\"resp\"][\"qesi_received\"] for a in resp_accounts)"),
+    "accounts[kind=resp].resp.beneficiaries": ("contract_accounts.py", "declared = account[\"resp\"][\"beneficiaries\"]"),
+    "accounts[kind=resp].resp.clb_received": ("contract_accounts.py", 'actual = float(account["resp"][field])'),
+    # Issue #295: the per-beneficiary history is validated against the account
+    # totals and seeded into RESPChild (the 16/17 CESG gate and lifetime caps).
+    "accounts[kind=resp].resp.beneficiary_history[].beneficiary": ("contract_accounts.py", "beneficiary = entry[\"beneficiary\"]"),
+    "accounts[kind=resp].resp.beneficiary_history[].contributions[].year": ("contract_accounts.py", "year = int(row[\"year\"])"),
+    "accounts[kind=resp].resp.beneficiary_history[].contributions[].amount": ("contract_accounts.py", "amount = float(row[\"amount\"])"),
+    "accounts[kind=resp].resp.beneficiary_history[].grants[].year": ("contract_accounts.py", "year = int(row[\"year\"])"),
+    "accounts[kind=resp].resp.beneficiary_history[].grants[].cesg_received": ("contract_accounts.py", 'amount = float(row[field])'),
+    "accounts[kind=resp].resp.beneficiary_history[].grants[].qesi_received": ("contract_accounts.py", 'amount = float(row[field])'),
+    "accounts[kind=resp].resp.beneficiary_history[].grants[].clb_received": ("contract_accounts.py", 'amount = float(row[field])'),
     "accounts[kind=lsif].lsif.purchase_date": ("countries/canada/lsif_credit.py", "lsif.get(\"purchase_year\")"),
     "accounts[kind=lsif].lsif.purchase_province": ("countries/canada/lsif_credit.py", "is_quebec_resident=lsif.get(\"is_quebec_resident\""),
     "accounts[kind=lsif].lsif.federally_registered": ("countries/canada/lsif_credit.py", "federally_registered=lsif.get(\"federally_registered\""),
@@ -690,7 +690,7 @@ CONSUMED = {
     "assumptions.default_non_reg_yield": ("contract_assumptions.py", "default_yield = assumptions[\"default_non_reg_yield\"]"),
     "assumptions.inflation": ("simulation.py", "self.config.inflation is not None"),
     "assumptions.salary_growth": ("simulation.py", "cfg.salary_growth"),
-    "assumptions.savings_rate": ("simulation.py", "annual_savings = total_income * cfg.savings_rate"),
+    "assumptions.savings_rate": ("simulation.py", "annual_savings = (total_income + primary_tax_free + spouse_tax_free) * cfg.savings_rate"),
     "assumptions.time_step": ("simulation.py", "self.config.time_step =="),
     "assumptions.tax_law_overrides.capital_gains_inclusion": ("objective.py", "config.capital_gains_inclusion"),
     "assumptions.tax_law_overrides.frozen_brackets": ("simulation.py", "self.config.frozen_brackets"),
@@ -751,7 +751,7 @@ CONSUMED = {
     "assumptions.retirement.drawdown_order": ("rules_retirement_income.py", "drawdown_order = ret.get('drawdown_order')"),
     "assumptions.retirement.net_replacement_rate": ("rules_retirement_income.py", "net_replacement_rate = ret.get('net_replacement_rate'"),
     "assumptions.return_model.type": ("return_model.py", "rtype = data.get(\"type\", \"fixed\")"),
-    "assumptions.return_model.rate": ("return_model.py", "rate=data.get(\"rate\", 0.07)"),
+    "assumptions.return_model.rate": ("return_model.py", "\"fixed\": (\"rate\",),"),
 
     # ── Canada overlay: assumptions.resp (issue #578) ──
     "assumptions.resp.eap_tax_rate": ("countries/canada/resp_rules.py", "student_mtr = base_cfg.get('assumptions', {}).get('resp_eap_tax_rate'"),
@@ -1066,6 +1066,24 @@ if "mortgage" in _EXAMPLE_LIABILITY_KINDS:
     CONSUMED["liabilities[kind=mortgage].collateral"] = ("contract_liabilities.py", 'liab.get("collateral") == collateral_id')
     CONSUMED["liabilities[kind=mortgage].balance.amount"] = ("contract_principal.py", 'prop_cfg["mortgage_balance"] = mortgage["balance"]["amount"]')
     CONSUMED["liabilities[kind=mortgage].rate"] = ("contract_principal.py", 'prop_cfg["mortgage_rate"] = mortgage["rate"]')
+    # Issue #113: a closed mortgage's declared prepayment privileges price the
+    # free/penalized split and the excess penalty. The terms validator and the
+    # pure pricing functions are the consumers; the internal shape carries every
+    # leaf unchanged for the amortization schedule.
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.original_principal"] = (
+        "countries/canada/prepayment_privileges.py", "self.original_principal <= 0")
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.annual_lump_sum_pct"] = (
+        "countries/canada/prepayment_privileges.py", "self.annual_lump_sum_pct")
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.payment_increase_multiplier"] = (
+        "countries/canada/prepayment_privileges.py", "self.payment_increase_multiplier < 0")
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.penalty_mode"] = (
+        "countries/canada/prepayment_privileges.py", "self.penalty_mode not in PENALTY_MODES")
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.penalty_months_interest"] = (
+        "countries/canada/prepayment_privileges.py", "self.penalty_months_interest is None")
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.penalty_rate_basis"] = (
+        "countries/canada/prepayment_privileges.py", "self.penalty_rate_basis not in PENALTY_RATE_BASES")
+    CONSUMED["liabilities[kind=mortgage].prepayment_privileges.standard_variable_rate"] = (
+        "countries/canada/prepayment_privileges.py", "self.standard_variable_rate is None")
     # mortgage's own rate_type is parsed but never read: the engine's rate path is built from
     # config.mortgage_rate alone (simulation.py) -- there is no "is this mortgage fixed or
     # variable" branch anywhere downstream of the mapping.

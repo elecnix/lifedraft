@@ -206,6 +206,9 @@ def test_engine_one_year_window_prices_undrawn_eap_via_collapse():
     cfg = _one_child_config()
     cfg['accounts']['resp_study_duration_years'] = 1
     cfg['assumptions']['projection_years'] = 3
+    # Issue #568: leave no RRSP room, so the residual plan is visibly priced
+    # as a penalty-bearing AIP rather than absorbed by a transfer.
+    cfg['family']['members'][0]['rrsp_room_accumulated'] = 0
     results = _run(cfg)
 
     assert results[0].resp_eap_paid == pytest.approx(8_000.0, abs=0.01)

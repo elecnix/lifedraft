@@ -386,6 +386,17 @@ def map_household_budget(doc: Dict) -> Dict[str, Any]:
     return household_budget_out
 
 
+# Issue #502: the account kinds a reserve can be held in. The reserve is a cash
+# sleeve carved out of ONE pot, and ``SimState.initial`` has such a pot only for
+# these kinds (``simulation_state._RESERVE_HOST_ADULT_STORE`` plus ``non_reg``).
+# 'tfsa_spouse' is deliberately absent: it is not a document kind, it is the
+# internal pot #643 gives the SPOUSE's TFSA once the account's owner is resolved.
+# The engine's set cannot be imported here -- the contract layer must not import
+# the simulation layer (DP#25) -- so the two are kept in step by
+# tests/test_issue_502_reserve_account.py, which asserts they name one fact.
+_RESERVE_HOST_ACCOUNT_KINDS = frozenset({"rrsp", "tfsa", "fhsa", "non_reg"})
+
+
 def map_emergency_reserve(doc: Dict, spouse_id: Optional[str]) -> Dict[str, Any]:
     """``assumptions.emergency_reserve`` -> the internal reserve policy
     (issue #688).
@@ -394,7 +405,11 @@ def map_emergency_reserve(doc: Dict, spouse_id: Optional[str]) -> Dict[str, Any]
     KIND (#643), so the id is resolved to its kind here -- the mapping layer is
     exactly where a document-level reference becomes an engine-level one. An id
     that names no declared account is a typo, not a reserve of zero, and the
-    two must never be confused (DP#32)."""
+    two must never be confused (DP#32). An id that names an account of a kind
+    the engine holds no reserve pot for is refused here too (issue #502): the
+    declaration is unanswerable, and leaving it to fail inside
+    ``SimState.initial`` both reports it far from the declaration and hides it
+    entirely when the declared target sizes a $0 reserve."""
     assumptions = doc["assumptions"]
     # Issue #688: the emergency-reserve POLICY. `held_in` names an ACCOUNT ID,
     # but this engine tracks one pot per account KIND (#643), so the id is
@@ -418,7 +433,43 @@ def map_emergency_reserve(doc: Dict, spouse_id: Optional[str]) -> Dict[str, Any]
                     f"account that does not exist. Declared account ids: "
                     f"{sorted(a['id'] for a in doc.get('accounts', []))}."
                 )
+            # Issue #498: a reserve is cash. An account declared to hold
+            # invested securities cannot host it; an account with no declared
+            # nature still can, as before (DP#13).
+            if hosts[0].get("nature") == "invested":
+                raise ContractAdaptationError(
+                    f"assumptions.emergency_reserve.held_in = {held_in_id!r}, "
+                    f"but that account declares nature 'invested'. The reserve "
+                    f"is money held out of the market at emergency_reserve.rate "
+                    f"(#688); it cannot sit in an account declared to hold "
+                    f"securities (#498, DP#32). Point held_in at a cash account."
+                )
             held_in_kind = hosts[0]["kind"]
+            # Issue #502: the reserve is a cash sleeve carved out of ONE pot,
+            # and the engine holds a reserve pot only for the kinds in
+            # _RESERVE_HOST_ACCOUNT_KINDS. Naming a resp/lira/lif/lsif/
+            # spousal_rrsp account is a coherent-looking declaration the engine
+            # cannot answer: SimState.initial has no balance to carve from, and
+            # it only discovers that when the declared target sizes a reserve
+            # above $0 -- so a `target_months: 0` declaration pointed at an
+            # unhostable account loaded and stayed silently meaningless. Refuse
+            # it where it is declared, naming the account, its kind, the kinds
+            # that work, and the accounts that exist (DP#32).
+            if held_in_kind not in _RESERVE_HOST_ACCOUNT_KINDS:
+                declared = ", ".join(
+                    f"{a['id']} ({a['kind']})" for a in doc.get("accounts", []))
+                raise ContractAdaptationError(
+                    f"assumptions.emergency_reserve.held_in = {held_in_id!r}, "
+                    f"which names account {held_in_id!r} of kind "
+                    f"{held_in_kind!r}. The reserve is a cash sleeve carved out "
+                    f"of one account the engine tracks a pot for (#688), and "
+                    f"this engine holds no reserve pot for a "
+                    f"{held_in_kind!r} account -- the sleeve would have no "
+                    f"balance to come out of. A reserve can be held in kinds "
+                    f"{sorted(_RESERVE_HOST_ACCOUNT_KINDS)}, or held_in: null "
+                    f"for money outside every declared account. Declared "
+                    f"accounts: {declared}. (#502, DP#32)"
+                )
             # #643: the engine holds ONE pot per kind, and the primary's TFSA
             # and the spouse's are separate pots. Attribute a TFSA reserve to
             # whichever spouse's pot actually owns the account.

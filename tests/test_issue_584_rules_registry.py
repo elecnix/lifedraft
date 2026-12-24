@@ -92,6 +92,7 @@ EXPECTED_RULE_NAMES = frozenset({
     'sm_interest',                 # issue #1036 D4/N2: SM HELOC interest + QC-carry-forward-limited deduction -- runs AFTER heloc_interest_servicing so the drawn-margin (Leg 3) deduction EXCLUDES heloc_interest_unfunded (interest neither paid nor payable; a deduction requires paid-or-payable)
     'principal_disposition',        # issue #956 bite E: a declared mid-horizon SALE of the PRINCIPAL residence settles in its sale year (net proceeds invested post-growth, gain taxed + PRE-apportioned ≈ 0 for a fully-designated home, secured debt discharged, conservation identity on net_assets Δnet_assets = V - selling_costs - T)
     'rrsp_refund_heloc_paydown',   # apply RRSP refund to HELOC paydown
+    'loan_prepayment',             # issue #513: declared prepayments of HELOC / consumer-loan principal, funded from savings
     'fhsa',                        # FHSA contribution + growth + annual room (issue #124)
     'contribution_room',           # DP#20: add this year's year-versioned RRSP/TFSA room
     'retirement_drawdown',         # issue #294/#363/#579: net-target retirement drawdown
@@ -99,6 +100,7 @@ EXPECTED_RULE_NAMES = frozenset({
     'sm_unwind',                   # issue #1017: under liquidate_to_target, unwind the SM sleeve to fund the spending shortfall (sell SM, repay HELOC, pay cap-gains tax, deliver net)
     'property_disposition',        # issue #956 bite B: a declared mid-horizon property SALE settles in its sale year (net proceeds invested post-growth, gain taxed + PRE-apportioned, conservation identity Δtotal_assets = -(selling_costs + T))
     'tuition_credit',              # epic #795 bite 3: federal (+ QC) tuition tax credit (own credit + #784 carry-forward + #785 transfers) -- was inline in the fold's prologue
+    'credits',                     # issue #525: the credits a real return carries (medical expenses, donations, Quebec solidarity) priced by the engine's own credit rules; was unrepresentable in the contract
     'solvency',                    # issue #679: cash-flow identity + forced-liquidation waterfall
     'superficial_loss',            # issue #141: ITA s.53(1)(c) deny a loss whose household repurchase lands in the annualized window + defer the denial into the repurchased pot's ACB under s.53(1)(f)
     'capital_loss',                # issue #140: settle the year's signed net capital position against the capital-loss carry-forward pool (same-year offset + carry-forward; never against ordinary income)
@@ -139,8 +141,6 @@ EXPECTED_RULE_ORDER = (
     # read its outputs off YearWorkingState later in the order.
     'retirement_income',
     'contributions',
-    'rrsp_ledger',
-    'rrsp_deduction',
     'heloc_tracing',
     'borrowing_purpose',
     'registered_growth',
@@ -152,6 +152,11 @@ EXPECTED_RULE_ORDER = (
     'deposit_product_growth',
     'lira_lif',
     'resp',
+    # Issue #576: the RESP rule reinvests study-year EAP/PSE proceeds before
+    # the ledger/deduction, so an RRSP slice is claimed in its contribution
+    # year. No rule between contributions and resp reads either output.
+    'rrsp_ledger',
+    'rrsp_deduction',
     'mortgage',
     # issue #763: amortize closed-end consumer loans BEFORE solvency reads
     # their payment as debt service (after 'mortgage', alongside the other
@@ -193,6 +198,7 @@ EXPECTED_RULE_ORDER = (
     # 'rrsp_refund_heloc_paydown' (no HELOC to pay down post-sale).
     'principal_disposition',
     'rrsp_refund_heloc_paydown',
+    'loan_prepayment',
     'fhsa',
     'contribution_room',
     'retirement_drawdown',
@@ -218,6 +224,13 @@ EXPECTED_RULE_ORDER = (
     # `available` so the cash-flow identity counts the POST-credit
     # after-tax income. Was inline in the fold's prologue (two spellings).
     'tuition_credit',
+    # issue #525: the credits a real return carries (medical expenses,
+    # donations, the Quebec solidarity credit), priced by the engine's own
+    # credit rules. Sits after 'tuition_credit' (both reduce the same
+    # per-member tax_before; the non-refundable floor is taken against what
+    # tuition left) and before 'solvency' (its sole consumer). A strict no-op
+    # for a household that declares no credits block (the golden path).
+    'credits',
     'solvency',
     # issue #141: ITA s.53(1)(c) superficial-loss anti-avoidance. Runs AFTER
     # 'solvency' (whose forced-liquidation waterfall is one of the two
@@ -599,6 +612,36 @@ def test_every_rule_fires_somewhere_in_representative_households():
                 allocations={'_primary_income': 130_000, '_annual_savings': 0},
                 config=consumer_config, investment_return=0.06,
                 primary_marginal_rate=0.40,
+            ),
+        )
+    _merge(fired)
+
+    # Scenario G2: the same car loan with a declared prepayment (issue #513).
+    # Separate for the same reason as Scenario G: no other representative
+    # household declares loan_prepayments, so the 'loan_prepayment' rule is a
+    # no-op everywhere else.
+    prepay_config = _make_config(
+        consumer_loans=consumer_config.consumer_loans,
+        loan_prepayments=[{
+            'id': 'pay_car_g', 'target': 'car_loan_g',
+            'target_kind': 'consumer_loan', 'amount': 1_000,
+            'on': '2026-03-01', 'source': 'savings', 'penalty': 0.0,
+        }],
+    )
+    with trace_firing() as fired:
+        simulate_year_pure(
+            state=SimState(
+                consumer_loan_balances=[12_000],
+                jurisdiction_state={'canada': _default_canada_state()},
+            ),
+            year=0,
+            inputs=_build_year_inputs(
+                # the year saves exactly what it repays, so nothing is left to allocate
+                allocations={'_primary_income': 130_000, '_annual_savings': 1_000},
+                config=prepay_config, investment_return=0.06,
+                primary_marginal_rate=0.40,
+                # the ABSOLUTE year the prepayment's date is compared against
+                calendar_year=2026,
             ),
         )
     _merge(fired)
@@ -1033,6 +1076,40 @@ def test_every_rule_fires_somewhere_in_representative_households():
                 config=_make_config(), investment_return=0.06,
                 primary_marginal_rate=0.30,
                 living_costs=60_000, after_tax_income=45_000,
+            ),
+        )
+    _merge(fired)
+
+    # ── Scenario R: a household declaring the credits a real return carries
+    # (issue #525: medical expenses + donations + the Quebec solidarity
+    # credit). Deliberately separate: every other scenario builds members with
+    # no `credits_by_year` map, so the 'credits' rule is correctly a strict
+    # no-op (fired=False) everywhere else -- which is exactly what keeps the
+    # golden invariant unchanged by construction. The declared amounts are
+    # FABRICATED round numbers (DP#4/#15). The primary's taxable income and
+    # pre-credit tax are passed directly (the prologue's values), since this
+    # direct call bypasses the prologue that computes them.
+    credits_config = _make_config(family_members=[
+        {'role': 'primary', 'gross_income': 130000, 'birth_year': 1990,
+         'rrsp_room_accumulated': 40000, 'tfsa_room_accumulated': 20000,
+         'credits_by_year': {2026: {'medical_expenses': 8_000,
+                                    'donations': 1_000,
+                                    'solidarity': 900}}},
+        {'role': 'spouse', 'gross_income': 50000, 'birth_year': 1992,
+         'rrsp_room_accumulated': 20000, 'tfsa_room_accumulated': 20000},
+    ])
+    with trace_firing() as fired:
+        simulate_year_pure(
+            state=SimState(jurisdiction_state={'canada': _default_canada_state()}),
+            year=0,
+            inputs=_build_year_inputs(
+                allocations={'_primary_income': 130_000, '_annual_savings': 0},
+                config=credits_config, investment_return=0.06,
+                primary_marginal_rate=0.40,
+                # The year the credit map is keyed by, and the pre-credit tax
+                # the non-refundable floor is taken against.
+                calendar_year=2026,
+                primary_tax_before=30_000.0, primary_taxable_income=130_000.0,
             ),
         )
     _merge(fired)
