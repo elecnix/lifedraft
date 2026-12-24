@@ -287,11 +287,12 @@ def print_results(ranking: Ranking, title: str = "SCENARIO RESULTS", top_n: int 
 
 
 def _discover_plans(base_cfg: dict, **options) -> dict:
-    """``discover_anchors``, with doing nothing always among the refinances.
+    """``discover_anchors``, with doing nothing as the refinance when it finds none.
 
     Discovery returns no refinance at all for a home with no home-equity line
     and no declared option. Every plan takes one entry from each list, so an
-    empty one left nothing to rank (issue #595).
+    empty one left nothing to rank (issue #595). Declared options are kept as
+    they are, even when each one is a cash-out.
     """
     anchors = discover_anchors(base_cfg, **options)
     if not anchors["refinance"]:
