@@ -681,11 +681,11 @@ class TestQuebecIMR(unittest.TestCase):
         """An indexed year with no provider passed builds the default provider
         on demand (DP#12) -- same figure as passing one explicitly."""
         from tax_data import default_tax_provider
-        explicit = QuebecIMRParameters.exemption_for(2026, default_tax_provider())
-        implicit = QuebecIMRParameters.exemption_for(2026)  # provider omitted
+        explicit = QuebecIMRParameters.exemption_for(2027, default_tax_provider())
+        implicit = QuebecIMRParameters.exemption_for(2027)  # provider omitted
         self.assertAlmostEqual(implicit, explicit)
         # and via the public constructor path too
-        self.assertAlmostEqual(QuebecIMRParameters.for_year(2026).exemption, explicit)
+        self.assertAlmostEqual(QuebecIMRParameters.for_year(2027).exemption, explicit)
 
     def test_indexation_factor_raises_when_a_qc_bpa_is_missing(self):
         """DP#32: a missing Quebec basic personal amount raises rather than
