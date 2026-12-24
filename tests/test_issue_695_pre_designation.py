@@ -30,7 +30,7 @@ import input_contract as ic
 from simulation_config import SimulationConfig
 from simulation import FamilySimulation
 import objective
-from countries.canada.estate import EstatePlan, EstateInputError
+from countries.canada.estate import PropertyAtDeath, EstateInputError
 from countries.canada.pre_designation import (
     designated_years, family_window_years, taxable_gain_fraction,
     family_year_conflict)
@@ -213,25 +213,22 @@ class OnePropertyPerFamilyPerYear(unittest.TestCase):
             ic.to_internal_config(doc)
 
 
-# ── the estate plan rejects a malformed property_gains entry ─────────────────
-class EstatePlanValidatesPropertyGains(unittest.TestCase):
-    """``EstatePlan.__post_init__`` guards the new per-property gains the same way
-    it guards every other estate magnitude: a taxable_fraction outside [0, 1] or a
-    negative fmv/acb is a malformed plan, not a number to silently clamp."""
+# ── a malformed property is rejected ─────────────────────────────────────────
+class PropertyAtDeathValidatesItsFigures(unittest.TestCase):
+    """A fraction outside [0, 1] or a negative amount is a malformed property, not a
+    number to silently clamp."""
 
-    def _plan(self, gain):
-        return EstatePlan(spousal_rollover=True, tfsa_successor_holder=True,
-                          non_reg_primary_share=0.5, property_gains=(gain,))
+    def test_a_fraction_outside_0_1_is_rejected(self):
+        for name in ("taxable_fraction", "primary_fraction"):
+            with self.assertRaises(EstateInputError):
+                PropertyAtDeath(**{"id": "x", "value": 100.0, "cost": 50.0,
+                                   "primary_fraction": 0.5, name: 1.5})
 
-    def test_a_taxable_fraction_outside_0_1_is_rejected(self):
-        with self.assertRaises(EstateInputError):
-            self._plan({"id": "x", "fmv": 100.0, "acb": 50.0,
-                        "taxable_fraction": 1.5, "is_principal": False})
-
-    def test_a_negative_fmv_or_acb_is_rejected(self):
-        with self.assertRaises(EstateInputError):
-            self._plan({"id": "x", "fmv": -1.0, "acb": 50.0,
-                        "taxable_fraction": 0.5, "is_principal": False})
+    def test_a_negative_amount_is_rejected(self):
+        for name in ("value", "cost", "recapture"):
+            with self.assertRaises(EstateInputError):
+                PropertyAtDeath(**{"id": "x", "value": 100.0, "cost": 50.0,
+                                   "primary_fraction": 0.5, name: -1.0})
 
 
 # ── DP#32: absent a two-property contest, nothing changes ────────────────────

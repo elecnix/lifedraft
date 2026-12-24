@@ -139,7 +139,7 @@ def _disposition_cca_recapture_tax(
         opening_rental_ucc: Dict[str, float]) -> float:
     """The CCA recapture / terminal-loss tax on a sold rental that elected
     CCA (issue #968, ITA s.13(1) / s.20(16)) -- the disposition-side clawback
-    the estate path's ``objective._cca_recapture_for`` assumes this rule prices
+    the estate path's ``objective._recapture_at_death`` assumes this rule prices
     (see issue #964: a sold rental is skipped at the deemed disposition BECAUSE
     its recapture was realized here, at the sale).
 
@@ -175,7 +175,7 @@ def _disposition_cca_recapture_tax(
     OPENING UCC for the sale year (``opening_rental_ucc[prop_id]``, the closing
     UCC of the prior year, threaded through ``jurisdiction_state``). Nothing is
     claimed in the sale year (elecnix/lifedraft#759). A property whose CCA ledger has no carried balance falls back to its declared ``opening_ucc`` (the
-    first-year case), mirroring ``objective._cca_recapture_for``'s fallback
+    first-year case), mirroring ``objective._recapture_at_death``'s fallback
     exactly (DP#9).
 
     The couple-level recapture/terminal-loss is split per owner in the SAME

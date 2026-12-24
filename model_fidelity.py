@@ -501,6 +501,29 @@ register(Approximation(
 ))
 
 
+def _a_rental_can_end_below_its_cost(ctx: FidelityContext) -> bool:
+    """A rental is worth less than it cost, or loses value every year."""
+    return any(
+        prop['value_share'] < prop['acb_share']
+        or (prop.get('appreciation_rate') is not None and prop['appreciation_rate'] < 0)
+        for prop in ctx.cfg.get('properties', []) if 'rental' in prop)
+
+
+register(Approximation(
+    id='rental_land_loss_left_out',
+    summary=("A rental here can be worth less than it cost. A loss on its land could lower "
+             "the tax on other gains, but the model doesn't separate the land from the "
+             "building, so it counts no capital loss on a rental"),
+    biased_figure='what the heirs receive, and the money left after the sale of a rental',
+    direction=Direction.UNDERSTATES,
+    detail=("A loss on a rental building isn't a capital loss, because the building is "
+            "depreciable property. The land isn't depreciable, so a loss on it is a "
+            "capital loss. The document gives one value and one cost for both."),
+    issue='#767',
+    applies=_a_rental_can_end_below_its_cost,
+))
+
+
 register(Approximation(
     id='estate_is_a_point_in_time_valuation',
     summary=("The estate is valued at ONE date — the projection horizon — so the interval "

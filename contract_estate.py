@@ -176,9 +176,8 @@ def _map_pre_property_gains(doc: Dict, principal: Optional[Dict],
     principal exempt iff designated, every other property fully taxed).
 
     When it engages, it returns the couple's real property as a tuple of
-    ``{id, fmv, acb, taxable_fraction, is_principal}`` dicts (each amount the
-    couple's SHARE of the property), where ``taxable_fraction`` is the part of the
-    accrued gain the exemption does NOT shelter, computed by
+    ``{id, taxable_fraction, is_principal}`` dicts, where ``taxable_fraction`` is the
+    part of the accrued gain the exemption does NOT shelter, computed by
     ``countries.canada.pre_designation`` from the designated year ranges. The
     Canada tax arithmetic is imported lazily (DP#25: this jurisdiction-agnostic
     mapper does not depend on the Canada package at import time).
@@ -194,12 +193,10 @@ def _map_pre_property_gains(doc: Dict, principal: Optional[Dict],
     as_of_year = int(doc["as_of"][:4])
     principal_id = principal["id"] if principal is not None else None
 
-    owned = []  # every couple-owned real property, with the couple's share
-    for prop in doc.get("properties", []):
-        shares = _owner_shares(prop["owner"])
-        couple_share = sum(v for k, v in shares.items() if k in couple)
-        if couple_share > 0:
-            owned.append((prop, couple_share))
+    # Every real property the couple owns a part of.
+    owned = [prop for prop in doc.get("properties", [])
+             if sum(share for person, share in _owner_shares(prop["owner"]).items()
+                    if person in couple) > 0]
 
     # The family's designations + the one-per-family-per-year conflict check
     # are the ONE spelling shared with the voluntary-sale path (issue #969,
@@ -226,7 +223,7 @@ def _map_pre_property_gains(doc: Dict, principal: Optional[Dict],
 
     window = family_window_years(designations)
     gains = []
-    for prop, couple_share in owned:
+    for prop in owned:
         if not _owned_at_death(prop, terminal_year):
             continue
         pid = prop["id"]
@@ -241,40 +238,8 @@ def _map_pre_property_gains(doc: Dict, principal: Optional[Dict],
                 f"defaulted to 0 (that would claim the entire value as gain): "
                 f"state the acb, or designate it for enough years to exempt it."
             )
-        # The principal residence carries its FULL value/acb (its value reaches
-        # the estate through `house_equity`, and its member split is the shared
-        # `property_primary_share`) -- exactly as the legacy `principal_residence_
-        # fmv/acb` did. Every OTHER property is the couple's SHARE, as the legacy
-        # aggregate `taxable_property_*` was. Keeping both conventions identical is
-        # what makes the single-property households byte-identical (DP#9).
-        share = 1.0 if is_principal else couple_share
-        entry: Dict[str, Any] = {
-            "id": pid,
-            # Issue #963 (epic #956 bite F): the principal's `fmv` here is the
-            # STATIC base (ownership-year) value -- the mapper does NOT compound
-            # it because the terminal year is a simulation-result fact
-            # (`start_year + len(results) - 1`), unknown at map time. The
-            # principal's `appreciation_rate` is carried onto the entry so the
-            # estate's deemed-disposition (`objective._estate_call_args`) can
-            # compound this base to the terminal year itself (DP#9 -- one
-            # spelling of the appreciated value, the same compounding
-            # `simulation_rules._principal_value_for_year` uses). Absence-safe
-            # (DP#32): an absent/None rate is not carried, so a household with
-            # no appreciation (incl. the golden fixture) round-trips the static
-            # `fmv` byte-identical. `acb` stays at cost (appreciation does not
-            # change ACB -- DP#19). Carried only on the principal entry; a
-            # non-principal property's appreciation is Bite A's concern, not
-            # the estate's PRE allocation.
-            "fmv": prop["value"]["amount"] * share,
-            "acb": (0.0 if acb is None else acb) * share,
-            "taxable_fraction": fraction,
-            "is_principal": is_principal,
-        }
-        if is_principal:
-            rate = principal.get("appreciation_rate") if principal else None
-            if rate is not None:
-                entry["appreciation_rate"] = rate
-        gains.append(entry)
+        gains.append({"id": pid, "taxable_fraction": fraction,
+                      "is_principal": is_principal})
     return tuple(gains)
 
 
@@ -334,16 +299,14 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
     # deemed-disposition (`objective._estate_call_args`) values on
     # (`start_year + len(results) - 1`, which equals this for a horizon dated
     # against the primary). `primary_id` is `decisions.horizon.person` (resolved
-    # by the caller above). A sold principal zeros `principal_fmv`/`house_equity`
-    # here AND in `objective._estate_call_args` (which independently re-derives
+    # by the caller above). A sold principal keeps no growth rate
+    # here, and has no value in `objective._estate_call_args` (which independently re-derives
     # the home's value from `cfg['property']['house_value']`) -- both sides must
     # agree, or the estate values a home the household no longer owns.
     terminal_year = _horizon_end_year(doc, primary_id)
     principal_sold = (principal is not None
                       and not _owned_at_death(principal, terminal_year))
 
-    principal_fmv = (principal["value"]["amount"] if principal and not principal_sold
-                     else 0.0)
     principal_acb = (principal.get("acb") if principal else None)
     if principal is not None and not designated and principal_acb is None:
         # DP#32: a $0 ACB is not "unknown" -- it is a 100%-gain claim. Refuse to
@@ -385,11 +348,12 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
         doc, principal, principal_acb, couple, primary_id)
 
     # The home's ownership split -- a separate fact from the non-registered split
-    # (#595: two unrelated facts must not be derived from one another). The estate
-    # weighs the other properties in (``objective._properties_at_death``).
+    # (#595: two unrelated facts must not be derived from one another), and from
+    # the owners of a cottage or a rental (#767).
+    home_shares = _owner_shares(principal["owner"]) if principal is not None else {}
+    couple_share = sum(home_shares.get(pid, 0.0) for pid in couple)
     property_primary_share = (
-        _owner_shares(principal["owner"]).get(primary_id, 0.0)
-        if principal is not None else 0.5)
+        home_shares.get(primary_id, 0.0) / couple_share if couple_share > 0 else 0.5)
 
     # ── (6) Life insurance: a tax-free death benefit (ITA s.148(1)), absent
     # from the model entirely until now. Only policies INSURING a member of the
@@ -419,7 +383,7 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
     # Issue #963 (epic #956 bite F): carry the principal's `appreciation_rate`
     # onto the estate block so the estate's deemed-disposition
     # (`objective._estate_call_args`) can compound the STATIC
-    # `principal_residence_fmv` to the terminal calendar year itself. The
+    # `cfg['property']['house_value']` to the terminal calendar year itself. The
     # mapper carries the RATE only -- never the appreciated value -- because
     # the terminal year is a simulation-result fact
     # (`start_year + len(results) - 1`), unknown at map time (compounding here
@@ -427,7 +391,7 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
     # Absence-safe (DP#32): an absent/None rate is not carried, so a household
     # that declares no appreciation (incl. the golden fixture, whose legacy
     # `property` dict never carries this key) round-trips the static
-    # `principal_residence_fmv` byte-identical -- the objective layer's
+    # `house_value` byte-identical -- the objective layer's
     # absence-test returns the static value and never reads a rate. A negative
     # rate is honored (a falling market is a real scenario a sell/keep sweep
     # must be robust to). Mirrors the rate `to_internal_config` already carries
@@ -449,9 +413,6 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
         "property_primary_share": property_primary_share,
         "life_insurance_death_benefit": death_benefit,
         "principal_residence_designated": designated,
-        # The STATIC base (ownership-year) value; the objective layer
-        # compounds it to the terminal year when a rate is carried below.
-        "principal_residence_fmv": principal_fmv,
         "principal_residence_acb": 0.0 if principal_acb is None else principal_acb,
         "property_gains": property_gains,
     }

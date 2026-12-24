@@ -21,7 +21,7 @@ EVERYWHERE the home's value is read:
 The principal's value is NOT in ``total_assets`` (it flows via ``house_value``
 / charge math, off the balance sheet -- see ``SimState.total_assets``), so
 appreciation does NOT move terminal ``total_assets``; it moves the ESTATE
-(``principal_residence_fmv``) and the charge room, and a Bite E sale's
+(the home's value) and the charge room, and a Bite E sale's
 proceeds. Absence-safe (DP#32): absent/0.0 rate => the static ``house_value``
 byte-identical (the golden invariant ``11621510.459504452`` is unchanged).
 
@@ -186,8 +186,7 @@ class MapperCarriesRate(unittest.TestCase):
 class EstateBlockCarriesRate(unittest.TestCase):
     """``contract_estate._map_estate`` carries the principal's
     ``appreciation_rate`` onto the estate block as
-    ``principal_residence_appreciation_rate`` and into the ``property_gains``
-    principal entry, only when declared; absent => not carried (DP#32). The
+    ``principal_residence_appreciation_rate``, only when declared; absent => not carried (DP#32). The
     mapper carries the RATE (never the appreciated value) because the terminal
     year is a simulation-result fact (``start_year + len(results) - 1``),
     unknown at map time."""
@@ -215,70 +214,6 @@ class EstateBlockCarriesRate(unittest.TestCase):
         cfg_none = SimulationConfig.from_dict(ic.to_internal_config(_base_doc()))
         self.assertNotIn(
             'principal_residence_appreciation_rate', cfg_none.to_dict()['estate'])
-
-    def test_plan_carries_rate(self):
-        # EstatePlan.principal_residence_appreciation_rate is threaded through
-        # plan_from_config, so the deemed-disposition plan is self-describing.
-        from objective import plan_from_config
-        legacy = ic.to_internal_config(_set_principal_rate(_base_doc(), 0.03))
-        plan = plan_from_config(legacy)
-        self.assertEqual(plan.principal_residence_appreciation_rate, 0.03)
-        # absent => None (the field's default, byte-identical)
-        plan_none = plan_from_config(ic.to_internal_config(_base_doc()))
-        self.assertIsNone(plan_none.principal_residence_appreciation_rate)
-
-
-# ============================================================================
-# 2c. The property_gains principal entry carries the rate (multi-property
-#     households, issue #695). The cottage carries no rate (non-principal
-#     appreciation is Bite A's concern, not the estate's PRE allocation).
-# ============================================================================
-def _two_property_doc(rate):
-    """The shipped example + a cottage designated for non-overlapping years,
-    so the per-property PRE allocation engages (property_gains is built). The
-    principal needs an ACB here because its gain stays partly taxable when
-    the cottage takes some designation years."""
-    doc = _base_doc()
-    doc["properties"].append({
-        "id": "cottage", "kind": "recreational",
-        "value": {"amount": 300_000, "as_of": "2026-06-30"},
-        "owner": {"joint": [{"person": "p1", "pct": 0.5},
-                            {"person": "p2", "pct": 0.5}]},
-        "acb": 200_000,
-        "designated_principal_residence_years": [
-            {"from": "1998-01-01", "to": "2002-12-31"}],
-    })
-    for p in doc["properties"]:
-        if p["kind"] == "principal":
-            p["acb"] = 400_000
-            if rate is not None:
-                p["appreciation_rate"] = rate
-    contract_schema.validate_contract(doc)
-    return doc
-
-
-class PropertyGainsCarriesRate(unittest.TestCase):
-    """``_map_pre_property_gains`` carries the principal's
-    ``appreciation_rate`` onto the principal's gain entry (so the estate's
-    deemed disposition can compound it); the cottage entry carries none."""
-
-    def test_principal_entry_carries_rate(self):
-        legacy = ic.to_internal_config(_two_property_doc(0.03))
-        gains = legacy['estate']['property_gains']
-        self.assertIsNotNone(gains, "a two-property household with "
-                                     "designations must build property_gains")
-        principal = next(g for g in gains if g['is_principal'])
-        cottage = next(g for g in gains if not g['is_principal'])
-        self.assertEqual(principal.get('appreciation_rate'), 0.03)
-        self.assertNotIn('appreciation_rate', cottage,
-                         "a non-principal property's appreciation is Bite A's "
-                         "concern, not the estate's PRE allocation")
-
-    def test_absent_rate_not_carried_in_property_gains(self):
-        legacy = ic.to_internal_config(_two_property_doc(None))
-        gains = legacy['estate']['property_gains']
-        principal = next(g for g in gains if g['is_principal'])
-        self.assertNotIn('appreciation_rate', principal, "absent => not carried")
 
 
 # ============================================================================
@@ -316,7 +251,7 @@ class EstateAppreciates(unittest.TestCase):
         cfg = SimulationConfig.from_dict(legacy_appr)
         years = len(res_appr) - 1
         expected_fmv = _PRINCIPAL_VALUE * 1.03 ** years
-        # The estate's principal_residence_fmv feeds the gross estate; recover
+        # The home's value feeds the gross estate; recover
         # it from the estate result's house_equity + mortgage (the gross FMV
         # less the terminal mortgage = house_equity). Compare the grown leg.
         estate = compute_after_tax_estate(res_appr, legacy_appr)

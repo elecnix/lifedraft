@@ -633,7 +633,7 @@ CONSUMED = {
     "accounts[kind=resp].owner.joint[].person": ("contract_people.py", 'return {j["person"]: j["pct"] for j in owner["joint"]}'),
     "properties[].owner.joint[].pct": ("contract_property.py", 'shares = _owner_shares(prop["owner"])'),
     "properties[].owner.joint[].person": ("contract_property.py", 'shares = _owner_shares(prop["owner"])'),
-    "properties[].designated_principal_residence_years": ("countries/canada/estate.py", 'if not plan.principal_residence_designated:'),
+    "properties[].designated_principal_residence_years": ("objective.py", "0.0 if home['principal_residence_designated'] else 1.0"),
     # #695: the individual year ranges now move the tax -- pre_designation reads
     # each period's from/to to count a property's designated years, which sets its
     # per-property taxable fraction. (NOT_EXERCISED_BY_EXAMPLE in

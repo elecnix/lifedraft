@@ -265,7 +265,7 @@ class TestCarryForwardReleasedAtDeath:
             spousal_rollover=False, tfsa_successor_holder=True,
             non_reg_primary_share=1.0)
         member = estate_mod.TerminalReturn(
-            registered=0.0, non_reg_share=1.0, property_share=1.0)
+            registered=0.0, non_reg_share=1.0)
         cf = 7_000.0
         result = estate_mod.compute_estate(
             members=[member], tfsa=0.0, non_reg_fmv=600_000.0,
@@ -291,7 +291,7 @@ class TestCarryForwardReleasedAtDeath:
             spousal_rollover=False, tfsa_successor_holder=True,
             non_reg_primary_share=1.0)
         member = estate_mod.TerminalReturn(
-            registered=0.0, non_reg_share=1.0, property_share=1.0)
+            registered=0.0, non_reg_share=1.0)
         kwargs = dict(
             members=[member], tfsa=0.0, non_reg_fmv=600_000.0,
             non_reg_acb=200_000.0, house_equity=0.0, debts=0.0,

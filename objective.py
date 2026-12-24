@@ -77,6 +77,7 @@ _resp_eap_tax = _ESTATE_PROVIDER['resp_eap_tax']
 # import (DP#25).
 _couple_terminal_returns = _ESTATE_PROVIDER['couple_terminal_returns']
 _EstatePlan = _ESTATE_PROVIDER['EstatePlan']
+_PropertyAtDeath = _ESTATE_PROVIDER['PropertyAtDeath']
 _EstateResult = _ESTATE_PROVIDER['EstateResult']
 # epic #841 bite 4: per-member after-tax net worth, resolved through the same
 # seam so this module keeps zero `countries` imports (DP#25).
@@ -486,22 +487,20 @@ _UNDECLARED_ESTATE_DEFAULTS = {
     'non_reg_rolled_fraction': 0.0,     # two separate returns (see estate.py)
     'tfsa_successor_holder': True,
     'non_reg_primary_share': 0.5,       # the hardcoded 50/50 guess
-    'property_primary_share': 0.5,
     'life_insurance_death_benefit': 0.0,
-    'taxable_property_fmv': 0.0,
-    'taxable_property_acb': 0.0,
+}
+
+#: The same for the home, which ``_properties_at_death`` reads: exempt, half each.
+_UNDECLARED_HOME = {
     'principal_residence_designated': True,
-    'principal_residence_fmv': 0.0,
     'principal_residence_acb': 0.0,
-    # Issue #963 (epic #956 bite F): None = a static value (byte-identical to
-    # today, DP#32) -- the objective layer's absence-test returns
-    # `principal_residence_fmv` unchanged and never reads a rate. Matches
-    # EstatePlan.principal_residence_appreciation_rate's default.
+    'property_primary_share': 0.5,
+    'property_gains': None,
     'principal_residence_appreciation_rate': None,
 }
 
 
-def plan_from_config(cfg: Dict):
+def plan_from_config(cfg: Dict, properties: Tuple = ()):
     """Build a ``countries.canada.estate.EstatePlan`` from the config's
     ``estate`` block (epic #603 Track C Phase 2c, issue #600).
 
@@ -517,6 +516,8 @@ def plan_from_config(cfg: Dict):
     used -- reproducing the pre-Phase-2c numbers exactly -- and the
     ``estate_elections_not_declared`` approximation fires in the output, so the
     absence is DISCLOSED rather than passed off as a decision (DP#32).
+
+    ``properties`` are the ones owned at the end (``_properties_at_death``).
     """
     # Issue #732 (DP#25): EstatePlan is resolved through the jurisdiction
     # provider seam, not imported from countries.canada.estate here.
@@ -526,8 +527,12 @@ def plan_from_config(cfg: Dict):
     # below must be able to tell them apart to decide whether to DISCLOSE that.
     declared = cfg.get('estate')
     declared = {} if declared is None else declared
-    fields = {**_UNDECLARED_ESTATE_DEFAULTS, **declared}
-    return _EstatePlan(**fields)
+    unknown = set(declared) - set(_UNDECLARED_ESTATE_DEFAULTS) - set(_UNDECLARED_HOME)
+    if unknown:
+        raise ValueError(f"Unknown keys in the estate block: {sorted(unknown)}.")
+    fields = {name: declared.get(name, default)
+              for name, default in _UNDECLARED_ESTATE_DEFAULTS.items()}
+    return _EstatePlan(**fields, properties=properties)
 
 
 def estate_is_declared(cfg: Dict) -> bool:
@@ -655,57 +660,53 @@ def _terminal_brackets(results: List[YearResult], cfg: Dict) -> list:
         _terminal_calendar_year(results, cfg), province)
 
 
-def _cca_recapture_for(final: YearResult, owned: List[Tuple[Dict, float]]) -> float:
-    """The depreciation taxed as income at death, for the couple (#694, ITA s.13(1)).
+def _recapture_at_death(prop: Dict, value: float, final: YearResult) -> float:
+    """The depreciation taxed as income at death (#694, ITA s.13(1)).
 
-    ``owned`` holds each cottage and rental owned at the end with its value then. A
-    rental gives back what was claimed: its value, up to its cost, less what was left
-    to depreciate. The gain above the cost is taxed apart, by ``compute_estate``.
+    A rental gives back what was claimed: its value, up to its cost, less what was
+    left to depreciate. The gain above the cost is taxed apart.
     """
-    ucc_by_prop = final.rental_ucc
-    total = 0.0
-    for prop, value in owned:
-        cca = prop['rental'].get('cca') if 'rental' in prop else None
-        if cca is not None:
-            ucc = ucc_by_prop.get(prop['id'], cca['opening_ucc'])
-            total += _recapture_on_disposition(
-                value, cca['capital_cost'], ucc)['recapture']
-    return total
+    cca = prop['rental'].get('cca') if 'rental' in prop else None
+    if cca is None:
+        return 0.0
+    ucc = final.rental_ucc.get(prop['id'], cca['opening_ucc'])
+    return _recapture_on_disposition(value, cca['capital_cost'], ucc)['recapture']
 
 
-def _owned_at_death(cfg: Dict, start_year: int,
-                    terminal_cal_year: int) -> List[Tuple[Dict, float]]:
-    """Each cottage and rental owned at the end, with the couple's share of its value.
+def _properties_at_death(final: YearResult, cfg: Dict, start_year: int,
+                         terminal_cal_year: int, house_value: float) -> Tuple:
+    """The home, and each cottage and rental owned at the end, for the estate plan.
 
-    They are the entries of the yearly balance sheet, in the terminal year. One sold
-    by then left its money in the accounts (#964), and one bought later is not paid
-    yet (#760). The value has grown since the purchase or the start (#761).
+    The cottages and rentals are the entries of the yearly balance sheet, in the
+    terminal year. One sold by then left its money in the accounts (#964), and one
+    bought later is not paid yet (#760). The value has grown since the purchase or
+    the start (#761). Each has its own owners (#767).
     """
-    return [(prop, value_in(prop, terminal_cal_year, start_year))
-            for prop in cfg.get('properties', [])
-            if owned_at_year_end(prop, terminal_cal_year)]
-
-
-def _with_properties(plan, owned: List[Tuple[Dict, float]], house_value: float):
-    """The estate plan with the value, cost and owners of ``_owned_at_death``."""
-    from dataclasses import replace
-    values = {prop['id']: value for prop, value in owned}
-    if plan.property_gains is not None:
-        plan = replace(plan, property_gains=tuple(
-            gain if gain['is_principal'] else {**gain, 'fmv': values[gain['id']]}
-            for gain in plan.property_gains
-            if gain['is_principal'] or gain['id'] in values))
-    if not owned:
-        return plan
-    others = sum(values.values())
-    total = house_value + others
-    share = plan.property_primary_share
-    if total > 0:
-        share = (house_value * share + sum(
-            value * prop['primary_fraction'] for prop, value in owned)) / total
-    return replace(plan, taxable_property_fmv=others,
-                   taxable_property_acb=sum(prop['acb_share'] for prop, _ in owned),
-                   property_primary_share=share)
+    declared = cfg.get('estate')
+    home = {**_UNDECLARED_HOME, **({} if declared is None else declared)}
+    # The family shares one exemption by the year when it designates a property and
+    # owns two or more (#695). Otherwise the home is exempt if it is designated, and
+    # nothing else is.
+    if home['property_gains'] is None:
+        taxable = {}
+        home_fraction = 0.0 if home['principal_residence_designated'] else 1.0
+    else:
+        taxable = {gain['id']: gain['taxable_fraction'] for gain in home['property_gains']}
+        home_fraction = sum(gain['taxable_fraction'] for gain in home['property_gains']
+                            if gain['is_principal'])
+    at_death = [_PropertyAtDeath(
+        id='home', value=house_value, cost=home['principal_residence_acb'],
+        primary_fraction=home['property_primary_share'],
+        taxable_fraction=home_fraction, is_home=True)]
+    for prop in cfg.get('properties', []):
+        if owned_at_year_end(prop, terminal_cal_year):
+            value = value_in(prop, terminal_cal_year, start_year)
+            at_death.append(_PropertyAtDeath(
+                id=prop['id'], value=value, cost=prop['acb_share'],
+                primary_fraction=prop['primary_fraction'],
+                taxable_fraction=taxable.get(prop['id'], 1.0),
+                recapture=_recapture_at_death(prop, value, final)))
+    return tuple(at_death)
 
 
 def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
@@ -749,7 +750,7 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     # converted it to portfolio cash (reinvested proceeds), so the estate must
     # not value it AGAIN at its death-year deemed disposition (the double-count
     # this issue is about). `contract_estate._map_estate` already zeros the
-    # estate block's `principal_residence_fmv`/`house_equity` for a sold
+    # estate block's growth rate for a sold
     # principal; this layer INDEPENDENTLY re-derives the home's value from
     # `cfg['property']['house_value']` (and compounds it), so it must apply the
     # SAME exclusion or the two spellings disagree and the estate values a home
@@ -814,43 +815,10 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     # passing total_debt there too would subtract the mortgage a second time.
     other_debt = max(0.0, final.total_debt - mortgage)
 
-    plan = plan_from_config(cfg)
-    # The principal residence's FMV is the gain base when it is NOT designated
-    # (ITA s.40(2)(b) applies only to designated years). It comes from the same
-    # property block the simulation uses for LTV, so the two cannot disagree --
-    # `_map_estate` records the contract's value, and this keeps it in sync with
-    # whatever the running config actually holds (an overlay can move it).
-    if not plan.principal_residence_designated:
-        from dataclasses import replace as _replace
-        plan = _replace(plan, principal_residence_fmv=house_value)
-
-    # Issue #695: when the per-year PRE allocation is active, the principal
-    # residence's gain base is one entry in plan.property_gains. Keep its FMV in
-    # sync with the SAME house_value the simulation uses for LTV (an overlay can
-    # move it), exactly as principal_residence_fmv is synced above -- the two
-    # spellings of the home's value must not disagree (DP#9). The contract's ACB
-    # and the exemption fraction are unaffected.
-    if plan.property_gains is not None:
-        from dataclasses import replace as _replace
-        synced = tuple(
-            {**g, 'fmv': house_value} if g['is_principal'] else g
-            for g in plan.property_gains)
-        plan = _replace(plan, property_gains=synced)
-
-    owned = _owned_at_death(cfg, sim_start, terminal_cal_year)
-    plan = _with_properties(plan, owned, house_value)
-
-    # #694 (epic #690 bite 3): a rental that elected CCA has its previously-
-    # claimed depreciation RECAPTURED as ordinary income at the deemed disposition
-    # (ITA s.13(1)). The recapture uses the terminal UCC the fold tracked
-    # (final.rental_ucc) against the couple's disposition proceeds and capital
-    # cost -- carried on each rental's internal `cca` block. Threaded onto the
-    # plan so compute_estate taxes it (100% inclusion, stacked on the terminal
-    # return). 0.0 -> byte-identical estate for a household with no CCA election.
-    recapture = _cca_recapture_for(final, owned)
-    if recapture > 0.0:
-        from dataclasses import replace as _replace
-        plan = _replace(plan, cca_recapture=recapture)
+    # The home's value is the one the simulation uses for its borrowing limits (an
+    # overlay can move it), not the one the estate block recorded.
+    plan = plan_from_config(cfg, _properties_at_death(
+        final, cfg, sim_start, terminal_cal_year, house_value))
 
     # #705: compute_estate now sums the deemed-disposition tax over a per-member
     # LIST of terminal returns, not two hardcoded scalars. For the two-adult

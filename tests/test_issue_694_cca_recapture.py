@@ -239,11 +239,10 @@ class CCARecaptureAtEstate(unittest.TestCase):
         prop = {"id": "r", "rental": {"cca": {
             "rate": 0.04, "capital_cost": 380000, "opening_ucc": 300000}}}
         final = types.SimpleNamespace(rental_ucc={})
-        cottage = {"id": "c"}
-        self.assertAlmostEqual(
-            objective._cca_recapture_for(final, [(prop, 500000), (cottage, 1)]), 80000.0)
-        self.assertAlmostEqual(
-            objective._cca_recapture_for(final, [(prop, 350000)]), 50000.0)
+        for owned, value, recapture in ((prop, 500000, 80000.0), (prop, 350000, 50000.0),
+                                        ({"id": "cottage"}, 500000, 0.0)):
+            self.assertAlmostEqual(
+                objective._recapture_at_death(owned, value, final), recapture)
 
 
 class TestAbsenceIsNoOp(unittest.TestCase):

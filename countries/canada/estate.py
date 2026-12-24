@@ -86,6 +86,42 @@ class EstateInputError(ValueError):
 
 
 @dataclass(frozen=True)
+class PropertyAtDeath:
+    """One real property owned at death, for the couple.
+
+    Attributes:
+        id: the property's name in the document.
+        value: the couple's share of its value at death.
+        cost: the couple's share of its adjusted cost base.
+        primary_fraction: how much of that share belongs to the primary (0..1). The
+            gain and the recapture go to the returns of the property's own owners.
+        taxable_fraction: the part of the gain that the principal-residence
+            exemption leaves taxable (0..1, ITA s.40(2)(b)).
+        recapture: the claimed depreciation taxed as income (ITA s.13(1), #694).
+        is_home: the home's value reaches the estate through ``house_equity``, so
+            only its gain is counted here.
+    """
+    id: str
+    value: float
+    cost: float
+    primary_fraction: float
+    taxable_fraction: float = 1.0
+    recapture: float = 0.0
+    is_home: bool = False
+
+    def __post_init__(self):
+        for name in ('primary_fraction', 'taxable_fraction'):
+            if not (0.0 <= getattr(self, name) <= 1.0):
+                raise EstateInputError(
+                    f"{name} must be in [0, 1], got {getattr(self, name)!r} for "
+                    f"{self.id!r}.")
+        for name in ('value', 'cost', 'recapture'):
+            if getattr(self, name) < 0:
+                raise EstateInputError(
+                    f"{name} must be a non-negative magnitude for {self.id!r}.")
+
+
+@dataclass(frozen=True)
 class EstatePlan:
     """The estate ELECTIONS and designations, declared rather than assumed.
 
@@ -150,24 +186,9 @@ class EstatePlan:
             guess over what is now the estate's largest tax base.
         life_insurance_death_benefit: total face amount of in-force policies on
             the deceased(s), received tax-free (ITA s.148(1)).
-        taxable_property_fmv: FMV of real property that is NOT the principal
-            residence (a cottage, a rental) — ordinary capital property. Its
-            VALUE is added to the gross estate and its accrued GAIN is taxed.
-        taxable_property_acb: ACB of that same non-principal property.
-        principal_residence_designated: whether the principal residence is
-            actually *designated* for the exemption (ITA s.40(2)(b)). True =
-            its gain is exempt (the old silent assumption). False = it is
-            ordinary capital property and its accrued gain IS taxed — the
-            realistic case for a family whose designation years went to a
-            cottage instead.
-        principal_residence_fmv: GROSS FMV of the principal residence (not net
-            of the mortgage). Used ONLY as the gain base when
-            ``principal_residence_designated`` is False — the residence's
-            *value* reaches the gross estate via ``compute_estate``'s
-            ``house_equity`` argument, so counting it here too would
-            double-count it.
-        principal_residence_acb: ACB of the principal residence. Only
-            meaningful when it is not designated.
+        properties: each real property owned at death (``PropertyAtDeath``): the
+            cottages and rentals, and the home, whose gain is exempt only for the
+            years it is designated (ITA s.40(2)(b)).
     """
     spousal_rollover: bool
     tfsa_successor_holder: bool
@@ -176,79 +197,19 @@ class EstatePlan:
     registered_rolled_fraction: float = 0.0
     non_reg_rolled_fraction: float = 0.0
     life_insurance_death_benefit: float = 0.0
-    taxable_property_fmv: float = 0.0
-    taxable_property_acb: float = 0.0
-    # Real property has its OWN ownership split -- a couple can own the house
-    # 50/50 while one of them holds the whole non-registered account. Defaulting
-    # this to the non-reg share would be exactly the kind of quiet
-    # cross-contamination between two unrelated facts that #595 is about.
-    property_primary_share: float = 0.5
-    principal_residence_designated: bool = True
-    principal_residence_fmv: float = 0.0
-    principal_residence_acb: float = 0.0
-    # Issue #963 (epic #956 bite F): the principal residence's REAL annual
-    # appreciation rate, carried from the contract's principal property by
-    # ``contract_estate._map_estate`` so this plan is self-describing (the
-    # estate's property data carries its own appreciation, not a pointer to
-    # the ``property`` block). The estate's deemed-disposition
-    # (``objective._estate_call_args``) compounds ``principal_residence_fmv``
-    # by ``(1 + rate) ** (terminal_cal_year - start_year)`` using this rate --
-    # the terminal year is a simulation-result fact, so the compounding lives
-    # in the objective layer, not the mapper. ``None`` (the default) = a
-    # static value: the objective layer's absence-test returns
-    # ``principal_residence_fmv`` unchanged and never reads a rate, so a
-    # household that declares no appreciation (incl. the golden fixture) is
-    # byte-identical to today (DP#32). A negative rate is honored (a falling
-    # market is a real scenario a sell/keep sweep must be robust to), so this
-    # field is NOT in the ``__post_init__`` non-negativity check below.
-    principal_residence_appreciation_rate: Optional[float] = None
-    # Issue #694 (epic #690 bite 3): CCA recapture on the deemed disposition of a
-    # rental property at death (ITA s.13(1)). This is the previously-claimed CCA
-    # clawed back as ORDINARY income (100% inclusion) -- computed by the caller
-    # from the terminal UCC the fold tracked, at the COUPLE level (like
-    # ``taxable_property_fmv``), and taxed here stacked on the terminal return's
-    # ordinary income, apportioned by ``property_primary_share`` and rolled by the
-    # property rollover fraction exactly like the property's capital gain. The
-    # capital GAIN on the same property is NOT here -- it is already in the
-    # ``taxable_property_*`` gain (DP#9: recapture and gain are distinct bases).
-    # 0.0 for a household with no CCA election (inert -- byte-identical estate).
-    cca_recapture: float = 0.0
-
-    # Issue #695 (epic #690 bite 4): the per-property, per-year principal-residence
-    # exemption. When None (the default, and every household that does NOT contest
-    # the exemption across two properties), the gain tax uses the legacy
-    # ``principal_residence_designated`` bool + aggregate ``taxable_property_*``
-    # path below -- byte-identical. When present, it is the family's real-property
-    # gains as a list of ``{fmv, acb, taxable_fraction, is_principal}`` dicts, each
-    # gain already apportioned by the s.40(2)(b) exemption the family designated to
-    # it (``taxable_fraction`` in [0, 1]); this list REPLACES the legacy property
-    # handling (both the principal bool and the aggregate) -- one property gets the
-    # exemption for a given year, and the year ranges finally move the tax (#601).
-    property_gains: Optional[Tuple[Dict, ...]] = None
+    properties: Tuple[PropertyAtDeath, ...] = ()
 
     def __post_init__(self):
-        for name in ('non_reg_primary_share', 'property_primary_share',
-                     'registered_rolled_fraction', 'non_reg_rolled_fraction'):
+        for name in ('non_reg_primary_share', 'registered_rolled_fraction',
+                     'non_reg_rolled_fraction'):
             value = getattr(self, name)
             if not (0.0 <= value <= 1.0):
                 raise EstateInputError(
                     f"{name} must be a fraction in [0, 1], got {value!r}."
                 )
-        for name in ('taxable_property_fmv', 'taxable_property_acb',
-                     'principal_residence_fmv', 'principal_residence_acb',
-                     'life_insurance_death_benefit', 'cca_recapture'):
-            if getattr(self, name) < 0:
-                raise EstateInputError(f"{name} must be a non-negative magnitude.")
-        if self.property_gains is not None:
-            for gain in self.property_gains:
-                frac = gain['taxable_fraction']
-                if not (0.0 <= frac <= 1.0):
-                    raise EstateInputError(
-                        f"property_gains taxable_fraction must be in [0, 1], "
-                        f"got {frac!r} for {gain.get('id')!r}.")
-                if gain['fmv'] < 0 or gain['acb'] < 0:
-                    raise EstateInputError(
-                        "property_gains fmv/acb must be non-negative magnitudes.")
+        if self.life_insurance_death_benefit < 0:
+            raise EstateInputError(
+                "life_insurance_death_benefit must be a non-negative magnitude.")
 
 
 @dataclass
@@ -538,13 +499,13 @@ class TerminalReturn:
             at tax time -- which is what keeps the two-member case byte-identical
             to the closed-form first/second split it generalises: in IEEE-754,
             ``a*(s - s*r)`` is not bit-equal to ``(a*s) - (a*s)*r``.
-        property_share: this member's SHARE (0..1) of the household real-property
-            pot, carried the same way and following the same capital-property
-            rollover election (ITA s.70(6)).
+        property_shares: this member's SHARE (0..1) of each of ``EstatePlan.properties``,
+            in the same order, following the same capital-property rollover election
+            (ITA s.70(6)). Each property has its own owners (#767).
     """
     registered: float = 0.0
     non_reg_share: float = 0.0
-    property_share: float = 0.0
+    property_shares: Tuple[float, ...] = ()
 
 
 def couple_terminal_returns(*, registered_primary: float,
@@ -555,8 +516,8 @@ def couple_terminal_returns(*, registered_primary: float,
 
     This is the ONE place the couple-specific plan fields are read:
     ``primary_dies_first`` (who the survivor is, hence whose return the rolled
-    assets land on), and ``non_reg_primary_share`` / ``property_primary_share``
-    (the real ownership splits over the two household pots). ``compute_estate``
+    assets land on), and ``non_reg_primary_share`` and each property's
+    ``primary_fraction`` (the real ownership splits). ``compute_estate``
     itself is member-count-agnostic -- it takes the ordered list and rolls each
     first-to-die's assets forward onto the next return.
 
@@ -570,15 +531,16 @@ def couple_terminal_returns(*, registered_primary: float,
     p_share = plan.non_reg_primary_share
     first_share = p_share if plan.primary_dies_first else (1.0 - p_share)
 
-    pp_share = plan.property_primary_share
-    prop_first_share = pp_share if plan.primary_dies_first else (1.0 - pp_share)
+    first_shares = tuple(
+        prop.primary_fraction if plan.primary_dies_first else 1.0 - prop.primary_fraction
+        for prop in plan.properties)
 
     return [
         TerminalReturn(registered=first_registered, non_reg_share=first_share,
-                       property_share=prop_first_share),
+                       property_shares=first_shares),
         TerminalReturn(registered=second_registered,
                        non_reg_share=1.0 - first_share,
-                       property_share=1.0 - prop_first_share),
+                       property_shares=tuple(1.0 - s for s in first_shares)),
     ]
 
 
@@ -636,11 +598,10 @@ def compute_estate(*, members: Sequence[TerminalReturn],
     docstring. Build ``members`` for a couple via ``couple_terminal_returns``.
 
     ``house_equity`` is the principal residence's equity and always reaches the
-    gross estate; whether its accrued GAIN is exempt depends on
-    ``plan.principal_residence_designated`` (ITA s.40(2)(b)). Non-principal real
-    property (``plan.taxable_property_*``) adds its value to the gross estate and
-    its gain to the tax. ``plan.life_insurance_death_benefit`` is tax-free
-    (ITA s.148(1)).
+    gross estate; whether its accrued GAIN is exempt depends on the years
+    it is designated (ITA s.40(2)(b)). Each of ``plan.properties`` adds its gain to
+    the tax, and its value to the gross estate unless it is the home.
+    ``plan.life_insurance_death_benefit`` is tax-free (ITA s.148(1)).
 
     Args:
         members: the per-member terminal returns, in DEATH ORDER. Each carries
@@ -705,38 +666,17 @@ def compute_estate(*, members: Sequence[TerminalReturn],
             "provincial slice): TA s.336.0.1 is a QUEBEC-ONLY deduction and "
             "must not be valued on combined federal+provincial brackets.")
 
-    # Real property whose GAIN is taxed, beyond the non-registered pot, as a list
-    # of (fmv, acb, taxable_fraction). The taxable_fraction is the share of the
-    # accrued gain NOT sheltered by the principal-residence exemption; it is 1.0
-    # (fully taxed) in every legacy case and only differs when the family
-    # allocates its one s.40(2)(b) exemption across two properties (#695).
-    #
-    # Legacy path (plan.property_gains is None): non-principal property
-    # (cottage/rental) is always fully taxed, plus the principal residence itself
-    # when it is NOT designated for the exemption (the fourth silent assumption
-    # from #600). The residence's *value* is NOT added here -- it reaches the
-    # gross estate via `house_equity` already.
-    #
-    # PRE path (plan.property_gains present, issue #695): the family's real
-    # property carries its own per-property taxable_fraction, computed from the
-    # designated year ranges; this list REPLACES both the aggregate and the bool.
-    # taxable_property_gross (the estate VALUE, not its gain tax) is the
-    # non-principal FMV; the principal's FMV is in `house_equity`, so is excluded.
-    if plan.property_gains is None:
-        property_gain_bases = [
-            (plan.taxable_property_fmv, plan.taxable_property_acb, 1.0)]
-        if not plan.principal_residence_designated:
-            property_gain_bases.append(
-                (plan.principal_residence_fmv, plan.principal_residence_acb, 1.0))
-        taxable_property_gross = plan.taxable_property_fmv
-    else:
-        property_gain_bases = [
-            (g['fmv'], g['acb'], g['taxable_fraction']) for g in plan.property_gains]
-        taxable_property_gross = sum(
-            g['fmv'] for g in plan.property_gains if not g['is_principal'])
+    for member in members:
+        if len(member.property_shares) != len(plan.properties):
+            raise EstateInputError(
+                f"A terminal return has {len(member.property_shares)} property shares "
+                f"for {len(plan.properties)} properties: each return needs its share "
+                f"of each property (couple_terminal_returns builds them).")
+    # The home's value reaches the gross estate via `house_equity` already.
+    taxable_property_gross = sum(p.value for p in plan.properties if not p.is_home)
 
     def _return_tax(registered_on_return: float, nr_share: float,
-                    prop_share: float) -> tuple:
+                    prop_shares: Sequence[float]) -> tuple:
         """Tax one terminal return: the registered lump runs the progressive
         brackets from $0, then each capital gain stacks on top in sequence so it
         is priced at the marginal band it actually lands in.
@@ -752,10 +692,11 @@ def compute_estate(*, members: Sequence[TerminalReturn],
         # Issue #694: CCA recapture on the rental's deemed disposition is ORDINARY
         # income (100% inclusion, ITA s.13(1)), so it stacks directly on the
         # registered lump -- taxed at the marginal band it lands in, and BEFORE
-        # any capital gain (which then stacks on top of it). Apportioned by
-        # prop_share (the same split as the property gain it arises with), and 0
-        # when no CCA was elected -- leaving every figure below byte-identical.
-        recapture_on_return = plan.cca_recapture * prop_share
+        # any capital gain (which then stacks on top of it). Apportioned to
+        # the property's own owners, as its gain is, and 0 when no CCA was elected.
+        recapture_on_return = sum(
+            prop.recapture * share
+            for prop, share in zip(plan.properties, prop_shares))
         recapture_tax = (
             tax_on_income(registered_on_return + recapture_on_return, brackets)
             - tax_on_income(registered_on_return, brackets))
@@ -784,14 +725,20 @@ def compute_estate(*, members: Sequence[TerminalReturn],
             other_income=running, inclusion_rate=inclusion_rate)
         running += max(0.0, (sm_investment_fmv - sm_investment_acb) * nr_share) * inclusion_rate
 
-        prop_tax = 0.0
-        for fmv, acb, taxable_fraction in property_gain_bases:
-            prop_tax += tax_on_capital_gain_at_death(
-                fmv * prop_share, acb * prop_share, brackets,
-                other_income=running, inclusion_rate=inclusion_rate,
-                taxable_fraction=taxable_fraction)
-            running += (max(0.0, (fmv - acb) * prop_share)
-                        * taxable_fraction * inclusion_rate)
+        # Each property's gain counts from zero: a loss on one never lowers the gain of
+        # another. The CRA's guide T4037 says that a loss on a personal-use property
+        # can't lower other gains, and that a loss on depreciable property, such as a
+        # rental building, isn't a capital loss. The paragraph for the first is ITA
+        # s.40(2)(g)(iii) (not read). The model doesn't separate the land, so a loss on
+        # a rental's land is left out.
+        # https://www.canada.ca/en/revenue-agency/services/forms-publications/publications/t4037/capital-gains.html
+        property_gain = sum(
+            max(0.0, prop.value - prop.cost) * share * prop.taxable_fraction
+            for prop, share in zip(plan.properties, prop_shares))
+        prop_tax = tax_on_capital_gain_at_death(
+            property_gain, 0.0, brackets,
+            other_income=running, inclusion_rate=inclusion_rate)
+        running += property_gain * inclusion_rate
 
         # Issue #1035: release the QC investment-expense carry-forward against
         # THIS return's investment income -- the taxable capital gains on the
@@ -825,7 +772,7 @@ def compute_estate(*, members: Sequence[TerminalReturn],
     n = len(members)
     reg_carried = members[0].registered
     nr_share_carried = members[0].non_reg_share
-    prop_share_carried = members[0].property_share
+    prop_shares_carried = members[0].property_shares
 
     registered_tax = 0.0
     non_reg_tax = 0.0
@@ -840,20 +787,22 @@ def compute_estate(*, members: Sequence[TerminalReturn],
             reg_on_return = reg_carried - reg_rolled
             nr_rolled = nr_share_carried * plan.non_reg_rolled_fraction
             nr_share_on_return = nr_share_carried - nr_rolled
-            prop_rolled = prop_share_carried * plan.non_reg_rolled_fraction
-            prop_share_on_return = prop_share_carried - prop_rolled
+            prop_rolled = [s * plan.non_reg_rolled_fraction for s in prop_shares_carried]
+            prop_shares_on_return = [
+                s - rolled for s, rolled in zip(prop_shares_carried, prop_rolled)]
 
             nxt = members[i + 1]
             reg_carried = nxt.registered + reg_rolled
             nr_share_carried = nxt.non_reg_share + nr_rolled
-            prop_share_carried = nxt.property_share + prop_rolled
+            prop_shares_carried = [
+                s + rolled for s, rolled in zip(nxt.property_shares, prop_rolled)]
         else:
             reg_on_return = reg_carried
             nr_share_on_return = nr_share_carried
-            prop_share_on_return = prop_share_carried
+            prop_shares_on_return = prop_shares_carried
 
         r, nr, sm, p, rec, relief = _return_tax(
-            reg_on_return, nr_share_on_return, prop_share_on_return)
+            reg_on_return, nr_share_on_return, prop_shares_on_return)
         registered_tax += r
         non_reg_tax += nr
         sm_tax += sm

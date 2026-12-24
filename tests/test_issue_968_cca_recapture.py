@@ -9,7 +9,7 @@ A rental that claimed CCA (non-cash depreciation, #694) depreciates a
 declining-balance UCC below its capital cost. On a mid-horizon sale, proceeds
 (up to the original capital cost) that exceed the remaining UCC are RECAPTURED
 as ordinary income -- real tax the model omitted, understating a rental sale's
-tax and overstating its return. The estate path (``objective._cca_recapture_for``)
+tax and overstating its return. The estate path (``objective._recapture_at_death``)
 already SKIPS a sold rental's recapture at the deemed disposition (issue #964)
 on the assumption the disposition rule prices it at the sale; before #968 that
 assumption was unmet, so a sold CCA-electing rental's recapture was taxed

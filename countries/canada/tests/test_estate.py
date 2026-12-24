@@ -22,6 +22,7 @@ from countries.canada.estate import (
     TerminalReturn,
     compute_estate,
     couple_terminal_returns,
+    PropertyAtDeath,
     tax_on_registered_at_death,
 )
 
@@ -201,9 +202,8 @@ def test_an_undesignated_principal_residence_is_taxed_on_its_gain():
                 non_reg_fmv=0, non_reg_acb=0, house_equity=650_000, debts=0,
                 brackets=BRK)
     designated = _estate(**args, plan=_declined())
-    undesignated = _estate(**args, plan=_declined(
-        principal_residence_designated=False,
-        principal_residence_fmv=650_000, principal_residence_acb=200_000))
+    undesignated = _estate(**args, plan=_declined(properties=(
+        PropertyAtDeath('home', 650_000, 200_000, 0.5, is_home=True),)))
 
     assert designated.taxable_property_tax == 0
     assert undesignated.taxable_property_tax > 0
@@ -219,11 +219,45 @@ def test_non_principal_property_adds_value_and_is_taxed_on_its_gain():
     e = _estate(registered_primary=0, registered_spouse=0, tfsa=0,
                        non_reg_fmv=0, non_reg_acb=0, house_equity=0, debts=0,
                        brackets=BRK,
-                       plan=_declined(taxable_property_fmv=310_000,
-                                      taxable_property_acb=180_000))
+                       plan=_declined(properties=(
+                           PropertyAtDeath('cottage', 310_000, 180_000, 0.5),)))
     assert e.taxable_property_gross == 310_000
     assert e.taxable_property_tax > 0
     assert e.gross_estate == 310_000
+
+
+def test_a_rollover_moves_each_owners_property_to_the_survivor():
+    """Everything rolls to the survivor, so who owned the cottage doesn't matter."""
+    def tax(owner_fraction, rolled):
+        return _estate(registered_primary=0, registered_spouse=0, tfsa=0,
+                       non_reg_fmv=0, non_reg_acb=0, house_equity=0, debts=0,
+                       brackets=BRK, plan=_declined(
+                           primary_dies_first=True, non_reg_rolled_fraction=rolled,
+                           properties=(PropertyAtDeath(
+                               'cottage', 700_000, 100_000, owner_fraction),))
+                       ).taxable_property_tax
+    assert tax(1.0, 1.0) == tax(0.5, 1.0) == tax(0.0, 1.0) == tax(1.0, 0.0)
+    assert tax(0.5, 0.0) < tax(1.0, 0.0)
+
+
+def test_a_loss_never_lowers_the_gain_of_another_property():
+    def tax(*properties):
+        return _estate(registered_primary=0, registered_spouse=0, tfsa=0,
+                       non_reg_fmv=0, non_reg_acb=0, house_equity=0, debts=0,
+                       brackets=BRK, plan=_declined(properties=properties)
+                       ).taxable_property_tax
+    gain = PropertyAtDeath('a', 300_000, 100_000, 0.5)
+    loss = PropertyAtDeath('b', 100_000, 150_000, 0.5)
+    home = PropertyAtDeath('home', 300_000, 100_000, 0.5, is_home=True)
+    assert tax(gain, loss) == tax(gain) > 0
+    assert tax(home, loss) == tax(home) > 0
+
+
+def test_a_return_without_its_property_shares_is_refused():
+    plan = _declined(properties=(PropertyAtDeath('cottage', 310_000, 180_000, 0.5),))
+    with pytest.raises(EstateInputError, match='0 property shares for 1 properties'):
+        compute_estate(members=[TerminalReturn(registered=1)], tfsa=0, non_reg_fmv=0,
+                       non_reg_acb=0, house_equity=0, debts=0, brackets=BRK, plan=plan)
 
 
 def test_life_insurance_is_added_tax_free():

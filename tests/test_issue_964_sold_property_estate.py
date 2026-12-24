@@ -5,9 +5,9 @@ reinvested sale proceeds (already in the portfolio via the disposition rule),
 never as a second helping of its death-year deemed-disposition value.
 
 The bug (see `gh issue view 964`): ``contract_estate._map_pre_property_gains``
-and the sibling estate consumers (``_map_estate``'s ``principal_fmv`` /
+and the sibling estate consumers (``_map_estate``'s home value /
 ``other_fmv`` / ``house_equity``, ``objective._estate_call_args``'s
-``house_value`` / ``house_equity``, ``objective._cca_recapture_for``)
+``house_value`` / ``house_equity``, ``objective._recapture_at_death``)
 enumerated EVERY owned property and never checked for a ``sale``. A property
 sold mid-horizon (Bite B non-principal #959, Bite E principal #962) was
 DOUBLE-COUNTED at death: the disposition rule already converted it to
@@ -27,7 +27,7 @@ death -> keep it.
 This file verifies the exclusion on BOTH property classes:
 
   * **Non-principal (a cottage)** -- two properties + PRE designation so the
-    per-property ``plan.property_gains`` path engages (issue #695). The sold
+    per-property ``plan.properties`` path engages (issue #695). The sold
     cottage must be ABSENT from ``property_gains`` and contribute 0 to the
     estate's ``taxable_property_gross``.
   * **Principal residence** -- a sold primary home (Bite E) with appreciation
@@ -106,7 +106,7 @@ class SoldNonPrincipalPropertyExcludedFromEstate(unittest.TestCase):
     """A cottage sold on/before the terminal year is not owned at death -- the
     disposition rule already invested its net proceeds into the portfolio, so
     the estate must not value it AGAIN. With two properties + PRE
-    designation, the per-property ``plan.property_gains`` path (issue #695)
+    designation, the per-property ``plan.properties`` path (issue #695)
     engages, so this also verifies the exclusion in
     ``_map_pre_property_gains``."""
 
@@ -129,7 +129,7 @@ class SoldNonPrincipalPropertyExcludedFromEstate(unittest.TestCase):
         return doc
 
     def test_sold_cottage_absent_from_property_gains(self):
-        """The sold cottage is NOT in ``plan.property_gains`` -- the estate
+        """The sold cottage is NOT in ``plan.properties`` -- the estate
         values only properties still held at the horizon. A cottage with NO
         sale IS present (the control), proving the exclusion is the sale, not
         a structural absence."""
@@ -139,9 +139,9 @@ class SoldNonPrincipalPropertyExcludedFromEstate(unittest.TestCase):
         hold_results, hold_legacy = _run(hold_doc)
         hold_plan = _estate_call_args(hold_results, hold_legacy)['plan']
         self.assertIsNotNone(
-            hold_plan.property_gains,
+            hold_legacy["estate"]["property_gains"],
             "control: two designated properties must engage property_gains")
-        hold_ids = {g['id'] for g in hold_plan.property_gains}
+        hold_ids = {g.id for g in hold_plan.properties}
         self.assertIn(
             "couple_cottage", hold_ids,
             "control: a held cottage must be in property_gains")
@@ -152,9 +152,9 @@ class SoldNonPrincipalPropertyExcludedFromEstate(unittest.TestCase):
         sell_results, sell_legacy = _run(sell_doc)
         sell_plan = _estate_call_args(sell_results, sell_legacy)['plan']
         self.assertIsNotNone(
-            sell_plan.property_gains,
+            sell_legacy["estate"]["property_gains"],
             "the principal is still held, so property_gains still engages")
-        sell_ids = {g['id'] for g in sell_plan.property_gains}
+        sell_ids = {g.id for g in sell_plan.properties}
         self.assertNotIn(
             "couple_cottage", sell_ids,
             "a cottage sold on/before the terminal year must be EXCLUDED from "
@@ -277,8 +277,8 @@ class SaleBeyondHorizonKeepsPropertyInEstate(unittest.TestCase):
         contract_schema.validate_contract(doc)
         results, legacy = _run(doc)
         plan = _estate_call_args(results, legacy)['plan']
-        self.assertIsNotNone(plan.property_gains)
-        ids = {g['id'] for g in plan.property_gains}
+        self.assertIsNotNone(legacy["estate"]["property_gains"])
+        ids = {g.id for g in plan.properties}
         self.assertIn(
             "couple_cottage", ids,
             "a sale dated BEYOND the terminal year never fires -> the "
@@ -296,7 +296,7 @@ class SoldRentalNotRecapturedAtDeath(unittest.TestCase):
     """A rental that elected CCA and is SOLD on/before the terminal year is
     not owned at death -- its CCA recapture was already realized at its
     mid-horizon sale (the disposition rule prices it), so
-    ``objective._cca_recapture_for`` must SKIP it: the estate's
+    ``objective._recapture_at_death`` must SKIP it: the estate's
     ``cca_recapture_tax`` is 0, not a second helping of the same recapture.
     A held rental (the control) carries positive recapture."""
 

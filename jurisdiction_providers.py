@@ -95,7 +95,7 @@ def get_provider(name: str) -> Any:
         elif name == 'estate':
             from countries.canada.estate import (
                 compute_estate, couple_terminal_returns, EstatePlan, EstateResult,
-                after_tax_networth_of_own_accounts, resp_eap_tax,
+                PropertyAtDeath, after_tax_networth_of_own_accounts, resp_eap_tax,
             )
             from countries.canada.cca import recapture_on_disposition
             provider = {
@@ -106,6 +106,7 @@ def get_provider(name: str) -> Any:
                 # so objective.py keeps zero countries imports (DP#25).
                 'couple_terminal_returns': couple_terminal_returns,
                 'EstatePlan': EstatePlan,
+                'PropertyAtDeath': PropertyAtDeath,
                 'EstateResult': EstateResult,
                 # epic #841 bite 4: per-member after-tax net worth, resolved
                 # through the same seam so objective.py keeps zero countries
@@ -175,7 +176,7 @@ def _auto_register():
     try:
         from countries.canada.estate import (
             compute_estate, couple_terminal_returns, EstatePlan, EstateResult,
-            after_tax_networth_of_own_accounts, resp_eap_tax,
+            PropertyAtDeath, after_tax_networth_of_own_accounts, resp_eap_tax,
         )
         from countries.canada.cca import recapture_on_disposition
         register_provider('estate', {
@@ -184,6 +185,7 @@ def _auto_register():
             # #705: couple -> death-ordered terminal-return list (DP#25 seam).
             'couple_terminal_returns': couple_terminal_returns,
             'EstatePlan': EstatePlan,
+            'PropertyAtDeath': PropertyAtDeath,
             'EstateResult': EstateResult,
             # epic #841 bite 4: per-member after-tax net worth (DP#25 seam).
             'after_tax_networth_of_own_accounts': after_tax_networth_of_own_accounts,
