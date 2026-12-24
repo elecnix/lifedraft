@@ -109,15 +109,6 @@ _REVIEWED_HARMLESS = {
     # output_plugins.py: display/report layer reading already-computed
     # result dicts (yr/r/top), never raw user input. #606 confirms this
     # whole file is the "display layer" bucket.
-    ("output_plugins.py", "yr.get('total_assets', 0) or 0"): {"reason": "#606 verified-not-a-bug: display layer, symmetric 0-or-0."},
-    ("output_plugins.py", "yr.get('total_debt', 0) or 0"): {"reason": "#606 verified-not-a-bug: display layer, symmetric 0-or-0."},
-    ("output_plugins.py", "nested.get(tail, 0) or 0"): {"reason": "Same _year_get() helper as total_assets/total_debt above; display layer, symmetric 0-or-0."},
-    ("output_plugins.py", "yr.get(dotted_key, 0) or 0"): {"reason": "Same _year_get() helper; display layer, symmetric 0-or-0."},
-    ("output_plugins.py", "top.get('year_by_year') or []"): {"reason": "#606 verified-not-a-bug: display layer, symmetric []-or-[]."},
-    ("output_plugins.py", "r.get('ltv', 0) or 0"): {"reason": "#606 verified-not-a-bug: display layer, symmetric 0-or-0."},
-    ("output_plugins.py", "r.get('future_value', 0) or 0"): {"reason": "#606 verified-not-a-bug: display layer, symmetric 0-or-0."},
-    ("output_plugins.py", "r.get('total_debt', 0) or 0"): {"reason": "#606 verified-not-a-bug: display layer, symmetric 0-or-0."},
-    ("output_plugins.py", "r.get('year_by_year') or []"): {"reason": "#606 verified-not-a-bug: display layer, symmetric []-or-[] (repeated at 3 call sites; see module docstring re: duplicate-snippet collapse)."},
     # scenario_discovery.py / the config layer (config_access.py,
     # config_serde.py, scenario_overlay.py -- all three carved out of the old
     # simulation_config.py): dict-section fallbacks where absence of the whole
@@ -166,7 +157,6 @@ _REVIEWED_HARMLESS = {
     # add" and sum to exactly 0.0 -- no data can be lost by the fallback.
     ("objective.py", "getattr(results[-1], 'child_accounts', None) or []"): {"reason": "Symmetric []-or-[]: no child-savers carries an empty list, identical to the field being absent; both add exactly $0.0 to the family total."},
     ("objective.py", "getattr(results[-1], 'extra_adult_accounts', None) or []"): {"reason": "Symmetric []-or-[] (#899): no extra accumulating adults carries an empty list, identical to the field being absent; both add exactly $0.0 to the family total."},
-    ("output_plugins.py", "_sort_results(results)[0].get('objective_name') or None"): {"reason": "Fallback is None, the canonical absence sentinel itself; the caller's own docstring says an ambiguous objective_name is treated as unknown either way (report the caveat), so nothing distinguishable is lost."},
     ("simulation_state.py", "getattr(config, 'resp_composition', None) or {}"): {"reason": "Symmetric {}-or-{}, and the adjacent comment documents the intent explicitly: an explicitly empty composition falls back to the default split exactly like an absent one."},
 }
 

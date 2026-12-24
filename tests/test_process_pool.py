@@ -249,15 +249,41 @@ def test_worker_init_registers_sigusr1():
         "a worker must dump its stacks on SIGUSR1")
 
 
+def _pool_threads(pool):
+    """The two threads a pool starts in this process: its manager thread and the
+    feeder thread of the queue that carries calls to the workers. Read from the
+    pool itself, so no other thread in the interpreter can be mistaken for one.
+    The attributes are private: a CPython rename raises AttributeError here."""
+    return [pool._executor_manager_thread, pool._call_queue._thread]
+
+
 @pytest.mark.timeout(120)
-def test_pool_threads_are_alive_while_the_pool_is():
-    """Why a second fork next to a live pool was dangerous (#292): the parent is
-    multi-threaded while a pool is alive, and single-threaded after shutdown."""
-    before = threading.active_count()
-    process_pool.map_ordered(abs, [-1, -2], ["a", "b"], width=2, task_timeout_s=60)
-    assert threading.active_count() > before
-    process_pool.shutdown_pool()
-    assert threading.active_count() == before
+@pytest.mark.parametrize("bystander", ["leaves", "arrives"])
+def test_pool_threads_are_alive_while_the_pool_is(bystander):
+    """Why a second fork next to a live pool was dangerous (#292): the parent has
+    the pool's threads while the pool is alive, and none of them after shutdown.
+
+    The interpreter also runs threads the pool does not own (#552), so one that
+    ends, or one that starts, while the pool is alive must not change the result."""
+    release = threading.Event()
+    other = threading.Thread(target=release.wait, name="bystander")
+    if bystander == "leaves":
+        other.start()
+    try:
+        process_pool.map_ordered(abs, [-1, -2], ["a", "b"], width=2, task_timeout_s=60)
+        if bystander == "leaves":
+            release.set()
+            other.join()
+        else:
+            other.start()
+        threads = _pool_threads(process_pool._POOL)
+        assert all(thread is not None and thread.is_alive() for thread in threads), threads
+        process_pool.shutdown_pool()
+        assert not any(thread.is_alive() for thread in threads), threads
+    finally:
+        release.set()
+        if other.ident is not None:
+            other.join()
 
 
 def test_dump_stacks_skips_dead_and_vanished_workers(monkeypatch):

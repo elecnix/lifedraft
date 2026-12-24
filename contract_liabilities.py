@@ -20,6 +20,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError
+from loan_prepayment import PRICED_SOURCES
 
 
 def _find_liability(doc: Dict, kind: str, collateral_id: Optional[str] = None) -> Optional[Dict]:
@@ -98,6 +99,10 @@ def _normalized_mortgage_facility(tranche: Dict) -> Dict:
         "rate_type": tranche["rate_type"],
         "amortization": tranche["amortization"],
         "collateral": tranche.get("collateral"),
+        "open": tranche.get("open", False),
+        "renewal_date": tranche["renewal_date"],
+        "prepayment_privileges": tranche.get("prepayment_privileges"),
+        "tranche_count": 1,
         "deductible_balance": balance if tranche.get("deductible") else 0.0,
         "deductible_interest": balance * tranche["rate"] if tranche.get("deductible") else 0.0,
         "cash_back_total": cash_back["amount"] if cash_back else 0.0,
@@ -223,6 +228,21 @@ def _aggregate_mortgage_facility(
             f"contracts (DP#32). Align the tranches' amortization_years, or track "
             f"#1075 for a multi-schedule engine."
         )
+    privileged = [m["id"] for m in matches if m.get("prepayment_privileges")]
+    if privileged:
+        raise ContractAdaptationError(
+            f"This document declares prepayment privileges on tranche(s) "
+            f"{privileged} of a mortgage split into {len(matches)} tranches "
+            f"({[m['id'] for m in matches]}). Issue #113's privilege is "
+            f"per-tranche (each tranche has its own annual allowance), while "
+            f"this engine amortizes the summed tranches on ONE schedule and "
+            f"already refuses a prepayment against an individual tranche. "
+            f"Applying one declared allowance to the summed facility would "
+            f"price another tranche's principal against the wrong cap; "
+            f"silently discarding the block would hide a real contract term. "
+            f"Refusing loudly (DP#32). Declare a single mortgage, or track "
+            f"#1075/#112 for per-tranche schedules and privileges."
+        )
     total = sum(m["balance"]["amount"] for m in matches)
     if total <= 0:
         raise ContractAdaptationError(
@@ -237,6 +257,7 @@ def _aggregate_mortgage_facility(
     facility = _normalized_mortgage_facility(first)
     facility["balance"] = {"amount": total, "as_of": first["balance"]["as_of"]}
     facility["rate"] = weighted_rate
+    facility["tranche_count"] = len(matches)
     facility["deductible_balance"] = sum(
         m["balance"]["amount"] for m in matches if m.get("deductible"))
     facility["deductible_interest"] = sum(
@@ -487,3 +508,225 @@ def map_consumer_loans(doc: Dict) -> List[Dict[str, Any]]:
             "amortization_years": amort["years"],
         })
     return consumer_loans
+
+
+#: The kinds a prepayment cannot repay, and why. A ``line_of_credit``'s opening
+#: drawn balance never reaches the fold (``contract_principal`` deliberately does
+#: not map it -- only the solvency waterfall ever draws it), so there is no
+#: balance to reduce.
+_UNREDUCIBLE_KINDS = {
+    "line_of_credit": "its opening drawn balance is not carried into the "
+                      "simulation (only the solvency waterfall ever draws it), "
+                      "so there is no balance to reduce",
+}
+
+# Why each schema source outside loan_prepayment.PRICED_SOURCES is refused.
+_UNPRICED_SOURCES = {
+    "tfsa": "the withdrawal's room is regained only next January, which the "
+            "engine does not yet model for a declared withdrawal",
+    "rrsp": "a taxable withdrawal's income tax is priced only by the drawdown "
+            "rules, not for a declared one",
+}
+
+
+def map_mortgage_prepayment_privileges(mortgage: Optional[Dict]) -> Optional[Dict]:
+    """The internal terms that price a closed mortgage's partial prepayments.
+
+    Issue #113. A declared ``prepayment_privileges`` block becomes validated
+    terms plus the two facts the schedule supplies: the contract rate and the
+    months left in the term. An OPEN term has no penalty and refuses a
+    privilege block (the two declarations contradict each other).
+
+    A closed VARIABLE term with no block keeps today's behaviour explicitly:
+    no annual allowance, no payment-increase allowance, and three months'
+    interest at the contract rate on every prepaid dollar. Those are real
+    zeroes representing a contract that declared no privilege -- not an
+    inferred discount. A closed FIXED term with no block returns None; the
+    prepayment mapper refuses it loudly when a prepayment actually targets it,
+    because its IRD needs a comparison rate no contract fact supplies.
+    """
+    if mortgage is None:
+        return None
+    block = mortgage.get("prepayment_privileges")
+    is_open = bool(mortgage.get("open", False))
+    if is_open:
+        if block is not None:
+            raise ContractAdaptationError(
+                f"Mortgage {mortgage['id']!r} declares both open=true and "
+                f"prepayment_privileges. An open term has no prepayment "
+                f"penalty and no privilege to exhaust; declaring both is "
+                f"contradictory, so it is refused rather than choosing one "
+                f"silently (issue #113, DP#32)."
+            )
+        return None
+    as_of = mortgage["balance"]["as_of"]
+    renewal = mortgage["renewal_date"]
+    from datetime import date
+    # The schedule's month 0 is January of the snapshot year (the contract's
+    # own dated lumps are indexed the same way), so the term measured here is
+    # the one that month 0 opens with.
+    start = date(int(as_of[:4]), 1, 1)
+    end = date.fromisoformat(renewal)
+    remaining_months = max(0, (end.year - start.year) * 12
+                           + end.month - start.month)
+    if block is None:
+        if mortgage["rate_type"] != "variable":
+            return None
+        block = {
+            "original_principal": mortgage["balance"]["amount"],
+            "annual_lump_sum_pct": 0.0,
+            "payment_increase_multiplier": 0.0,
+            "penalty_mode": "three_months_interest",
+            "penalty_months_interest": 3,
+            "penalty_rate_basis": "contract",
+        }
+    # Validate here, at the contract boundary, so a malformed block is refused
+    # even on a document that declares no prepayment yet.
+    from countries.canada.prepayment_privileges import PrepaymentPrivileges
+    terms = dict(block)
+    terms["contract_rate"] = mortgage["rate"]
+    terms["remaining_term_months"] = remaining_months
+    PrepaymentPrivileges.from_dict(terms)
+    return terms
+
+
+def map_loan_prepayments(doc: Dict, heloc: Optional[Dict], mortgage: Optional[Dict],
+                         horizon_end: Optional[int]) -> List[Dict[str, Any]]:
+    """``decisions.loan_prepayments[]`` -> the internal ``loan_prepayments`` list.
+
+    Issue #513: a declared repayment of loan principal. Every declaration the
+    engine cannot honour is refused here, naming the id / source / kind, rather
+    than accepted and ignored (DP#32): an unknown target, a target kind with no
+    balance to reduce, a source the engine cannot price, an amount above a
+    closed-end loan's opening balance, a date before the snapshot or after the
+    horizon (the fold would never reach it), a duplicate id. The checks that
+    need the year's own balance (a revolving line's balance moves) run in the
+    fold's ``loan_prepayment`` rule instead.
+
+    ``heloc`` and ``mortgage`` are the facilities ``resolve_liability_facilities``
+    returned -- the ones the engine carries. A target is checked against them, not
+    against a second reading of which liability that should be (DP#9).
+
+    Returns ``[]`` when none is declared; the caller then keeps the key out of
+    the internal shape so a household without one round-trips unchanged.
+    """
+    from datetime import date
+
+    declared = list(doc["decisions"].get("loan_prepayments", []))
+    # Issue #549: a registered_contributions[] arm may target a liability so the
+    # SAME declared amount can be swept across account destinations and loan
+    # principal. It becomes the existing prepayment mechanism here -- one
+    # spelling of the repayment, never a second one.
+    liabilities = {liab["id"]: liab for liab in doc.get("liabilities", [])}
+    for entry in doc.get("registered_contributions", []):
+        if entry["account"] in liabilities:
+            declared.append({
+                "id": entry["id"], "target": entry["account"],
+                "amount": entry["amount"], "on": entry["date"],
+                "source": entry["source"],
+            })
+    as_of = date.fromisoformat(doc["as_of"])
+    seen: set = set()
+    out: List[Dict[str, Any]] = []
+    for pre in declared:
+        pid, target, source = pre["id"], pre["target"], pre["source"]
+        where = f"decisions.loan_prepayments[id={pid!r}]"
+        if pid in seen:
+            raise ContractAdaptationError(
+                f"{where}: the id is declared twice; each prepayment needs its "
+                f"own id so a sweep and an error can name it.")
+        seen.add(pid)
+        if target not in liabilities:
+            raise ContractAdaptationError(
+                f"{where} targets {target!r}, but no liability with that id is "
+                f"declared (declared ids: {sorted(liabilities)}). Refusing "
+                f"rather than repaying nothing (DP#32).")
+        kind = liabilities[target]["kind"]
+        if kind in _UNREDUCIBLE_KINDS:
+            raise ContractAdaptationError(
+                f"{where} targets {target!r} (kind={kind}), which a prepayment "
+                f"cannot reduce: {_UNREDUCIBLE_KINDS[kind]}. Target the heloc or "
+                f"a car_loan / student_loan / personal_loan, or omit it (DP#32).")
+        if kind == "heloc":
+            if heloc is None or heloc["id"] != target:
+                raise ContractAdaptationError(
+                    f"{where} targets heloc {target!r}, but the engine's one "
+                    f"drawn HELOC facility is "
+                    f"{heloc['id'] if heloc else None!r}; a repayment against "
+                    f"any other heloc would silently reduce a different "
+                    f"liability (DP#32).")
+            target_kind = "heloc"
+        elif kind == "mortgage":
+            # At least this target is a declared mortgage, so the engine has
+            # resolved a facility (or refused the document).
+            tranches = [m["id"] for m in doc["liabilities"]
+                        if m["kind"] == "mortgage"
+                        and m.get("collateral") == mortgage["collateral"]]
+            if target not in tranches:
+                raise ContractAdaptationError(
+                    f"{where} targets mortgage {target!r}, but the mortgage the "
+                    f"engine amortizes is {mortgage['id']!r}; a repayment "
+                    f"against another property's mortgage would reduce the "
+                    f"wrong balance (DP#32).")
+            if len(tranches) > 1:
+                raise ContractAdaptationError(
+                    f"{where} targets {target!r}, one tranche of a mortgage split "
+                    f"into {tranches}. The engine amortizes their sum on one "
+                    f"schedule, so a tranche has no balance of its own to reduce "
+                    f"(DP#32).")
+            target_kind = "mortgage"
+        else:
+            # Every other kind is a closed-end consumer loan, which
+            # map_consumer_loans has already mapped or refused.
+            target_kind = "consumer_loan"
+        if source not in PRICED_SOURCES:
+            reason = _UNPRICED_SOURCES.get(
+                source, "only savings and a non-registered sale are priced")
+            raise ContractAdaptationError(
+                f"{where} funds the repayment from source={source!r}, which the "
+                f"engine cannot price: {reason}. The supported sources are "
+                f"{', '.join(PRICED_SOURCES)}; refusing rather than accepting "
+                f"a source and ignoring its cash-flow effects (DP#32).")
+        on = date.fromisoformat(pre["on"])
+        if on < as_of:
+            raise ContractAdaptationError(
+                f"{where} is dated {pre['on']}, before the document's as_of "
+                f"{doc['as_of']}: the snapshot already reflects it, so it would "
+                f"repay a balance that is no longer there (DP#32).")
+        if horizon_end is not None and on.year > horizon_end:
+            raise ContractAdaptationError(
+                f"{where} is dated {pre['on']}, after the projection horizon "
+                f"(last year {horizon_end}): the fold would never reach it, "
+                f"so it would silently do nothing (DP#32).")
+        opening = liabilities[target]["balance"]["amount"]
+        reducible_only_down = target_kind == "consumer_loan"
+        # Issue #113: a declared closed fixed-rate contract must supply the
+        # terms that make its prepayment cost priceable. Without them the run
+        # would either invent an IRD comparison rate or silently charge no
+        # penalty -- both are plausible wrong numbers (DP#32).
+        if (target_kind == "mortgage"
+                and not liabilities[target].get("open", False)
+                and liabilities[target]["rate_type"] == "fixed"
+                and liabilities[target].get("prepayment_privileges") is None):
+            raise ContractAdaptationError(
+                f"{where} prepays a CLOSED fixed-rate mortgage {liabilities[target]['id']!r}: "
+                f"its excess-prepayment penalty is three months' interest or the "
+                f"interest-rate differential, and the contract declares neither "
+                f"prepayment_privileges nor an IRD comparison (posted) rate. "
+                f"Declare the privilege block on the liability, declare the "
+                f"term open, or omit the prepayment (issue #113, DP#32).")
+        if pre["amount"] > opening and (reducible_only_down
+                                        or on.year == as_of.year):
+            raise ContractAdaptationError(
+                f"{where} repays {pre['amount']:,.2f} against {target!r}, whose "
+                f"balance is {opening:,.2f}. A repayment above the balance is "
+                f"refused, never clamped (DP#32).")
+        out.append({
+            "id": pid, "target": target, "target_kind": target_kind,
+            "amount": pre["amount"], "on": pre["on"], "source": source,
+            **({"remaining_term_months": max(
+                    0, (date.fromisoformat(liabilities[target]["renewal_date"]).year - on.year) * 12
+                    + date.fromisoformat(liabilities[target]["renewal_date"]).month - on.month)}
+               if target_kind == "mortgage" else {}),
+        })
+    return out

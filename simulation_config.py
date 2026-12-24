@@ -101,6 +101,14 @@ class SimulationConfig:
     # rate (DP#32: never price deductible interest off a blended rate).
     deductible_mortgage_balance: float = 0.0
     deductible_mortgage_interest: float = 0.0
+    # Issue #113: validated closed-mortgage prepayment terms (original
+    # principal, annual lump-sum percentage, payment-increase multiplier,
+    # penalty mode and the mode's declared rates). None = no terms to price
+    # (an open term, or a closed fixed term with no declared privileges -- the
+    # latter is refused at load if a prepayment targets it). Consumed by the
+    # amortization schedule, the ONE place that knows the year's remaining
+    # allowance and whether a future repayment closes the loan.
+    mortgage_prepayment_privileges: Optional[Dict] = None
     ltv_max: float = 0.80
     amortization_years: int = 25
     margin_available: float = 200000
@@ -371,6 +379,10 @@ class SimulationConfig:
     first_home_purchases: List[Dict] = field(default_factory=list)  # issue #704: a member's first-home purchase -> FHSA qualifying withdrawal + HBP
     # Dated ZEV acquisitions -> federal iZEV + Quebec Roulez vert incentive inflow.
     zev_purchases: List[Dict] = field(default_factory=list)
+    # Issue #488: dated one-off contributions into registered accounts
+    # (contract_contributions.map_registered_contributions shape). Empty =
+    # none declared; the fold is then byte-identical.
+    registered_contributions: List[Dict] = field(default_factory=list)
 
     # Accounts
     rrsp_annual_percent: float = 0.18
@@ -553,6 +565,16 @@ class SimulationConfig:
     # (input_contract refuses investment_portion > 0 loudly).
     consumer_loans: List[Dict] = field(default_factory=list)
 
+    # Issue #513: declared repayments of loan principal, each a dict
+    # {id, target, target_kind ('heloc' | 'consumer_loan' | 'mortgage'),
+    # amount, on (ISO date), source (loan_prepayment.PRICED_SOURCES), penalty}
+    # mapped from decisions.loan_prepayments[].
+    # The fold carves a 'savings' prepayment out of its year's contributions
+    # (loan_prepayment.carve_from_savings) and the loan_prepayment rule
+    # reduces the target's balance; the interest saved follows from the lower
+    # balance every later year. Empty = none declared (DP#32).
+    loan_prepayments: List[Dict] = field(default_factory=list)
+
     # Issue #692 (epic #690 bite 1): the couple's NON-principal real properties
     # -- a cottage, a rental -- each a dict of static facts {id, kind,
     # net_equity} produced by input_contract._map_owned_properties. Their net
@@ -704,6 +726,16 @@ class SimulationConfig:
     # balance (issue #136 fixes the silent-zero and fee-decay defects).
     #   mer_drag[kind] = {'mer_rate': float}  # balance-weighted avg MER
     account_mer_drag: Dict = field(default_factory=dict)
+
+    # Issue #498: the non_reg accounts that declare nature 'cash'. Empty when
+    # none does -- the pot grows at the portfolio rate as before (DP#13).
+    #   non_reg_cash = {'balance': float,  # summed opening cash balance
+    #                   'rate': float,     # balance-weighted gross interest
+    #                   'all_cash': bool,  # every non_reg account is cash
+    #                   'reserve_host_balance': float}  # only when the
+    #                   # emergency reserve is held in a cash account
+    # SimState.initial turns it into the cash share of the pot.
+    account_non_reg_cash: Dict = field(default_factory=dict)
 
     # Issue #142: per-account s.20(1)(e) management fees, pot-keyed. Defaults
     # to empty -- a household that declares no `management_fee` pays no fee

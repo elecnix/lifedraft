@@ -107,26 +107,82 @@ class CanadaAdapter:
                           lifetime_room=FHSA_LIFETIME_LIMIT)
     
     # ── RESP ──
-    
+
+    def resp_beneficiary_history(self, child: Dict, histories: Dict,
+                                  start_year: int):
+        """Issue #295: resolve a child's declared RESP history and whether it
+        reaches before the projection start.
+
+        Contract-mapped children carry ``id`` and the loader keys the history
+        by that id; an internal fixture may carry only ``name``. Resolve both
+        spellings, preferring the id, so a declaration is never dropped because
+        of the key a caller happened to use (DP#9: one lookup, both paths).
+        """
+        child_id = child.get('id')
+        if child_id is None:
+            child_id = child.get('name')
+        history = histories.get(child_id)
+        if history is None:
+            child_name = child.get('name')
+            if child_name is not None and child_name != child_id:
+                history = histories.get(child_name)
+        if history is None:
+            return None, False
+        reaches_back = bool(
+            any(int(year) < start_year
+                for year, _ in history['contribution_years'])
+            or history['total_cesg_received'] > 0
+            or history['total_qesi_received'] > 0
+            or history['total_clb_received'] > 0)
+        return history, reaches_back
+
     def create_resp_calculator(self):
         """Create a Canadian RESP calculator (CESG, QESI, CLB)."""
         return RESPCalculator()
     
     def create_resp_child(self, name: str, birth_year: int,
                           province: str = 'quebec',
-                          resp_balance: float = 0):
+                          resp_balance: float = 0,
+                          room_accrual_start_year: int = None,
+                          history: Optional[Dict] = None,
+                          preprojection_history_declared: bool = True):
         """Create a Canadian RESP child record.
         
         DP#16: Province is derived from config, not a boolean flag.
         When province='quebec' is present, QESI eligibility is auto-determined.
+
+        ``room_accrual_start_year`` (issue #534) is the first year whose CESG
+        room this projection can see accrue. A caller that starts the model
+        mid-childhood passes its start year, so the catch-up sizing counts
+        only room the model actually observed go unused -- it never invents
+        room for a history it does not know (#295 seeds that history).
+
+        ``history`` is the mapped per-beneficiary declaration from
+        ``accounts[kind=resp].resp.beneficiary_history`` (issue #295). When
+        present it seeds the lifetime grant counters and the pre-15
+        contribution years; ``preprojection_history_declared=False`` marks the
+        absence the 16/17 CESG gate must refuse instead of reading as zero.
         """
-        return RESPChild(
+        child = RESPChild(
             name=name,
             birth_year=birth_year,
             province=province,
             is_quebec_resident=(province.lower() in ('quebec', 'qc')),
             resp_balance=resp_balance,
+            room_accrual_start_year=room_accrual_start_year,
+            preprojection_history_declared=preprojection_history_declared,
         )
+        if history is not None:
+            child.total_contributions = history['total_contributions']
+            child.total_cesg_received = history['total_cesg_received']
+            child.total_qesi_received = history['total_qesi_received']
+            child.total_clb_received = history['total_clb_received']
+            child.total_before_age_15 = history['total_before_age_15']
+            child.contribution_years = [
+                (int(year), float(amount))
+                for year, amount in history['contribution_years']
+            ]
+        return child
     
     # ── HELOC tracing ──
     
@@ -203,14 +259,26 @@ class CanadaAdapter:
                                rate_path,
                                amortization_years: int,
                                projection_months: int,
-                               readvance_smith: bool = False):
-        """Compute Canadian amortization schedule."""
+                               readvance_smith: bool = False,
+                               lump_sums=None,
+                               prepayment_privileges=None):
+        """Compute Canadian amortization schedule. ``lump_sums`` is
+        ``{month index: [{id, amount, on}, ...]}`` of dated principal
+        prepayments (issue #513); the payment is kept and the amortization
+        shortens. ``prepayment_privileges`` is the validated issue #113 terms
+        (a dict from the config or a PrepaymentPrivileges instance)."""
+        from countries.canada.prepayment_privileges import PrepaymentPrivileges
+        terms = prepayment_privileges
+        if isinstance(terms, dict):
+            terms = PrepaymentPrivileges.from_dict(terms)
         return amortization_schedule(
             principal=principal,
             rate_path=rate_path,
             amortization_years=amortization_years,
             projection_months=projection_months,
             readvance_smith=readvance_smith,
+            lump_sums=lump_sums,
+            prepayment_privileges=terms,
         )
     
     def annual_summary(self, schedule: List[Dict]):

@@ -224,6 +224,64 @@ def _expense_segment_monthly_outflows(segment: Dict[str, Any],
         outflows[month - 1] = per_month * days_active / days_in_month
     return outflows
 
+
+def drawable_liquidation_sources(ws: YearWorkingState,
+                                 ctx: RuleContext) -> List['LiquidationSource']:
+    """Issue #537: the retirement drawdown's own pools, as waterfall sources,
+    each priced by the cost function the solvency waterfall prices it with.
+
+    One spelling (DP#9) of the question "what does liquidating what is left
+    actually deliver, after the tax of liquidating it?". ``apply_solvency``
+    uses it as the tail of its waterfall (after the reserve and the credit
+    facility); ``rules_drawdown._settle_rrif_spending_slice`` uses it to price
+    the part of a netted forced-RRIF slice that the remaining drawable balance
+    cannot cover. Re-deriving a flat rate there instead would make the two
+    summaries disagree about the same year by the difference between that rate
+    and this one.
+
+    Issue #823: illiquidity -- balances whose account declared ``locked_until``
+    are NOT liquid in any year the owner has not yet reached the unlock age, so
+    they are excluded here (and thus from the waterfall and from runway, which
+    composes its verdict). After the owner's unlock age the balance IS liquid.
+    An empty ``account_locked`` map (no account declared ``locked_until``)
+    excludes nothing -- the fully-liquid behaviour (golden). DP#1: the owner's
+    age is date-computed from ``calendar_year - owner_birth_year``, never a
+    hardcoded constant.
+    """
+    from liquidation_waterfall import (
+        LiquidationSource,
+        capital_gains_cost,
+        identity_cost,
+        ordinary_income_cost,
+    )
+
+    # Signed, NOT clamped to [0, 1] -- a forced sale while the account sits
+    # below cost basis (the correlated job-loss/market-crash case issue #679 is
+    # about) must report a genuine realised loss.
+    non_reg_gain_frac = (
+        (ws.new_nonreg_bal - ws.new_nonreg_acb) / ws.new_nonreg_bal
+        if ws.new_nonreg_bal > 0 else 0.0
+    )
+
+    locked_non_reg = _still_locked(ctx, 'non_reg')
+    locked_tfsa = _still_locked(ctx, 'tfsa')
+    locked_registered = _still_locked(ctx, 'rrsp') + _still_locked(ctx, 'spousal_rrsp')
+
+    return [
+        LiquidationSource('non_reg', max(0.0, ws.new_nonreg_bal - locked_non_reg),
+                          capital_gains_cost(non_reg_gain_frac,
+                                             ctx.config.capital_gains_inclusion,
+                                             ctx.primary_marginal_rate)),
+        LiquidationSource('tfsa',
+                          max(0.0, ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal - locked_tfsa),
+                          identity_cost),
+        LiquidationSource('registered',
+                          max(0.0, ws.new_rrsp_bal + ws.new_spousal_rrsp_bal
+                              + ws.new_spouse_rrsp_bal - locked_registered),
+                          ordinary_income_cost(ctx.primary_marginal_rate)),
+    ]
+
+
 @rule('solvency')
 def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """The cash-flow identity (issue #679), enforced every year, and what
@@ -487,6 +545,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ws.p_rrsp_actual + ws.s_rrsp_actual + ws.sp_rrsp_actual
         + ws.p_tfsa_actual + ws.sp_tfsa_actual + ws.non_reg_alloc
         + ws.resp_alloc + ws.fhsa_actual
+        # Issue #576: the EAP/PSE proceeds reinvested by the RESP rule are a
+        # contribution too. Their matching inflow appears in `available` below;
+        # the map is empty when no study-year withdrawal occurred (DP#32).
+        + sum(ws.resp_reinvestment.values())
     )
     # Borrowed money that was invested this year is an INFLOW as well as an
     # outflow: it arrives from the lender and leaves for the brokerage in the
@@ -535,6 +597,13 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         available = (ctx.after_tax_income + ws.drawdown_net_delivered
                      + ws.cpp_income + ws.oas_income + ws.pension_income
                      + ctx.borrowed_investment + ctx.free_cash_invested
+                     # Issue #576: the EAP/PSE proceeds of a study-year RESP
+                     # withdrawal, reinvested by the RESP rule. The destination
+                     # contribution is already in `contributions` below, so the
+                     # matching inflow must be counted too (the same
+                     # inflow==outflow discipline as free_cash_invested).
+                     # Empty outside a study year with a withdrawal (DP#32).
+                     + sum(ws.resp_reinvestment.values())
                      # Issue #1001: the forced RRIF minimum's after-tax slice
                      # that funds the net spending target (priced in
                      # apply_retirement_income, split in apply_rrif_minimum).
@@ -557,6 +626,14 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # no tuition (the golden path) -- a strict no-op.
                      + ws.tuition_credit_applied_primary
                      + ws.tuition_credit_applied_spouse
+                     # Issue #525: the `credits` rule's per-member reduction of
+                     # the declared credits (medical, donations, solidarity).
+                     # A non-refundable credit raises after-tax income; a
+                     # refundable one is cash the household receives -- both
+                     # are `available` here. 0.0 for a household that declares
+                     # no credits block (the golden path, DP#32).
+                     + ws.credits_applied_primary
+                     + ws.credits_applied_spouse
                      # Issue #1083: the s.20(1)(c) deduction's statutory saving
                      # on the primary's prologue-taxed rental/loan slice -- the
                      # tax the prologue already embedded in
@@ -565,7 +642,11 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # 0.0 unless the primary is retired AND the deduction
                      # exceeds the cpp+pension drawdown base (the golden
                      # household and every accumulation year: strict no-op).
-                     + ws.sm_interest_nondrawdown_tax_saving)
+                     + ws.sm_interest_nondrawdown_tax_saving
+                     # Issue #570: the federal-only saving from an opening
+                     # non-capital-loss vintage routed against rental/loan
+                     # income (the current-charge field above is separate).
+                     + ws.federal_non_capital_loss_nondrawdown_tax_saving)
         discretionary_compressed = seg_discretionary_compressed
     else:
         # Issue #761: under a dated INCOME SHOCK a household cuts DISCRETIONARY
@@ -606,6 +687,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         discretionary_compressed += seg_discretionary_compressed
         available = (ctx.after_tax_income + ws.drawdown_net_delivered
                      + ctx.borrowed_investment + ctx.free_cash_invested
+                     # Issue #576: the study-year withdrawal's reinvested
+                     # EAP/PSE is an inflow funding its own contribution (see
+                     # the retired branch above). 0.0 when none (DP#32).
+                     + sum(ws.resp_reinvestment.values())
                      # Issue #967: a mid-horizon mortgage's ORIGINATED
                      # principal is an INFLOW in the purchase year (the
                      # mortgage funds the purchase). 0.0 otherwise (DP#32).
@@ -613,8 +698,16 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # epic #795 bite 3: the tuition_credit rule's per-member
                      # tax reduction (0.0 for a no-tuition household).
                      + ws.tuition_credit_applied_primary
-                     + ws.tuition_credit_applied_spouse)
-    required = debt_service + spending_outflow + contributions
+                     + ws.tuition_credit_applied_spouse
+                     # Issue #525: the credits rule's reduction (0.0 for a
+                     # household that declares no credits block).
+                     + ws.credits_applied_primary
+                     + ws.credits_applied_spouse)
+    # Issue #513: the principal repaid by a declared prepayment is cash that
+    # left the household this year, exactly as the contributions it displaced
+    # were. 0.0 unless a prepayment is dated this year (DP#32).
+    required = (debt_service + ws.loan_prepayment_cash + spending_outflow
+                + contributions)
 
     # epic #795 bite 3: ctx.after_tax_income is the PRE-credit after-tax
     # income the prologue now passes (the credit moved into the registered
@@ -627,12 +720,19 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ctx.after_tax_income
         + ws.tuition_credit_applied_primary
         + ws.tuition_credit_applied_spouse
+        # Issue #525: report the POST-credit figure for the declared credits
+        # too (the `credits` rule runs between tuition_credit and solvency).
+        # 0.0 for a no-credits household (the golden path, DP#32).
+        + ws.credits_applied_primary
+        + ws.credits_applied_spouse
         # Issue #1083: the s.20(1)(c) nondrawdown routing's saving is a tax
         # reduction on income already inside ``ctx.after_tax_income`` -- report
         # the POST-saving figure, exactly as the tuition credits above report
         # the POST-credit one. 0.0 for every household/phase the routing does
         # not reach (the golden invariant is untouched).
-        + ws.sm_interest_nondrawdown_tax_saving)
+        + ws.sm_interest_nondrawdown_tax_saving
+        # Issue #570: report the federal loss-routing saving as cash too.
+        + ws.federal_non_capital_loss_nondrawdown_tax_saving)
     # The reported `living_costs` field stays the declared working-phase
     # budget (what the household declared); only the identity's `required`
     # uses `spending_outflow` (the retirement target in retirement years, or
@@ -650,19 +750,6 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if shortfall <= 1e-9:
         return False
 
-    from liquidation_waterfall import (
-        LiquidationSource, capital_gains_cost, identity_cost,
-        ordinary_income_cost, run_waterfall,
-    )
-
-    # Signed, NOT clamped to [0, 1] -- a forced sale while the account sits
-    # below cost basis (the correlated job-loss/market-crash case issue
-    # #679 is about) must report a genuine realised loss.
-    non_reg_gain_frac = (
-        (ws.new_nonreg_bal - ws.new_nonreg_acb) / ws.new_nonreg_bal
-        if ws.new_nonreg_bal > 0 else 0.0
-    )
-
     # Issue #689: the undrawn ROOM left on the credit facility, AFTER this
     # year's interest capitalization above -- $0 whenever no line_of_credit
     # was declared (credit_facility_limit defaults to 0.0, DP#32) and
@@ -674,17 +761,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         0.0, ctx.config.credit_facility_limit - ws.new_credit_facility_balance)
     ws.solvency_credit_facility_unrepresentable = ctx.config.credit_facility_limit <= 0
 
-    # Issue #823: illiquidity -- balances whose account declared `locked_until`
-    # are NOT liquid in any year the owner has not yet reached the unlock age,
-    # so they are excluded from the solvency liquidation waterfall (and thus
-    # from runway, which composes this verdict). After the owner's unlock age
-    # the balance IS liquid. An empty `account_locked` map (no account
-    # declared locked_until) excludes nothing -- today's fully-liquid
-    # behaviour (golden). DP#1: the owner's age is date-computed from
-    # calendar_year - owner_birth_year, never a hardcoded constant.
-    locked_non_reg = _still_locked(ctx, 'non_reg')
-    locked_tfsa = _still_locked(ctx, 'tfsa')
-    locked_registered = _still_locked(ctx, 'rrsp') + _still_locked(ctx, 'spousal_rrsp')
+    from liquidation_waterfall import LiquidationSource, identity_cost, run_waterfall
 
     sources = [
         # Issue #688: the reserve is drawn FIRST, and it is the POST-growth
@@ -692,14 +769,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # own declared cash rate this year), not the Jan-1 balance.
         LiquidationSource('emergency_reserve', ws.new_emergency_reserve, identity_cost),
         LiquidationSource('revolving_credit', revolving_credit_available, identity_cost),
-        LiquidationSource('non_reg', max(0.0, ws.new_nonreg_bal - locked_non_reg),
-                           capital_gains_cost(non_reg_gain_frac,
-                                               ctx.config.capital_gains_inclusion,
-                                               ctx.primary_marginal_rate)),
-        LiquidationSource('tfsa', max(0.0, ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal - locked_tfsa), identity_cost),
-        LiquidationSource('registered',
-                           max(0.0, ws.new_rrsp_bal + ws.new_spousal_rrsp_bal + ws.new_spouse_rrsp_bal - locked_registered),
-                           ordinary_income_cost(ctx.primary_marginal_rate)),
+        # Issue #537: the DRAWABLE pools follow, priced by the one spelling of
+        # "what does liquidating this deliver after tax" that the drawdown's
+        # terminal-year RRIF-slice settlement prices the SAME pools with.
+        *drawable_liquidation_sources(ws, ctx),
     ]
 
     result = run_waterfall(shortfall, sources)

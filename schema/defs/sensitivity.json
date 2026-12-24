@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lifedraft.local/schema/defs/sensitivity.json",
+  "title": "lifedraft input contract — universal $defs: the sensitivity block",
+  "$comment": "Fragment of the universal input contract, merged into schema/input_schema.json by input_contract.load_universal_schema() -- see that function and compose_schema() for the exact, total merge rule. This file is a FRAGMENT, not a standalone schema: its \"#/$defs/...\" references resolve only in the composed document. QUESTIONS layer ACROSS every decision comparison, never inside one (DP#5): overlay presets (--overlay), the one-axis sweeps of #771 and the two-axis grids of #526. Split out of defs/decisions.json by #526, which pushed that file past the 40 KiB review budget of tests/test_schema_file_split.py: the seam is the document's own, what we decide BETWEEN (decisions) versus what we ask ACROSS it.",
+
+  "$defs": {
+
+    "sensitivity_preset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["investment_return", "salary_growth", "inflation", "label"],
+      "properties": {
+        "investment_return": { "$ref": "#/$defs/rate" },
+        "salary_growth": { "$ref": "#/$defs/rate" },
+        "inflation": { "$ref": "#/$defs/rate" },
+        "label": { "type": "string" }
+      }
+    },
+
+    "sensitivity_grid": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["axes", "values"],
+      "properties": {
+        "axes": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 2,
+          "uniqueItems": true,
+          "description": "The contract paths to CROSS (issue #526): dotted paths or RFC-6901 JSON Pointers that MUST resolve to existing contract leaves, through the SAME resolver a sensitivity.sweeps key uses (retirement_age.<person_id> and the legacy short-names included). At least two -- one axis IS a sweep, so declare that under `sweeps`. A repeated axis is refused, and so are two axes resolving to the SAME leaf: the later assignment would overwrite the earlier one, so the cell would not be the one declared (DP#32)."
+        },
+        "values": {
+          "type": "array",
+          "items": { "type": "array", "items": { "type": "number" }, "minItems": 1 },
+          "minItems": 2,
+          "description": "One NON-EMPTY value list per axis, in `axes` order, crossed as a cartesian product -- one result row per cell. A `values` length that differs from `axes` is refused rather than re-paired, and more than 81 cells is refused loudly, naming the requested count and the limit (every cell is a full optimizer run -- nine cells are a table, nine hundred are an accident)."
+        }
+      },
+      "description": "Issue #526: two or more axes the engine CROSSES, one result row per cell -- the two-dimensional question `sensitivity.sweeps` cannot ask, because a sweep holds every other value at what the contract declares. Each row names the cell it came from and carries the same fact fields a sweep row carries, so the two outputs are comparable (consumed by sweep.py's run_grids)."
+    },
+
+    "sensitivity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["presets", "sweeps"],
+      "properties": {
+        "presets": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/sensitivity_preset" },
+          "description": "Selected via --overlay <name>. ONE canonical block — collapses sensitivity_overlay_presets (the only one that was ever applied) with the dead savings.rates_for_sensitivity / return_model.rates_for_sensitivity duplicates (#595I)."
+        },
+        "sweeps": {
+          "type": "object",
+          "additionalProperties": { "type": "array", "items": true, "minItems": 1 },
+          "description": "Issue #771: a GENERAL map from a contract path -> a list of values the optimizer sweeps that path across, reporting the objective and the first decumulation-shortfall year (#707/#770) for each value (consumed by sweep.py). A key is either a DOTTED path (`assumptions.retirement.spending_target`) or an RFC-6901 JSON Pointer (`/assumptions/retirement/spending_target`) that MUST resolve to an existing contract leaf -- a path that does not resolve fails loudly, naming the bad path (DP#32: a mistyped path must never silently produce a single-point run that looks like a sweep). The three legacy axes -- `investment_return`, `mortgage_rate`, `savings_rate` -- keep working as SUGAR over the same resolver (DP#9: no separate hardcoded sweep path), each an alias for the canonical contract path(s) it always meant (assumptions.return_model.rate, every liabilities[kind=mortgage].rate, assumptions.savings_rate). Replaces sensitivity_overlays.{renewal_rates,savings_rate,investment_return,mortgage_rates} vs sensitivity_overlay_presets' overlapping, four-way-duplicated meaning (#595I). One axis at a time: a question with TWO axes is a `grids` declaration, not two sweeps. An item is ANY JSON value (issue #532): a comparison whose arms are STRUCTURED -- e.g. comparing claim timings of one undeducted RRSP position (#531) across `{amount, contributed_on, deduction_schedule}` objects -- is exactly what a sweep is for, and the row's `value` carries the arm verbatim. The per-axis guards still apply, so `retirement_age.<person>` still refuses anything that is not a whole number of years."
+        },
+        "grids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/sensitivity_grid" },
+          "description": "Issue #526: grids to CROSS, e.g. [{\"axes\": [\"retirement_age.p1\", \"assumptions.retirement.spending_target\"], \"values\": [[50, 52, 55], [75000, 90000, 105000]]}]. Absent or empty = no grid declared (DP#13); a declaration over the cell bound fails loudly (DP#32)."
+        }
+      }
+    }
+
+  }
+}

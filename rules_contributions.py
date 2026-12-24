@@ -18,7 +18,7 @@ from typing import Dict
 from tax_data import default_tax_provider
 
 from rule_registry import RuleContext, YearWorkingState, rule
-from rules_growth import _blended_pot_rate
+from rules_growth import _blended_pot_rate, _record_foreign_withholding_tax
 
 
 @rule('contributions')
@@ -92,16 +92,50 @@ def apply_rrsp_ledger(ws: YearWorkingState, ctx: RuleContext) -> bool:
     #    only .add_contribution (appends a new dict) and .claim_* (mutates
     #    existing entries' scalar values) touch the ledger after this point.
     new_ledger = RRSPListLedger([{**e} for e in ws.opening_rrsp_ledger])
+    # Issue #488: the slices of this year's booked amounts that are DECLARED
+    # one-off contributions whose deduction the contributor deferred. Each
+    # becomes its own entry, claimable only from its declared year; the rest
+    # of the booked amount is an ordinary entry, exactly as before. Absent key
+    # = nothing declared this year (every caller but simulate_year, and every
+    # household without registered_contributions[]).
+    deferred = ctx.allocations.get('_declared_rrsp_deferred', ())
     fired = False
-    if ws.p_rrsp_actual > 0:
-        new_ledger.add_contribution(year=ws.year, amount=ws.p_rrsp_actual, role='primary')
+    # Issue #576: an RRSP/RRSP-spousal slice of a study-year RESP withdrawal
+    # was reinvested by the `resp` rule before this one. Fold it into the
+    # booked amount so the contribution enters the ledger and is deductible in
+    # its contribution year, without making `resp` a second writer of the
+    # contribution fields themselves.
+    resp_extra = {
+        'primary': ws.resp_reinvestment.get('primary_rrsp', 0.0),
+        'spousal': ws.resp_reinvestment.get('spousal_rrsp', 0.0),
+        'spouse': ws.resp_reinvestment.get('spouse_rrsp', 0.0),
+    }
+    for role, booked in (('primary', ws.p_rrsp_actual),
+                         ('spousal', ws.s_rrsp_actual),
+                         ('spouse', ws.sp_rrsp_actual)):
+        if booked <= 0 and resp_extra[role] <= 0:
+            continue
         fired = True
-    if ws.s_rrsp_actual > 0:
-        new_ledger.add_contribution(year=ws.year, amount=ws.s_rrsp_actual, role='spousal')
-        fired = True
-    if ws.sp_rrsp_actual > 0:
-        new_ledger.add_contribution(year=ws.year, amount=ws.sp_rrsp_actual, role='spouse')
-        fired = True
+        # The declared contribution reserved its room before the savings flow
+        # was allocated (an over-room one is refused in simulate_year), so it
+        # is booked whole; the min() only guards a direct caller.
+        ordinary = booked
+        for d in deferred:
+            if d['role'] != role:
+                continue
+            slice_ = min(d['amount'], ordinary)
+            if slice_ > 0:
+                new_ledger.add_contribution(year=ws.year, amount=slice_,
+                                            role=role,
+                                            claimable_from=d['claimable_from'],
+                                            claim_in=d.get('claim_in'))
+                ordinary -= slice_
+        # Issue #576 review: the RESP slice is never available to the deferred
+        # declaration above. It is added after that loop so it is always
+        # claimed in the year it is contributed.
+        ordinary += resp_extra[role]
+        if ordinary > 0:
+            new_ledger.add_contribution(year=ws.year, amount=ordinary, role=role)
     ws.new_ledger = new_ledger
     return fired
 
@@ -117,8 +151,18 @@ def _deduction_brackets(ctx: RuleContext) -> list:
         ctx.config.start_year, province=ctx.config.province)
 
 
-def _has_undeducted(ledger, roles: tuple) -> bool:
-    return any(not e['deducted'] and e['role'] in roles for e in ledger)
+def _has_undeducted(ledger, year: int, roles: tuple) -> bool:
+    """Whether ``roles`` hold an entry claimable in ``year``. Issue #488: an
+    entry whose deduction was deferred past ``year`` does not count."""
+    from rrsp_ledger import _is_claimable
+    return any(_is_claimable(e, year, roles) for e in ledger)
+
+
+def _has_scheduled(ledger, year: int, roles: tuple) -> bool:
+    """Issue #495: whether ``roles`` hold an undeducted slice scheduled to be
+    claimed in ``year``."""
+    return any(not e['deducted'] and e['role'] in roles
+               and e.get('claim_in') == year for e in ledger)
 
 
 def _deduction_base(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
@@ -188,24 +232,39 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     primary_roles = ('primary', 'spousal')
     spouse_roles = ('spouse',)
 
+    # Issue #495: slices whose amount the household fixed for this year are
+    # claimed first, whole, whatever the policy below; the policy's own
+    # claims are then valued against the income those slices left.
+    for roles, role in ((spouse_roles, 'spouse'), (primary_roles, 'primary')):
+        if not _has_scheduled(ws.new_ledger, ws.year, roles):
+            continue
+        sched = ws.new_ledger.claim_scheduled(
+            year=ws.year, income=_deduction_base(ws, ctx, role),
+            brackets=brackets, roles=roles)
+        if role == 'spouse':
+            spouse_deduction_savings += sched['savings']
+        else:
+            rrsp_deduction_savings += sched['savings']
+        deduction_claims += sched['claims']
+
     # The spouse's OWN contributions are never staggered (deduct_later is the
     # primary's election): they are claimed now, capped at what still reduces
     # the spouse's tax, on both paths.
-    if _has_undeducted(ws.new_ledger, spouse_roles):
+    if _has_undeducted(ws.new_ledger, ws.year, spouse_roles):
         s = ws.new_ledger.claim_useful_deductions(
             year=ws.year, income=_deduction_base(ws, ctx, 'spouse'),
             brackets=brackets, roles=spouse_roles)
-        spouse_deduction_savings = s['savings']
+        spouse_deduction_savings += s['savings']
         deduction_claims += s['claims']
         carried_forward += s['carried_forward']
 
-    if _has_undeducted(ws.new_ledger, primary_roles):
+    if _has_undeducted(ws.new_ledger, ws.year, primary_roles):
         primary_income_this_year = _deduction_base(ws, ctx, 'primary')
         if not ctx.deduct_later:
             p = ws.new_ledger.claim_useful_deductions(
                 year=ws.year, income=primary_income_this_year,
                 brackets=brackets, roles=primary_roles)
-            rrsp_deduction_savings = p['savings']
+            rrsp_deduction_savings += p['savings']
             deduction_claims = p['claims'] + deduction_claims
             carried_forward += p['carried_forward']
         else:
@@ -219,7 +278,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 brackets=brackets,
                 bracket_target=ctx.config.deduct_later_bracket_target,
             )
-            rrsp_deduction_savings = claim['savings']
+            rrsp_deduction_savings += claim['savings']
             deduction_claims = claim['claims'] + deduction_claims
             if claim['amount'] > 0:
                 deduct_later_staggered_total += claim['savings']
@@ -246,7 +305,30 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.deduct_later_total_deducted = deduct_later_total_deducted
     ws.deduction_advantage_vs_now = deduction_advantage_vs_now
 
+    # Issue #488: record the income path the best-deduction-schedule report
+    # is solved against -- only when the household declared a one-off
+    # contribution, so every other run is unchanged. Issue #531: a household
+    # that declared a claim schedule on its opening undeducted position needs
+    # the same path, because that schedule is reported (and compared) too.
+    if ctx.config.registered_contributions or _declares_opening_schedule(
+            ctx.config):
+        ws.rrsp_deduction_base = {
+            'primary': _deduction_base(ws, ctx, 'primary'),
+            'spouse': _deduction_base(ws, ctx, 'spouse'),
+            'brackets': brackets,
+        }
+
     return (rrsp_deduction_savings + spouse_deduction_savings) > 0
+
+
+def _declares_opening_schedule(config) -> bool:
+    """Whether any adult fixed the split of an opening undeducted RRSP
+    position (issue #531), i.e. the schedule report has something to solve."""
+    for role in ('primary', 'spouse'):
+        member = config.member_by_role(role, {})
+        if member.get('rrsp_undeducted_claims'):
+            return True
+    return False
 
 @rule('fhsa')
 def apply_fhsa(ws: YearWorkingState, ctx: RuleContext) -> bool:
@@ -267,6 +349,7 @@ def apply_fhsa(ws: YearWorkingState, ctx: RuleContext) -> bool:
     fhsa_actual = min(ctx.fhsa_contribution, max(0, ws.opening_fhsa_room), fhsa_lifetime_remaining)
     fhsa_pre_growth = ws.opening_fhsa_balance + fhsa_actual
     fhsa_rate = _blended_pot_rate(ctx, 'fhsa', fhsa_pre_growth)
+    _record_foreign_withholding_tax(ws, ctx, 'fhsa', fhsa_pre_growth)
     new_fhsa_bal = fhsa_pre_growth * (1 + fhsa_rate)
     new_fhsa_room = max(0, ws.opening_fhsa_room - fhsa_actual)
     new_fhsa_lifetime_used = ws.opening_fhsa_lifetime_used + fhsa_actual

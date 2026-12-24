@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://lifedraft.local/schema/defs/decisions.json",
-  "title": "lifedraft input contract — universal $defs: the decisions and sensitivity blocks",
-  "$comment": "Fragment of the universal input contract, merged into schema/input_schema.json by input_contract.load_universal_schema() -- see that function and compose_schema() for the exact, total merge rule. This file is a FRAGMENT, not a standalone schema: its \"#/$defs/...\" references resolve only in the composed document. QUESTIONS: the candidate sets the optimizer ranks (horizon, retirement ages, contribution strategy, income scenarios, mortgage/refinance/renewal/tranche structures, RESP actions, estate elections, deposit products) and the sensitivity presets/sweeps layered across every one of those comparisons. Both are 'what are we deciding between', kept together and apart from the facts.",
+  "title": "lifedraft input contract — universal $defs: the decisions block",
+  "$comment": "Fragment of the universal input contract, merged into schema/input_schema.json by input_contract.load_universal_schema() -- see that function and compose_schema() for the exact, total merge rule. This file is a FRAGMENT, not a standalone schema: its \"#/$defs/...\" references resolve only in the composed document. QUESTIONS: the candidate sets the optimizer ranks (horizon, retirement ages, contribution strategy, income scenarios, mortgage/refinance/renewal/tranche structures, RESP actions, estate elections, deposit products). The sensitivity block the optimizer layers ACROSS every one of those comparisons (presets, sweeps, grids) lives in defs/sensitivity.json, split out by #526.",
 
   "$defs": {
 
@@ -84,12 +84,12 @@
     "refinance_option": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "label", "cash_out", "ltv", "amortization_years"],
+      "required": ["id", "label", "cash_out", "amortization_years"],
       "properties": {
         "id": { "type": "string" },
         "label": { "type": "string" },
-        "cash_out": { "$ref": "#/$defs/money" },
-        "ltv": { "$ref": "#/$defs/percent0to1" },
+        "cash_out": { "$ref": "#/$defs/money",
+          "description": "Issue #497: the advance this option takes against the property. It is the ONLY quantity a refinance option declares: the option's loan-to-value is derived from it and the balance sheet, (secured mortgage balance + cash_out) / principal residence value, so it cannot disagree with the liabilities and properties the document declares. A per-option ltv field used to be accepted here and never read." },
         "amortization_years": { "type": "number", "exclusiveMinimum": 0,
           "description": "Issue #655: a cash-out refinance is a NEW LOAN re-amortized over its own term -- not the incumbent mortgage's remaining amortization. Required so the engine never has to silently inherit the incumbent's schedule (DP#32)." },
         "advance_split": {
@@ -190,6 +190,25 @@
       }
     },
 
+    "loan_prepayment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "target", "amount", "on", "source"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$",
+          "description": "Issue #513: stable identifier for this prepayment, unique within decisions.loan_prepayments[]." },
+        "target": { "$ref": "#/$defs/liability_id",
+          "description": "Issue #513: the id of the declared liabilities[] entry whose principal this dollar repays. Refused loudly at load if no such liability is declared, or if it is one the engine cannot reduce: an unsecured line_of_credit (its opening drawn balance is not carried into the fold), a mortgage that is not the principal residence's single mortgage, and a HELOC that is not the engine's facility. Accepted: the principal residence's mortgage (the amortization schedule is computed WITH the lump sum: the payment is kept and the amortization shortens), the facility HELOC (kind=heloc) and the closed-end car_loan / student_loan / personal_loan kinds. A mortgage's penalty is priced by its declared liabilities[kind=mortgage].prepayment_privileges (issue #113): the annual allowance is shared across the year's prepayments, principal above it pays the declared three-months-interest or IRD penalty, and a full repayment gets no privilege. An open term pays no penalty. A closed fixed-rate mortgage with neither privileges nor a declared IRD comparison rate is refused because its break cost cannot be priced." },
+        "amount": { "$ref": "#/$defs/money",
+          "description": "Issue #513: the dollars repaid against the target's principal on `on`. A declared 0 is a real value -- the explicit 'do not prepay' arm of a sensitivity.sweeps comparison -- and is distinct from the entry being absent. Refused at load when it exceeds a closed-end loan's opening balance, and at run time when it exceeds the target's balance in its year or the household's savings that year: never clamped (DP#32)." },
+        "on": { "$ref": "#/$defs/date",
+          "description": "Issue #513: the day the prepayment is made. The fold applies it in this date's calendar year, after that year's interest; it must not precede the document's as_of and must fall inside the projection horizon, or it would silently never run." },
+        "source": { "type": "string", "enum": ["savings", "non_reg", "tfsa", "rrsp"],
+          "description": "Issue #513: where the dollars come from. 'savings' = the household's own savings that year: the amount (plus any break penalty) is carved out of the contributions the strategy would otherwise make, so prepay-vs-invest is a like-for-like comparison and money is conserved. 'non_reg' = a sale of the non-registered pot, taxed through the liquidation waterfall's capital-gains cost function (the realised gain reaches the AMT and capital-loss rules). 'tfsa' (room consumed until the next January) and 'rrsp' (taxable withdrawal) are valid values that the engine cannot yet price, and are REFUSED loudly at load naming the source rather than accepted and ignored (DP#32)." }
+      },
+      "description": "Issue #513: ONE declared repayment of loan principal -- an amount, a date, a funding source, aimed at one liability by id. Prepay-versus-invest is expressed as a sweep over `amount` (arms 0 and the amount) or over `source` in sensitivity.sweeps, e.g. the path decisions.loan_prepayments.0.amount."
+    },
+
     "resp_action": {
       "type": "object",
       "additionalProperties": false,
@@ -277,9 +296,38 @@
         "resp_action": { "type": "array", "items": { "$ref": "#/$defs/resp_action" } },
         "estate_elections": { "type": "array", "items": { "$ref": "#/$defs/estate_election_candidate" } },
         "deposit_products": { "type": "array", "items": { "$ref": "#/$defs/deposit_product" }, "description": "OPTIONAL (issue #936): bank deposit products (a plain HISA, a term/GIC, a promotional teaser -- one generic mechanism) the optimizer ranks take-vs-leave as pure contract data. Absent/empty = no product swept -- a strict no-op, the golden trajectory is byte-identical (DP#32)." },
+        "loan_prepayments": { "type": "array", "items": { "$ref": "#/$defs/loan_prepayment" }, "description": "OPTIONAL (issue #513): declared repayments of loan principal, each aimed at one liability by id. Absent/empty = no prepayment -- a strict no-op, the golden trajectory is byte-identical (DP#32). Unlike the candidate lists above, these are applied in every run, not ranked: compare 'repay' with 'invest' by sweeping a prepayment's amount." },
         "borrow_to_invest": { "type": "array", "items": { "$ref": "#/$defs/borrow_to_invest_option" }, "description": "OPTIONAL (issue #1036): one-shot borrow-to-invest candidates (draw $X against a declared HELOC at year 0, invest the proceeds in non-reg, deduct the interest under ITA s.20(1)(c)). The optimizer sweeps the declared amount ladder plus the implicit no-draw baseline and ranks under the household's objective, mirroring decisions.mortgage.structure_options[]. Absent/empty = no borrow-to-invest sweep -- a strict no-op, the golden trajectory is byte-identical (DP#32). Independent of any mortgage / readvanceable facility: a mortgage-free household with a HELOC can express leverage this way. The unwind trigger is the #1017 decumulation lever, not modelled in this slice." },
-        "superficial_loss": { "$ref": "#/$defs/superficial_loss" }
+        "superficial_loss": { "$ref": "#/$defs/superficial_loss" },
+        "disability": {
+          "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/disability_event" }],
+          "description": "OPTIONAL (issue #516): a long-term disability to project. Absent or null = none, a strict no-op. When declared, every run of this contract projects it: sweep its start_age or duration_months under sensitivity.sweeps to see the consequences."
+        }
       }
+    },
+
+    "disability_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["person", "start_age", "duration_months", "partial_return"],
+      "properties": {
+        "person": { "$ref": "#/$defs/person_id", "description": "The disabled person: the primary or the spouse." },
+        "start_age": { "type": "integer", "minimum": 0, "description": "The age at which the disability starts. The start date is the person's birthday at that age (February 28 for a February 29 birthday in a common year), and must fall on or after as_of." },
+        "duration_months": { "type": "integer", "minimum": 1, "description": "How long the person cannot work at all, in months from the start date. Salary stops over that window; the person's disability_coverage pays after its waiting period." },
+        "partial_return": {
+          "anyOf": [{ "type": "null" }, {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["salary_fraction", "months"],
+            "properties": {
+              "salary_fraction": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "The share of the full salary earned over the partial return." },
+              "months": { "type": "integer", "minimum": 1, "description": "How long the partial return lasts before the full salary resumes." }
+            }
+          }],
+          "description": "null = the person returns at the full salary when the disability ends. Otherwise the person works at a reduced salary for these months first."
+        }
+      },
+      "description": "Issue #516: a hypothetical long-term disability of one adult."
     },
 
     "superficial_loss": {
@@ -299,36 +347,6 @@
         }
       },
       "description": "OPTIONAL (issue #141): the household's declaration of non-identical substitute securities for superficial-loss evaluation. ABSENT the whole block, the conservative default holds -- any repurchase in the window is treated as identical and the loss is denied/deferred into repurchase ACB (s.53(1)(f)). Present-but-partial (substitute_pairs missing) is refused loudly (DP#32)."
-    },
-
-    "sensitivity_preset": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["investment_return", "salary_growth", "inflation", "label"],
-      "properties": {
-        "investment_return": { "$ref": "#/$defs/rate" },
-        "salary_growth": { "$ref": "#/$defs/rate" },
-        "inflation": { "$ref": "#/$defs/rate" },
-        "label": { "type": "string" }
-      }
-    },
-
-    "sensitivity": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["presets", "sweeps"],
-      "properties": {
-        "presets": {
-          "type": "object",
-          "additionalProperties": { "$ref": "#/$defs/sensitivity_preset" },
-          "description": "Selected via --overlay <name>. ONE canonical block — collapses sensitivity_overlay_presets (the only one that was ever applied) with the dead savings.rates_for_sensitivity / return_model.rates_for_sensitivity duplicates (#595I)."
-        },
-        "sweeps": {
-          "type": "object",
-          "additionalProperties": { "type": "array", "items": { "type": "number" }, "minItems": 1 },
-          "description": "Issue #771: a GENERAL map from a contract path -> a list of values the optimizer sweeps that path across, reporting the objective and the first decumulation-shortfall year (#707/#770) for each value (consumed by sweep.py). A key is either a DOTTED path (`assumptions.retirement.spending_target`) or an RFC-6901 JSON Pointer (`/assumptions/retirement/spending_target`) that MUST resolve to an existing contract leaf -- a path that does not resolve fails loudly, naming the bad path (DP#32: a mistyped path must never silently produce a single-point run that looks like a sweep). The three legacy axes -- `investment_return`, `mortgage_rate`, `savings_rate` -- keep working as SUGAR over the same resolver (DP#9: no separate hardcoded sweep path), each an alias for the canonical contract path(s) it always meant (assumptions.return_model.rate, every liabilities[kind=mortgage].rate, assumptions.savings_rate). Replaces sensitivity_overlays.{renewal_rates,savings_rate,investment_return,mortgage_rates} vs sensitivity_overlay_presets' overlapping, four-way-duplicated meaning (#595I)."
-        }
-      }
     }
 
   }

@@ -34,6 +34,7 @@ from charge_limits import (
     ReadvanceableWithoutPropertyError,
 )
 from scenario_overlay import apply_ltv_overlay
+from loan_prepayment import check_loan_prepayments_runnable, mortgage_lump_sums
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #681: the run-path charge guard, asserted by BOTH folds (this one and
@@ -449,16 +450,29 @@ class Optimizer:
         # resp_children (simulation.py) -- not a provider-registry lookup.
         resp_calc = self.adapter.create_resp_calculator()
         resp_children = []
+        beneficiary_history = (
+            config.resp_composition or {}).get('beneficiary_history', {})
         for ch in config.children:
             child_birth_year = ch.get(
                 'birth_year',
                 config.start_year - ch.get('age', 0) if ch.get('age', 0) > 0 else 0)
+            history, history_reaches_back = (
+                self.adapter.resp_beneficiary_history(
+                    ch, beneficiary_history, config.start_year))
             resp_children.append(self.adapter.create_resp_child(
                 name=ch.get('name', 'Child'),
                 birth_year=child_birth_year,
                 province=ch.get('province', config.province),
                 resp_balance=(config.resp_current_balance / len(config.children)
                               if config.children else 0),
+                # Issue #534: same accrual window as FamilySimulation; #295's
+                # declared history replaces it with the complete record.
+                room_accrual_start_year=(
+                    None if history_reaches_back else config.start_year),
+                history=history,
+                preprojection_history_declared=(
+                    history is not None
+                    or child_birth_year >= config.start_year),
             ))
 
         return SimulationContext(
@@ -513,8 +527,14 @@ class Optimizer:
         If config differs from base_config (e.g. different mortgage_balance
         from LTV overlay), recompute amortization for the modified mortgage.
         """
-        # Recompute amortization if mortgage balance changed (LTV overlay)
-        if config.mortgage_balance != self.base_config.mortgage_balance:
+        # Recompute amortization when the scenario's schedule is not the base's:
+        # another balance (LTV overlay) or other prepayments (issue #513).
+        own_schedule = (
+            config.mortgage_balance != self.base_config.mortgage_balance
+            or config.loan_prepayments != self.base_config.loan_prepayments
+            or config.mortgage_prepayment_privileges
+            != self.base_config.mortgage_prepayment_privileges)
+        if own_schedule:
             self._precompute_amortization(config)
 
         # Issue #583: the opening state (including any year-0 margin draw,
@@ -522,6 +542,14 @@ class Optimizer:
         # ``initial_state_for_run`` -- the same one FamilySimulation.__init__
         # and DPOptimizer use -- so this engine cannot drift from theirs on
         # what "the opening state" is.
+        # Issue #488: the same declared-contribution guard FamilySimulation.run()
+        # applies (this engine folds the same annual step).
+        from declared_contributions import check_declared_contributions_runnable
+        check_declared_contributions_runnable(
+            config.registered_contributions, config.start_year,
+            config.projection_years, 'annual')
+        check_loan_prepayments_runnable(
+            config.loan_prepayments, config.start_year, config.projection_years)
         state = initial_state_for_run(config, lump_sum)
         ctx = self._build_context(config, strategy, use_readvanceable, deduct_later,
                                    lump_sum, state)
@@ -532,7 +560,7 @@ class Optimizer:
             results.append(result)
 
         # Restore base amortization after modified-config runs
-        if config.mortgage_balance != self.base_config.mortgage_balance:
+        if own_schedule:
             self._precompute_amortization(self.base_config)
 
         # Issue #681: the same charge guard FamilySimulation.run() applies.
@@ -557,6 +585,10 @@ class Optimizer:
             amortization_years=config.amortization_years,
             projection_months=config.projection_years * 12,
             readvance_smith=False,  # readvance handled by simulate_year_pure
+            # Issue #513: the same dated lump sums FamilySimulation.amort applies.
+            lump_sums=mortgage_lump_sums(
+                config.loan_prepayments, config.start_year),
+            prepayment_privileges=config.mortgage_prepayment_privileges,
         )
         self._amort = amort
         self._amort_annual = annual_summary(amort)

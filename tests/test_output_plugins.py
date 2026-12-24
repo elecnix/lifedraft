@@ -9,10 +9,20 @@ from output_plugins import (
 
 
 def _fake_year_by_year(n=10):
-    """Fabricated per-year series (DP#4/DP#15: round numbers, no personal data)."""
+    """Fabricated per-year series (DP#4/DP#15: round numbers, no personal data).
+
+    Issue #483: built on ``dataclasses.asdict(YearResult())`` so the fixture has
+    the shape the engine actually serializes -- every field present. The old
+    hand-written 18-key dict modelled a row the engine cannot produce, and the
+    reporting layer's loud accessors (rightly) refuse it.
+    """
+    from dataclasses import asdict
+    from year_result import YearResult
+
     series = []
     for y in range(1, n + 1):
-        series.append({
+        row = asdict(YearResult())
+        row.update({
             'year': y,
             'mortgage_payment': 12000,
             'mortgage_interest': 4000 - y * 100,
@@ -29,7 +39,43 @@ def _fake_year_by_year(n=10):
             'total_assets': 400000 + y * 50000,
             'total_debt': 250000 - y * 8000,
         })
+        series.append(row)
     return series
+
+
+def _engine_row(**overrides):
+    """One ranked result row in the shape the engine + sweep actually emit.
+
+    Issue #483: a report fixture must model a row the engine can produce.
+    ``evaluate_strategy_with_simulation`` emits every key below, and the sweeps
+    tag ``label``/``cash_out``/``ltv``; a hand-built three-key dict is a row no
+    caller could ever hand the report, and the reporting layer's loud accessors
+    now refuse it (which is the point of the issue).
+    """
+    row = {
+        'label': 'base',
+        'strategy': 'balanced',
+        'cash_out': 0.0,
+        'ltv': 0.60,
+        'resp_cash_out': 0.0,
+        'readvanceable_mortgage': False,
+        'deduct_later': False,
+        'net_benefit': 1000.0,
+        'future_value': 1000000.0,
+        'total_debt': 300000.0,
+        'after_tax_estate': 1000000.0,
+        'objective_name': 'max_net_benefit',
+        'objective_score': 1000.0,
+        'solvency': {'engaged': False, 'ruined': False, 'first_ruin_year': None},
+        'ruined': False,
+        'drawdown_shortfall': {'exhausted': False, 'first_shortfall_year': None},
+        'exhausted': False,
+        'rrsp_refusal': {'refused': False},
+        'rrsp_deduction_carry_forward': {},
+        'year_by_year': [],
+    }
+    row.update(overrides)
+    return row
 
 
 class TestOutputPlugins(unittest.TestCase):
@@ -336,8 +382,7 @@ class TestMarkdownReportSections(unittest.TestCase):
         cfg = self._cfg(equity_grants=[
             {'id': 'grant_a', 'strike': 12.50,
              'vesting': {'fully_vested_date': '2030-01-01'}}])
-        results = [{'label': 'base', 'net_benefit': 1000,
-                    'cash_out': 0, 'resp_cash_out': 0}]
+        results = [_engine_row()]
         output = MarkdownReport(results, cfg, title="Grants").render()
         self.assertIn("## Equity Grants", output)
         self.assertIn("grant_a", output)
@@ -346,10 +391,10 @@ class TestMarkdownReportSections(unittest.TestCase):
     def test_markdown_exhausted_scenario_marked_inline(self):
         """Issue #707: a bankrupt scenario is marked inline so the bare net
         benefit cannot be read as an achievable retirement."""
-        results = [{'label': 'bust', 'net_benefit': 500000,
-                    'cash_out': 0, 'resp_cash_out': 0,
-                    'drawdown_shortfall': {'exhausted': True,
-                                           'first_shortfall_year': 2041}}]
+        results = [_engine_row(
+            label='bust', net_benefit=500000,
+            drawdown_shortfall={'exhausted': True,
+                                'first_shortfall_year': 2041})]
         output = MarkdownReport(results, self._cfg()).render()
         self.assertIn("EXHAUSTED yr 2041", output)
 
@@ -361,8 +406,7 @@ class TestMarkdownReportSections(unittest.TestCase):
         cfg['assumptions']['rate_path_conflicts'] = [
             {'liability_kind': 'mortgage', 'liability_id': 'm1',
              'declared_rate': 0.05, 'believed_rate': 0.06}]
-        results = [{'label': 'base', 'net_benefit': 1000,
-                    'cash_out': 0, 'resp_cash_out': 0}]
+        results = [_engine_row()]
         output = MarkdownReport(results, cfg).render()
         # The approximation renders as a top-level list item and its finding as
         # a nested one carrying the run's own declared/believed rates.
@@ -374,12 +418,11 @@ class TestMarkdownReportSections(unittest.TestCase):
         """The RESP table renders EAP and Collapse rows (with their Δ-vs-keep
         verdicts) when those variants are present alongside a keep row."""
         results = [
-            {'label': 'Keep', 'cash_out': 0, 'resp_cash_out': 0,
-             'net_benefit': 1000000},
-            {'label': 'RESP EAP', 'cash_out': 0, 'resp_cash_out': 50000,
-             'net_benefit': 1010000},
-            {'label': 'RESP Collapse', 'cash_out': 0, 'resp_cash_out': 50000,
-             'net_benefit': 990000},
+            _engine_row(label='Keep', net_benefit=1000000),
+            _engine_row(label='RESP EAP', resp_cash_out=50000,
+                        net_benefit=1010000),
+            _engine_row(label='RESP Collapse', resp_cash_out=50000,
+                        net_benefit=990000),
         ]
         output = MarkdownReport(results, self._cfg()).render()
         self.assertIn("## RESP Cash-Out Analysis", output)
@@ -390,8 +433,7 @@ class TestMarkdownReportSections(unittest.TestCase):
         """Issue #758: when a scenario carries a 'runway' key that never
         engaged, the report prints a LOUD NOT-CHECKED notice — absence is
         visible, never mistaken for a finding of safety (DP#32)."""
-        results = [{'label': 'base', 'net_benefit': 1000,
-                    'cash_out': 0, 'resp_cash_out': 0, 'runway': None}]
+        results = [_engine_row(runway=None)]
         output = MarkdownReport(results, self._cfg()).render()
         self.assertIn("## Runway", output)
         self.assertIn("NOT CHECKED", output)
@@ -403,9 +445,7 @@ class TestMarkdownReportSections(unittest.TestCase):
         for yr in series:
             for k in ('sm_qc_deductible', 'readvance_tax_savings'):
                 yr[k] = 0
-        results = [{'label': 'no-sm', 'net_benefit': 1000,
-                    'cash_out': 0, 'resp_cash_out': 0,
-                    'year_by_year': series}]
+        results = [_engine_row(label='no-sm', year_by_year=series)]
         output = MarkdownReport(results, self._cfg()).render()
         self.assertIn("### Balances", output)
         self.assertNotIn("### Taxes & SM", output)
@@ -433,12 +473,16 @@ class TestRunwaySection(unittest.TestCase):
             engaged=True, runway_months=None, survives_horizon_months=240.0,
             method='survives the simulated horizon').to_dict()
         return [
-            {'label': 'Base income', 'strategy': 'Base',
-             'income_scenario_id': 'base', 'income_scenario_label': 'Base income',
-             'net_benefit': 1_000_000, 'total_debt': 200_000, 'runway': ruined},
-            {'label': 'Optimistic income', 'strategy': 'Optimistic',
-             'income_scenario_id': 'opt', 'income_scenario_label': 'Optimistic income',
-             'net_benefit': 1_100_000, 'total_debt': 200_000, 'runway': survives},
+            _engine_row(label='Base income', strategy='Base',
+                        income_scenario_id='base',
+                        income_scenario_label='Base income',
+                        net_benefit=1_000_000, total_debt=200_000,
+                        runway=ruined),
+            _engine_row(label='Optimistic income', strategy='Optimistic',
+                        income_scenario_id='opt',
+                        income_scenario_label='Optimistic income',
+                        net_benefit=1_100_000, total_debt=200_000,
+                        runway=survives),
         ]
 
     def _cfg(self):
@@ -512,8 +556,7 @@ class TestExplicitReportApi(unittest.TestCase):
     """
 
     def setUp(self):
-        self.results = [{'label': 'base', 'net_benefit': 1000,
-                         'year_by_year': []}]
+        self.results = [_engine_row()]
         self.cfg = {'family': {'members': [
             {'role': 'primary', 'gross_income': 100000}]},
             'property': {'house_value': 500000, 'mortgage_balance': 200000},

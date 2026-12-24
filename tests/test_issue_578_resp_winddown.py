@@ -101,7 +101,9 @@ def test_annual_withdrawal_last_year_drains_everything():
 def test_collapse_aip_repays_grants_and_taxes_earnings_plus_penalty():
     """AIP: grants are fully repaid; earnings taxed at subscriber MTR + 20%."""
     result = resp_collapse_aip(cesg=1_000, qesi=500, earnings=10_000,
-                                subscriber_marginal_rate=0.30)
+                                subscriber_marginal_rate=0.30,
+                                rrsp_room=0,
+                                lifetime_transfer_remaining=50_000)
     assert result['grant_repayment'] == pytest.approx(1_500)
     assert result['aip_tax'] == pytest.approx(10_000 * 0.50)  # 30% MTR + 20% penalty
     assert result['net_aip'] == pytest.approx(10_000 - 5_000)

@@ -936,13 +936,71 @@ def test_runtime_wrapper_accepts_top_level_await_and_return(tmp_path):
     assert check_workflow_script(script) == []
 
 
-def test_guard_compiles_but_never_runs_the_body(tmp_path):
-    marker = tmp_path / "marker"
-    body = (f"require('fs').writeFileSync({json.dumps(str(marker))}, 'ran')\n"
+def _never_runs_body(marker: str) -> str:
+    """The body of the fixture that must compile but never execute (issue #539).
+
+    ``marker`` must be a NAME, not a path built from the test's scratch root.
+    Writing the absolute ``tmp_path`` into the body made the guard's verdict
+    depend on where the machine puts its scratch: check (4) rejects any
+    absolute home-directory path in a workflow script, so on a host whose
+    ``TMPDIR`` sits under a home directory it rejected the fixture for the
+    harness's own directory, while on a host with ``TMPDIR=/tmp`` it accepted
+    the same fixture and the test inspected nothing. A relative name keeps the
+    rule pointed at the script's content, which is the only thing an author
+    controls.
+    """
+    return (f"require('fs').writeFileSync({json.dumps(marker)}, 'ran')\n"
             f"globalThis.process && process.exit(7)\nreturn 1\n")
-    script = _write(tmp_path, "export const meta = {name:'x', description:'y'}\n" + body)
+
+
+def test_guard_compiles_but_never_runs_the_body(tmp_path):
+    marker = f"ran-{secrets.token_hex(4)}.marker"
+    script = _write(tmp_path,
+                    "export const meta = {name:'x', description:'y'}\n"
+                    + _never_runs_body(marker))
     assert check_workflow_script(script) == []
-    assert not marker.exists(), "the guard executed the workflow body"
+    assert not (tmp_path / marker).exists(), "the guard executed the workflow body"
+    assert not (Path.cwd() / marker).exists(), "the guard executed the workflow body"
+
+
+def test_the_fixture_does_not_let_the_scratch_root_reach_the_guard(tmp_path):
+    """Issue #539: the never-runs fixture must not depend on where pytest puts
+    its scratch.
+
+    Two properties, both deterministic, so neither is a matter of which host the
+    suite happens to run on:
+
+    (a) a script that genuinely names a home-directory path is still REJECTED,
+        even when that path came from the harness rather than from an author.
+        That is the rule the defect must not cost us: relaxing it would let a
+        real workflow script hardcode where someone lives.
+    (b) the body the fixture actually ships names no absolute path at all, so no
+        scratch root, home-rooted or not, can reach the guard through it.
+
+    Why it matters: the old fixture built its body from the absolute marker
+    path, so on a host whose ``TMPDIR`` sits under a home directory the guard
+    flagged the harness's own scratch directory as if the script had hardcoded
+    it. On a host with ``TMPDIR=/tmp`` the same test passed while inspecting
+    nothing, which made its green tick mean nothing either way.
+    """
+    # (a) the rule itself, intact, on a fabricated home root (as elsewhere in
+    # this file, so the assertion does not depend on this host's TMPDIR).
+    home_rooted_scratch = Path("/home/someone/.cache/agent-tmp")
+    named = _write(tmp_path,
+                   "export const meta = {name:'x', description:'y'}\n"
+                   + _never_runs_body(str(home_rooted_scratch / "marker")))
+    err = _only(check_workflow_script(named), "absolute home-directory path")
+    # the rule names the home root it matched, and the line the path sits on
+    assert "/home/someone" in err and ":2:" in err, err
+
+    # (b) and the fixture ships no such path, so the guard reaches the same
+    # verdict whatever the scratch root happens to be.
+    body = _never_runs_body("ran.marker")
+    for rx in (HOME_PATH_RE, WINDOWS_HOME_PATH_RE):
+        assert not rx.search(body), f"the fixture body embeds an absolute path: {body!r}"
+    assert check_workflow_script(
+        _write(tmp_path,
+               "export const meta = {name:'x', description:'y'}\n" + body)) == []
 
 
 def test_sabotage_stray_backtick_in_template_literal(tmp_path):

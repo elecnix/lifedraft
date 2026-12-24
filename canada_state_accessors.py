@@ -130,6 +130,10 @@ def _default_canada_state() -> dict:
         'resp_contributions': [],
         'resp_cesg': [],
         'resp_qesi': [],
+        # Issue #568: cumulative AIP transferred to RRSPs. The CRA T1172
+        # $50,000 allowance is lifetime, so it cannot live only in the
+        # per-year working state.
+        'resp_aip_rrsp_transferred': 0.0,
 
         # Smith Manoeuvre
         'readvance_heloc_balance': 0.0,
@@ -153,6 +157,15 @@ def _default_canada_state() -> dict:
         # -- e.g. the golden household (DP#32).
         'advance_tracing': _default_heloc_tracing(),
         'margin_tracing': _default_heloc_tracing(),
+
+        # Issue #570: dated FEDERAL non-capital losses created by deductible
+        # charges that exceeded the year's taxable income (ITA s.111(1)(a)).
+        # Each entry is {'year': vintage, 'amount': dollars}; the ledger is
+        # consumed oldest-first for twenty forward years. [] for a household
+        # whose deductions always fit inside its income (the golden household).
+        # Quebec's Schedule L carry-forward below is a SEPARATE provincial
+        # mechanism, not a substitute for this federal ledger.
+        'federal_non_capital_losses': [],
 
         # Quebec deduction carry-forward
         'qc_carry_forward': 0.0,

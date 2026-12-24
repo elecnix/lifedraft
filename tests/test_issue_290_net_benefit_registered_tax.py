@@ -219,6 +219,10 @@ def test_objective_cfg_start_year_follows_the_documents_as_of():
         doc = copy.deepcopy(base)
         year = int(doc['as_of'][:4]) + shift
         doc['as_of'] = f"{year}{doc['as_of'][4:]}"
+        for person in doc['people']:
+            for room in person['room'].values():
+                if room is not None:
+                    room['as_of'] = doc['as_of']
         config = SimulationConfig.from_dict(ic.to_internal_config(doc))
         ocfg = objective.objective_cfg(config)
         assert ocfg['tax']['start_year'] == int(doc['as_of'][:4])

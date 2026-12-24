@@ -73,8 +73,8 @@ YMPE_BY_YEAR = {
     2022: 64900,
     2023: 66600,
     2024: 68500,
-    2025: 71300,  # Official: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/cpp-contribution-rates-maximums-exemptions.html
-    2026: 74600,  # Official: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/cpp-contribution-rates-maximums-exemptions.html
+    2025: 71300,  # Official: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
+    2026: 74600,  # Official: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
 }
 
 # Mandatory LIF-conversion backstop: a CRI/LIRA must be transferred to a

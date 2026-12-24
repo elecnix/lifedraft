@@ -153,16 +153,42 @@ def test_ws_field_inventory(inventory: _Inventory):
     total_fields = len(inventory.fields)
     multi_module_writers = sum(1 for f in inventory.fields.values() if len(f.writer_files) > 1)
 
-    # 262: the total ws.<field> surface touched by all rules (#286 added
-    #      ws.rrsp_deduction_carried_forward, written by rrsp_deduction).
-    #  26: fields written by >1 source module (module-level multi-writers).
-    assert total_fields == 262, (
-        f"expected 262 ws fields, got {total_fields} -- the scanner missed "
+    # 275: the total ws.<field> surface touched by all rules (#286 added
+    #      ws.rrsp_deduction_carried_forward, written by rrsp_deduction;
+    #      #488 added ws.rrsp_deduction_base, written by rrsp_deduction;
+    #      #498 added ws.non_reg_cash_share, read by non_reg_growth;
+    #      #491 added ws.rrif_slice_netted and ws.rrif_slice_unfunded,
+    #      written by rrif_minimum; #525 added ws.credits_applied_primary
+    #      and ws.credits_applied_spouse, written by credits and read by
+    #      solvency; #537 added ws.rrif_slice_covered, written by
+    #      rrif_minimum and threaded onto YearResult for the shortfall
+    #      invariant to subtract; #513 added ws.loan_prepayment_applied/_cash/_penalty/_tax/
+    #      _realized_gain/_taxable, written by loan_prepayment, and
+    #      ws.mortgage_prepayment, written by mortgage; #81 added
+    #      ws.foreign_withholding_tax, accumulated by the growth rules).
+    #  30: fields written by >1 source module (module-level multi-writers;
+    #      #306 added ws.new_tfsa_p_room and ws.new_tfsa_sp_room, which
+    #      rrsp_refund_heloc_paydown now draws down when the refund fills TFSA
+    #      room, beside rules_contributions that opens and resets them).
+    #      #568 added three same-rule fields around the lifetime AIP-to-RRSP
+    #      transfer (opening_/new_resp_aip_rrsp_transferred and
+    #      resp_aip_rrsp_transfer), and the resp rule now also writes the
+    #      RRSP balances/rooms that rules_contributions opens and resets.
+    #  281/#576: the RESP rule's `resp_reinvestment` audit map, written by
+    #      `resp` and read by `solvency` (the matching inflow).
+    #  286: #570 added five fields for the federal non-capital-loss ledger --
+    #      opening_federal_non_capital_losses, new_federal_non_capital_losses
+    #      and the created/deducted/expired settlement figures, written by
+    #      sm_interest and read by retirement_drawdown / amt; plus the
+    #      federal-only nondrawdown routing saving written by
+    #      retirement_drawdown and read by solvency.
+    assert total_fields == 287, (
+        f"expected 287 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
-    assert multi_module_writers == 26, (
-        f"expected 26 multi-module-writer fields, got {multi_module_writers}"
+    assert multi_module_writers == 30, (
+        f"expected 30 multi-module-writer fields, got {multi_module_writers}"
     )
 
 
@@ -202,8 +228,25 @@ def test_seam_inventory(inventory: _Inventory):
             if preceding:
                 seam_pairs.add((preceding[-1], consumer))
 
-    assert len(seam_pairs) == 53, (
-        f"expected 53 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    # 61: #513 added the `loan_prepayment` rule, which adds six seams (one of
+    #      them mortgage -> loan_prepayment, the check that the schedule applied
+    #      the declared lump) --
+    # consumer_loans -> loan_prepayment (the end balance it reduces),
+    # loan_prepayment -> solvency (the cash repaid is an outflow) and
+    # loan_prepayment -> amt / capital_loss / superficial_loss (the realised gain
+    # of a non_reg sale), net of seams its position displaces.
+    # (55: #525 added the `credits` rule between tuition_credit and solvency,
+    # which adds two seams -- tuition_credit -> credits (the non-refundable
+    # floor is taken against what tuition left) and credits -> solvency (the
+    # cash-flow identity counts the post-credit after-tax income.)
+    #  63/#576: `resp` -> `rrsp_ledger` (the RRSP slice of a study-year
+    #      withdrawal enters the ledger in its contribution year) and
+    #      `resp` -> `solvency` (the reinvested EAP/PSE is the matching inflow).
+    #  64: #570 added sm_interest -> retirement_drawdown (the prior-year federal
+    #      non-capital-loss dollars claimed by sm_interest join the current charge
+    #      in the drawdown's taxable-income routing).
+    assert len(seam_pairs) == 64, (
+        f"expected 64 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 
@@ -343,3 +386,38 @@ def test_rerun_with_modified_order_catches_management_fee_misorder(inventory: _I
     assert any(v.field == "management_fee" for v in violations), (
         "management_fee reordering was not detected"
     )
+
+
+#: (writer, field, reader): what orders the RRSP refund after ``contributions``.
+_REFUND_AFTER_CONTRIBUTIONS = (
+    ("contributions", "p_rrsp_actual", "rrsp_ledger"),
+    ("rrsp_ledger", "new_ledger", "rrsp_deduction"),
+    ("rrsp_deduction", "rrsp_deduction_savings", "rrsp_refund_heloc_paydown"),
+)
+
+
+def test_the_refund_is_chained_after_contributions(inventory: _Inventory):
+    """Issue #306: both rules WRITE ``ws.new_tfsa_p_room``, so neither is a pure
+    reader and that field does not order them. This chain does. Every link must
+    be a single-writer field, the kind ``_check_ordering`` holds to 'the writer
+    precedes ALL readers'; with one link gone, the refund could spend TFSA room
+    before ``contributions`` opens it and the guard would stay green."""
+    for writer, field, reader in _REFUND_AFTER_CONTRIBUTIONS:
+        info = inventory.fields[field]
+        assert info.writers == {writer}, field
+        assert reader in info.pure_readers, field
+
+
+@pytest.mark.parametrize("moved", ["rrsp_refund_heloc_paydown", "contributions"])
+def test_a_refund_before_contributions_breaks_that_chain(
+        inventory: _Inventory, moved):
+    order = [name for name in sr.RULE_ORDER if name != moved]
+    if moved == "contributions":
+        order.insert(order.index("rrsp_refund_heloc_paydown") + 1, moved)
+    else:
+        order.insert(order.index("contributions"), moved)
+    broken = {v.field for v in _check_ordering(inventory, order=order)}
+    # The link that breaks is the moved rule's own: other seams do not count.
+    link = next(field for writer, field, reader in _REFUND_AFTER_CONTRIBUTIONS
+                if moved in (writer, reader))
+    assert link in broken

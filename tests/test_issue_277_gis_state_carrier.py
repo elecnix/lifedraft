@@ -152,11 +152,13 @@ def test_grid_fold_matches_run_on_gis_household():
             f"(gis {b.gis_income!r} vs {a.gis_income!r})")
     assert grid_results[-1].total_assets == run_results[-1].total_assets
     # Pinned exactly, so run() itself cannot drift unnoticed: these are the
-    # values run() produced before #277 (measured on origin/main 594b6f8).
+    # values run() produced before #277 (measured on origin/main 594b6f8);
+    # the terminal total_assets was repinned by #306, which books the RRSP
+    # refund as TFSA and non-registered cash (it was 216492.56702473873 before).
     assert _gis_sum(run_results) == 702.1875
     assert _gis_sum(grid_results) == 702.1875
-    assert run_results[-1].total_assets == 216492.56702473873
-    assert grid_results[-1].total_assets == 216492.56702473873
+    assert run_results[-1].total_assets == 220163.12041765044
+    assert grid_results[-1].total_assets == 220163.12041765044
 
 
 def test_grid_fold_pays_gis_per_the_rule():

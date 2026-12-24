@@ -102,8 +102,12 @@ _CFG_TRIGGERS_DRAWDOWN = {
 # Ranked results carry the objective they were scored on; the reports read it
 # so objective-specific caveats fire correctly.
 _RESULTS = [
+    # Issue #483: the engine stamps cash_out/readvanceable_mortgage on every
+    # result row; the reports read them loudly, so a fixture missing them models
+    # a row no caller could hand the report.
     {'label': 'A', 'net_benefit': 100000, 'future_value': 200000, 'total_debt': 0,
-     'ltv': 0.0, 'objective_name': 'max_net_benefit'},
+     'ltv': 0.0, 'objective_name': 'max_net_benefit',
+     'cash_out': 0.0, 'readvanceable_mortgage': False, 'deduct_later': False},
 ]
 
 # The example caveat these output-surface tests assert on.
@@ -445,6 +449,10 @@ class TestCaveatVocabularyIsCoveredOrAllowlisted(unittest.TestCase):
 # (delete or change the anchored code) and this test goes red until the
 # registry entry is removed too.
 _CODE_ANCHORS = {
+    # Issue #534: the caveat says grant room accrues only inside the
+    # projection, which is what this function implements.
+    'resp_grant_room_accrues_only_inside_the_projection': (
+        'countries/canada/resp_rules.py', 'def grant_room_accrued('),
     'terminal_wealth_is_pretax': (
         'objective.py', 'def _terminal_wealth('),
     # Issue #170: the refused-contribution caveat is anchored to the clamp
@@ -501,6 +509,10 @@ _CODE_ANCHORS = {
     # records; delete it and the caveat can never fire.
     'spending_figures_unreconciled': (
         'contract_assumptions.py', 'def _reconcile_spending_figures('),
+    # Issue #565: the loader that refuses an unacknowledged stale room and
+    # records the acknowledged ones the caveat names.
+    'stale_contribution_room': (
+        'contract_people.py', 'def stale_contribution_rooms('),
     # Issue #758: runway caveats. The two structural biases (all-spend-rigid,
     # contributions-counted) and the credit-line/waterfall-order findings are
     # produced by runway.compute_runway reading the #679 solvency verdict; the

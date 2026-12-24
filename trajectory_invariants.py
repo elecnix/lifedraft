@@ -63,6 +63,28 @@ offending year -- never raises. An empty list means the invariant holds for
 the whole horizon. Checks that need context they were not given return ``[]``
 (a no-op) rather than raising, so a generic ``ctx`` can be reused across many
 checks without every check needing every key.
+
+That no-op rule covers context that *gates applicability*: no
+``house_value`` means no property to check, no ``children_birth_years`` means
+no RESP to wind down. It does NOT cover context without which the check would
+compute a *different number*: there, a no-op reports a verdict it never
+earned, and the check must refuse instead (#553, DP#32). `start_year` is such a
+key, and four checks decide a verdict from it: the estate check prices the
+deemed-disposition tax with it, ``check_rrif_minimum`` selects its
+year-versioned factor table by it, ``check_resp_winds_down`` compares an
+absolute ``wind_down_year`` against it, and ``check_mortgage_conserves_principal``
+compares it to the absolute ``principal_sale['year']`` to decide which years
+its ledger identity may exempt -- there a zero year skips the exemption and
+reports a false break. That last one decides only when a ``principal_sale`` is
+declared: with no disposition the year never decides, it only labels, so the
+check keeps running on the zero default rather than turning a real ledger test
+into a refusal. The question that finds them is not "who builds a tax
+config" (that missed three of the four) but **who selects a table, or compares
+an absolute year, from a declared year**. A key that only *labels* a
+``Violation`` stays a no-op when absent -- a mislabelled year is cosmetic; a
+mispriced, never-fired or falsely-broken one is not. And the year must be a
+four-digit calendar year (``require_start_year``): 0, 1 and 46 are one missing
+value wearing three different clothes.
 """
 
 from dataclasses import dataclass
@@ -414,13 +436,29 @@ def check_mortgage_conserves_principal(results, ctx):
     """
     opening = ctx.get('opening_mortgage_balance')
     if opening is None:
+        # Applicability gate: no mortgage was opened, so there is no principal
+        # to conserve.
         return []
-    start_year = ctx.get('start_year', 0)
     tol = ctx.get('tolerance', 1.0)
     sale = ctx.get('principal_sale')
     sale_year = None
     if isinstance(sale, dict):
         sale_year = sale.get('year')
+    if sale_year is None:
+        # No disposition, so no year is exempted and `this_year` never decides
+        # anything -- it only labels a `Violation`. The module docstring keeps a
+        # label-only reader a no-op, so the year stays optional here: refusing
+        # would replace a real ledger check with a ValueError for a caller that
+        # would have been checked correctly (Cite, on `69c2d27`).
+        start_year = ctx.get('start_year', 0)
+    else:
+        # With a sale the year DECIDES the verdict: `this_year` is compared to
+        # the absolute `principal_sale['year']` to decide which years the ledger
+        # identity may exempt. A zero year never reaches the sale year, so the
+        # exemption never fires and every post-sale year is reported as a break
+        # -- the #553 defect with the opposite sign, a false refusal instead of
+        # a silent pass, and the same cure (#553, DP#32).
+        start_year = require_start_year(ctx, 'mortgage_conserves_principal')
     violations = []
     prev = opening
     for i, r in enumerate(results):
@@ -560,12 +598,15 @@ def check_rrif_minimum(results, ctx):
     optional, 0 disables the spouse leg); uses ``TaxDataProvider`` for the
     year-specific age-factor table (DP#12/DP#20) -- the same data source the
     engine itself uses, so this is not a re-implementation of the rule, just
-    an independent read of the published factor table.
+    an independent read of the published factor table. An absent
+    ``start_year`` is a REFUSAL, not a no-op: the factor table is
+    year-versioned, so a zero would read the wrong year's factors (#553).
     """
-    start_year = ctx.get('start_year')
     primary_birth = ctx.get('primary_birth_year')
-    if start_year is None or primary_birth is None:
+    if primary_birth is None:
+        # Applicability gate: without a birth year there is no age to test.
         return []
+    start_year = require_start_year(ctx, 'rrif_minimum_fires_from_71')
     spouse_birth = ctx.get('spouse_birth_year', 0)
     tol = ctx.get('tolerance', 1.0)
 
@@ -614,8 +655,14 @@ def check_resp_winds_down(results, ctx):
     """
     children = ctx.get('children_birth_years')
     if not children:
+        # Applicability gate: no children, no RESP to wind down.
         return []
-    start_year = ctx.get('start_year', 0)
+    # Past this point the verdict IS a date comparison against an absolute
+    # year, so a zero start_year would slide cal_year onto the 0-based horizon
+    # offset, the wind-down would never fire, and the check would report a
+    # pass it never tested (#553).
+    start_year = require_start_year(
+        ctx, 'resp_winds_down_after_children_age_out')
     study_end_age = ctx.get('study_end_age', 25)
     threshold = ctx.get('resp_near_zero_threshold', 5_000)
     wind_down_year = max(children) + study_end_age
@@ -702,6 +749,15 @@ def check_drawdown_shortfall_surfaced(results, ctx):
     Requires ``drawdown_net_target``/``drawdown_net_delivered``/
     ``drawdown_shortfall`` on ``YearResult``; a no-op on result objects that
     predate those fields.
+
+    Issue #537: the unfunded slice is NOT all unmet spending. When a drawable
+    balance remains, liquidating it pays part of the slice, and that part
+    reaches spending -- so the household went without only the difference. The
+    engine prices that liquidation through the solvency waterfall's own sources
+    and carries the after-tax proceeds as ``rrif_slice_covered``; the expected
+    gap subtracts it. Removing this subtraction (or sizing the recorded field to
+    the gross gap) is the silent under-statement #537 was, so the two sides of
+    this threshold are tested in ``tests/test_issue_537_*``.
     """
     start_year = ctx.get('start_year', 0)
     tol = ctx.get('tolerance', 1.0)
@@ -711,7 +767,15 @@ def check_drawdown_shortfall_surfaced(results, ctx):
         if target <= tol:
             continue
         delivered = getattr(r, 'drawdown_net_delivered', 0.0)
-        gap = target - delivered
+        # Issue #491: the target was netted by the forced-RRIF slice (#1001);
+        # the part of that slice that never reached spending is spending the
+        # household did not get, exactly like target - delivered. Issue #537:
+        # minus the part the remaining balance's liquidation delivers, which did
+        # reach spending; a year with no ``rrif_slice_covered`` keeps the #491
+        # arithmetic exactly.
+        unfunded_slice = getattr(r, 'rrif_slice_unfunded', 0.0)
+        covered_slice = getattr(r, 'rrif_slice_covered', 0.0)
+        gap = target - delivered + unfunded_slice - covered_slice
         if gap <= tol:
             continue
         if getattr(r, 'drawdown_shortfall', 0.0) > tol:
@@ -724,7 +788,8 @@ def check_drawdown_shortfall_surfaced(results, ctx):
                     start_year + i,
                     f'drawdown_shortfall {getattr(r, "drawdown_shortfall", 0.0):.2f} '
                     f'does not match the actual gap {gap:.2f} (target {target:.2f} - '
-                    f'delivered {delivered:.2f})',
+                    f'delivered {delivered:.2f} + unfunded RRIF slice '
+                    f'{unfunded_slice:.2f})',
                     getattr(r, 'drawdown_shortfall', 0.0)))
             continue
         # Field is 0 despite delivered < target. That is only acceptable if
@@ -804,6 +869,52 @@ def check_sm_investment_tax_drag(results, ctx):
 # issue #600) estate-model inputs.
 # ============================================================================
 
+def require_start_year(ctx: Dict[str, Any], check_name: str) -> int:
+    """The projection's first CALENDAR year, or a refusal naming the key.
+
+    ``YearResult.year`` is a 1-indexed offset into the horizon, never a date,
+    so any check that prices something at a tax year has to reconstruct the
+    calendar year from ``ctx['start_year']``. Reading it with a ``0`` default
+    is not a missing value: 0 is a perfectly ordinary integer, and the tax
+    layer used to resolve it to the *earliest base table it held* -- 2023
+    brackets in Quebec, the default province -- so the check priced a
+    2026-start horizon on 2023 rates and returned a confident verdict, while
+    Ontario (no 2023 provincial entry) raised ``No tax data for
+    canada/ontario/0``. Same absent input, two answers, one of them a wrong
+    number (issue #553, DP#32).
+
+    Used by checks that PRICE with the year. Checks that only label their
+    ``Violation`` with it can keep defaulting -- a mislabelled year is a
+    cosmetic defect, a mis-priced one is the defect.
+    """
+    start_year = ctx.get('start_year')
+    # Four digits, not merely positive: 0, 1 and 46 are all the same missing
+    # value wearing different clothes. 46 is the shape of the projection offset
+    # (`start_year + i` with the index leaking out); 1 is a horizon position.
+    # Pricing either against a bareme is #553 with a different sentinel, and a
+    # message that promises four digits must be backed by a check that
+    # enforces four digits (review, tax_data.py).
+    if (start_year is None or isinstance(start_year, bool)
+            or not isinstance(start_year, int)
+            or not 1000 <= start_year <= 9999):
+        raise ValueError(
+            f"invariant {check_name!r} needs ctx['start_year'] -- the "
+            f"projection's first calendar year -- to price the tax in each "
+            f"year of the horizon. Without it the year read as 0, which is "
+            f"not a tax year: Quebec silently returned its 2023 base table "
+            f"while Ontario raised, so the same trajectory was priced two "
+            f"different ways depending on the province (issue #553). Pass "
+            f"ctx['start_year'] = config.start_year -- run_path_ctx() already "
+            f"does -- and note that a missing year is a refusal, not a no-op: "
+            f"skipping the check would report a green verdict that was never "
+            f"earned. {start_year!r} is neither a calendar year nor an "
+            f"absence: a four-digit year (1000-9999) is required, so a "
+            f"horizon offset or a 0/1/2 index is refused exactly like a "
+            f"missing key."
+        )
+    return start_year
+
+
 @invariant('estate_value_never_exceeds_pretax_balance_sheet')
 def check_estate_le_pretax_balance_sheet(results, ctx):
     """``max_after_tax_estate`` (objective.py, issue #580) must never report
@@ -814,13 +925,31 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     Needs ``ctx['house_value']`` (the property is not tracked in
     ``total_assets``, see ``simulation_state.SimState.total_assets``) and
     ``ctx['start_year']``; a no-op without ``house_value`` since the pre-tax
-    balance sheet can't be assembled without it. ``ctx['tax_province']``
-    defaults to ``'quebec'``.
+    balance sheet can't be assembled without it, but a REFUSAL without
+    ``start_year`` -- this check prices the deemed-disposition tax, so an
+    absent year is not a check with nothing to do, it is a check about to
+    price the wrong barème (#553; see ``require_start_year``).
+    ``ctx['tax_province']``
+    defaults to ``'quebec'``. ``ctx['assumptions']`` (the
+    ``objective.objective_cfg`` assumptions block) carries the RESP EAP rates
+    the estate prices a terminal RESP with (#489). Without both rates the check is a
+    no-op for a trajectory that holds an RESP: the RESP's tax cannot be priced,
+    and pricing it at $0 would check a different estate.
     """
     house_value = ctx.get('house_value')
     if house_value is None:
         return []
-    start_year = ctx.get('start_year', 0)
+    # The refusal comes BEFORE the RESP no-op: that no-op is itself a pricing
+    # decision -- the docstring below calls an unpriced terminal RESP "a
+    # different estate" -- so taking it first would leave a missing
+    # start_year silent on precisely the path this check cannot price (#553).
+    start_year = require_start_year(
+        ctx, 'estate_value_never_exceeds_pretax_balance_sheet')
+    assumptions = ctx.get('assumptions', {})
+    if any(r.resp_balance > 0 for r in results) and any(
+            assumptions.get(rate) is None
+            for rate in ('resp_eap_taxable_portion', 'resp_eap_tax_rate')):
+        return []
     province = ctx.get('tax_province', 'quebec')
     tol = ctx.get('tolerance', 1.0)
 
@@ -831,6 +960,7 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
         cfg = {
             'property': {'house_value': house_value},
             'tax': {'province': province, 'year': start_year + i},
+            'assumptions': assumptions,
         }
         est = compute_after_tax_estate([r], cfg)
         pretax_balance_sheet = r.total_assets - r.total_debt + house_value

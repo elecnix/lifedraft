@@ -458,11 +458,11 @@ def _two_lag_options_doc(first_months: int, second_months: int) -> dict:
     cash_out_opts = [o for o in refi if o.get("cash_out", 0) > 0]
     if not cash_out_opts:
         refi.append({"id": "refi_extra", "label": "extra cash-out",
-                     "cash_out": 50_000, "ltv": 0.55,
+                     "cash_out": 50_000,
                      "amortization_years": 25})
     if len(cash_out_opts) < 2:
         refi.append({"id": "refi_extra2", "label": "second cash-out",
-                     "cash_out": 100_000, "ltv": 0.65,
+                     "cash_out": 100_000,
                      "amortization_years": 25})
     cash_out_opts = [o for o in refi if o.get("cash_out", 0) > 0]
     cash_out_opts[0]["deployment_lag_months"] = first_months
