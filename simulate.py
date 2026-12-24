@@ -42,7 +42,8 @@ from scenario_discovery import discover_anchors
 # has ZERO runtime imports from tax_calculator / strategy / simulation_config.
 # Importing simulation_deps configures the injection point at import time.
 import simulation_deps  # noqa: F401  (import side-effect: configures scenario_discovery)
-from config_access import declared_mean_return, has_readvanceable_facility
+from config_access import (declared_mean_return, has_readvanceable_facility, mortgage_owed,
+                           owns_home, resolve_heloc_rate)
 from scenario_overlay import ScenarioOverlay, build_overlay_config, refinance_amortization_fallback
 from simulation_config import SimulationConfig
 from year_result import YearResult
@@ -162,7 +163,9 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
 
     result['spouse_income'] = overlay.spouse_income
 
-    result['mortgage_rate'] = overlay.mortgage_rate
+    # With no home and no mortgage, no loan is priced and there is no rate.
+    prices_a_loan = owns_home(base_cfg) or mortgage_owed(base_cfg) > 0
+    result['mortgage_rate'] = overlay.mortgage_rate if prices_a_loan else None
     result['use_readvanceable'] = overlay.use_readvanceable
     result['deduct_later'] = overlay.deduct_later
     result['ltv'] = overlay.ltv
@@ -243,8 +246,9 @@ def _print_anchor_scores(ranking: Ranking, anchors: List[RankedRow]) -> None:
 
 
 def print_results(ranking: Ranking, title: str = "SCENARIO RESULTS", top_n: int = 20,
-                  refused: Sequence[Dict] = ()):
-    """Print formatted comparison table."""
+                  refused: Sequence[Dict] = (), has_home: bool = True):
+    """Print formatted comparison table. Without a home, no plan has a
+    loan-to-value, and the column shows a dash."""
     print(f"\n{'=' * 140}")
     print(f"  📊 {title}")
     print(f"{'=' * 140}")
@@ -261,7 +265,7 @@ def print_results(ranking: Ranking, title: str = "SCENARIO RESULTS", top_n: int 
     for row in ranking.rows[:top_n]:
         r = row.result
         label = r.get('label', '?')[:54]
-        ltv = r.get('ltv', 0)
+        ltv = f"{r.get('ltv', 0):.1%}" if has_home else "—"
         nb = r.get('net_benefit', 0)
         lqw = r.get('future_value', 0) - r.get('total_debt', 0)
         assets = r.get('future_value', 0)
@@ -270,7 +274,7 @@ def print_results(ranking: Ranking, title: str = "SCENARIO RESULTS", top_n: int 
         tfsa = r.get('TFSA', 0)
         nonreg = r.get('Non_Reg', 0)
         
-        print(f"  {row.rank:<3} {label:<55} {ltv:>14.1%}  "
+        print(f"  {row.rank:<3} {label:<55} {ltv:>14}  "
               f"${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  "
               f"${debt:>9,.0f}  ${rrsp:>9,.0f}  ${tfsa:>8,.0f}  ${nonreg:>8,.0f}"
               + (f" {_format_score(row.score):>16}" if show_score else "")
@@ -279,6 +283,47 @@ def print_results(ranking: Ranking, title: str = "SCENARIO RESULTS", top_n: int 
     _print_top_plan_warning(ranking)
     _print_refused_searches(refused)
     print()
+
+
+def _discover_plans(base_cfg: dict, **options) -> dict:
+    """``discover_anchors``, with doing nothing always among the refinances.
+
+    Discovery returns no refinance at all for a home with no home-equity line
+    and no declared option. Every plan takes one entry from each list, so an
+    empty one left nothing to rank (issue #595).
+    """
+    anchors = discover_anchors(base_cfg, **options)
+    if not anchors["refinance"]:
+        anchors["refinance"] = [{"id": "no_refinance", "label": "No refinance", "cash_out": 0}]
+    return anchors
+
+
+def _loan_plans(base_cfg: dict, anchors: dict) -> Tuple[List[Dict], List[Dict]]:
+    """The mortgage rates and the refinances to combine with everything else.
+
+    A household that doesn't own its home can't refinance it, and one that owes
+    no mortgage either has none to renew. It gets a single entry in place of
+    each, which borrows nothing and adds nothing to a plan's label.
+    """
+    mortgages, refinances = anchors.get("mortgage", []), anchors.get("refinance", [])
+    if owns_home(base_cfg):
+        return mortgages, refinances
+    if mortgage_owed(base_cfg) == 0:
+        # The rate is a DP#13 placeholder: it prices no loan.
+        mortgages = [{"id": "no_mortgage", "label": None, "rate": 0.05}]
+    return mortgages, [{"id": "no_home", "label": None, "cash_out": 0.0}]
+
+
+def _loan_to_value(base_cfg: dict, cash_out: float) -> Optional[float]:
+    """The loan-to-value after a refinance. None without a home: there is
+    nothing to measure the loan against, which is not a ratio of 0."""
+    if not owns_home(base_cfg):
+        return None
+    return (mortgage_owed(base_cfg) + cash_out) / base_cfg["property"]["house_value"]
+
+
+def _join_label(*parts: Optional[str]) -> str:
+    return " | ".join(part for part in parts if part is not None)
 
 
 def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOverlay]:
@@ -290,10 +335,9 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
     Returns list of ScenarioOverlay objects, each representing one decision combo.
     """
     if anchors is None:
-        anchors = discover_anchors(base_cfg)
+        anchors = _discover_plans(base_cfg)
     
-    house_value = base_cfg['property']['house_value']
-    orig_mortgage = base_cfg['property']['mortgage_balance']
+    mortgages, refinances = _loan_plans(base_cfg, anchors)
     
     members = base_cfg['family']['members']
     primary = next(m for m in members if m['role'] == 'primary')
@@ -306,7 +350,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
     }
     refi_levels = [
         (_refi_abbrevs.get(r['id'], r['label']), r['cash_out'])
-        for r in anchors['refinance']
+        for r in refinances
     ]
     
     # Income scenarios from discover_anchors
@@ -318,7 +362,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
     # Mortgage scenarios from discover_anchors
     mortgage_scenarios = [
         (m['id'], m['label'], m['rate'])
-        for m in anchors['mortgage']
+        for m in mortgages
     ]
     
     # SM and DL options from discover_anchors
@@ -356,7 +400,10 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
                             deposit_label = (
                                 f" | +Deposit:{deposit_product.get('label', deposit_product['id'])}"
                                 if deposit_product is not None else "")
-                            label = f"{inc_label} | {mort_label} | {refi_label} | {'+SM' if use_readvanceable else 'no SM'} | {'+DL' if deduct_later else 'no DL'}{deposit_label}"
+                            label = _join_label(
+                                inc_label, mort_label, refi_label,
+                                '+SM' if use_readvanceable else 'no SM',
+                                '+DL' if deduct_later else 'no DL') + deposit_label
 
                             overlays.append(ScenarioOverlay(
                                 label=label,
@@ -366,7 +413,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
                                 mortgage_rate=mort_rate,
                                 use_readvanceable=use_readvanceable,
                                 deduct_later=deduct_later,
-                                ltv=(orig_mortgage + cash_out) / house_value if house_value > 0 else 0,
+                                ltv=_loan_to_value(base_cfg, cash_out),
                                 # issue #655: refi_levels are exploratory sweep
                                 # points, not a specific declared refinance
                                 # option -- DP#13 placeholder fallback.
@@ -400,7 +447,10 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
                 for mort_id, mort_label, mort_rate in mortgage_scenarios[:1]:
                     for use_readvanceable in sm_options:
                         for deduct_later in deduct_later_options:
-                            label = f"{inc_label} | {mort_label} | {refi_label} | {resp_label} | {'+SM' if use_readvanceable else 'no SM'} | {'+DL' if deduct_later else 'no DL'}"
+                            label = _join_label(
+                                inc_label, mort_label, refi_label, resp_label,
+                                '+SM' if use_readvanceable else 'no SM',
+                                '+DL' if deduct_later else 'no DL')
                             overlays.append(ScenarioOverlay(
                                 label=label,
                                 cash_out=cash_out,
@@ -410,7 +460,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
                                 mortgage_rate=mort_rate,
                                 use_readvanceable=use_readvanceable,
                                 deduct_later=deduct_later,
-                                ltv=(orig_mortgage + cash_out) / house_value if house_value > 0 else 0,
+                                ltv=_loan_to_value(base_cfg, cash_out),
                                 refinance_amortization_years=refinance_amortization_fallback(base_cfg),
                             ))
     
@@ -424,14 +474,10 @@ def build_all_overlays(base_cfg: dict, anchors: dict) -> List[Dict]:
         overlay: ScenarioOverlay
         strategy_alloc: dict with allocation percentages
     """
-    house_value = base_cfg["property"]["house_value"]
-    orig_mortgage = base_cfg["property"]["mortgage_balance"]
-
     combinations = []
 
     income_list = anchors.get("income", [])
-    mortgage_list = anchors.get("mortgage", [])
-    refinance_list = anchors.get("refinance", [])
+    mortgage_list, refinance_list = _loan_plans(base_cfg, anchors)
     strategy_list = anchors.get("strategy", [])
     sm_options = anchors.get("sm_options", [False])
     dl_options = anchors.get("deduct_later_options", [False])
@@ -491,7 +537,7 @@ def build_all_overlays(base_cfg: dict, anchors: dict) -> List[Dict]:
                                     parts.append(f"RESP {resp_action}")
                                 if sweep_retirement:
                                     parts.append(f"Retire @ {ret_age}")
-                                label = " | ".join(parts)
+                                label = _join_label(*parts)
 
                                 overlay = ScenarioOverlay(
                                     label=label,
@@ -503,10 +549,7 @@ def build_all_overlays(base_cfg: dict, anchors: dict) -> List[Dict]:
                                     use_readvanceable=use_sm,
                                     deduct_later=deduct_later,
                                     retirement_age=overlay_ret_age,
-                                    ltv=(
-                                        (orig_mortgage + refi.get("cash_out", 0.0))
-                                        / house_value
-                                    ),
+                                    ltv=_loan_to_value(base_cfg, refi.get("cash_out", 0.0)),
                                     refinance_amortization_years=refinance_amortization_fallback(base_cfg),
                                 )
 
@@ -1242,8 +1285,7 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
                         deduct_later=deduct_later,
                         **refinance,
                     ), strategy_alloc=sd, objective=objective)
-                    row['ltv'] = ((config.mortgage_balance + row['cash_out'])
-                                  / config.house_value)
+                    row['ltv'] = _loan_to_value(base_cfg, row['cash_out'])
                     return row
 
                 current.append(evaluate_plan("Current mortgage"))
@@ -1375,6 +1417,22 @@ def print_discovery(anchors: dict, cfg: dict = None):
             print(line)
 
 
+def _print_plans_not_offered(cfg: dict) -> None:
+    """Name each option the document declares that needs a home the household
+    doesn't own, so that none disappears without a word."""
+    prop = cfg["property"]
+    declared = [("Refinance", "there is no home to refinance",
+                 [o["label"] for o in cfg.get("scenarios", {}).get("refinance", [])]),
+                ("Mortgage structure", "there is no home to secure it",
+                 [o["label"] for o in prop.get("structure_options", [])])]
+    if mortgage_owed(cfg) == 0:
+        declared.append(("Renewal", "there is no mortgage to renew",
+                         [o["name"] for o in prop.get("renewal_options", [])]))
+    for kind, reason, labels in declared:
+        if labels:
+            print(f"  ⛔ {kind} options not offered, because {reason}: {', '.join(labels)}")
+
+
 # ──────────────────────────────────────────────────────
 # Main
 # ──────────────────────────────────────────────────────
@@ -1443,12 +1501,24 @@ def main():
     objective = resolve_objective(None, base_cfg)
 
     # ── 2. Discover anchors ──
-    anchors = discover_anchors(base_cfg, force_retirement_ages=args.retirement_ages)
+    anchors = _discover_plans(base_cfg, force_retirement_ages=args.retirement_ages)
 
     print("\n🏠  SIMULATE — discover → simulate → rank")
     print(f"   Input: {args.input}")
 
-    print_discovery(anchors, base_cfg)
+    has_home = owns_home(base_cfg)
+    owed = mortgage_owed(base_cfg)
+    if not has_home and owed > 0 and not base_cfg.get("properties"):
+        raise SystemExit(
+            f"The document declares a ${owed:,.0f} mortgage, but the household owns no "
+            f"property that could secure it. Add the property, or remove the mortgage.")
+    if has_home:
+        print_discovery(anchors, base_cfg)
+    else:
+        # Nothing here narrows a refinance sweep, because there is none to run.
+        print_discovery({**anchors, "refinance": [], "mortgage_structure": [],
+                         "mortgage": anchors["mortgage"] if owed > 0 else []})
+        _print_plans_not_offered(base_cfg)
 
     # ── 3. Report primary/spouse incomes and marginal rates ──
     brackets = default_tax_provider().get_combined_brackets()
@@ -1461,8 +1531,6 @@ def main():
     a_mtr = marginal_rate(a_income, brackets)
 
     house = base_cfg["property"]
-    house_value = house["house_value"]
-    orig_mortgage = house["mortgage_balance"]
     # issue #663/DP#32: "no HELOC" is a first-class state, not a missing key.
     # A contract with no kind=heloc liability has no margin_available key at
     # all (input_contract.py deliberately omits it -- writing 0 would be the
@@ -1480,15 +1548,23 @@ def main():
         + spouse.get("tfsa_room_accumulated", 0)
     )
     min_cashout = max(0, total_registered - orig_margin)
-    min_ltv = (orig_mortgage + min_cashout) / house_value if house_value > 0 else 0
 
     print(f"  📋 SITUATION")
     print(f"     Primary:  ${n_income:,.0f} → {n_mtr:.1%} MTR")
     print(f"     Spouse:   ${a_income:,.0f} → {a_mtr:.1%} MTR")
     print(f"     Gap:      {(n_mtr - a_mtr) * 100:.1f}pp")
-    print(f"     House:    ${house_value:,.0f} | Mortgage: ${orig_mortgage:,.0f} | LTV: {orig_mortgage / house_value:.1%}")
+    if has_home:
+        print(f"     House:    ${house['house_value']:,.0f} | Mortgage: ${owed:,.0f} | LTV: {_loan_to_value(base_cfg, 0):.1%}")
+        if "mortgage_rate" not in house and (args.optimize or "renewal_options" not in house):
+            print(f"     New loan: priced at {SimulationConfig.mortgage_rate:.2%}, a placeholder, "
+                  f"because the document declares no rate for one.")
+    else:
+        from output_plugins import no_home_statement
+        print(f"     Home:     {no_home_statement(base_cfg)}")
     if has_heloc:
-        heloc_rate = base_cfg["property"]["mortgage_rate"]
+        min_ltv = _loan_to_value(base_cfg, min_cashout)
+        heloc_rate = (house["mortgage_rate"] if "mortgage_rate" in house
+                      else resolve_heloc_rate(base_cfg))
         print(f"     Margin:   ${orig_margin:,.0f} | Registered Room: ${total_registered:,.0f}")
         print(f"     Room Gap: ${total_registered - orig_margin:,.0f} → Min LTV for full registered: {min_ltv:.1%}")
         print(f"     After-tax HELOC: {heloc_rate:.2%} × (1-{n_mtr:.1%}) = {heloc_rate * (1 - n_mtr):.2%}")
@@ -1497,7 +1573,11 @@ def main():
         print(f"     Smith Manoeuvre unavailable: no readvanceable line on this contract.")
 
     # ── 4. Scipy optimization OR grid enumeration ──
-    if args.optimize:
+    if args.optimize and not has_home:
+        print("\n  🔍 --optimize searches for the best loan-to-value. This household doesn't own "
+              "its home,\n     so there is nothing to search. Every plan it can follow is "
+              "ranked instead.")
+    if args.optimize and has_home:
         results, refused = run_scipy_optimization(base_cfg, anchors, objective)
         ranking = rank_results(results, objective)
         print_scipy_report(ranking, refused)
@@ -1520,11 +1600,12 @@ def main():
 
     # ── 6. Print the ranking ──
     print_results(ranking, title="SIMULATE — ALL COMBINATIONS", top_n=args.top_n,
-                  refused=refused)
+                  refused=refused, has_home=has_home)
 
     # ── 6b. Detailed analysis from enumerate_scenarios ──
     print_category_comparison(results)
-    print_optimal_refi_level(results)
+    if has_home:
+        print_optimal_refi_level(results)
     print_retirement_age_comparison(results)
     if any(r.get('resp_cash_out', 0) > 0 for r in results):
         print_resp_cashout_analysis(results, base_cfg, n_mtr)
@@ -1535,7 +1616,11 @@ def main():
 
     # ── 7b. Optional: mortgage-rate sensitivity sweep (issue #548) ──
     if args.mortgage_sensitivity:
-        run_mortgage_sensitivity(base_cfg, ranking)
+        if has_home or owed > 0:
+            run_mortgage_sensitivity(base_cfg, ranking)
+        else:
+            print("\n  🏦 --mortgage-sensitivity has no rate to vary: this household has no "
+                  "mortgage and\n     no home to borrow against.")
 
     # ── 8. Monte Carlo (explicit or automatic for SM recommendation) ──
     mc_paths = args.mc

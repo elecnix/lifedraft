@@ -240,11 +240,13 @@ class TestExistingReportsStillBuild(unittest.TestCase):
 
     def test_household_without_a_property_still_renders(self):
         """No declared property is a REAL absence -- a renter -- not an unread
-        field, so it renders $0 and must not fail."""
+        field, so the report renders and says so. It shows no home worth $0
+        (#595)."""
         cfg = _cfg()
         del cfg['property']
         out = _render(OutputFormat.TEXT, [_result()], cfg)
-        self.assertIn('House $0', out)
+        self.assertIn("The household doesn't own its home.", out)
+        self.assertNotIn('House $', out)
 
 
 if __name__ == '__main__':
