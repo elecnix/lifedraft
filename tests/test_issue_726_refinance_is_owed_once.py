@@ -201,11 +201,16 @@ def test_borrowing_to_invest_draws_the_amount_asked(runs, monkeypatch, tmp_path)
 
 
 def test_the_continuous_search_draws_nothing_from_the_line(runs):
-    ScipyOptimizer(SimulationConfig.from_dict(_household())).optimize(
+    """The search starts at a loan of 30% of the home's value, and doesn't move
+    when the household already owes more (#637). This one owes 15%."""
+    owed = 100_000
+    cfg = _household()
+    cfg["property"]["mortgage_balance"] = owed
+    ScipyOptimizer(SimulationConfig.from_dict(cfg)).optimize(
         strategies=[STRATEGY_BALANCED], refinance_amortization_years=25)
-    assert any(mortgage > _MORTGAGE + 1 for mortgage, _ in runs.debts)
+    assert any(mortgage > owed + 1 for mortgage, _ in runs.debts)
     for run in runs:
-        assert run["invested"] == pytest.approx(run["mortgage"] - _MORTGAGE, abs=0.01)
+        assert run["invested"] == pytest.approx(run["mortgage"] - owed, abs=0.01)
     assert {line for _, line in runs.debts} == {0.0}
 
 
