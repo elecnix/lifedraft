@@ -420,26 +420,6 @@ def adult_fhsa_slot(canada: dict, index: int) -> dict:
     return {'balance': 0.0, 'room': 0.0, 'lifetime_used': 0.0, 'lifetime_limit': _limit}
 
 
-def adult_fhsa_total(canada: dict) -> float:
-    """Household FHSA fair-market value summed over the per-adult store --
-    byte-for-byte the old single ``fhsa_balance`` for a one-owner household."""
-    return sum(e.get('balance', 0.0) for e in canada.get('adult_fhsa', {}).values())
-
-
-def adult_fhsa_capacity(canada: dict) -> float:
-    """What the household can still put in its FHSAs this year (issue #588).
-
-    Each owner can take the smaller of their own room and what is left of their
-    own lifetime limit, and those amounts are added. The order matters: the
-    smaller of the two household totals is too high when one owner has room but
-    no lifetime amount left. This is the only place that computes it. The
-    ``fhsa`` rule then fills the owners in order, each to the same figure."""
-    _limit = _canada_fhsa_limits()[2]
-    return sum(min(max(0.0, e.get('room', 0.0)),
-                   max(0.0, e.get('lifetime_limit', _limit) - e.get('lifetime_used', 0.0)))
-               for e in canada.get('adult_fhsa', {}).values())
-
-
 def adult_fhsa_active(canada: dict) -> bool:
     """Whether ANY adult holds an FHSA (a balance or unused room) -- the
     per-adult form of the old ``fhsa_room > 0 or fhsa_balance > 0`` probe."""
@@ -503,16 +483,6 @@ def rebuild_adult_fhsa(prior_adult_fhsa: dict, *, balance: float, room: float,
             'lifetime_used': lifetime_used, 'lifetime_limit': lifetime_limit,
         }
     return new_store
-
-
-def adult_lira_total(canada: dict) -> float:
-    """Household LIRA balance summed over the per-adult store."""
-    return sum(e.get('balance', 0.0) for e in canada.get('adult_lira', {}).values())
-
-
-def adult_lif_total(canada: dict) -> float:
-    """Household LIF balance summed over the per-adult store."""
-    return sum(e.get('balance', 0.0) for e in canada.get('adult_lif', {}).values())
 
 
 def adult_lira_slot(canada: dict, index: int) -> dict:

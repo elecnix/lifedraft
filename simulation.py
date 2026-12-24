@@ -60,6 +60,7 @@ from scenario_overlay import ScenarioOverlay, build_overlay_config
 from loan_prepayment import (
     carve_from_savings, check_loan_prepayments_runnable, mortgage_lump_sums,
 )
+from owned_accounts import Group, Kind, OwnedAccounts
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #681: the trajectory invariants are LIBRARY code, asserted from the
@@ -1574,7 +1575,6 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     )
     from canada_state_accessors import (
         adult_rrsp_slot, adult_tfsa_slot,
-        adult_fhsa_capacity,
     )
 
     cfg = ctx.config
@@ -1950,7 +1950,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         ]
 
     # ── Build FamilyState for strategy engine ──
-    _fhsa_capacity = adult_fhsa_capacity(_canada) if ctx.has_fhsa else 0
+    _fhsa_capacity = (OwnedAccounts.from_state(state, cfg).capacity(Group.COUPLE, Kind.FHSA)
+                      if ctx.has_fhsa else 0)
     family_state = FamilyState(
         primary_income=primary_income,
         spouse_income=spouse_income,
@@ -2647,9 +2648,7 @@ class FamilySimulation:
         # does not second-guess the zero -- and warnings.warn is a hard test
         # failure under this repo's filterwarnings=["error"] pytest config,
         # which would make it identical to a raise for every caller.
-        from canada_state_accessors import adult_fhsa_capacity
-        _canada = self._state.jurisdiction_state.get('canada', {})
-        if (adult_fhsa_capacity(_canada) > 0
+        if (OwnedAccounts.from_state(self._state, self.config).capacity(Group.COUPLE, Kind.FHSA) > 0
                 and self.strategy.fhsa_pct <= 0):
             logger.warning(
                 "This household declares FHSA contribution room "
@@ -2956,7 +2955,6 @@ class FamilySimulation:
         from canada_state_accessors import (
             adult_rrsp_slot,
             adult_tfsa_slot,
-            adult_fhsa_capacity,
         )
         from strategy import StrategyEngine
         
@@ -3212,7 +3210,8 @@ class FamilySimulation:
             # the year. The year-0 cash, the FHSA pass and the twelve months
             # below all draw on this one budget.
             _canada = state.jurisdiction_state.get('canada', {})
-            _fhsa_capacity = adult_fhsa_capacity(_canada) if self.has_fhsa else 0
+            _fhsa_capacity = (OwnedAccounts.from_state(state, cfg).capacity(Group.COUPLE, Kind.FHSA)
+                              if self.has_fhsa else 0)
             room_state = FamilyState(
                 primary_income=primary_income,
                 spouse_income=spouse_income,

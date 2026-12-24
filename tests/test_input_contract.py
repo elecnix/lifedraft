@@ -537,8 +537,7 @@ class AccountKindCoverageTest(unittest.TestCase):
         $12,000 fhsa must land in SimState's opening Canada balances, not
         vanish."""
         from simulation_state import SimState
-        from canada_state_accessors import adult_fhsa_total
-
+        from owned_accounts import Group, Kind, OwnedAccounts
         from canada_state_accessors import adult_rrsp_slot
 
         legacy = ic.to_internal_config(self.doc)
@@ -552,7 +551,7 @@ class AccountKindCoverageTest(unittest.TestCase):
         spousal_rrsp = sum(e.get("spousal_as_annuitant", 0)
                            for e in canada["adult_rrsp"].values())
         self.assertEqual(spousal_rrsp, 60000)
-        self.assertEqual(adult_fhsa_total(canada), 12000)
+        self.assertEqual(OwnedAccounts.from_state(state, cfg).total(Group.COUPLE, Kind.FHSA), 12000)
 
     def test_dollar_for_dollar_balance_conservation_into_simstate(self):
         """Money-conservation invariant (#574/#647): every dollar declared

@@ -24,13 +24,14 @@ to a single entry, so the golden invariant is byte-identical (guarded
 separately by test_golden_trajectory_581).
 """
 from countries.canada.adapter import CanadaAdapter
+from owned_accounts import Group, Kind, OwnedAccounts
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from simulation_state import (
-    _host_account_balance, _carve_from_canada,
+    SimState, _host_account_balance, _carve_from_canada,
 )
 from canada_state_accessors import (
-    adult_fhsa_slot, adult_fhsa_total, adult_fhsa_active, adult_lira_total, adult_lif_total, adult_lira_slot, adult_lif_slot, rebuild_adult_lira, rebuild_adult_lif, _default_canada_state,
+    adult_fhsa_slot, adult_fhsa_active, adult_lira_slot, adult_lif_slot, rebuild_adult_lira, rebuild_adult_lif, _default_canada_state,
 )
 
 def _base(members, *, investment_return=0.0, projection_years=1, lira=None):
@@ -67,6 +68,12 @@ def _dual_fhsa():
     ], investment_return=0.10)
 
 
+def _total(canada, kind):
+    state = SimState(jurisdiction_state={'canada': canada})
+    config = SimulationConfig(family_members=[{'role': 'primary'}, {'role': 'spouse'}])
+    return OwnedAccounts.from_state(state, config).total(Group.COUPLE, kind)
+
+
 # ── storage shape ──────────────────────────────────────────────────────────
 
 def test_fhsa_store_is_keyed_by_entity_id_in_adult_order():
@@ -74,7 +81,7 @@ def test_fhsa_store_is_keyed_by_entity_id_in_adult_order():
 
 
 def test_fhsa_total_equals_the_two_owners_sum():
-    assert adult_fhsa_total(_canada_state(_dual_fhsa())) == 20_000 + 30_000
+    assert _total(_canada_state(_dual_fhsa()), Kind.FHSA) == 20_000 + 30_000
 
 
 def test_fhsa_slot_zero_and_one_carry_each_owner_balance_and_room():
@@ -131,11 +138,11 @@ def test_lira_and_lif_seed_a_single_primary_keyed_slot():
          {'role': 'spouse', 'birth_year': 1960, 'gross_income': 0}],
         lira={'balance': 100_000, 'birth_year': 1960, 'jurisdiction': 'federal'}))
     assert list(st['adult_lira'].keys()) == ['primary']
-    assert adult_lira_total(st) == 100_000
+    assert _total(st, Kind.LIRA) == 100_000
     assert adult_lira_slot(st, 0)['birth_year'] == 1960
     # LIF is empty until the age-71 conversion; its slot still exists.
     assert list(st['adult_lif'].keys()) == ['primary']
-    assert adult_lif_total(st) == 0.0
+    assert _total(st, Kind.LIF) == 0.0
     assert adult_lif_slot(st, 0)['jurisdiction'] == 'federal'
 
 
