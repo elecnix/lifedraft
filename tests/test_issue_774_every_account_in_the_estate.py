@@ -1,7 +1,8 @@
 """Every account the household owns reaches its heirs (#774).
 
 The estate left out the emergency reserve, the FHSAs and a deposit product, though all
-three were in the household's total assets.
+three were in the household's total assets. The net benefit counted an FHSA without the
+tax due on it at death.
 
 The rule for an FHSA, "Death and FHSAs", Canada Revenue Agency: a surviving spouse can
 move it to an RRSP or a RRIF without tax. Any other heir is taxed on its whole value.
@@ -16,7 +17,9 @@ from pathlib import Path
 import pytest
 
 import input_contract
-from objective import compute_after_tax_estate, objective_cfg
+from objective import (
+    compute_after_tax_estate, compute_net_benefit, objective_cfg, terminal_registered_tax,
+)
 from model_fidelity import active_approximations
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
@@ -74,6 +77,8 @@ def test_a_reserve_is_worth_what_its_account_is_worth(kind):
     assert apart[0][-1].emergency_reserve_balance > 0
     assert compute_after_tax_estate(*apart).net_estate == pytest.approx(
         compute_after_tax_estate(*together).net_estate, abs=0.01)
+    assert compute_net_benefit(*apart) == pytest.approx(
+        compute_net_benefit(*together), abs=0.01)
 
 
 def test_a_reserve_still_held_after_fifty_years_reaches_the_heirs():
@@ -146,6 +151,15 @@ def test_an_fhsa_that_is_empty_at_the_start_follows_the_same_choice(rollover):
     doc = with_accounts(account('fhsa', 'p1', 0), account('fhsa', 'p2', 0), rollover=rollover)
     fraction = input_contract.to_internal_config(doc)['estate']['fhsa_rolled_fraction']
     assert fraction == (1.0 if rollover else 0.0)
+
+
+def test_the_net_benefit_counts_the_tax_on_an_fhsa():
+    results, cfg = ran(with_accounts(account('fhsa', 'p1', FHSA)))
+    without = ran(with_accounts())
+    tax = terminal_registered_tax(results, cfg)
+    assert 0 < tax < FHSA
+    assert compute_net_benefit(results, cfg) - compute_net_benefit(*without) == pytest.approx(
+        FHSA - tax, abs=0.01)
 
 
 def test_the_report_says_whose_tax_rate_prices_the_fhsa():

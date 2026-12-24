@@ -32,7 +32,7 @@ Usage:
 import math
 
 from tax_data import default_tax_provider
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 # DP#25 (issue #332): import from the canonical data/config layer, not the
 # simulation engine. YearResult and SimulationConfig are both defined in
@@ -206,7 +206,7 @@ def _net_benefit_estate(results: List[YearResult], cfg: Dict):
     and SM-sleeve legs from, or ``None`` when there is nothing to price
     (issue #290, DP#9).
 
-    Registered balances (own / spousal / spouse RRSP, LIF, LIRA) and the SM
+    Registered balances (own / spousal / spouse RRSP, LIF, LIRA, FHSA) and the SM
     sleeve are priced as the terminal deemed disposition (ITA s.146(8.8) /
     s.146.3(6) / s.70(5)) through the SAME ``compute_estate`` call
     ``max_after_tax_estate`` makes (``_estate_call_args``), honouring the
@@ -240,7 +240,11 @@ def _net_benefit_estate(results: List[YearResult], cfg: Dict):
             "Each owner's balance is taxed on that owner's own return; a "
             "YearResult carrying only the total cannot be split, and pricing it "
             "at $0 would be the silent tax-free RRSP of issue #290 (DP#32).")
-    registered_gross = per_owner_rrsp + final.lif_balance + final.lira_balance
+    # The reserve keeps the tax of the account it was set aside in (#774).
+    taxed_reserve = (final.emergency_reserve_balance
+                     if final.emergency_reserve_held_in in _TAXED_RESERVE_HOSTS else 0.0)
+    registered_gross = (per_owner_rrsp + final.lif_balance + final.lira_balance
+                        + final.primary_fhsa + final.spouse_fhsa + taxed_reserve)
     needs_estate = registered_gross > 0.0 or final.sm_investment_balance > 0.0
     if not needs_estate:
         return None
@@ -274,13 +278,6 @@ def _net_benefit_estate(results: List[YearResult], cfg: Dict):
     _precomputed = (cfg.get('_precomputed_estate_result')
                     if cfg.get('_precomputed_estate_for') is results
                     else None)
-    # This score counts an FHSA, and a reserve set aside in an RRSP or an FHSA,
-    # at face value. The estate taxes them (#774).
-    if (final.primary_fhsa + final.spouse_fhsa > 0.0
-            or final.emergency_reserve_held_in in _TAXED_RESERVE_HOSTS):
-        results = results[:-1] + [replace(
-            final, primary_fhsa=0.0, spouse_fhsa=0.0, emergency_reserve_balance=0.0)]
-        _precomputed = None
     if _precomputed is not None:
         return _precomputed
     return _compute_estate(**_estate_call_args(results, cfg))
