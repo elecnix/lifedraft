@@ -220,13 +220,13 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     # ── Federal 7-year carry-forward (ITA s.120.2, #747) ──
     # Recover a carried credit in a year regular tax exceeds the minimum amount,
-    # up to that excess; book this year's own surcharge as a fresh 7-year credit.
+    # up to that excess. This year's own surcharge is booked as a credit
+    # further down, once it is known how much of it was paid (#609).
     fed_room = max(0.0, federal_after_credits - tax['minimum_amount'])
-    fed_recovered, fed_closing = carry_forward_amt_credit(
-        ctx.amt_credit_opening, year, surcharge, fed_room,
+    fed_recovered, _ = carry_forward_amt_credit(
+        ctx.amt_credit_opening, year, 0.0, fed_room,
     )
     ws.amt_credit_recovered = fed_recovered
-    ws.amt_credit_closing = tuple(fed_closing)
 
     # ── Quebec impôt minimum de remplacement (TP-776.42, #747) ──
     # A separate provincial minimum tax (19%, own exemption), measured against
@@ -237,7 +237,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # them -- a conservative overstatement of the QC layer, never a fabrication.
     qc_surcharge = 0.0
     qc_recovered = 0.0
-    qc_closing = tuple(ctx.qc_imr_credit_opening)
+    qc_room = 0.0
     if province in ('quebec', 'qc'):
         regular_qc = quebec_tax(taxable_income, year, provider)
         imr = compute_quebec_imr(
@@ -247,13 +247,11 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         )
         qc_surcharge = imr['imr_surcharge']
         qc_room = max(0.0, regular_qc - imr['imr_minimum'])
-        qc_recovered, qc_closing_list = carry_forward_amt_credit(
-            ctx.qc_imr_credit_opening, year, qc_surcharge, qc_room,
+        qc_recovered, _ = carry_forward_amt_credit(
+            ctx.qc_imr_credit_opening, year, 0.0, qc_room,
         )
-        qc_closing = tuple(qc_closing_list)
     ws.qc_imr_surcharge = qc_surcharge
     ws.qc_imr_credit_recovered = qc_recovered
-    ws.qc_imr_credit_closing = qc_closing
 
     # ── Net cash effect on the non-registered pot ──
     # New minimum-tax surcharges (federal + QC) are charged to the non-reg pot
@@ -286,5 +284,19 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         refund = -net_charge
         ws.new_nonreg_bal += refund
         ws.new_nonreg_acb += refund
+
+    # ── Credits carried out ──
+    # Only tax that was paid comes back later (#609). Credits recovered this
+    # year count as payment. One charge covers both taxes, so when it is paid
+    # in part, each tax's credit is its surcharge times the share paid.
+    paid_share = 1.0 if not ws.amt_unfunded else 1.0 - ws.amt_unfunded / new_charge
+    ws.amt_credit_closing = tuple(carry_forward_amt_credit(
+        ctx.amt_credit_opening, year, surcharge * paid_share, fed_room,
+    )[1])
+    ws.qc_imr_credit_closing = (
+        tuple(carry_forward_amt_credit(
+            ctx.qc_imr_credit_opening, year, qc_surcharge * paid_share, qc_room,
+        )[1])
+        if province in ('quebec', 'qc') else tuple(ctx.qc_imr_credit_opening))
 
     return surcharge > 0 or qc_surcharge > 0 or recovered > 0
