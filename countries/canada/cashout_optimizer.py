@@ -31,6 +31,7 @@ Usage:
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
+from charge_limits import format_ltv
 from tax_calculator import (
     marginal_rate, tax_on_income,
 )
@@ -289,6 +290,7 @@ def compute_min_extraction(
     years: int = 10,
     explore_ltv_levels: bool = True,
     provider: 'TaxDataProvider' = None,
+    max_ltv: float | None = None,
 ) -> CashOutPlan:
     """Compute the minimum cash-out needed to fill registered accounts.
     
@@ -302,6 +304,8 @@ def compute_min_extraction(
         mortgage_rate: Current mortgage rate (from cfg if not provided)
         years: Projection period
         explore_ltv_levels: Whether to compute per-LTV comparisons
+        max_ltv: The largest loan-to-value the household can reach (its
+            ``property.ltv_max`` if not provided)
     
     Returns:
         CashOutPlan with complete optimization result
@@ -317,7 +321,8 @@ def compute_min_extraction(
     house_value = cfg['property']['house_value']
     current_mortgage = cfg['property']['mortgage_balance']
     margin_available = cfg['property'].get('margin_available', 0)
-    max_ltv = cfg['property'].get('ltv_max', 0.80)
+    if max_ltv is None:
+        max_ltv = cfg['property'].get('ltv_max', 0.80)
     if mortgage_rate is None:
         mortgage_rate = cfg['property']['mortgage_rate']
     
@@ -662,9 +667,9 @@ def print_cashout_report(plan: CashOutPlan) -> None:
     
     # Excess analysis
     if plan.excess_cashout > 0:
-        print(f"\n  ⚠️  EXCESS CASH-OUT AT 80% LTV")
+        print(f"\n  ⚠️  EXCESS CASH-OUT AT {format_ltv(plan.max_ltv)} LTV")
         print(f"  {'─' * 50}")
-        print(f"  80% LTV cash-out:         ${plan.house_value * plan.max_ltv - plan.current_mortgage:>12,.0f}")
+        print(f"  {format_ltv(plan.max_ltv) + ' LTV cash-out:':<26}${plan.house_value * plan.max_ltv - plan.current_mortgage:>12,.0f}")
         print(f"  Actually needed:          ${plan.cashout_required:>12,.0f}")
         print(f"  Excess (circular):       ${plan.excess_cashout:>12,.0f}")
         print(f"  Non-reg spread:           {plan.nonreg_spread:>11.2%}  (risky)")
