@@ -28,15 +28,24 @@ from rule_registry import RuleContext, YearWorkingState, rule
 logger = logging.getLogger(__name__)
 
 
-def _pot_gross_rate(ctx: 'RuleContext', kind: str, pot_total: float) -> float:
+def _pot_gross_rate(ctx: 'RuleContext', kind: str, pot_total: float,
+                    cash: float = 0.0) -> float:
     """Issue #823: the GROSS rate for one aggregate pot -- the balance-weighted
     blend of the per-account ``expected_return`` overrides declared on accounts
     of ``kind`` and the global ``ctx.investment_return`` for the rest of the pot.
 
+    The declared part is ``override_balance``, the flagged accounts' opening
+    balance, or all that is in the pot when that is less (issue #617). So the
+    rate always lies between the declared rates and the global one. The engine
+    keeps no balance per account (#293): money that leaves is taken from the
+    other accounts first, and money that comes back refills the declared part
+    first. ``cash`` is the part of a non_reg pot held in cash accounts,
+    which cannot declare a return (#498).
+
     No override declared for ``kind`` (or an empty pot) -> exactly
     ``ctx.investment_return`` (identity-preserving for the golden run). Split
     out of ``_blended_pot_rate`` by #291 so the non_reg rule can apply the same
-    blend as a shift of its after-tax rate; the arithmetic is unchanged.
+    blend as a shift of its after-tax rate.
     """
     if pot_total <= 0:
         return ctx.investment_return
@@ -47,9 +56,9 @@ def _pot_gross_rate(ctx: 'RuleContext', kind: str, pot_total: float) -> float:
         override_balance = entry.get('override_balance', 0.0)
         weighted_rate_sum = entry.get('weighted_rate_sum', 0.0)
         if override_balance > 0:
-            gross = (weighted_rate_sum
-                     + max(0.0, pot_total - override_balance) * ctx.investment_return
-                     ) / pot_total
+            held = min(override_balance, pot_total - cash)
+            gross = (weighted_rate_sum * (held / override_balance)
+                     + (pot_total - held) * ctx.investment_return) / pot_total
     return gross
 
 
@@ -234,8 +243,11 @@ def apply_non_reg_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.taxable_after_tax_rate = taxable_rate
     # #291/#823: the declared expected_return blend shifts the rate by exactly
     # (blended gross - global gross); absent -> (ir - ir) == 0.0.
-    pot_rate = taxable_rate + (_pot_gross_rate(ctx, 'non_reg', ws.new_nonreg_bal)
-                               - ctx.investment_return)
+    cash_share = ws.non_reg_cash_share
+    pot_rate = taxable_rate + (
+        _pot_gross_rate(ctx, 'non_reg', ws.new_nonreg_bal,
+                        cash=cash_share * ws.new_nonreg_bal)
+        - ctx.investment_return)
     # #291/#691: the declared MER comes out of total return (see docstring).
     # Absent -> None -> skipped; a declared 0.0 subtracts nothing.
     mer_rate = _pot_mer_rate(ctx, 'non_reg')
@@ -246,12 +258,12 @@ def apply_non_reg_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # instead of the portfolio's after-tax rate.
     #
     # The override and fee terms above are already spread over the WHOLE pot,
-    # cash included: the shift is ``override_balance x (er - ir) / pot``
-    # (``_pot_gross_rate``) and ``mer_rate`` is ``sum(balance x mer)`` over the
-    # opening total of every non_reg account (``_map_account_overrides``). A
-    # cash account declares neither (refused at the contract), so those terms
-    # are exactly the invested accounts' own extra return and fee, per pot
-    # dollar. The cash dollars therefore swap only ``taxable_rate`` for their
+    # cash included: the shift is ``override_balance x (er - ir) / pot``, limited
+    # to the invested part (``_pot_gross_rate``), and ``mer_rate`` is
+    # ``sum(balance x mer)`` over the opening total of every non_reg account
+    # (``_map_account_overrides``). A cash account declares neither (refused at
+    # the contract), so those terms are exactly the invested accounts' own extra
+    # return and fee, per pot dollar. The cash dollars therefore swap only ``taxable_rate`` for their
     # own rate, and each tranche earns its own:
     #
     #   pot x rate = (1 - s) x pot x taxable_rate + override gain - fee
@@ -261,7 +273,6 @@ def apply_non_reg_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # number, but it divides both terms by ``1 - s``, which is 0 for an all-cash
     # pot. No cash account -> share 0.0 -> exactly ``+ 0.0`` (golden no-op,
     # DP#13).
-    cash_share = ws.non_reg_cash_share
     cash_after_tax_rate = 0.0
     if cash_share:
         cash_after_tax_rate = (ctx.config.account_non_reg_cash['rate']

@@ -182,7 +182,9 @@ def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
       that declared an `expected_return`, plus the balance-weighted rate sum
       (`sum(balance * rate)`). The growth rule blends this into the pot at
       runtime: ``pot_rate = (weighted_rate_sum + (pot_total - override_balance)
-      * global) / pot_total``. Accounts without an override contribute at the
+      * global) / pot_total``. Once the pot, without its cash accounts, holds
+      less than ``override_balance``, both sums are scaled down to what is left
+      (#617). Accounts without an override contribute at the
       global rate (the default; preserves today's behaviour when no account
       declares one -- golden).
     - ``locked[kind]``: one entry per locked account of ``kind``, carrying its
