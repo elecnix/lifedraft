@@ -398,7 +398,8 @@ def map_household_budget(doc: Dict) -> Dict[str, Any]:
 _RESERVE_HOST_ACCOUNT_KINDS = frozenset({"rrsp", "tfsa", "fhsa", "non_reg"})
 
 
-def map_emergency_reserve(doc: Dict, spouse_id: Optional[str]) -> Dict[str, Any]:
+def map_emergency_reserve(doc: Dict, primary_id: str,
+                          spouse_id: Optional[str]) -> Dict[str, Any]:
     """``assumptions.emergency_reserve`` -> the internal reserve policy
     (issue #688).
 
@@ -473,12 +474,27 @@ def map_emergency_reserve(doc: Dict, spouse_id: Optional[str]) -> Dict[str, Any]
                     f"for money outside every declared account. Declared "
                     f"accounts: {declared}. (#502, DP#32)"
                 )
+            # The projection sets money aside only in an account of the couple. In
+            # a child's or another adult's, it came out of the primary's (#602).
+            owner = hosts[0]["owner"]
+            shares = _owner_shares(owner)
+            couple_owns = {pid: shares[pid] for pid in (primary_id, spouse_id)
+                           if shares.get(pid, 0.0) > 0}
+            if not couple_owns:
+                raise ContractAdaptationError(
+                    f"assumptions.emergency_reserve.held_in names the account "
+                    f"{held_in_id!r}, which belongs to "
+                    f"{' and '.join(repr(pid) for pid in shares)}. The reserve pays the "
+                    f"couple's own costs, so it can only be set aside in an account of "
+                    f"the couple. Choose one of theirs, or `held_in: null` when the "
+                    f"money is in none of the declared accounts.")
             # Each adult has their own TFSA, RRSP and FHSA (#643, #602). The
             # reserve comes out of the one that belongs to the account's owner.
-            if held_in_kind != "non_reg" and hosts[0].get("owner") == spouse_id:
+            if held_in_kind != "non_reg" and owner == spouse_id:
                 held_in_kind += "_spouse"
-            if spouse_id is not None:
-                primary_share = 1.0 - _owner_shares(hosts[0]["owner"]).get(spouse_id, 0.0)
+            # Someone else's part of a joint account is pooled with the couple's
+            # (#602, N7), so the couple's own shares split the interest.
+            primary_share = couple_owns.get(primary_id, 0.0) / sum(couple_owns.values())
         reserve_out = {
             "target_months": reserve_cfg["target_months"],   # schema-required
             "rate": reserve_cfg["rate"],                     # schema-required
