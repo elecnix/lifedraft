@@ -404,6 +404,12 @@ class YearResult:
     # balance delivers when liquidated for the slice, after tax. 0.0 when
     # nothing was left to liquidate.
     rrif_slice_covered: float = 0.0
+    # Issue #601: the cash forced out by the RRIF and LIF minimums, and where it
+    # went. ``forced_rrif_withdrawal + lif_withdrawal`` equals the other three.
+    forced_rrif_withdrawal: float = 0.0
+    forced_withdrawal_tax: float = 0.0
+    forced_withdrawal_to_spending: float = 0.0
+    forced_withdrawal_reinvested: float = 0.0
     retirement_income: float = 0.0    # CPP + OAS + pension + drawdown (total)
     employment_income: float = 0.0    # Family employment income (post-retirement stop)
     # Issue #758: True when any member is past retirement_age this year (the

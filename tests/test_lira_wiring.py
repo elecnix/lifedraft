@@ -136,7 +136,7 @@ class TestLIRAGrowth:
             state=state,
             year=2026,
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config,
                 investment_return=0.07,
                 primary_marginal_rate=0.40,
@@ -156,7 +156,7 @@ class TestLIRAGrowth:
             state=state,
             year=2026,
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config,
                 investment_return=0.07,
                 primary_marginal_rate=0.40,
@@ -181,7 +181,7 @@ class TestLIRAConversionToLIF:
             state=state,
             year=2021,  # Year they turn 71
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config,
                 investment_return=0.07,
                 primary_marginal_rate=0.40,
@@ -208,7 +208,7 @@ class TestLIRAConversionToLIF:
             state=state,
             year=2021,
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config,
                 investment_return=0.07,
                 primary_marginal_rate=0.40,
@@ -228,7 +228,7 @@ class TestLIRAConversionToLIF:
             state=state,
             year=2026,  # Age 47, well before 71
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config,
                 investment_return=0.07,
                 primary_marginal_rate=0.40,
@@ -257,7 +257,7 @@ class TestLIFWithdrawals:
             state=state,
             year=2026,
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config,
                 investment_return=0.07,
                 primary_marginal_rate=0.40,
@@ -280,7 +280,7 @@ class TestLIFWithdrawals:
             state=state,
             year=2026,
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config,
                 investment_return=0.07,
                 primary_marginal_rate=0.40,
@@ -328,7 +328,7 @@ class TestLIRANoEffectWhenAbsent:
             }},
         )
 
-        allocs = {'_primary_income': 130000, '_annual_savings': 0, 'primary_rrsp': 5000}
+        allocs = {'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0, 'primary_rrsp': 5000}
         result_no_lira, _ = simulate_year_pure(
             state=state_no_lira,
             year=2026,
@@ -362,7 +362,7 @@ class TestYearResultLIRAFields:
             state=state,
             year=2026,
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config, investment_return=0.07,
                 primary_marginal_rate=0.40,
             ),
@@ -378,7 +378,7 @@ class TestYearResultLIRAFields:
             state=state,
             year=2026,
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config, investment_return=0.07,
                 primary_marginal_rate=0.40,
             ),
@@ -398,7 +398,7 @@ class TestYearResultLIRAFields:
             state=state,
             year=2021,
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config, investment_return=0.07,
                 primary_marginal_rate=0.40,
             ),

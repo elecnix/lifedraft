@@ -191,6 +191,9 @@ RUN_PATH_INVARIANTS: tuple = (
     # to pay (that is a reported outcome, not a breach) -- it refuses a
     # bookkeeping that loses track of the interest dollars (DP#32).
     'heloc_interest_fully_accounted',
+    # Issue #601: the LIF minimum left its account and arrived nowhere, on every
+    # run, and nothing noticed. No correct run can lose forced cash.
+    'forced_withdrawals_accounted',
 )
 
 
@@ -634,6 +637,29 @@ def check_rrif_minimum(results, ctx):
                     f'< statutory minimum {expected_min:.2f}',
                     r.drawdown_taxable))
         prev = r
+    return violations
+
+
+@invariant('forced_withdrawals_accounted')
+def check_forced_withdrawals_accounted(results, ctx):
+    """Every dollar forced out of a RRIF or a LIF is taxed, spent or reinvested.
+
+    The LIF minimum once left its account and arrived nowhere (#601). The
+    reinvested part is read from the non-registered balance, not from the plan.
+    """
+    start_year = ctx.get('start_year', 0)
+    tol = ctx.get('tolerance', 1.0)
+    violations = []
+    for i, r in enumerate(results):
+        forced = r.forced_rrif_withdrawal + r.lif_withdrawal
+        arrived = (r.forced_withdrawal_tax + r.forced_withdrawal_to_spending
+                   + r.forced_withdrawal_reinvested)
+        if abs(forced - arrived) > tol:
+            violations.append(Violation(
+                start_year + i,
+                f'{forced:.2f} was forced out of the RRIF and LIF, but '
+                f'{arrived:.2f} was taxed, spent or reinvested',
+                forced - arrived))
     return violations
 
 

@@ -476,7 +476,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=lira_state,
             year=2020,
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config, investment_return=0.06, primary_marginal_rate=0.40
             ),
         )
@@ -485,7 +485,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=lira_state_2020,
             year=2021,
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config, investment_return=0.06, primary_marginal_rate=0.40
             ),
         )
@@ -494,7 +494,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=converted_state,
             year=2022,
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config, investment_return=0.06, primary_marginal_rate=0.40
             ),
         )
@@ -541,7 +541,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=fhsa_state,
             year=0,
             inputs=_build_year_inputs(
-                allocations={'_primary_income': 130000, '_annual_savings': 0},
+                allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=_make_config(), investment_return=0.06,
                 primary_marginal_rate=0.40,
                 fhsa_contribution=5_000, fhsa_annual_limit=8_000

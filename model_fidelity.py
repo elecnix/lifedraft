@@ -1814,3 +1814,25 @@ register(Approximation(
     issue='#137',
     applies=_deployment_lag_declared,
 ))
+
+
+def _couple_with_a_locked_in_account(ctx: FidelityContext) -> bool:
+    lira = ctx.cfg.get('lira')
+    return (isinstance(lira, dict) and 'balance' in lira and lira['balance'] > 0
+            and len(_adult_rrsp_members(ctx.cfg)) == 2)
+
+
+register(Approximation(
+    id='lif_taxed_as_the_first_adults',
+    summary=("Withdrawals from a LIF are taxed as the first adult's income, whoever "
+             "owns the account"),
+    biased_figure='retirement tax and OAS recovery, and every balance that follows from them',
+    direction=Direction.UNKNOWN,
+    detail=("The household holds one locked-in pot, which does not record its owner. "
+            "The forced minimum (rules_registered_plans._LIF_OWNER) and any further draw "
+            "are taxed on the first adult's brackets. When the other adult owns it, the "
+            "error can go either way: it depends on each adult's tax bracket and Old Age "
+            "Security recovery."),
+    issue='#602',
+    applies=_couple_with_a_locked_in_account,
+))

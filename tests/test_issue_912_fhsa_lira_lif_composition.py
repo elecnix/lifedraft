@@ -124,6 +124,7 @@ class TestPureFoldHonoursWhtDrag:
                        'primary_tfsa': 0, 'spouse_tfsa': 0, 'fhsa': 0,
                        'non_reg': 0, 'resp': 0,
                        '_primary_income': 130000, '_spouse_income': 50000,
+                       '_primary_taxable_income': 130000,
                        '_annual_savings': 0}
         result, _ = simulate_year_pure(
             state=state,
