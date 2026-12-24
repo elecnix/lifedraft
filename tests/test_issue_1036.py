@@ -328,6 +328,20 @@ class TestBorrowToInvestValidation(unittest.TestCase):
             self._load(doc)
         self.assertIn("over-limit", str(cm.exception).lower())
 
+    def test_amount_over_the_room_left_is_refused(self):
+        """#726: $80,000 of the $150,000 is drawn, so $70,000 is the most."""
+        doc = _mortgage_free_doc()
+        line = next(l for l in doc["liabilities"] if l["kind"] == "heloc")
+        line["balance"]["amount"] = 80_000
+        doc["decisions"]["borrow_to_invest"] = [_btv_option("btv_x", "Draw", 70_001)]
+        with self.assertRaises(contract_errors.ContractAdaptationError) as cm:
+            self._load(doc)
+        for amount in ("$70,001", "$150,000", "$80,000", "$70,000"):
+            self.assertIn(amount, str(cm.exception))
+
+        doc["decisions"]["borrow_to_invest"] = [_btv_option("btv_x", "Draw", 70_000)]
+        self._load(doc)
+
     def test_amount_zero_or_negative_is_refused(self):
         doc = _mortgage_free_doc()
         doc["decisions"]["borrow_to_invest"] = [
