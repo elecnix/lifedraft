@@ -111,6 +111,7 @@
     "optimizer.py": 23,
     "output_paths.py": 0,
     "output_plugins.py": 19,
+    "owned_accounts.py": 0,
     "process_pool.py": 0,
     "property_structure.py": 1,
     "provenance.py": 27,
@@ -154,7 +155,7 @@
     "sweep.py": 1,
     "tax_calculator.py": 6,
     "tax_data.py": 19,
-    "trajectory_invariants.py": 14,
+    "trajectory_invariants.py": 12,
     "transaction_costs.py": 0,
     "voi.py": 31,
     "year_result.py": 0
