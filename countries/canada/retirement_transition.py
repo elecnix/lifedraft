@@ -262,7 +262,7 @@ _DRAWDOWN_SOURCES: Dict[str, List[str]] = {
     'rrsp_bracket_fill': ['rrsp_balance', 'spousal_rrsp_balance', 'spouse_rrsp_balance'],
     'lif': ['lif_balance'],
     'lira': ['lira_balance'],
-    'fhsa': ['fhsa_balance'],
+    'fhsa': ['fhsa_balance', 'fhsa_spouse_balance'],
 }
 
 # Accounts whose withdrawals are taxable as ordinary income (RRSP/RRIF/LIF/LIRA).
@@ -290,8 +290,9 @@ _LIF_CAPPED_SOURCES = {'lif'}
 # primary/spouse attribution ``apply_retirement_drawdown`` already books into
 # ``spend_draw_primary_rrsp`` / ``spend_draw_spouse_rrsp``. The household's
 # single non-registered / LIF / LIRA balances are not tracked per member, so
-# they are attributed to the primary (the representative holder); TFSA/FHSA are
-# tax-free and carry no bracket, so their owner is immaterial. This map is only
+# they are attributed to the primary (the representative holder). A TFSA is
+# tax-free, so its owner is immaterial. So is an FHSA's, unless the caller asks
+# for its tax (``fhsa_taxable``, #691). This map is only
 # consulted in the per-member split mode; the pre-PR-4 single-schedule mode
 # routes every key to one 'household' owner.
 _KEY_OWNER: Dict[str, str] = {
@@ -301,6 +302,8 @@ _KEY_OWNER: Dict[str, str] = {
     'non_reg_balance': 'primary',
     'lif_balance': 'primary',
     'lira_balance': 'primary',
+    'fhsa_balance': 'primary',
+    'fhsa_spouse_balance': 'spouse',
 }
 
 
@@ -344,14 +347,17 @@ class DrawdownResult:
     # need. Equals the net need unless account balances ran out first (then
     # it is the amount actually deliverable, < net need).
     net_delivered: float = 0.0
-    # Issue #363 PR 2: the OAS 15% recovery tax (clawback) the taxable draw
-    # triggered above the threshold. The draw is grossed up to REPLACE it, so
+    # Issue #363 PR 2: the OAS 15% recovery tax (clawback) the caller still has
+    # to book: the year's, less what it had already booked (#691). The draw is grossed up to REPLACE it, so
     # ``net_delivered`` (after-income-tax proceeds) already includes this
     # amount and ``net_delivered - oas_clawback`` is the true spendable net.
     # The caller books it as reduced OAS income (single-count: the extra gross
     # drawn to cover it cancels against the OAS reduction in the cash-flow
     # identity). 0.0 when no OAS/threshold is supplied (clawback disabled).
     oas_clawback: float = 0.0
+    # Issue #691: the same recovery tax for each owner, keyed like
+    # ``taxable_by_owner``. A second draw needs each adult's own amount.
+    oas_clawback_by_owner: Dict[str, float] = None
     # Issue #754: the realized capital gain (proceeds - ACB, at 100%) crystallized
     # by disposing of non-registered assets this draw -- ``gross_non_reg_drawn x
     # gain_frac``, where ``gain_frac`` is the accrued-gain fraction of the pot at
@@ -363,6 +369,13 @@ class DrawdownResult:
     # re-deriving it from the bundled taxable total. 0.0 for a draw that touches
     # no non-reg, or a non-reg pot sitting at/below its ACB (gain_frac floored 0).
     realized_capital_gain: float = 0.0
+    # Issue #691: the realized loss (negative, at 100%) of a pot sold below its
+    # ACB. It lowers no tax here. A pot sells at one gain fraction, so a draw
+    # reports a gain or a loss, never both.
+    realized_capital_loss: float = 0.0
+    # Issue #691: the income tax on each balance key's draw. The OAS recovery
+    # tax is not in it: ``oas_clawback`` depends on the whole draw.
+    tax_by_balance: Dict[str, float] = None
     # Per-balance-key deltas to apply (negative = reduce balance).
     balance_deltas: Dict[str, float] = None
     # Issue #140: the includable dollars of this draw's non-reg taxable slice
@@ -384,6 +397,10 @@ class DrawdownResult:
             self.balance_deltas = {}
         if self.taxable_by_owner is None:
             self.taxable_by_owner = {}
+        if self.tax_by_balance is None:
+            self.tax_by_balance = {}
+        if self.oas_clawback_by_owner is None:
+            self.oas_clawback_by_owner = {}
 
 
 def _bracket_at(income: float, brackets: List[Dict]):
@@ -414,7 +431,7 @@ def _price_source_draw(running_income: float, inclusion: float,
 
     ``inclusion`` is the fraction of each gross dollar that is *taxable income*:
     ``1.0`` for RRSP/RRIF/LIF/LIRA, ``gain_frac·cg_inclusion`` for non-reg,
-    ``0.0`` for TFSA/FHSA. ``running_income`` is the taxable income the draw
+    ``0.0`` for a TFSA or an untaxed FHSA. ``running_income`` is the taxable income the draw
     stacks on top of (household CPP/pension plus whatever taxable draw has
     already been recognized this year).
 
@@ -514,7 +531,9 @@ def _draw_sources_to_net(net_target: float, drawdown_order: List[str],
                          owner_specs: Dict[str, Dict],
                          owner_of,
                          lif_max_withdrawal: Optional[float] = None,
-                         cg_loss_offset: float = 0.0) -> DrawdownResult:
+                         cg_loss_offset: float = 0.0,
+                         loss_frac: float = 0.0,
+                         fhsa_taxable: bool = False) -> DrawdownResult:
     """Fill ``net_target`` (after-income-tax) account by account — the pure
     per-source waterfall extracted from ``plan_drawdown_net`` so the OAS-clawback
     fixpoint can re-drive it with a grossed-up target (issue #363 PR 2). Returns
@@ -553,7 +572,7 @@ def _draw_sources_to_net(net_target: float, drawdown_order: List[str],
         keys = _DRAWDOWN_SOURCES.get(token)
         if not keys:
             continue
-        taxable = token in _TAXABLE_SOURCES
+        taxable = token in _TAXABLE_SOURCES or (fhsa_taxable and token == 'fhsa')
 
         # Issue #618/PR 4: per-owner headroom for a bracket-capped token. The
         # base the headroom fills against is that owner's already-recognized
@@ -611,8 +630,8 @@ def _draw_sources_to_net(net_target: float, drawdown_order: List[str],
             if available <= 0:
                 continue
             # Fraction of each gross dollar that is taxable income: fully
-            # taxable RRSP/RRIF/LIF/LIRA, the accrued-gain slice for non-reg,
-            # nothing for TFSA/FHSA.
+            # taxable RRSP/RRIF/LIF/LIRA (and FHSA, if asked), the accrued-gain
+            # slice for non-reg, nothing for TFSA.
             if taxable:
                 inclusion = 1.0
             elif key == 'non_reg_balance':
@@ -635,6 +654,8 @@ def _draw_sources_to_net(net_target: float, drawdown_order: List[str],
                                 if key == 'non_reg_balance' else 0.0))
             result.balance_deltas[key] = result.balance_deltas.get(key, 0.0) - take
             result.total_withdrawn += take
+            result.tax_by_balance[key] = (
+                result.tax_by_balance.get(key, 0.0) + take - net_delivered)
             taxable_added = take * inclusion
             # Issue #140: the lead tax-free slice _price_source_draw just
             # delivered must NOT be recognized as taxable income (it neither
@@ -653,6 +674,7 @@ def _draw_sources_to_net(net_target: float, drawdown_order: List[str],
             # at 0 by the caller, so a pot at/below ACB contributes nothing.
             if key == 'non_reg_balance':
                 result.realized_capital_gain += take * gain_frac
+                result.realized_capital_loss += take * loss_frac
             running_income[owner_key] += taxable_added
             taxable_by_owner[owner_key] += taxable_added
             remaining -= net_delivered
@@ -679,7 +701,9 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
                       oas_recovery_rate: float = OAS_RECOVERY_RATE,
                       per_member: Optional[Dict[str, Dict]] = None,
                       lif_max_withdrawal: Optional[float] = None,
-                      cg_loss_offset: float = 0.0) -> DrawdownResult:
+                      cg_loss_offset: float = 0.0,
+                      oas_taken_back: float = 0.0,
+                      fhsa_taxable: bool = False) -> DrawdownResult:
     """Withdraw to hit a NET (after-tax) spending target, per-source tax-aware.
 
     This is the only drawdown model (#579 — the old blended-rate ``gross``
@@ -687,7 +711,8 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
     deleted). It fills the *net* need account by account, grossing up
     **only** the taxable portion of each source:
 
-      - TFSA / FHSA: tax-free — $1 withdrawn delivers $1 net.
+      - TFSA, and FHSA unless ``fhsa_taxable``: tax-free — $1 withdrawn
+        delivers $1 net.
       - Non-registered: only the accrued-gain fraction is taxable (at
         ``cg_inclusion``), so $1 delivers ``1 − gain_frac·incl·rate`` net.
       - RRSP / RRIF / LIF / LIRA: fully taxable — $1 delivers ``1 − rate`` net.
@@ -718,7 +743,8 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
     ``net_need + clawback`` (see ``_MAX_CLAWBACK_ITERS`` for the contraction
     argument). ``DrawdownResult.net_delivered`` is the after-income-tax proceeds
     ``net_need + oas_clawback``; ``oas_clawback`` is the recovery tax the caller
-    books as reduced OAS income (single-count — the extra gross cancels the OAS
+    still has to book as reduced OAS income (single-count — the extra gross
+    cancels the OAS
     reduction in the cash-flow identity), and ``net_delivered - oas_clawback`` is
     the true spendable ``net_need``.
 
@@ -757,7 +783,9 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
     Args:
         net_need: after-tax spending shortfall to cover (>= 0).
         drawdown_order: ordered source tokens.
-        canada: jurisdiction_state['canada'] (read-only).
+        canada: jurisdiction_state['canada'] (read-only). It has no
+            ``fhsa_spouse_balance``: a caller that sells the second adult's FHSA
+            adds that key.
         non_reg_balance: current non-reg balance (top-level).
         non_reg_acb: non-reg adjusted cost base (for the taxable gain fraction).
         marginal_rate: DEPRECATED flat fallback (#579) — the retiree's marginal
@@ -794,13 +822,21 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
             year-versioned value, DP#20). Shared across spouses (the statutory
             threshold is per-person but identical each year).
         oas_recovery_rate: OAS recovery-tax rate (statutory 15%).
+        oas_taken_back: issue #691. The OAS recovery tax the caller has already
+            booked this year, for a second draw in the same year. Only the rest
+            is replaced and returned as ``oas_clawback``. 0.0 for the first draw.
+            ``oas_gross`` stays the full OAS, not reduced by this amount. A
+            second draw must also add the first one's ``taxable_by_owner`` to
+            ``other_taxable_income`` (and to ``bracket_fill_base``, if used).
+            Ignored when ``per_member`` is given: each spouse's dict has its own.
         per_member: issue #363 PR 4. ``None`` (default) prices the whole draw
             against ONE 'household' schedule (the pre-PR-4 behaviour, driven by
             the scalar ``other_taxable_income`` / ``oas_gross`` / ``bracket_*``
             args above). When supplied it is ``{'primary': {...}, 'spouse':
             {...}}`` where each spouse's dict carries its OWN
-            ``other_taxable_income``, ``oas_gross``, ``bracket_target`` and
-            ``bracket_fill_base``; the draw is then split across the two
+            ``other_taxable_income``, ``oas_gross``, ``bracket_target``,
+            ``bracket_fill_base`` and ``oas_taken_back``; the draw is then split
+            across the two
             spouses' separate bracket sets (see ``_KEY_OWNER``). The scalar args
             are ignored for the split's tax base when ``per_member`` is present.
         lif_max_withdrawal: issue #1002. The LIF statutory
@@ -832,6 +868,9 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
             not opting in) preserves the pre-#140 pricing byte-for-byte. Only
             the non-reg source is ever sheltered: a capital loss shelters
             capital gains, never ordinary RRSP/RRIF income.
+        fhsa_taxable: issue #691. True prices FHSA money as ordinary income of
+            its owner, as the law does when it doesn't buy a first home. False
+            keeps it tax-free, which the planned withdrawal still does (#598).
 
     Returns:
         DrawdownResult with gross/taxable withdrawn, per-key balance deltas, and
@@ -842,6 +881,7 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
     flat_rate = max(0.0, min(0.95, marginal_rate))
     gain_frac = ((non_reg_balance - non_reg_acb) / non_reg_balance
                  if non_reg_balance > 0 else 0.0)
+    loss_frac = min(0.0, gain_frac)
     gain_frac = max(0.0, min(1.0, gain_frac))
 
     # Issue #363 PR 4: resolve the owner schedule(s) the taxable draw prices
@@ -855,6 +895,7 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
             'oas_gross': oas_gross,
             'bracket_target': bracket_target,
             'bracket_fill_base': bracket_fill_base,
+            'oas_taken_back': oas_taken_back,
         }}
         def owner_of(key):
             return 'household'
@@ -865,10 +906,11 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
                 'oas_gross': spec.get('oas_gross', 0.0),
                 'bracket_target': spec.get('bracket_target'),
                 'bracket_fill_base': spec.get('bracket_fill_base'),
+                'oas_taken_back': spec.get('oas_taken_back', 0.0),
             }
             for owner, spec in per_member.items()
         }
-        # A key with no explicit owner (tax-free TFSA/FHSA) is immaterial to
+        # A key with no explicit owner (a tax-free TFSA) is immaterial to
         # tax; attribute it to any existing owner so its (zero-taxable) slice
         # has a stack to sit on. The primary always exists in the split.
         _default_owner = 'primary' if 'primary' in owner_specs else next(iter(owner_specs))
@@ -879,7 +921,8 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
         return _draw_sources_to_net(
             net_target, drawdown_order, canada, non_reg_balance,
             flat_rate, gain_frac, cg_inclusion, brackets,
-            owner_specs, owner_of, lif_max_withdrawal, cg_loss_offset)
+            owner_specs, owner_of, lif_max_withdrawal, cg_loss_offset, loss_frac,
+            fhsa_taxable)
 
     # No OAS to claw back (no owner has OAS, or the caller did not supply a
     # threshold): the draw is exactly the PR-1 progressive fill of net_need.
@@ -898,16 +941,18 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
     converged = False
     for _ in range(_MAX_CLAWBACK_ITERS):
         probe = _fill(net_need + clawback)
-        new_clawback = 0.0
+        by_owner = {}
         for owner, spec in owner_specs.items():
             og = spec['oas_gross']
             if og <= 0.0:
                 continue
             income = (spec['other_taxable_income'] + og
                       + probe.taxable_by_owner.get(owner, 0.0))
-            new_clawback += min(
+            owed = min(
                 og,
                 max(0.0, income - oas_clawback_threshold) * oas_recovery_rate)
+            by_owner[owner] = max(0.0, owed - spec['oas_taken_back'])
+        new_clawback = sum(by_owner.values())
         converged = abs(new_clawback - clawback) <= _CLAWBACK_TOL
         clawback = new_clawback
         if converged:
@@ -920,6 +965,7 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
 
     result = _fill(net_need + clawback)
     result.oas_clawback = clawback
+    result.oas_clawback_by_owner = by_owner
     return result
 
 
