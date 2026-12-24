@@ -18,6 +18,7 @@ import logging
 import math
 import os
 import re
+import subprocess
 import sys
 from types import SimpleNamespace
 
@@ -469,23 +470,60 @@ def test_search_scores_plans_as_the_engine_does(compare, searches):
             f"no search scored a plan at {score:,.2f}: {searched}")
 
 
+# A 40% fall in the third year of an otherwise steady 6%.
+_CRASH = json.dumps({"type": "stressed", "baseline_rate": 0.06, "crash_year": 2,
+                     "crash_pct": 0.4, "recovery_years": 0})
+
+
 def test_search_follows_the_declared_return(compare, searches):
-    """Two documents that differ only in the return they declare. One plan is
-    searched in both, and it has to score higher at 6% than at 3%. The winners
-    can be different plans, so comparing those would prove nothing."""
+    """Three documents that differ only in the return they declare. One plan is
+    searched in each, and a lower rate or a crash has to score below a steady
+    6%. The winners can be different plans, so comparing those would prove
+    nothing."""
     plan = "No Readvancing (Baseline)", False, False
     found = {}
-    for rate in (0.03, 0.06):
+    for name, returns in (("3%", _fixed(0.03)), ("a crash", _CRASH), ("6%", _fixed(0.06))):
         searches.clear()
-        compare("--optimize", mortgage=340_000, returns=_fixed(rate), **_LEVERED)
-        _shows(plan in searches, f"a search of {plan} at {rate:.0%}")
-        found[rate] = searches[plan]
-        _shows(math.isfinite(found[rate].score), f"a search at {rate:.0%} that did not fail")
-    low, high = found[0.03], found[0.06]
-    _shows(low.optimal_params == high.optimal_params, "one loan-to-value at both returns")
-    assert low.score < high.score, (
-        f"at a declared 3% and 6%, the same plan scores {low.score:,.2f} and "
-        f"{high.score:,.2f}")
+        compare("--optimize", mortgage=340_000, returns=returns, **_LEVERED)
+        _shows(plan in searches, f"a search of {plan} at {name}")
+        found[name] = searches[plan]
+        _shows(math.isfinite(found[name].score), f"a search at {name} that did not fail")
+    _shows(len({search.optimal_params["ltv"] for search in found.values()}) == 1,
+           "one loan-to-value under every return")
+    scores = {name: f"{search.score:,.2f}" for name, search in found.items()}
+    assert found["3%"].score < found["6%"].score, f"the same plan scores {scores}"
+    assert found["a crash"].score < found["6%"].score, f"the same plan scores {scores}"
+
+
+def test_search_never_assumes_a_return_nobody_declared():
+    """The input contract requires one, so only a direct caller can leave it
+    out. The search must refuse, not fall back to a rate of its own."""
+    household = input_contract.to_internal_config(_doc(mortgage=130_000, until_age=56))
+    anchors = discover_anchors(household)
+    del household["return_model"]
+    with pytest.raises(ValueError, match="return_model .* does not declare rate"):
+        simulate.run_scipy_optimization(household, anchors, OBJECTIVES["max_net_benefit"])
+
+
+def test_the_optimize_command_ranks_a_refinance(tmp_path):
+    """The command as a person runs it, in its own process, on a document that
+    declares a crash: whatever the search imports or parses has to work. A
+    search whose every evaluation fails stays at its 30% start, so the
+    refinance has to be another one."""
+    source, report = tmp_path / "input.json", tmp_path / "r.json"
+    source.write_text(json.dumps(_doc(mortgage=130_000, until_age=56, returns=_CRASH)))
+    done = subprocess.run(
+        [sys.executable, simulate.__file__, "--input", str(source), "--optimize",
+         "--json", str(report)],
+        cwd=tmp_path, env={**os.environ, "HOME": str(tmp_path)},
+        capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0, done.stderr[-2000:]
+    results = json.loads(report.read_text())["results"]
+    rank, refinance = next((n, r) for n, r in enumerate(results, 1)
+                           if "| Refinance to " in r["label"])
+    assert refinance["ltv"] == pytest.approx(0.80)
+    line = rf"^ +{rank} +{re.escape(refinance['label'][:50])}"
+    assert re.search(line, done.stdout, re.M), "the refinance is not in the printed table"
 
 
 def test_search_optimizes_the_declared_objective(compare, searches):
