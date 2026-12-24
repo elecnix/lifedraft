@@ -1107,7 +1107,7 @@ def runway_summary(cfg: dict) -> Dict:
     ``assumptions.runway`` -- one spelling."""
     return _run_recorded_summary(cfg, 'runway', {
         'engaged': False, 'runway_months': None,
-        'relies_on_credit_facility': False, 'drew_registered': False,
+        'relies_on_credit_facility': False, 'taxed_accounts_drawn': [],
         'scenario_label': None, 'unengaged_reason': None,
     })
 
@@ -1267,7 +1267,8 @@ register(Approximation(
     biased_figure='runway (months to insolvency after an income shock) and the tax paid to fund the gap',
     direction=Direction.UNKNOWN,
     detail=("simulation_rules.apply_solvency builds the sources list as "
-            "emergency_reserve -> revolving_credit -> non_reg -> tfsa -> registered. "
+            "emergency_reserve -> revolving_credit -> non_reg -> tfsa -> registered -> "
+            "lif -> fhsa. "
             "Reordering the shared #679 waterfall is out of scope for #758 (it would "
             "move the golden invariant and the ruin model is shared), so the runway "
             "number uses the engine's order and the difference is disclosed here. "

@@ -480,7 +480,7 @@ class YearResult:
     forced_liquidation_realized_loss: float = 0.0  # Sum of negative realized_gain across steps (issue #679: reported honestly, never floored at 0)
     # Per-step detail: [{'source', 'gross_drawn', 'net_proceeds', 'tax', 'realized_gain'}, ...],
     # in the order actually drawn (emergency_reserve -> revolving_credit ->
-    # non_reg -> tfsa -> registered). Empty in every solvent year.
+    # non_reg -> tfsa -> registered -> lif -> fhsa). Empty in every solvent year.
     forced_liquidation_events: List[Dict] = field(default_factory=list)
 
     # ── Emergency reserve (issue #688) ─────────────────────────────────

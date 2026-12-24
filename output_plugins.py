@@ -2325,8 +2325,9 @@ class HtmlReport(OutputReport):
             caveats = []
             if verdict.flag('relies_on_credit_facility'):
                 caveats.append("leans on an unsecured credit line (lender can cut it)")
-            if verdict.flag('drew_registered'):
-                caveats.append("drew RRSP — taxed at the low job-loss-year rate")
+            taxed = _taxed_accounts_text(verdict)
+            if taxed:
+                caveats.append(f"drew {taxed} — taxed at the low job-loss-year rate")
             caveat_txt = "; ".join(caveats) if caveats else "—"
             rows_html.append(
                 f"<tr><td>{html_text(row['label'])}</td><td><strong>{runway_txt}</strong></td>"
@@ -2607,8 +2608,9 @@ class MarkdownReport(OutputReport):
                 caveats = []
                 if verdict.flag('relies_on_credit_facility'):
                     caveats.append("leans on an unsecured credit line (lender can cut it)")
-                if verdict.flag('drew_registered'):
-                    caveats.append("drew RRSP — taxed at the low job-loss-year rate")
+                taxed = _taxed_accounts_text(verdict)
+                if taxed:
+                    caveats.append(f"drew {taxed} — taxed at the low job-loss-year rate")
                 caveat_txt = "; ".join(caveats) if caveats else "—"
                 rw_rows.append([md_text(row['label']), runway_txt, stress_txt, caveat_txt])
             parts.append(_md_table(
@@ -3541,7 +3543,19 @@ _LIQUIDATION_SOURCE_LABELS = {
     'non_reg': 'Non-registered (taxable sale)',
     'tfsa': 'TFSA',
     'registered': 'RRSP/RRIF (fully taxable)',
+    'lif': 'LIF (fully taxable)',
+    'fhsa': 'FHSA (fully taxable)',
 }
+
+_TAXED_ACCOUNT_NAMES = {'registered': 'RRSP', 'lif': 'LIF', 'fhsa': 'FHSA'}
+
+
+def _taxed_accounts_text(runway: Fields) -> str:
+    """The taxed accounts a job loss made the household cash, such as "RRSP and
+    FHSA". Empty when it cashed none."""
+    names = [_TAXED_ACCOUNT_NAMES[source]
+             for source in runway.texts('taxed_accounts_drawn')]
+    return ' and '.join([', '.join(names[:-1]), names[-1]] if names[1:] else names)
 
 
 def winners_by_property_funding(results: List[Dict]) -> List[Dict]:
@@ -3855,7 +3869,7 @@ def _print_solvency_report(winners: List[Dict]) -> None:
             # Printed in WATERFALL ORDER (the order actually drawn), because the
             # order and its cost are the answer the household needs -- not an
             # alphabetical list.
-            for src in ('emergency_reserve', 'revolving_credit', 'non_reg', 'tfsa', 'registered'):
+            for src in _LIQUIDATION_SOURCE_LABELS:
                 if src in by_source and by_source[src] > 0:
                     label = _LIQUIDATION_SOURCE_LABELS.get(src, src)
                     print(f"       {label:<36} ${by_source[src]:>14,.0f} (gross drawn)")
@@ -3920,8 +3934,10 @@ def _print_runway_report(winners: List[Dict]) -> None:
         caveats = []
         if rw.get('relies_on_credit_facility'):
             caveats.append("leans on credit line")
-        if rw.get('drew_registered'):
-            caveats.append("drew RRSP (taxed at low yr-rate)")
+        taxed = _taxed_accounts_text(
+            Fields(rw, report='console', where=f"runway[{w['label']}]"))
+        if taxed:
+            caveats.append(f"drew {taxed} (taxed at low yr-rate)")
         caveat_txt = "; ".join(caveats) if caveats else "—"
         print(f"  {w['label']:<28} {runway_txt:>22} {stress_txt:>16}   {caveat_txt:<40}")
     print(f"\n  Interpolation method: linear within the ruin year (uniform monthly")

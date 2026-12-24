@@ -623,7 +623,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
         return {'income_scenario_label': label,
                 'runway': {'engaged': engaged, 'runway_months': runway_months,
                            'relies_on_credit_facility': False,
-                           'drew_registered': False}}
+                           'taxed_accounts_drawn': []}}
 
     def test_worst_runway_picks_the_shortest_finite_runway(self):
         from runway import worst_runway_summary
@@ -702,7 +702,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
                         'interpolated': False, 'first_ruin_year': None,
                         'first_shortfall_year': None,
                         'relies_on_credit_facility': False,
-                        'drew_registered': False, 'unengaged_reason': None}},
+                        'taxed_accounts_drawn': [], 'unengaged_reason': None}},
             {'label': 'Job loss', 'net_benefit': 800_000, 'ltv': 0.0,
              'future_value': 1_800_000, 'total_debt': 500_000,
              'cash_out': 0.0, 'readvanceable_mortgage': False,
@@ -716,7 +716,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
                         'interpolated': True, 'first_ruin_year': 4,
                         'first_shortfall_year': 2,
                         'relies_on_credit_facility': False,
-                        'drew_registered': True, 'unengaged_reason': None}},
+                        'taxed_accounts_drawn': ['registered'], 'unengaged_reason': None}},
         ]
 
     def test_text_report_renders_runway_section(self):
@@ -801,7 +801,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
                                'interpolated': True, 'first_ruin_year': 2,
                                'first_shortfall_year': 1,
                                'relies_on_credit_facility': True,
-                               'drew_registered': False, 'unengaged_reason': None}}]
+                               'taxed_accounts_drawn': [], 'unengaged_reason': None}}]
         html = HtmlReport(results, cfg, 't').render()
         self.assertIn('leans on an unsecured credit line', html)
 
@@ -929,7 +929,7 @@ class TestOptimizeRunwayConsoleAndSweep(unittest.TestCase):
                                'interpolated': True, 'first_ruin_year': 2,
                                'first_shortfall_year': 1,
                                'relies_on_credit_facility': True,
-                               'drew_registered': False, 'unengaged_reason': None}}]
+                               'taxed_accounts_drawn': [], 'unengaged_reason': None}}]
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             _print_runway_report(winners)

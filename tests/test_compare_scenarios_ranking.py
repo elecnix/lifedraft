@@ -47,7 +47,7 @@ _INCOME = "max_after_tax_income"
 _INCOME_FIRST = {"until_age": 62, "spending": 150_000, "objective": _INCOME}
 # Plans that retire early score the most retirement income and then run short of
 # it; the plans that retire at 65 or later never do.
-_SHORT_WINNER = {"until_age": 88, "spending": 180_000, "objective": _INCOME}
+_SHORT_WINNER = {"until_age": 88, "spending": 190_000, "objective": _INCOME}
 # With a home-equity line and no declared objective, some plans that run short
 # keep a larger net benefit than plans that do not.
 _SHORT_AMONG_FUNDED = {"until_age": 85, "spending": 190_000, "heloc": True}

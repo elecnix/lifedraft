@@ -19,6 +19,8 @@ from __future__ import annotations
 from typing import Any, Dict, List, Tuple
 
 from liquidation_waterfall import months_covered, reserve_target
+from owned_accounts import (
+    Account, Group, Kind, accounts_in_progress, lif_room_left, store_in_progress)
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
@@ -44,6 +46,38 @@ def _still_locked(ctx: 'RuleContext', kind: str) -> float:
         if owner_age < e.get('unlock_age', 0):
             total += e.get('balance', 0.0)
     return total
+
+
+def _last_resort_accounts(ws: YearWorkingState, ctx: 'RuleContext',
+                          kind: Kind) -> List[Account]:
+    """Issue #720: the couple's accounts of ``kind`` that the check may cash last.
+
+    An FHSA is left alone in the year its owner buys a first home. It then comes out
+    tax-free toward the price, but only after this check (#711), and cashing it here
+    would charge tax on it for nothing."""
+    buyers = {p['buyer'] for p in ctx.config.first_home_purchases
+              if kind is Kind.FHSA and p['year'] == ctx.calendar_year}
+    return [account for account in accounts_in_progress(ws, ctx.config).each(Group.COUPLE, kind)
+            if not any(owner in buyers for owner, _ in account.owners)]
+
+
+def _last_resort_available(ws: YearWorkingState, ctx: 'RuleContext', kind: Kind) -> float:
+    """Issue #720: what those accounts can give. A LIF stops at its legal maximum."""
+    total = (sum(a.balance for a in _last_resort_accounts(ws, ctx, kind))
+             - _still_locked(ctx, 'lira' if kind is Kind.LIF else kind.value))
+    return max(0.0, min(total, lif_room_left(ws)) if kind is Kind.LIF else total)
+
+
+def _withdraw_last_resort(ws: YearWorkingState, ctx: 'RuleContext', kind: Kind,
+                          amount: float) -> None:
+    """Issue #720: take ``amount`` out of those accounts, one after the other."""
+    accounts = accounts_in_progress(ws, ctx.config)
+    for account in _last_resort_accounts(ws, ctx, kind):
+        taken = min(amount, account.balance)
+        accounts = accounts.with_balance(account.id, account.balance - taken)
+        amount -= taken
+    store_in_progress(ws, accounts)
+
 
 # Issue #760: the ANNUAL amount a dated, finite-term living-cost segment
 # contributes in one calendar year, as a module-level pure function (DP#3) so
@@ -299,6 +333,13 @@ def drawable_liquidation_sources(ws: YearWorkingState,
                           max(0.0, ws.new_rrsp_bal + ws.new_spousal_rrsp_bal
                               + ws.new_spouse_rrsp_bal - locked_registered),
                           ordinary_income_cost(ctx.primary_marginal_rate)),
+        # Issue #720: last, so nothing changes for a household with other money.
+        # A LIRA is left out because it is locked until it becomes a LIF, and an
+        # RESP because it is meant for the children's studies.
+        LiquidationSource('lif', _last_resort_available(ws, ctx, Kind.LIF),
+                          ordinary_income_cost(ctx.primary_marginal_rate)),
+        LiquidationSource('fhsa', _last_resort_available(ws, ctx, Kind.FHSA),
+                          ordinary_income_cost(ctx.primary_marginal_rate)),
     ]
 
 
@@ -317,7 +358,8 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     emergency reserve -> revolving credit facility -> non-registered
     (capital-gains tax, realised losses reported honestly) -> TFSA ->
     registered (fully taxable, at whatever this year's rate is -- the
-    worst possible time, not a chosen one).
+    worst possible time, not a chosen one) -> LIF, up to its yearly legal
+    maximum, and FHSA, both fully taxable (issue #720).
 
     Runs LAST in ``RULE_ORDER``: it must see the post-growth,
     post-contribution, post-drawdown state every other rule in this fold
@@ -883,6 +925,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
             ws.new_rrsp_bal = max(0.0, ws.new_rrsp_bal - p_share)
             ws.new_spousal_rrsp_bal = max(0.0, ws.new_spousal_rrsp_bal - s_share)
             ws.new_spouse_rrsp_bal = max(0.0, ws.new_spouse_rrsp_bal - sp_share)
+
+    for kind in (Kind.LIF, Kind.FHSA):
+        if drawn.get(kind.value, 0.0) > 0:
+            _withdraw_last_resort(ws, ctx, kind, drawn[kind.value])
 
     ws.solvency_shortfall = shortfall
     ws.solvency_covered = result.covered

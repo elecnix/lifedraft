@@ -492,7 +492,7 @@ class TestModelFidelityStatesTheAssumption(unittest.TestCase):
             'assumptions': {'runway': {
                 'engaged': True, 'runway_months': 18.0,
                 'relies_on_credit_facility': False,
-                'drew_registered': False, 'scenario_label': 'jobloss'}},
+                'taxed_accounts_drawn': [], 'scenario_label': 'jobloss'}},
         }
 
     def test_all_rigid_caveat_fires_when_no_split_declared(self):

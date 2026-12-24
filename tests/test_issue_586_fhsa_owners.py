@@ -96,7 +96,7 @@ def test_a_couple_short_of_cash_is_reported_short_whoever_owns_the_fhsa(time_ste
 
 
 def test_a_shortfall_the_couple_cannot_cover_is_reported_as_ruin():
-    first = _run(_config(spouse_fhsa=TWO_OWNERS, living_costs=118_000.0, years=1))[0]
+    first = _run(_config(spouse_fhsa=TWO_OWNERS, living_costs=130_000.0, years=1))[0]
     assert first.ruined
     assert first.solvency_shortfall > first.solvency_covered
 
@@ -115,7 +115,9 @@ def test_total_assets_match_the_accounts_every_year(states, spouse_fhsa, annual_
     for r, state in zip(results, states, strict=True):
         assert r.total_assets == pytest.approx(state.total_assets()), f'year {r.year}'
     if spouse_fhsa is not None:
-        assert _balances(states[-1])[1] > 0, 'non-vacuity: the second FHSA holds money'
+        # Late in life the yearly check may cash it to pay the bills (#720).
+        assert any(_balances(state)[1] > 0 for state in states), (
+            'non-vacuity: the second FHSA holds money')
 
 
 @pytest.mark.parametrize('time_step', TIME_STEPS)

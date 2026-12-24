@@ -106,7 +106,7 @@ solvency verdict is what keeps this on the safe side.
 ## Liquidation order — reported, not re-ordered
 
 The #679 waterfall draws ``emergency_reserve -> revolving_credit -> non_reg
--> tfsa -> registered``. The issue suggests ``cash -> TFSA -> non-reg ->
+-> tfsa -> registered -> lif -> fhsa``. The issue suggests ``cash -> TFSA -> non-reg ->
 credit -> RRSP``. They differ (the engine liquidates non-reg before TFSA;
 the issue would liquidate TFSA first). This module does NOT re-order the
 waterfall — that is #679's shared mechanism, reordering it would move the
@@ -137,7 +137,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from liquidation_waterfall import unchecked_reason
+from liquidation_waterfall import TAXED_SOURCES, unchecked_reason
 
 # A solar-year average month length, used ONLY to convert a day count into a
 # months figure for the bracket and the interpolation. This is a unit
@@ -215,7 +215,9 @@ class RunwayResult:
     # but carried here so a pure-data consumer sees them without the
     # model_fidelity registry).
     relies_on_credit_facility: bool = False
-    drew_registered: bool = False
+    # The accounts sold in a working year whose withdrawal is taxed as income, by
+    # their waterfall source name, in the order they are sold (issue #720).
+    taxed_accounts_drawn: Tuple[str, ...] = ()
     # The missing input, named, when ``engaged`` is False — never a bare
     # False the caller has to guess the reason for. With ``engaged`` True it says
     # what a ruin was found without: ``runway_months`` is then an upper limit (#625).
@@ -241,7 +243,7 @@ class RunwayResult:
             'first_ruin_year': self.first_ruin_year,
             'first_shortfall_year': self.first_shortfall_year,
             'relies_on_credit_facility': self.relies_on_credit_facility,
-            'drew_registered': self.drew_registered,
+            'taxed_accounts_drawn': list(self.taxed_accounts_drawn),
             'unengaged_reason': self.unengaged_reason,
         }
 
@@ -338,7 +340,8 @@ def compute_runway(results: Sequence,
             src = ev.get('source', '?')
             by_source[src] = by_source.get(src, 0.0) + ev.get('gross_drawn', 0.0)
     relies_on_credit = by_source.get('revolving_credit', 0.0) > 0
-    drew_registered = by_source.get('registered', 0.0) > 0
+    taxed_accounts_drawn = tuple(
+        source for source in TAXED_SOURCES if by_source.get(source, 0.0) > 0)
 
     # ── No income shock -> runway is n/a, not a number ──────────────────
     # Runway measures time FROM a shock. A scenario with no dated income
@@ -359,7 +362,7 @@ def compute_runway(results: Sequence,
             first_ruin_year=ruin_year_idx,
             first_shortfall_year=shortfall_year_idx,
             relies_on_credit_facility=relies_on_credit,
-            drew_registered=drew_registered,
+            taxed_accounts_drawn=taxed_accounts_drawn,
             unengaged_reason=reason,
         )
 
@@ -401,7 +404,7 @@ def compute_runway(results: Sequence,
             first_ruin_year=None,
             first_shortfall_year=shortfall_year_idx,
             relies_on_credit_facility=relies_on_credit,
-            drew_registered=drew_registered,
+            taxed_accounts_drawn=taxed_accounts_drawn,
         )
 
     ruin_calendar = start_year + ruin_year_idx - 1
@@ -440,7 +443,7 @@ def compute_runway(results: Sequence,
         first_ruin_year=ruin_year_idx,
         first_shortfall_year=shortfall_year_idx,
         relies_on_credit_facility=relies_on_credit,
-        drew_registered=drew_registered,
+        taxed_accounts_drawn=taxed_accounts_drawn,
         unengaged_reason=reason,
     )
 
@@ -579,14 +582,14 @@ def worst_runway_summary(results: Sequence[Dict]) -> Dict:
     if worst is None:
         return {
             'engaged': False, 'runway_months': None,
-            'relies_on_credit_facility': False, 'drew_registered': False,
+            'relies_on_credit_facility': False, 'taxed_accounts_drawn': [],
             'scenario_label': None, 'unengaged_reason': None,
         }
     return {
         'engaged': True,
         'runway_months': worst.get('runway_months'),
         'relies_on_credit_facility': worst.get('relies_on_credit_facility', False),
-        'drew_registered': worst.get('drew_registered', False),
+        'taxed_accounts_drawn': worst['taxed_accounts_drawn'],
         'scenario_label': worst_label,
         'unengaged_reason': worst.get('unengaged_reason'),
     }

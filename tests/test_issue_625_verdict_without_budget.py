@@ -222,8 +222,8 @@ def test_the_structure_table_names_whose_shortfall_it_quotes(reports, capsys):
 
 
 def test_a_ruin_in_one_scenario_does_not_hide_the_others(reports):
-    # Every scenario is ruined from 669,000, and none below 658,000.
-    rows, console, rendered = reports(flows=[_flow(-664_000, year=START + 1)])
+    # Every scenario is ruined at 679,000, and none at 664,000 (the FHSAs pay too, #720).
+    rows, console, rendered = reports(flows=[_flow(-671_000, year=START + 1)])
     unchecked = [row["label"] for row in rows if not row["solvency"]["engaged"]]
     assert 0 < len(unchecked) < len(rows)
     for name, text in {"console": console, **rendered}.items():
@@ -253,7 +253,7 @@ def test_scenarios_that_share_a_label_each_keep_their_note(reports):
     def change(doc):
         for scenario in doc["decisions"]["income"]:
             scenario["label"] = "Same"
-    rows, _, rendered = reports(flows=[_flow(-664_000, year=START + 1)], change=change)
+    rows, _, rendered = reports(flows=[_flow(-671_000, year=START + 1)], change=change)
     ruined = sum(row["ruined"] for row in rows)
     assert 0 < ruined < len(rows)
     text = rendered["MarkdownReport"]

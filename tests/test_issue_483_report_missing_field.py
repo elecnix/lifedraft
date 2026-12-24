@@ -85,7 +85,7 @@ def _result(**overrides):
             'first_ruin_year': None,
             'first_shortfall_year': None,
             'relies_on_credit_facility': False,
-            'drew_registered': False,
+            'taxed_accounts_drawn': [],
             'unengaged_reason': None,
         },
         'rrsp_refusal': {'refused': False},

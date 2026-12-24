@@ -175,7 +175,7 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if ws.drawdown_net_target <= 0:
         return False
 
-    from countries.canada.retirement_transition import plan_drawdown_net
+    from countries.canada.retirement_transition import _KEY_OWNER, plan_drawdown_net
 
     draw_canada = {
         'tfsa_primary_balance': ws.new_tfsa_p_bal,
@@ -352,6 +352,7 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
             ws.spend_draw_spouse_rrsp += -delta
         elif key == 'lif_balance':
             ws.new_lif_balance += delta
+            ws.lif_drawn_by_owner = {_KEY_OWNER[key]: -delta}
         elif key == 'lira_balance':
             ws.new_lira_balance += delta
         elif key == 'fhsa_balance':

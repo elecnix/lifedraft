@@ -76,6 +76,13 @@ class TestRequiredReads(unittest.TestCase):
         with self.assertRaises(ReportFieldType):
             _fields({'ok': 1}).flag('ok')
 
+    def test_texts_accepts_an_empty_list_and_rejects_the_rest(self):
+        self.assertEqual(_fields({'names': []}).texts('names'), [])
+        self.assertEqual(_fields({'names': ['lif']}).texts('names'), ['lif'])
+        for wrong in ('lif', [1]):
+            with self.assertRaises(ReportFieldType):
+                _fields({'names': wrong}).texts('names')
+
     def test_mapping_returns_a_nested_loud_view(self):
         view = _fields({'block': {'x': 1}}).mapping('block')
         self.assertEqual(view.num('x'), 1.0)

@@ -23,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 
+from owned_accounts import Kind, single_account_owners
 from simulation_config import SimulationConfig
 
 if TYPE_CHECKING:  # the fold's input bundle; runtime import would point outward (DP#25)
@@ -344,6 +345,8 @@ class YearWorkingState:
     opening_fhsa_room: float = 0.0
     opening_fhsa_lifetime_used: float = 0.0
     opening_fhsa_lifetime_limit: float = 0.0
+    # Issue #720: who owns the FHSA and the LIF that have fields of their own.
+    single_account_owners: Dict[Kind, str] = field(default_factory=dict)
     # Issue #586: the FHSA entries of the owners after the first, by adult id.
     opening_further_fhsa: dict = field(default_factory=dict)
     opening_qc_carry_forward: float = 0.0
@@ -528,6 +531,10 @@ class YearWorkingState:
     # 0.0 when there is no LIF activity this year (no LIF, or the conversion-year
     # branch that takes no forced minimum) -- a hard zero, not a fallback (DP#32).
     lif_maximum_withdrawal: float = 0.0
+    # Issue #720: what the retirement drawdown took from the LIF on top of the
+    # forced minimum. The yearly cash check may take only what the maximum
+    # leaves after both.
+    lif_drawn_by_owner: Dict[str, float] = field(default_factory=dict)
     new_lira_balance: float = 0.0
     new_lif_balance: float = 0.0
     new_lif_birth_year: int = 0
@@ -1205,6 +1212,7 @@ class YearWorkingState:
         # owner's FHSA/LIRA/LIF (slot 0) from the per-adult store. The further owners'
         # FHSAs are carried whole and stepped by the same ``fhsa`` rule (#586).
         fhsa0 = adult_fhsa_slot(canada, 0)
+        ws.single_account_owners = single_account_owners(state)
         ws.opening_fhsa_balance = fhsa0['balance']
         ws.opening_fhsa_room = fhsa0['room']
         ws.opening_fhsa_lifetime_used = fhsa0['lifetime_used']

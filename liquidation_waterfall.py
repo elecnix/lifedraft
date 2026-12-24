@@ -20,7 +20,8 @@ contributions`) and, when it fails, calls `run_waterfall` here to fund the
 difference from real sources, IN ORDER, each with its real cost:
 emergency reserve -> revolving credit facility -> non-registered
 (capital-gains tax, realised honestly) -> TFSA -> registered (fully
-taxable). The order and the cost are the answer the household needs -- this
+taxable) -> LIF, up to its yearly legal maximum, and FHSA (both fully taxable,
+issue #720). The order and the cost are the answer the household needs -- this
 module makes both explicit and auditable rather than assuming the shortfall
 resolves itself.
 
@@ -101,6 +102,10 @@ class LiquidationSource:
     name: str
     available: float
     cost_fn: CostFn
+
+
+# The sources whose withdrawal is taxed as income, in the order they are sold.
+TAXED_SOURCES = ('registered', 'lif', 'fhsa')
 
 
 # ── Emergency reserve sizing (issue #688) ───────────────────────────────────
