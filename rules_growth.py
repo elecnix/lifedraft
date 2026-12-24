@@ -342,8 +342,12 @@ def apply_emergency_reserve_growth(ws: YearWorkingState, ctx: RuleContext) -> bo
             f"chequing account that pays nothing)."
         )
 
+    # Outside a registered account, interest is its owners' ordinary income (#777).
+    if ctx.config.emergency_reserve_held_in in (None, 'non_reg'):
+        rate *= 1 - ctx.marginal_rate_by_share(ctx.config.emergency_reserve_primary_share)
     ws.new_emergency_reserve = opening * (1 + rate)
     return rate != 0
+
 
 def _deposit_step_duration_years(step: dict) -> Optional[float]:
     """Issue #936: how many years a rate step lasts, or None if it is

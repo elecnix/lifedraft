@@ -29,6 +29,7 @@ from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError
 from contract_liabilities import _reconcile_rate_paths
+from contract_people import _owner_shares
 
 logger = logging.getLogger(__name__)
 
@@ -423,6 +424,8 @@ def map_emergency_reserve(doc: Dict, spouse_id: Optional[str]) -> Dict[str, Any]
     if reserve_cfg:
         held_in_id = reserve_cfg.get("held_in")
         held_in_kind = None
+        # Money outside every declared account names no owner: half each for a couple.
+        primary_share = 1.0 if spouse_id is None else 0.5
         if held_in_id is not None:
             hosts = [a for a in doc.get("accounts", []) if a["id"] == held_in_id]
             if not hosts:
@@ -475,11 +478,14 @@ def map_emergency_reserve(doc: Dict, spouse_id: Optional[str]) -> Dict[str, Any]
             # whichever spouse's pot actually owns the account.
             if held_in_kind == "tfsa" and hosts[0].get("owner") == spouse_id:
                 held_in_kind = "tfsa_spouse"
+            if spouse_id is not None:
+                primary_share = 1.0 - _owner_shares(hosts[0]["owner"]).get(spouse_id, 0.0)
         reserve_out = {
             "target_months": reserve_cfg["target_months"],   # schema-required
             "rate": reserve_cfg["rate"],                     # schema-required
             "instrument": reserve_cfg["instrument"],         # schema-required
             "held_in": held_in_kind,
+            "primary_share": primary_share,
         }
     return reserve_out
 
