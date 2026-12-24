@@ -60,9 +60,10 @@ def _config(*, primary=None, spouse=None, children=(), years=1, annual_return=0.
         'children': list(children)} | extra))
 
 
-def _first_year(strategy, *, lump_sum=LUMP, **config):
+def _first_year(strategy, *, lump_sum=LUMP, free_cash=0.0, **config):
     return FamilySimulation(_config(**config), strategy=strategy,
-                            use_readvanceable=False, lump_sum=lump_sum).run()[0]
+                            use_readvanceable=False, lump_sum=lump_sum,
+                            free_cash=free_cash).run()[0]
 
 
 TFSA = _strategy(tfsa_pct=1.0)
@@ -125,6 +126,42 @@ def test_savings_use_only_the_room_the_lump_leaves(room, tfsa):
     assert first.contributions['primary_tfsa'] == pytest.approx(tfsa)
     assert first.contributions['non_reg'] == pytest.approx(LUMP + SAVINGS - tfsa)
     assert first.contributions_total == pytest.approx(LUMP + SAVINGS)
+
+
+@pytest.mark.parametrize('case, filled, non_reg', [
+    # The withdrawn cash and the lump fill the room together.
+    pytest.param(dict(strategy=TFSA, lump_sum=30_000.0, free_cash=20_000.0,
+                      primary={'tfsa_room_accumulated': 50_000.0}),
+                 {'primary_tfsa': 50_000.0}, SAVINGS, id='after_free_cash'),
+    # The lifetime limit, not the yearly room, is what the lump fills.
+    pytest.param(dict(strategy=FHSA, primary={'fhsa_room_accumulated': 8_000.0,
+                                              'fhsa_lifetime_limit': 5_000.0}),
+                 {'fhsa': 5_000.0}, 57_000.0, id='fhsa_lifetime_limit'),
+    # Costs shrink what the lump invests, and the room it takes with it.
+    pytest.param(dict(strategy=TFSA, transaction_cost_year0=10_000.0,
+                      primary={'tfsa_room_accumulated': 50_000.0}),
+                 {'primary_tfsa': 46_000.0}, 6_000.0, id='lump_net_of_costs'),
+    # The household sends 30,000 of the lump to the non-registered account first.
+    pytest.param(dict(strategy=TFSA, refinance_advance_deductible_non_reg=30_000.0,
+                      primary={'tfsa_room_accumulated': 50_000.0}),
+                 {'primary_tfsa': 26_000.0}, 36_000.0, id='declared_split'),
+])
+def test_savings_see_the_room_the_deployed_cash_really_took(case, filled, non_reg):
+    first = _first_year(**case)
+    placed = {k: v for k, v in first.contributions.items() if v}
+    assert placed == pytest.approx(filled | {'non_reg': non_reg})
+    assert first.contributions_total == pytest.approx(sum(placed.values()))
+
+
+def test_the_lump_takes_its_room_before_the_savings():
+    """The totals are the same in either order, so the order is read off the
+    borrowed money: a lump that went first is all in the TFSA, and none of its
+    interest is deductible."""
+    borrowed = dict(house_value=600_000.0, mortgage_balance=100_000.0,
+                    margin_available=LUMP, annual_return=0.05, non_reg_yield_rate=0.02)
+    first = _first_year(TFSA, primary={'tfsa_room_accumulated': LUMP}, **borrowed)
+    assert first.margin_deductible_interest == pytest.approx(0.0)
+    assert _first_year(TFSA, **borrowed).margin_deductible_interest > 0, "non-vacuity"
 
 
 def test_the_optimizer_scores_a_run_that_books_every_dollar(monkeypatch):

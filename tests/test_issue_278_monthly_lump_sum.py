@@ -249,8 +249,8 @@ SPLITTING = AllocationStrategy(
 
 @pytest.mark.parametrize('cash', CASH_KINDS)
 def test_a_couple_splits_the_cash_between_rrsps_as_in_the_yearly_path(cash):
-    """Room for the cash and the savings together, so no yearly room is claimed
-    twice and the two time steps must agree. Half the room, less than the cash,
+    """Room for the cash and the savings together, so the savings add to each
+    RRSP and the two time steps must agree. Half the room, less than the cash,
     is the primary's own share, so the rest of the cash goes spousal."""
     kwargs = dict(rrsp_room=80_000.0, tfsa_room=0.0, spouse=SPOUSE,
                   strategy=SPLITTING, **cash)

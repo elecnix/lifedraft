@@ -1069,6 +1069,11 @@ def check_contributions_booked_or_refused(results, ctx):
     ``contributions_total`` exists only in a year the solvency rule ran
     (``solvency_engaged``); in any other year it is an uncomputed zero, so the
     check skips the year rather than read that zero as a booking.
+
+    Two limits. ``contributions_total`` counts only the first owner's FHSA, so a
+    household with two FHSA owners fails here although both accounts received
+    their money (#586). And the check compares dollars, not ceilings: a
+    contribution above the RESP ceiling is booked, so it passes.
     """
     tol = ctx.get('tolerance', 0.01)
     start_year = ctx.get('start_year', 0)
