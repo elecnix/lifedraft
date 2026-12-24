@@ -433,8 +433,7 @@ class YearWorkingState:
     # pricing layer (the retirement drawdown's lead tax-free slice; later
     # consumers as the fold grows them) ALREADY sheltered from the pool.
     # Written unconditionally by every consumer (0.0 when none), read by the
-    # `capital_loss` rule to settle the pool against only the position not
-    # yet sheltered -- the sheltered slice is consumed exactly once.
+    # `capital_loss` rule, which lowers the pool by exactly this much.
     cg_loss_offset_used: float = 0.0
 
     # ── This year's allocations (extracted from ctx.allocations) ──
@@ -912,8 +911,8 @@ class YearWorkingState:
     # YearResult.realized_capital_gains alongside the drawdown-side gain.
     # Issue #140 UNFLOORED it: this is now the SIGNED NET of every step's
     # realized gain/loss, so a below-ACB forced sale's loss reaches the tax
-    # path (the AMT base and the `capital_loss` ledger see the net position,
-    # not the gain with the loss floored away). The negative side is still
+    # path (the AMT base sees the net position, and `superficial_loss` the loss,
+    # not a gain with the loss floored away). The negative side is still
     # reported separately in ``solvency_realized_loss``.
     solvency_realized_gain: float = 0.0
     # Issue #556: what the emergency sales add to the year's taxable income, from
@@ -942,7 +941,7 @@ class YearWorkingState:
     loan_prepayment_cash: float = 0.0
     loan_prepayment_penalty: float = 0.0
     # The non_reg sale's tax (paid out of the proceeds) and signed realised gain,
-    # published for the AMT / capital-loss / superficial-loss rules.
+    # published for the AMT and superficial-loss rules.
     loan_prepayment_tax: float = 0.0
     loan_prepayment_realized_gain: float = 0.0
     # The included slice of that gain, which apply_amt adds to the year's
@@ -1050,26 +1049,20 @@ class YearWorkingState:
     credits_applied_spouse: float = 0.0
 
     # ── capital_loss rule (issue #140, DP#26) ──
-    # The year's net capital position settled against the carry-forward pool
-    # by the registered `capital_loss` rule (after `solvency`, which realizes
-    # the forced-liquidation gains/losses the position reads; before `amt`,
-    # whose minimum-amount base must see the NET position). The rule calls
-    # capital_loss_carryforward.settle_year(opening pool net of the pricing
-    # consumption, the year's signed net capital position, inclusion) and
-    # writes: the pool leaving the year (persisted to jurisdiction_state by
-    # the epilogue) and the includable loss actually applied against this
-    # year's gains (surfaced on YearResult). All 0.0 for a household with an
-    # empty pool and no realized capital gains/losses (the golden fixture) --
-    # a strict no-op, so the golden invariant is unchanged by construction.
+    # The carry-forward pool of capital losses, closed by the registered
+    # `capital_loss` rule: the opening pool, less what lowered a sale's tax
+    # (`cg_loss_offset_used`), plus the losses allowed this year. It writes the
+    # pool leaving the year (persisted to jurisdiction_state by the epilogue)
+    # and the includable loss added to it. All 0.0 for a household with an empty
+    # pool and no realized loss (the golden fixture).
     new_capital_loss_carryforward: float = 0.0
-    capital_loss_offset_applied: float = 0.0
+    capital_loss_added: float = 0.0
 
     # ── superficial_loss rule (issue #141, DP#26) ──
     # ITA s.53(1)(c)/(f): the annualized-window classification the registered
     # `superficial_loss` rule computes (after `solvency`, whose waterfall is
-    # one of the two loss-carrying disposition paths; before `capital_loss`,
-    # whose settlement reads `superficial_loss_position_adjustment` to see
-    # the position NET of what this rule intercepted). Runs in RAW dollars
+    # one of the loss-carrying disposition paths; before `capital_loss`,
+    # which adds the losses this rule allowed to the pool). Runs in RAW dollars
     # (100%-inclusion), matching the capital-loss ledger's convention (#140).
     # All 0.0 / [] for a household with no realized security loss (the golden
     # fixture) -- a strict no-op, so the golden invariant is unchanged by
@@ -1090,12 +1083,10 @@ class YearWorkingState:
     # this step -- they enter THIS step's capital-loss settlement (one step
     # late; the disclosed cost of the step boundary).
     superficial_loss_released: float = 0.0
-    # The net correction the `capital_loss` rule folds into the year's
-    # signed position: +(denied + pended) removes losses the raw ws fields
-    # (solvency_realized_gain / sm_unwind_realized_gain) still embed,
-    # -(released) adds a prior step's released loss back in. 0.0 keeps the
-    # pre-#141 position byte-identical.
-    superficial_loss_position_adjustment: float = 0.0
+    # Raw dollars of loss allowed this year: this year's own, when it is not
+    # superficial, and the released ones. The `capital_loss` rule adds their
+    # includable part to the pool.
+    capital_loss_allowed: float = 0.0
 
     # ── property_disposition rule (issue #956 bite B, DP#26) ──
     # A declared mid-horizon SALE of a property settles in the sale year: the

@@ -285,6 +285,19 @@ def test_non_reg_prepayment_realises_gain_through_the_existing_rules():
     assert y_p.loan_prepayment_tax > _at(savings, PREPAY_YEAR).loan_prepayment_tax
 
 
+def test_non_reg_prepayment_below_cost_reports_the_loss_and_keeps_it():
+    """Issue #140: the loss of a sale that repays a loan is denied, held or allowed."""
+    doc = _doc(_arm("non_reg"))
+    for acct in doc["accounts"]:
+        if acct["kind"] == "non_reg":
+            acct["acb"] = 10 * acct["balance"]["amount"]
+    year = _at(_run(doc), PREPAY_YEAR)
+    assert year.loan_prepayment_tax == 0
+    assert year.realized_capital_loss > PREPAY
+    assert (year.superficial_loss_denied + year.superficial_loss_pended + year.capital_loss_allowed
+            ) == pytest.approx(year.realized_capital_loss, abs=0.01)
+
+
 def test_non_reg_prepayment_larger_than_the_pot_raises():
     doc = _doc(_arm("non_reg", amount=40_000))
     for acct in doc["accounts"]:

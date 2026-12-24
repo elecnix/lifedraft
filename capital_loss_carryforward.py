@@ -2,7 +2,10 @@
 
 A realized capital LOSS (a disposition below ACB) is recorded here in
 TAXABLE-BASIS dollars -- the includable fraction -- and carried forward to
-shelter a later net capital gain. It NEVER deducts against ordinary income.
+shelter a later capital gain. It NEVER deducts against ordinary income.
+
+The pool falls only when it lowered a sale's tax. A sale that paid its full tax
+leaves the pool alone, so the loss can still lower a later tax.
 
 Carryback is deliberately omitted: this is a forward-only projection.
 The pool lives in ``jurisdiction_state['canada']['capital_loss_carryforward']``.
@@ -11,40 +14,23 @@ The pool lives in ``jurisdiction_state['canada']['capital_loss_carryforward']``.
 from __future__ import annotations
 
 
-def settle_year(opening_pool: float, net_capital_position: float,
-                inclusion: float) -> tuple:
-    """Settle one year's net capital position against the loss pool.
+def settle_year(opening_pool: float, used: float, added: float) -> float:
+    """The pool at the end of the year. Every amount is in taxable-basis dollars.
 
     Args:
-        opening_pool: the carry-forward pool entering the year, in
-            taxable-basis (included) dollars. A negative opening pool is
-            refused loudly (DP#32) -- the pool only ever grows from losses.
-        net_capital_position: the year's SIGNED net capital gain/loss at
-            100% (raw dollars): gains positive, losses negative.
-        inclusion: the capital-gains inclusion rate for the year (DP#20:
-            supplied, never hardcoded).
-
-    Returns:
-        ``(pool_after, loss_offset)`` -- the pool leaving the year and the
-        taxable-basis loss actually applied against this year's gains.
+        opening_pool: the pool entering the year.
+        used: the part of it that lowered the tax of this year's sales.
+        added: the losses that became usable this year.
 
     Raises:
-        ValueError: on a negative opening pool or an inclusion outside
-            [0, 1] -- absence and nonsense must fail loudly (DP#32).
+        ValueError: on a negative amount, or when the sales used more than the
+            pool held -- the pricing layer invented a shelter (DP#32).
     """
-    if opening_pool < 0:
+    for name, amount in (('pool', opening_pool), ('used', used), ('added', added)):
+        if amount < 0:
+            raise ValueError(f"capital-loss carry-forward: {name} is negative ({amount!r})")
+    if used > opening_pool + 0.005:
         raise ValueError(
-            f"capital-loss carry-forward pool is negative ({opening_pool!r}); "
-            f"the pool only accumulates losses -- refusing (DP#32)")
-    if not 0.0 <= inclusion <= 1.0:
-        raise ValueError(
-            f"capital-gains inclusion rate out of range: {inclusion!r} (DP#32)")
-
-    position = net_capital_position * inclusion  # taxable basis
-    if position >= 0:
-        # A net gain year: apply the opening pool dollar-for-dollar, never
-        # below zero and never against ordinary income.
-        loss_offset = min(opening_pool, position)
-        return opening_pool - loss_offset, loss_offset
-    # A net loss year: the unused includable loss joins the pool.
-    return opening_pool - position, 0.0
+            f"capital-loss carry-forward: this year's sales used {used!r} of a "
+            f"pool that held {opening_pool!r}")
+    return max(0.0, opening_pool - used) + added

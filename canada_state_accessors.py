@@ -210,7 +210,7 @@ def _default_canada_state() -> dict:
         # Issue #140: the capital-loss carry-forward pool, in TAXABLE-BASIS
         # (includable) dollars -- a $40k raw net capital loss at 50% inclusion
         # is $20k here. Settled once per year by the registered `capital_loss`
-        # rule (same-year offset, carry-forward; NEVER against ordinary
+        # rule (carry-forward only; NEVER against ordinary
         # income); its cash value is realized at pricing time, in the
         # retirement drawdown's lead tax-free slice. 0.0 for a household that
         # has never realized a net capital loss (inert, DP#32). Lives in

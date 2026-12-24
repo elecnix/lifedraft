@@ -76,7 +76,7 @@ def classify_window(
     Args:
         realized_loss_raw: this step's realized capital LOSS on security
             dispositions, as a POSITIVE raw-dollar magnitude (the caller
-            negates the signed position; 0.0 when the year netted a gain).
+            adds up each sale's own loss; 0.0 when no sale made one).
         repurchase_this_step: this step's household repurchase dollars
             (non-reg contributions + SM readvance + reinvested principal
             proceeds). > 0 means the household re-acquired in the window.

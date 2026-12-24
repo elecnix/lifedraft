@@ -336,13 +336,12 @@ RULE_ORDER: tuple = (
     'credits',
     'solvency',
     # Issue #141: ITA s.53(1)(c) superficial-loss anti-avoidance. Runs AFTER
-    # 'solvency' (whose forced-liquidation waterfall is one of the two
+    # 'solvency' (whose forced-liquidation waterfall is one of the
     # security-disposition paths whose signed realized figure can carry a
-    # loss subject to the window -- the other is 'sm_unwind', which has
-    # already run above) and BEFORE 'capital_loss' (whose settlement must
-    # see the position NET of what this rule intercepted: it reads
-    # `ws.superficial_loss_position_adjustment` and folds it in). Denied
-    # dollars are added to the repurchased pot's ACB under s.53(1)(f) -- the
+    # loss subject to the window -- the others have already run above: the loan
+    # prepayment, and 'sm_unwind', which floors its loss at zero for now) and
+    # BEFORE 'capital_loss' (which adds the losses this rule allowed,
+    # `ws.capital_loss_allowed`, to the pool). Denied dollars are added to the repurchased pot's ACB under s.53(1)(f) -- the
     # loss is DEFERRED into cost base, never destroyed. The 61-day statutory
     # window is evaluated at annual-step granularity (disclosed via
     # model_fidelity, id 'superficial_loss_annual_window'); both directions
@@ -350,21 +349,11 @@ RULE_ORDER: tuple = (
     # with no realized security loss (the golden fixture) -- the golden
     # invariant is unchanged by construction (DP#32).
     'superficial_loss',
-    # Issue #140: the capital-loss carry-forward ledger. Settles the year's
-    # SIGNED net capital position (drawdown + forced-liquidation waterfall +
-    # property sales + HELOC-servicing + SM-unwind dispositions) against the
-    # carry-forward pool via capital_loss_carryforward.settle_year: same-year
-    # losses net against same-year gains first, the unused includable loss
-    # joins the pool, and the pool shelters a later year's net gain (its cash
-    # value is realized at pricing time, in the retirement drawdown's lead
-    # tax-free slice). Runs AFTER 'solvency' (the waterfall's forced
-    # liquidations are the last dispositions whose signed realized gains/
-    # losses the position reads) and BEFORE 'amt' (whose minimum-amount base
-    # must see the NET capital position, not the floored gain). A capital
-    # loss NEVER deducts against ordinary income (settle_year refuses to
-    # offset anything but a net capital gain). Strict no-op for a household
-    # with an empty pool and no realized capital gains/losses (the golden
-    # fixture) -- the golden invariant is unchanged by construction (DP#32).
+    # Issue #140: the capital-loss carry-forward ledger. The pool falls by what
+    # lowered a sale's tax (the retirement drawdown's lead tax-free slice) and
+    # grows by the losses that 'superficial_loss' allowed, so it runs AFTER that
+    # rule. A capital loss NEVER deducts against ordinary income. No-op for a
+    # household with an empty pool and no realized loss (the golden fixture).
     'capital_loss',
     # issue #710/#747: the Alternative Minimum Tax is a YEAR-END assessment over
     # all of the year's realized income, so it runs DEAD LAST -- after solvency

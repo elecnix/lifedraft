@@ -263,6 +263,10 @@ class TestEngineDrivenDenial:
         assert yr.superficial_loss_denied == 0.0
         assert yr.superficial_loss_acb_added == 0.0
         assert yr.superficial_loss_pended == 0.0
+        # Issue #140: half of the loss joins the pool the same year.
+        assert yr.forced_liquidation_realized_loss < -1_000
+        assert yr.capital_loss_added == pytest.approx(-0.5 * yr.forced_liquidation_realized_loss)
+        assert yr.capital_loss_carryforward == yr.capital_loss_added
 
     def test_year_with_no_loss_and_no_pending_is_a_strict_no_op(self):
         # No shortfall, no contribution beyond the loss: the rule must not

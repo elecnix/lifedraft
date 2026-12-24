@@ -157,8 +157,8 @@ def apply_loan_prepayment(ws: YearWorkingState, ctx: RuleContext) -> bool:
     * ``source='non_reg'``: sells the non-registered pot through the SAME
       price as every other sale of the year (``price_sm_unwind``), so the
       gain is taxed out of the proceeds; the realised gain is published on
-      ``ws.loan_prepayment_realized_gain`` for the AMT, capital-loss and
-      superficial-loss rules, exactly as the waterfall's is. The cost basis
+      ``ws.loan_prepayment_realized_gain`` for the AMT and superficial-loss
+      rules, exactly as the waterfall's is. The cost basis
       falls pro rata to the share of the pot sold.
 
     Returns True when principal was repaid, False when no prepayment is due or

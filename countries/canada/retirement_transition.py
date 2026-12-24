@@ -361,8 +361,8 @@ class DrawdownResult:
     # Issue #140: the includable dollars of this draw's non-reg taxable slice
     # that the capital-loss carry-forward pool SHELTERED (delivered tax-free
     # as the lead slice). The caller folds it into the year's pool
-    # bookkeeping (the `capital_loss` rule nets it against the pool before
-    # settling, so the sheltered slice is consumed exactly once). 0.0 when no
+    # bookkeeping (the `capital_loss` rule lowers the pool by exactly this
+    # much). 0.0 when no
     # offset was supplied or the draw touched no non-reg.
     cg_loss_offset_used: float = 0.0
     # Issue #363 PR 4: the taxable draw of each adult, under the names that the caller

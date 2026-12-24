@@ -304,8 +304,7 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # figure the year-end AMT base reads.
     ws.drawdown_realized_capital_gain = plan.realized_capital_gain
     # Issue #140: fold the draw's sheltered slice into the year's pricing
-    # consumption, so the `capital_loss` rule settles the pool against only
-    # the NOT-yet-sheltered position (the sheltered slice is consumed once).
+    # consumption: the `capital_loss` rule lowers the pool by this much.
     ws.cg_loss_offset_used += plan.cg_loss_offset_used
 
     # Issue #825: what the draw added to each adult's income, so that the forced RRIF
