@@ -522,7 +522,7 @@ class TestQuebecYearVersionedDataProvider(unittest.TestCase):
 # Quebec basic personal amount (montant personnel de base) — issue #347
 # =============================================================================
 
-# Tableau 4, "Paramètres du régime d'imposition des particuliers", Ministère des
+# Table 3, "Paramètres du régime d'imposition des particuliers", Ministère des
 # Finances du Québec. Each edition states the current and the preceding year, so a
 # year is cross-read from two editions. The rate is that edition's indexation rate
 # for the year — the factor that turns BPA(year-1) into BPA(year).

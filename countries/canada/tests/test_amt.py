@@ -649,7 +649,7 @@ class TestQuebecIMR(unittest.TestCase):
         only as trustworthy as those two BPA rows (issue #347). Assert it against
         the rate the Quebec Finance parameter publication states directly.
 
-        Source: Tableau 4, Paramètres du régime d'imposition des particuliers,
+        Source: Table 3, Paramètres du régime d'imposition des particuliers,
         https://cdn-contenu.quebec.ca/cdn-contenu/adm/min/finances/publications-adm/parametres/AUTEN_IncomeTax2026.pdf
         """
         from countries.canada.amt import _quebec_indexation_factor
@@ -659,20 +659,19 @@ class TestQuebecIMR(unittest.TestCase):
                     _quebec_indexation_factor(year, default_tax_provider()),
                     1 + rate, places=4)
 
-    def test_2026_exemption_equals_the_sourced_figure_indexed_at_the_published_rate(self):
-        """179,990 (sourced 2025) x 1.0205, the 2026 exemption the Quebec
-        Finance parameter publication's own indexation rate produces."""
-        self.assertAlmostEqual(
-            QuebecIMRParameters.exemption_for(2026), 179990.0 * 1.0205, delta=5.0)
+    def test_2026_exemption_is_the_published_figure(self):
+        """Table 3 of the 2026 parameter publication states the 2026 general
+        exemption, so it is read, not derived (179,990 x 1.0205 = 183,682.65)."""
+        self.assertEqual(QuebecIMRParameters.exemption_for(2026), 183680.0)
 
-    def test_2026_exemption_is_indexed_from_data_not_invented(self):
+    def test_2027_exemption_is_indexed_from_data_not_invented(self):
         from tax_data import default_tax_provider
         provider = default_tax_provider()
-        qc_2025 = provider._load_year(2025, 'canada', 'quebec').basic_personal_amount
         qc_2026 = provider._load_year(2026, 'canada', 'quebec').basic_personal_amount
-        expected = 179990.0 * (qc_2026 / qc_2025)
+        qc_2027 = provider._load_year(2027, 'canada', 'quebec').basic_personal_amount
+        expected = 183680.0 * (qc_2027 / qc_2026)
         self.assertAlmostEqual(
-            QuebecIMRParameters.exemption_for(2026, provider), expected)
+            QuebecIMRParameters.exemption_for(2027, provider), expected)
 
     def test_pre_reform_year_raises_rather_than_inventing(self):
         with self.assertRaises(ValueError):

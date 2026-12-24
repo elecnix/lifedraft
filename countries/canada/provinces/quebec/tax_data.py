@@ -35,7 +35,7 @@ class QuebecTaxData:
 
     PROVINCE = "quebec"
     ABATEMENT = 0.165  # 16.5% Quebec abatement on federal tax
-    # Basic personal amount (montant personnel de base, TP-1 line 350) — Tableau 4
+    # Basic personal amount (montant personnel de base, TP-1 line 350) — Table 3
     # of the Ministère des Finances du Québec parameter publication (issue #347).
     # Each edition states the current and the preceding year, so a year is
     # cross-read from two editions.
@@ -264,7 +264,7 @@ class QuebecTaxData:
                 TaxBracket(126000, 0, 0.2575, "25.75%"),
             ],
             provincial_abatement=cls.ABATEMENT,
-            # 18,056 (issue #347) — Tableau 4, AUTEN_IncomeTax2025.pdf
+            # 18,056 (issue #347) — Table 3, AUTEN_IncomeTax2025.pdf
             # https://cdn-contenu.quebec.ca/cdn-contenu/adm/min/finances/publications-adm/parametres/AUTEN_IncomeTax2025.pdf
             basic_personal_amount=18056,
             cpp_max_pensionable=68500,
@@ -325,7 +325,7 @@ class QuebecTaxData:
                 TaxBracket(119910, 0, 0.2575, "25.75%"),
             ],
             provincial_abatement=cls.ABATEMENT,
-            # 17,183 (issue #347) — Tableau 4, AUTEN_IncomeTax2024.pdf
+            # 17,183 (issue #347) — Table 3, AUTEN_IncomeTax2024.pdf
             # https://cdn-contenu.quebec.ca/cdn-contenu/adm/min/finances/publications-adm/parametres/AUTEN_IncomeTax2024.pdf
             basic_personal_amount=17183,
             cpp_max_pensionable=66600,
