@@ -1,11 +1,13 @@
-"""The optimizers score the same estate as the whole configuration (#765).
+"""The optimizers score the same estate and net benefit as the whole configuration
+(#765, #766).
 
 ``objective_cfg`` builds the settings every optimizer scores with. It left out the
 sale of the home, the rentals and the first year, so a sold home was still in the
-estate and the tax on claimed depreciation was not.
+estate and the tax on claimed depreciation was not. It left out the electric cars too,
+so their rebates were missing from the net benefit.
 
-The last test records every setting the estate reads. It only sees the settings its
-household has, so when the estate starts to read a new optional block, add that block
+The last test records every setting these two read. It only sees the settings its
+household has, so when one of them starts to read a new optional block, add that block
 to ``everything()``.
 """
 
@@ -18,7 +20,14 @@ import pytest
 import input_contract
 from countries.canada.rate_model import build_rate_path
 from countries.canada.strategies import STRATEGY_BALANCED
-from objective import MAX_AFTER_TAX_ESTATE, compute_after_tax_estate, objective_cfg
+from net_benefit_legs import zev_incentive_total
+from objective import (
+    MAX_AFTER_TAX_ESTATE,
+    MAX_NET_BENEFIT,
+    compute_after_tax_estate,
+    compute_net_benefit,
+    objective_cfg,
+)
 from optimize import evaluate_strategy_with_simulation
 from retirement_analysis import estate_of
 from simulation import FamilySimulation
@@ -163,6 +172,37 @@ def test_claimed_depreciation_is_taxed_at_death(score, rollover, tax):
     assert score(no_claims) + saved - score(with_claims) == pytest.approx(tax, abs=1)
 
 
+CAR = {'id': 'car', 'acquisition_date': '2024-06-01', 'base_msrp': 45_000,
+       'trim_msrp': 50_000, 'vehicle_class': 'car', 'propulsion': 'battery_electric',
+       'is_lease': False}
+
+
+def net_benefit_by_optimize(cfg):
+    row = evaluate_strategy_with_simulation(
+        'plan', STRATEGY_BALANCED, cfg,
+        build_rate_path('flat', 0.05, cfg.projection_years, 'variable', [0.05]),
+        use_readvanceable=False, objective=MAX_NET_BENEFIT)
+    assert row['objective_score'] == row['net_benefit']
+    return row['net_benefit']
+
+
+def net_benefit_by_the_other_optimizers(cfg):
+    return MAX_NET_BENEFIT.evaluate(FamilySimulation(cfg).run(), objective_cfg(cfg))
+
+
+@pytest.mark.parametrize(
+    'score', [net_benefit_by_optimize, net_benefit_by_the_other_optimizers])
+def test_the_rebates_of_an_electric_car_are_in_the_net_benefit(score):
+    """5,000 from Ottawa and 7,000 from Quebec for a car bought in June 2024.
+    https://tc.canada.ca/en/road-transportation/innovative-technologies/electric-vehicles/incentives-zero-emission-vehicles-izev
+    https://www.quebec.ca/en/transports/electric-transportation/financial-assistance-electric-vehicle/new-vehicle/amount-financial-assistance
+    """
+    before = written_on(household(), '2024-01-15')
+    with_car = {**before, 'zev_purchases': [CAR]}
+    assert score(config(with_car)) - score(config(before)) == pytest.approx(
+        12_000, abs=0.01)
+
+
 # --- The guard ---
 
 class Reads(dict):
@@ -188,26 +228,39 @@ class Reads(dict):
 
 
 def everything():
-    """A household with each block the estate reads: a home that grows and is sold,
-    a rental with depreciation, an RESP still open at the end, and every account."""
+    """A household with each block the two read: a home that grows and is sold, a rental
+    with depreciation, an electric car, an RESP still open at the end, and every account."""
     doc = json.loads(EXAMPLE.read_text(encoding='utf-8'))
     home = next(p for p in doc['properties'] if p['kind'] == 'principal')
     home.update(appreciation_rate=0.03, **SOLD)
     doc['properties'].append(rental())
+    doc['zev_purchases'] = [{**CAR, 'acquisition_date': '2026-08-01'}]
     return config(doc, years=6)
 
 
-def test_the_optimizers_receive_every_setting_the_estate_reads():
-    """When the estate reads a new setting, ``objective_cfg`` has to pass it."""
+@pytest.mark.parametrize('score, reads', [
+    (compute_after_tax_estate,
+     {'/property/principal_sale/year', '/properties', '/assumptions/start_year',
+      '/assumptions/resp_eap_tax_rate'}),
+    (compute_net_benefit,
+     {'/zev_purchases', '/family/members', '/assumptions/capital_gains_inclusion'}),
+], ids=['estate', 'net benefit'])
+def test_the_optimizers_receive_every_setting_that_is_read(score, reads):
+    """When one of the two reads a new setting, ``objective_cfg`` has to pass it."""
     cfg = everything()
     results = FamilySimulation(cfg).run()
     whole = cfg.to_dict()
     whole['tax']['start_year'] = cfg.start_year
     read, received = {}, {}
-    expected = compute_after_tax_estate(results, Reads(whole, read))
-    scored = compute_after_tax_estate(results, Reads(objective_cfg(cfg), received))
-    assert {'/property/principal_sale/year', '/properties', '/assumptions/start_year',
-            '/assumptions/resp_eap_tax_rate'} <= set(read)
+    expected = score(results, Reads(whole, read))
+    scored = score(results, Reads(objective_cfg(cfg), received))
+    assert reads <= set(read)
     assert received == read
     assert scored == expected
-    assert expected.cca_recapture_tax > 0 and expected.house_equity == 0
+
+
+def test_the_household_of_the_guard_has_a_sold_home_depreciation_and_a_rebate():
+    cfg = everything()
+    estate = compute_after_tax_estate(FamilySimulation(cfg).run(), objective_cfg(cfg))
+    assert estate.cca_recapture_tax > 0 and estate.house_equity == 0
+    assert zev_incentive_total(cfg.to_dict()) > 0
