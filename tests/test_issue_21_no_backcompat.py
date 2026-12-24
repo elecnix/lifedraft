@@ -11,6 +11,7 @@ Acceptance criteria:
 - __init__ is side-effect-free (no I/O, no mutable object creation)
 """
 
+import dataclasses
 import unittest
 import inspect
 
@@ -191,7 +192,7 @@ class TestAllStateInSimState(unittest.TestCase):
 
     def test_heloc_balance_in_state(self):
         """Margin HELOC balance lives in state.heloc_balance, and (#577) stays
-        at zero when the margin is never drawn — no lump_sum, no SM
+        at zero when the margin is never drawn — no line_draw, no SM
         readvancing. An available-but-undrawn HELOC limit is not debt
         (DP#18/DP#32)."""
         from simulation import FamilySimulation
@@ -199,17 +200,17 @@ class TestAllStateInSimState(unittest.TestCase):
         sim = FamilySimulation(config=config, use_readvanceable=False)
         results = sim.run()
         self.assertIsInstance(sim._state.heloc_balance, float)
-        # Nothing drew the margin (no lump_sum, no SM) -> it stays undrawn.
+        # Nothing drew the margin (no line_draw, no SM) -> it stays undrawn.
         self.assertEqual(sim._state.heloc_balance, 0)
 
-    def test_heloc_balance_drawn_via_lump_sum(self):
+    def test_heloc_balance_drawn_via_line_draw(self):
         """(#577, DP#17 other side of the threshold) When the caller actually
         draws the margin — invests it as a lump sum at year 0 — that money is
         real borrowed debt and heloc_balance must reflect it."""
         from simulation import FamilySimulation
         config = _make_config(margin_available=50000)
         sim = FamilySimulation(config=config, use_readvanceable=False,
-                                lump_sum=config.margin_available)
+                                line_draw=config.margin_available)
         self.assertEqual(sim._state.heloc_balance, 50000)
 
     def test_rrsp_paydown_in_state(self):
@@ -308,8 +309,9 @@ class TestQCAndHELOCTrackingViaState(unittest.TestCase):
     def test_heloc_tracing_from_state(self):
         """HELOC tracing data should be in _state.jurisdiction_state['canada']['heloc_tracing']."""
         from simulation import FamilySimulation
-        config = _make_config()
-        sim = FamilySimulation(config=config, use_readvanceable=False, lump_sum=100000)
+        # 50,000 from the line and 50,000 already in the declared mortgage.
+        config = dataclasses.replace(_make_config(), cash_out=50000)
+        sim = FamilySimulation(config=config, use_readvanceable=False, line_draw=50000)
         results = sim.run()
         tracing = sim._state.jurisdiction_state['canada']['heloc_tracing']
         self.assertIsInstance(tracing, dict)

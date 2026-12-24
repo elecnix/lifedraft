@@ -75,8 +75,7 @@ import rule_registry
 # threshold ($95,323): CPP $64,800 + pension $30,000 = $94,800. A discretionary
 # RRSP draw pushes the household over the threshold into the recovery-tax zone.
 HOUSE_VALUE = 800_000
-MARGIN_AVAILABLE = 200_000
-LUMP_SUM = 200_000          # drawn from the margin, invested in non-reg
+MARGIN_AVAILABLE = 200_000  # drawn in full, invested in non-reg
 HELOC_RATE = 0.055
 CPP_MONTHLY = 5_400         # $64,800/yr
 PENSION = 30_000
@@ -94,7 +93,7 @@ def _portfolio(yield_dividends=0.02):
 
 
 def _retiree_cfg(spending=SPENDING_TARGET, projection_years=8, birth_year=1956,
-                 private_loans=None, margin=MARGIN_AVAILABLE, lump=LUMP_SUM,
+                 private_loans=None, margin=MARGIN_AVAILABLE,
                  rrsp=RRSP_BALANCE):
     "The 70-year-old, mortgage-free, near-threshold household (dict form)."
     member = {"role": "primary", "id": "p1", "birth_year": birth_year,
@@ -127,7 +126,7 @@ def _retiree_cfg(spending=SPENDING_TARGET, projection_years=8, birth_year=1956,
 def _accumulation_cfg(gross_income=150_000, mortgage_balance=480_000,
                       margin_available=0, yield_dividends=0.02,
                       living_costs=60_000, projection_years=5,
-                      birth_year=1990, heloc_rate=0.0470):
+                      birth_year=1990, heloc_rate=0.0470, cash_out=480_000):
     "A working (pre-retirement) household with a drawn margin / advance."
     return {
         "family": {"members": [{"role": "primary", "birth_year": birth_year,
@@ -135,6 +134,7 @@ def _accumulation_cfg(gross_income=150_000, mortgage_balance=480_000,
             "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0}],
             "children": []},
         "property": {"house_value": 800_000, "mortgage_balance": mortgage_balance,
+            "cash_out": cash_out,
             "margin_available": margin_available, "heloc_rate": heloc_rate,
             "mortgage_rate": 0.0370 if mortgage_balance else 0.05,
             "ltv_max": 0.80, "amortization_years": 25},
@@ -148,16 +148,16 @@ def _accumulation_cfg(gross_income=150_000, mortgage_balance=480_000,
     }
 
 
-def _run(cfg_dict, lump_sum=LUMP_SUM):
-    "Run the household through the live fold and return the YearResults."
+def _run(cfg_dict):
+    "Draw the whole line, run the live fold and return the YearResults."
     cfg = SimulationConfig.from_dict(cfg_dict)
     sim = FamilySimulation(
         cfg, adapter=CanadaAdapter(cfg), use_readvanceable=False,
-        deduct_later=False, lump_sum=lump_sum)
+        deduct_later=False, line_draw=cfg.margin_available)
     return sim.run()
 
 
-def _run_without_routing(cfg_dict, lump_sum=LUMP_SUM):
+def _run_without_routing(cfg_dict):
     """Re-run the SAME household with the s.20(1)(c) deduction's routing
     through the OAS-clawback base DISABLED (``sm_interest_deduction`` zeroed
     after ``apply_sm_interest`` fires) -- the pre-#1033 behaviour, where the
@@ -174,7 +174,7 @@ def _run_without_routing(cfg_dict, lump_sum=LUMP_SUM):
 
     rule_registry.RULES["sm_interest"] = patched
     try:
-        return _run(cfg_dict, lump_sum=lump_sum)
+        return _run(cfg_dict)
     finally:
         rule_registry.RULES["sm_interest"] = original
 
@@ -217,7 +217,7 @@ class TestPhaseGateExactlyOneMechanism:
     ALONGSIDE the routing and paid the same dollar twice)."""
 
     def test_side_credit_is_nonzero_in_accumulation(self):
-        rs = _run(_accumulation_cfg(), lump_sum=480_000)
+        rs = _run(_accumulation_cfg())
         assert any(r.sm_qc_deductible > 0 for r in rs), (
             "premise: the margin interest must be deductible in accumulation")
         assert any((r.readvance_tax_savings + r.traced_borrowing_tax_savings) > 0
@@ -257,8 +257,8 @@ class TestPhaseGateExactlyOneMechanism:
 
     def test_routing_does_not_fire_in_accumulation(self):
         cfg = _accumulation_cfg()
-        rs_with = _run(cfg, lump_sum=480_000)
-        rs_without = _run_without_routing(cfg, lump_sum=480_000)
+        rs_with = _run(cfg)
+        rs_without = _run_without_routing(cfg)
         for a, b in zip(rs_with, rs_without):
             assert a.oas_clawback == b.oas_clawback == 0.0, (
                 "no OAS in accumulation -> the routing is a no-op there")
@@ -476,7 +476,7 @@ class TestBracketFillValuation:
         # interest (the QC cap does not bind at a 5% yield on a $200k pot),
         # which crosses the boundary.
         rs = _run(_accumulation_cfg(
-            gross_income=56_000, mortgage_balance=0, margin_available=200_000,
+            gross_income=56_000, mortgage_balance=0, cash_out=0, margin_available=200_000,
             yield_dividends=0.05, living_costs=20_000, projection_years=3,
             heloc_rate=0.0470))
         crossed = False
@@ -584,7 +584,7 @@ class TestExplicitBracketFillTargetSurvivesRouting:
     def _cfg(self):
         from countries.canada.retirement import get_oas_annual_max
         cfg = _retiree_cfg(spending=80_000, projection_years=4,
-                           birth_year=1960, margin=200_000, lump=200_000,
+                           birth_year=1960, margin=200_000,
                            rrsp=600_000)
         cfg['retirement']['drawdown_order'] = ['rrsp_bracket_fill']
         cfg['retirement']['bracket_fill_target'] = 40_000.0

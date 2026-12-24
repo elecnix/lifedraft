@@ -251,10 +251,9 @@ def _run_cashout(deployment_schedule_years=0, parking_rate=0.0,
     overlaid_cfg['property']['deployment_schedule_parking_rate'] = parking_rate
     overlaid_cfg['assumptions']['time_step'] = time_step
     sim_cfg = SimulationConfig.from_dict(overlaid_cfg)
-    lump_sum = sim_cfg.margin_available + sim_cfg.cash_out
     sim = FamilySimulation(sim_cfg, adapter=CanadaAdapter(sim_cfg),
                           use_readvanceable=False, deduct_later=False,
-                          lump_sum=lump_sum)
+                          line_draw=sim_cfg.margin_available)
     return sim.run()
 
 

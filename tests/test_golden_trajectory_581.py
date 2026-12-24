@@ -31,7 +31,7 @@ green):
     the old blended-rate gross path over-drew and has been deleted)
   - **#577 (fixed)** -- an undrawn HELOC margin is no longer booked as debt;
     heloc_balance stays 0 for the whole 46-year horizon in this scenario,
-    which never draws it (no lump_sum, no SM, heloc_readvance=False)
+    which never draws it (no line_draw, no SM, heloc_readvance=False)
   - **#578 (fixed)** -- the RESP winds down as EAPs (taxed to the student)
     and PSE (contributions returned tax-free to the subscriber) across each
     beneficiary's study window, computed from birth_year + a configurable
@@ -293,9 +293,9 @@ def test_undrawn_heloc_margin_is_not_debt(golden_results, golden_ctx):
     """#577 (fixed): undrawn HELOC margin_available is no longer booked as
     heloc_balance debt. SimState.initial() leaves heloc_balance at 0;
     FamilySimulation only books a draw when the caller actually invests the
-    margin via lump_sum (not exercised by this scenario:
+    margin via line_draw (not exercised by this scenario:
     use_readvanceable=False, no personal draws, heloc_readvance=False, no
-    lump_sum), so heloc_balance stays 0 for the full 46-year horizon."""
+    line_draw), so heloc_balance stays 0 for the full 46-year horizon."""
     assert_invariant('undrawn_heloc_margin_not_booked_as_debt', golden_results, golden_ctx)
 
 
@@ -370,8 +370,8 @@ def test_sm_investment_has_tax_drag(sm_results):
 #
 # A genuine LTV refinance -- cash_out is a mortgage increase whose proceeds,
 # together with the pre-existing undrawn margin, are invested as a year-0
-# lump sum via simulate.py's apply_overlay path (simulate.py:103:
-# ``lump_sum = config.margin_available + overlay.cash_out``). The GridOptimizer
+# lump sum via simulate.py's apply_overlay path, with the whole room left on
+# the line drawn (``line_draw = config.margin_available``). The GridOptimizer
 # / ScipyOptimizer path applies the identical rule through
 # ``scenario_overlay.apply_ltv_overlay`` (#619: they used to each carry a
 # private copy that inflated ``margin_available`` by ``cash_out`` -- deleted,
@@ -427,7 +427,7 @@ def cashout_results():
     mortgage increase and shrinks margin_available by the same amount (#664
     -- the mortgage and HELOC share ONE registered charge), then
     FamilySimulation invests the reduced margin + cash-out as the year-0
-    lump sum (simulate.py:103's own formula). Here CASHOUT_CASH_OUT
+    lump sum. Here CASHOUT_CASH_OUT
     (220,000) EXCEEDS CASHOUT_OPENING_MARGIN (150,000), so the margin is
     fully consumed (floors at 0) and the year-0 draw is genuinely new debt,
     not a re-draw of the pre-existing HELOC room on top of it."""
@@ -437,10 +437,9 @@ def cashout_results():
                                refinance_amortization_years=25)  # #655: fabricated round new-loan term
     overlaid_cfg = apply_overlay(base_cfg, overlay)
     sim_cfg = SimulationConfig.from_dict(overlaid_cfg)
-    lump_sum = sim_cfg.margin_available + sim_cfg.cash_out
     sim = FamilySimulation(sim_cfg, adapter=CanadaAdapter(sim_cfg),
                             use_readvanceable=False, deduct_later=False,
-                            lump_sum=lump_sum)
+                            line_draw=sim_cfg.margin_available)
     return sim.run()
 
 
@@ -478,7 +477,7 @@ def test_invariant_would_have_caught_619():
     buggy_margin = CASHOUT_OPENING_MARGIN + CASHOUT_CASH_OUT          # the #619 bug
     buggy_lump_sum = CASHOUT_CASH_OUT + buggy_margin
     buggy_mortgage = CASHOUT_OPENING_MORTGAGE + CASHOUT_CASH_OUT
-    buggy_heloc_draw = min(buggy_lump_sum, buggy_margin)               # margin_draw_for_lump_sum
+    buggy_heloc_draw = min(buggy_lump_sum, buggy_margin)               # the old guess at the draw
     fake_year0 = YearResult(year=0, mortgage_balance=buggy_mortgage, heloc_balance=buggy_heloc_draw)
 
     ctx = {

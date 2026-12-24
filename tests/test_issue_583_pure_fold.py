@@ -271,7 +271,7 @@ class TestEngineEntryPointsShareOneOpeningStateConstructor(unittest.TestCase):
 
         grid = GridOptimizer(config)
         _results, grid_state = grid._run_simulation(
-            config, STRATEGY_BALANCED, use_readvanceable=False, lump_sum=0.0)
+            config, STRATEGY_BALANCED, use_readvanceable=False, line_draw=0.0)
         self.assertEqual(grid_state.heloc_balance, 0.0)
 
         dp = DPOptimizer(config)
@@ -284,12 +284,12 @@ class TestEngineEntryPointsShareOneOpeningStateConstructor(unittest.TestCase):
     def test_initial_state_for_run_is_a_pure_function_of_its_arguments(self):
         from simulation_state import initial_state_for_run
         config = _make_config(margin_available=100_000)
-        s1 = initial_state_for_run(config, lump_sum=40_000)
-        s2 = initial_state_for_run(config, lump_sum=40_000)
+        s1 = initial_state_for_run(config, line_draw=40_000)
+        s2 = initial_state_for_run(config, line_draw=40_000)
         self.assertEqual(s1.heloc_balance, s2.heloc_balance)
         self.assertEqual(s1.heloc_balance, 40_000)
 
-        s3 = initial_state_for_run(config)  # default lump_sum=0.0
+        s3 = initial_state_for_run(config, line_draw=0.0)
         self.assertEqual(s3.heloc_balance, 0.0)
 
 

@@ -193,7 +193,7 @@ class TestRunOptimization(unittest.TestCase):
             os.unlink(path)
 
     def test_lump_sum_included(self):
-        """run_optimization passes lump_sum = margin + cashout."""
+        """run_optimization runs on a household with a line and a cash-out."""
         cfg = _make_test_cfg(margin_available=300000, house_value=500000,
                               mortgage_balance=100000)
         path = _write_cfg_to_file(cfg)
@@ -369,6 +369,7 @@ class TestEvaluateStrategyWithSimulation(unittest.TestCase):
             rate_path=rp,
             use_readvanceable=False,
             deduct_later=False,
+            line_draw=0.0,
         )
         self.assertIn('net_benefit', result)
         self.assertIn('strategy', result)
@@ -384,7 +385,7 @@ class TestEvaluateStrategyWithSimulation(unittest.TestCase):
             rate_path=rp,
             use_readvanceable=False,
             deduct_later=False,
-            lump_sum=300000,
+            line_draw=300000,
         )
         self.assertGreater(result['future_value'], 0)
 
@@ -399,7 +400,7 @@ class TestEvaluateStrategyWithSimulation(unittest.TestCase):
             rate_path=rp,
             use_readvanceable=False,
             deduct_later=False,
-            lump_sum=0,
+            line_draw=0.0,
         )
         self.assertIn('net_benefit', result)
 
@@ -416,6 +417,7 @@ class TestEvaluateStrategyWithSimulation(unittest.TestCase):
             rate_path=rp,
             use_readvanceable=True,
             deduct_later=False,
+            line_draw=0.0,
         )
         self.assertNotIn('smith_manoeuvre', result)
         self.assertIn('readvanceable_mortgage', result)
@@ -496,6 +498,8 @@ class TestSimulatedDeductTiming(unittest.TestCase):
         from countries.canada.rate_model import build_rate_path
         from tax_calculator import marginal_rate
         from objective import MAX_NET_BENEFIT
+        from optimize import _scenario_overlay
+        from scenario_overlay import build_overlay_config, max_refinance_ltv
 
         cfg = _make_test_cfg()
         path = _write_cfg_to_file(cfg)
@@ -505,8 +509,12 @@ class TestSimulatedDeductTiming(unittest.TestCase):
             os.unlink(path)
         self.assertIsNotNone(result)
 
-        # Re-simulate the chosen strategy both ways, independently.
+        # Re-simulate the chosen strategy both ways, independently, on the
+        # household refinanced as far as its charge allows (#701, #726).
+        cfg = build_overlay_config(cfg, _scenario_overlay(
+            cfg, max_refinance_ltv(cfg), 'RRSP deduction timing'))
         config = SimulationConfig.from_dict(cfg)
+        self.assertGreater(config.cash_out, 0, "non-vacuity: there is a refinance")
         primary = next(m for m in config.family_members if m['role'] == 'primary')
         spouse = next(m for m in config.family_members if m['role'] == 'spouse')
         brackets = default_tax_provider().get_combined_brackets()
@@ -530,19 +538,18 @@ class TestSimulatedDeductTiming(unittest.TestCase):
             name="v", initial_rate=config.mortgage_rate,
             term_years=config.projection_years, rate_type='variable',
             renewal_rates=[config.mortgage_rate])
-        cashout = max(0, config.house_value * config.ltv_max - config.mortgage_balance)
         # issue #735: simulated_deduct_timing no longer draws a declared
         # facility unconditionally -- this independent re-simulation must
         # match that same fix (undrawn, draw_fraction=0.0) or it is no
         # longer proving what it claims to prove.
-        lump = config.margin_available * 0.0 + cashout
+        line_draw = config.line_draw(0.0)
         scores = {}
         for dl in (False, True):
             s = replace(strat, deduct_later=dl)
             r = evaluate_strategy_with_simulation(
                 name=result['strategy'], strategy=s, config=config,
                 rate_path=rate_path, use_readvanceable=s.prioritize_readvanceable,
-                deduct_later=dl, lump_sum=lump, objective=MAX_NET_BENEFIT)
+                deduct_later=dl, line_draw=line_draw, objective=MAX_NET_BENEFIT)
             scores[dl] = r['objective_score']
         self.assertAlmostEqual(result['deduct_now'], scores[False], places=2)
         self.assertAlmostEqual(result['deduct_later'], scores[True], places=2)

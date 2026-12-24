@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Unit tests for fill_room(), lump_sum, Quebec deduction, and HELOC tracing
+"""Unit tests for fill_room(), year-0 borrowing, Quebec deduction, and HELOC tracing
 integration in strategy.py and simulation.py.
 
 Tests every rule:
 - fill_room priority order (RRSP → Spousal RRSP → Spouse RRSP → TFSA → RESP → Non-reg)
 - fill_room respects room limits and deduct-later bracket targeting
-- lump_sum allocates in year 0 before annual savings
+- the year-0 lump sum allocates before annual savings
 - Quebec deduction limit reduces SM tax savings
 - HELOC tracing records RRSP/TFSA/non-reg advances correctly
 - RRSP/TFSA advances are NOT deductible, only non-reg investment is
@@ -13,6 +13,7 @@ Tests every rule:
 All test data uses round numbers and fake names.
 """
 
+import dataclasses
 import sys
 import os
 import json
@@ -253,14 +254,14 @@ class TestFillRoomSpousalRRSP(unittest.TestCase):
 # ── Lump Sum in Simulation ────────────────────────────────────────────────
 
 class TestSimulationLumpSum(unittest.TestCase):
-    """Test lump_sum parameter in FamilySimulation."""
+    """Test money borrowed in year 0 in FamilySimulation."""
 
     def test_lump_sum_allocates_year0(self):
         """Lump sum is allocated in year 0."""
         config = _make_config(primary_rrsp_room=50000, primary_tfsa_room=20000)
         rp = build_rate_path("test", 0.05, 10, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_BALANCED, rp,
-                               use_readvanceable=False, lump_sum=100000)
+                               use_readvanceable=False, line_draw=100000)
         results = sim.run()
         # Year 1 should have the lump-sum contributions
         self.assertGreater(results[0].total_rrsp, 0)
@@ -271,9 +272,11 @@ class TestSimulationLumpSum(unittest.TestCase):
         config = _make_config(primary_rrsp_room=500000)  # Lots of room
         rp = build_rate_path("test", 0.05, 10, 'variable', [0.05])
         sim_no_lump = FamilySimulation(config, STRATEGY_BALANCED, rp,
-                                        use_readvanceable=False, lump_sum=0)
-        sim_with_lump = FamilySimulation(config, STRATEGY_BALANCED, rp,
-                                          use_readvanceable=False, lump_sum=500000)
+                                        use_readvanceable=False, line_draw=0)
+        # 200,000 from the line and 300,000 already in the declared mortgage.
+        refinanced = dataclasses.replace(config, cash_out=300000)
+        sim_with_lump = FamilySimulation(refinanced, STRATEGY_BALANCED, rp,
+                                          use_readvanceable=False, line_draw=200000)
         results_no = sim_no_lump.run()
         results_with = sim_with_lump.run()
         # With lump sum, year 1 should have much more invested
@@ -284,17 +287,17 @@ class TestSimulationLumpSum(unittest.TestCase):
         config = _make_config()
         rp = build_rate_path("test", 0.05, 10, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_BALANCED, rp,
-                               use_readvanceable=False, lump_sum=50000)
+                               use_readvanceable=False, line_draw=50000)
         results = sim.run()
         self.assertEqual(len(results), 10)
 
     def test_zero_lump_sum_equivalent_to_default(self):
-        """Zero lump sum behaves the same as no lump_sum."""
+        """Zero lump sum behaves the same as no line_draw."""
         config = _make_config()
         rp = build_rate_path("test", 0.05, 10, 'variable', [0.05])
         sim_default = FamilySimulation(config, STRATEGY_BALANCED, rp, use_readvanceable=False)
         sim_zero = FamilySimulation(config, STRATEGY_BALANCED, rp,
-                                     use_readvanceable=False, lump_sum=0)
+                                     use_readvanceable=False, line_draw=0)
         r_default = sim_default.run()
         r_zero = sim_zero.run()
         self.assertAlmostEqual(r_default[-1].total_assets, r_zero[-1].total_assets, places=0)
@@ -310,7 +313,7 @@ class TestSimulationQuebecDeduction(unittest.TestCase):
         config = _make_config()
         rp = build_rate_path("test", 0.05, 10, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_READVANCE_PRIORITY, rp,
-                               use_readvanceable=True, lump_sum=200000)
+                               use_readvanceable=True, line_draw=200000)
         results = sim.run()
         for r in results:
             if r.readvance_interest > 0:
@@ -338,10 +341,11 @@ class TestSimulationQuebecDeduction(unittest.TestCase):
 
     def test_qc_tracker_accumulates_carry_forward(self):
         """QC deduction carry-forward should accumulate when income is low."""
-        config = _make_config(primary_rrsp_room=0, primary_tfsa_room=0)
+        config = dataclasses.replace(
+            _make_config(primary_rrsp_room=0, primary_tfsa_room=0), cash_out=300000)
         rp = build_rate_path("test", 0.05, 10, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_READVANCE_PRIORITY, rp,
-                               use_readvanceable=True, lump_sum=500000)
+                               use_readvanceable=True, line_draw=200000)
         results = sim.run()
         # QC carry-forward should be in jurisdiction_state
         qc_cf = sim._state.jurisdiction_state.get('canada', {}).get('qc_carry_forward', 0)
@@ -360,7 +364,7 @@ class TestSimulationHELOCTracing(unittest.TestCase):
         config = _make_config(primary_rrsp_room=50000, primary_tfsa_room=0)
         rp = build_rate_path("test", 0.05, 10, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_BALANCED, rp,
-                               use_readvanceable=False, lump_sum=100000)
+                               use_readvanceable=False, line_draw=100000)
         sim.run()
         # Check that some RRSP advances are recorded in state
         self.assertGreater(sim._state.jurisdiction_state['canada']['heloc_tracing'].get('rrsp_advances', 0), 0)
@@ -370,7 +374,7 @@ class TestSimulationHELOCTracing(unittest.TestCase):
         config = _make_config(primary_rrsp_room=0, primary_tfsa_room=40000)
         rp = build_rate_path("test", 0.05, 10, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_BALANCED, rp,
-                               use_readvanceable=False, lump_sum=100000)
+                               use_readvanceable=False, line_draw=100000)
         sim.run()
         # Check that some TFSA advances are recorded in state
         self.assertGreater(sim._state.jurisdiction_state['canada']['heloc_tracing'].get('tfsa_advances', 0), 0)
@@ -381,7 +385,7 @@ class TestSimulationHELOCTracing(unittest.TestCase):
                               spouse_rrsp_room=0, spouse_tfsa_room=0)
         rp = build_rate_path("test", 0.05, 10, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_READVANCE_PRIORITY, rp,
-                               use_readvanceable=True, lump_sum=100000)
+                               use_readvanceable=True, line_draw=100000)
         sim.run()
         # Check that investment advances are recorded in state
         self.assertGreater(sim._state.jurisdiction_state['canada']['heloc_tracing'].get('investment_advances', 0), 0)
@@ -393,11 +397,11 @@ class TestSimulationHELOCTracing(unittest.TestCase):
 
     def test_sm_with_mixed_advances_reduces_tax_savings(self):
         """SM tax savings should be lower when advances are mixed (RRSP + non-reg)."""
-        config = _make_config()
+        config = dataclasses.replace(_make_config(), cash_out=100000)
         rp = build_rate_path("test", 0.05, 10, 'variable', [0.05])
 
         sim = FamilySimulation(config, STRATEGY_READVANCE_PRIORITY, rp,
-                               use_readvanceable=True, lump_sum=300000)
+                               use_readvanceable=True, line_draw=200000)
         results = sim.run()
 
         # If there are both RRSP and non-reg advances, proportion < 1.0
@@ -625,7 +629,7 @@ class TestAutoDetection(unittest.TestCase):
         config = _make_config(spouse_rrsp_room=50000)
         rp = build_rate_path("test", 0.05, 10, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_RRSP_MAX, rp,
-                               use_readvanceable=False, lump_sum=100000)
+                               use_readvanceable=False, line_draw=100000)
         sim.run()
         # Spousal contributions should have been tracked
         # (attribution check is called internally)
@@ -797,7 +801,7 @@ class TestYearResultACB(unittest.TestCase):
         from countries.canada.rate_model import build_rate_path
         rp = build_rate_path('test', 0.05, 3, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_READVANCE_PRIORITY, rp,
-                               use_readvanceable=False, lump_sum=50000)
+                               use_readvanceable=False, line_draw=50000)
         results = sim.run()
         
         # Year 1+ should have ACB tracked (year 0 is the lump-sum allocation)
@@ -1111,7 +1115,7 @@ class TestSimulationYearVersionedBrackets(unittest.TestCase):
         from countries.canada.rate_model import build_rate_path
         rp = build_rate_path('test', 0.05, 3, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_READVANCE_PRIORITY, rp,
-                               use_readvanceable=False, lump_sum=50000)
+                               use_readvanceable=False, line_draw=50000)
         self.assertTrue(sim.frozen_brackets)
         results = sim.run()
         self.assertEqual(len(results), 3)
@@ -1136,7 +1140,7 @@ class TestSimulationYearVersionedBrackets(unittest.TestCase):
         from countries.canada.rate_model import build_rate_path
         rp = build_rate_path('test', 0.05, 5, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_READVANCE_PRIORITY, rp,
-                               use_readvanceable=False, lump_sum=50000)
+                               use_readvanceable=False, line_draw=50000)
         self.assertFalse(sim.frozen_brackets)
         results = sim.run()
         self.assertEqual(len(results), 5)
@@ -1165,7 +1169,7 @@ class TestSimulationYearVersionedBrackets(unittest.TestCase):
         rp = build_rate_path('test', 0.05, 6, 'variable', [0.05])
         sim = FamilySimulation(self._bracket_config(frozen=False),
                                STRATEGY_READVANCE_PRIORITY, rp,
-                               use_readvanceable=False, lump_sum=50000)
+                               use_readvanceable=False, line_draw=50000)
         top_2026 = sim._get_year_brackets(2026)[-1]['min']
         top_2031 = sim._get_year_brackets(2031)[-1]['min']
         self.assertGreater(top_2031, top_2026)
@@ -1177,7 +1181,7 @@ class TestSimulationYearVersionedBrackets(unittest.TestCase):
         rp = build_rate_path('test', 0.05, 6, 'variable', [0.05])
         sim = FamilySimulation(self._bracket_config(frozen=True),
                                STRATEGY_READVANCE_PRIORITY, rp,
-                               use_readvanceable=False, lump_sum=50000)
+                               use_readvanceable=False, line_draw=50000)
         top_2026 = sim._get_year_brackets(2026)[-1]['min']
         top_2031 = sim._get_year_brackets(2031)[-1]['min']
         self.assertEqual(top_2031, top_2026)

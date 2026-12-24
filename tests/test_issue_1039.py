@@ -171,16 +171,18 @@ class TestOpeningPositionIsHonoured(unittest.TestCase):
             msg="exactly the declared investment_portion of "
                 "the opening interest is deductible")
 
-    def test_year_zero_lump_sum_adds_to_the_opening_position(self):
+    def test_a_year_zero_draw_adds_to_the_opening_position(self):
         """initial_state_for_run books a year-0 draw ON TOP of the opening
-        position (and the cap applies to the room that genuinely remains --
-        margin_available is already net of the opening draw)."""
+        position. The limit is the room that genuinely remains:
+        margin_available is already net of the opening draw."""
         sc = SimulationConfig.from_dict(_load(_opening_position_doc()))
-        state = initial_state_for_run(sc, lump_sum=50_000)
+        state = initial_state_for_run(sc, line_draw=50_000)
         self.assertEqual(state.heloc_balance, 65_000 + 50_000)
-        # A draw larger than the remaining room is capped at the room.
-        state = initial_state_for_run(sc, lump_sum=500_000)
+        state = initial_state_for_run(sc, line_draw=85_000)
         self.assertEqual(state.heloc_balance, 65_000 + 85_000)
+        # A draw larger than the remaining room is refused.
+        with self.assertRaisesRegex(ValueError, "must be between"):
+            initial_state_for_run(sc, line_draw=500_000)
 
     def test_borrowing_purpose_composes_with_the_opening_trace(self):
         """A year-0 lump sum must ADD its trace to the opening position's,
@@ -190,7 +192,7 @@ class TestOpeningPositionIsHonoured(unittest.TestCase):
                    "rrsp_advances": 0.0, "tfsa_advances": 0.0,
                    "personal_draws": 26_000.0}
         advance_tracing, margin_tracing = borrowing_purpose_tracings(
-            lump_sum=100_000, lump_non_reg=100_000, margin_available=85_000,
+            lump_sum=100_000, lump_non_reg=100_000, line_draw=85_000,
             mortgage_balance=100_000, opening_margin_tracing=opening)
         # The new draw fills the remaining room ($85k); the $15k overflow is
         # the mortgage advance.

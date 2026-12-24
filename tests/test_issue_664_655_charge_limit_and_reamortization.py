@@ -343,9 +343,8 @@ def _readvance_run(ltv, house_value=800_000, opening_mortgage=100_000,
         start_year=2026, investment_return=0.06, savings_rate=0.10,
     )
     overlaid = apply_ltv_overlay(cfg, ltv) if ltv > 0 else cfg
-    lump_sum = overlaid.margin_available + overlaid.cash_out
     sim = FamilySimulation(overlaid, adapter=CanadaAdapter(overlaid),
-                            use_readvanceable=False, deduct_later=False, lump_sum=lump_sum)
+                            use_readvanceable=False, deduct_later=False, line_draw=overlaid.margin_available)
     return sim.run()
 
 

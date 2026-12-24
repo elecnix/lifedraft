@@ -42,7 +42,6 @@ import output_plugins
 from charge_limits import ChargeLimitExceededError
 from property_structure import apply_sourcing_overlay, apply_structure_overlay
 from scenario_overlay import ScenarioOverlay, apply_overlay
-from simulation_state import margin_draw_for_lump_sum
 import contract_schema
 
 
@@ -91,16 +90,12 @@ def _booked(property_cfg):
     """What the engine will actually book from this property dict at
     draw_fraction 0.0: (mortgage debt, drawn HELOC, invested lump sum).
 
-    Mirrors ``optimizer.py``'s own two rules -- ``lump_sum = margin_available *
-    draw_fraction + cash_out`` and ``SimState.initial``'s
-    ``margin_draw_for_lump_sum`` -- rather than re-deriving them, so this
-    assertion is about the ENGINE's behaviour, not about a restatement of it.
+    The engine invests what the property says was borrowed: ``cash_out`` on the
+    mortgage and ``refinance_line_draw`` on the line (#726).
     """
-    room = property_cfg.get("margin_available", 0.0)
-    lump = room * 0.0 + property_cfg.get("cash_out", 0.0)
-    return (property_cfg["mortgage_balance"],
-            margin_draw_for_lump_sum(lump, room),
-            lump)
+    line_draw = property_cfg.get("refinance_line_draw", 0.0)
+    return (property_cfg["mortgage_balance"], line_draw,
+            property_cfg.get("cash_out", 0.0) + line_draw)
 
 
 # ============================================================================
@@ -401,9 +396,8 @@ class TestExplorationRanksTheProduct:
             assert (c["basis"]["id"], c["structure"]["id"]) not in scored
 
     def test_the_draw_fraction_is_not_swept_on_a_cash_out_basis(self):
-        """It would invest the same borrowed dollar twice (``lump_sum =
-        margin_available * draw_fraction + cash_out``). At a fixed charge the
-        draw is IMPLIED by the sourcing split -- see apply_sourcing_overlay."""
+        """A swept draw would borrow more than the option asks for. At a fixed
+        charge the draw is IMPLIED by the sourcing split -- see apply_sourcing_overlay."""
         at_80 = [r for r in self.results if r["structure_basis_id"] == "cash_out_80"]
         assert at_80
         assert {r["draw_fraction"] for r in at_80} == {0.0}

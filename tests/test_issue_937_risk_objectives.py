@@ -130,10 +130,10 @@ class TestAbsenceSafety(unittest.TestCase):
         # wealth (same single path max_terminal_wealth ranks by)
         r_cvar = evaluate_strategy_with_simulation(
             name='d', strategy=_strategy(), config=config, rate_path=_rate_path(),
-            objective=MAX_CVAR_TERMINAL)
+            objective=MAX_CVAR_TERMINAL, line_draw=config.line_draw(0.0))
         r_tw = evaluate_strategy_with_simulation(
             name='d', strategy=_strategy(), config=config, rate_path=_rate_path(),
-            objective=MAX_TERMINAL_WEALTH)
+            objective=MAX_TERMINAL_WEALTH, line_draw=config.line_draw(0.0))
         self.assertEqual(r_cvar['objective_score'], r_tw['objective_score'])
 
     def test_declared_but_non_stochastic_model_skips_ensemble(self):
@@ -161,7 +161,8 @@ class TestStochasticEnsemble(unittest.TestCase):
         try:
             return optimize.evaluate_strategy_with_simulation(
                 name='s', strategy=_strategy(), config=_make_config(self.STOCH),
-                rate_path=_rate_path(), objective=objective)['objective_score']
+                rate_path=_rate_path(), objective=objective,
+                line_draw=0.0)['objective_score']
         finally:
             optimize.RISK_ENSEMBLE_PATHS = saved
 

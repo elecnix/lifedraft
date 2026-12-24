@@ -488,7 +488,8 @@ def test_the_optimizer_engine_prepays_the_same_mortgage():
     balances = {}
     for name, pre in (("base", None), ("prepaid", _arm())):
         cfg = SimulationConfig.from_dict(ic.to_internal_config(_mortgage_doc(pre)))
-        results, _ = GridOptimizer(cfg)._run_simulation(cfg, strategy)
+        results, _ = GridOptimizer(cfg)._run_simulation(
+            cfg, strategy, line_draw=cfg.line_draw(0.0))
         balances[name] = _at(results, PREPAY_YEAR).mortgage_balance
     assert balances["base"] - balances["prepaid"] >= PREPAY
 
@@ -552,20 +553,21 @@ def test_the_optimizer_fold_refuses_an_unreachable_prepayment_too():
     cfg = _config(_doc(_arm()), projection_years=2)  # 2026 and 2027
     with pytest.raises(ValueError, match="pay_line.*2028"):
         GridOptimizer(cfg)._run_simulation(
-            cfg, next(iter(list_strategies().values())))
+            cfg, next(iter(list_strategies().values())),
+            line_draw=cfg.line_draw(0.0))
 
 
 @pytest.mark.parametrize("source", ["savings", "non_reg"])
-@pytest.mark.parametrize("lump_sum", [0, 20_000])
-def test_a_monthly_run_applies_a_first_year_prepayment_once(source, lump_sum):
+@pytest.mark.parametrize("line_draw", [0, 20_000])
+def test_a_monthly_run_applies_a_first_year_prepayment_once(source, line_draw):
     """A first-year prepayment lowers the loan once in a monthly run, with or
-    without a year-0 lump sum (issue #278)."""
+    without a year-0 draw from the line (issue #278)."""
     amount = 2_000
 
     def first_year(prepayment):
         doc = _doc(prepayment, target="car_loan_p2")
         cfg = _config(doc, time_step="monthly", capitalize_interest=True)
-        return FamilySimulation(cfg, lump_sum=lump_sum).run()[0]
+        return FamilySimulation(cfg, line_draw=line_draw).run()[0]
 
     base = first_year(None)
     prepaid = first_year(_arm(source, amount, START_YEAR) | {"on": "2026-09-01"})
@@ -593,7 +595,8 @@ def test_an_optimizer_scenario_uses_its_own_prepayments_not_the_bases():
     plain, prepaid = _config(_mortgage_doc(None)), _config(_mortgage_doc(_arm()))
 
     def balance(optimizer, cfg):
-        results, _ = optimizer._run_simulation(cfg, strategy)
+        results, _ = optimizer._run_simulation(
+            cfg, strategy, line_draw=cfg.line_draw(0.0))
         return _at(results, PREPAY_YEAR).mortgage_balance
 
     alone = {id(cfg): balance(GridOptimizer(cfg), cfg) for cfg in (plain, prepaid)}

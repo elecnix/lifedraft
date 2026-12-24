@@ -154,6 +154,7 @@ class TestObjectiveFunction(unittest.TestCase):
             strategy=strategy,
             config=config,
             rate_path=rate_path,
+            line_draw=config.line_draw(0.0),
         )
         self.assertEqual(result_default['objective_name'], 'max_net_benefit')
 
@@ -164,6 +165,7 @@ class TestObjectiveFunction(unittest.TestCase):
             config=config,
             rate_path=rate_path,
             objective=MAX_TERMINAL_WEALTH,
+            line_draw=config.line_draw(0.0),
         )
         self.assertEqual(result_tw['objective_name'], 'max_terminal_wealth')
 
@@ -189,6 +191,7 @@ class TestObjectiveFunction(unittest.TestCase):
             strategy=strategy,
             config=config,
             rate_path=rate_path,
+            line_draw=config.line_draw(0.0),
         )
         self.assertIn('objective_score', result)
         self.assertIn('net_benefit', result)

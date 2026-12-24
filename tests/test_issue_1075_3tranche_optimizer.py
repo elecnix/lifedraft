@@ -34,6 +34,7 @@ role-based. No real household's data appears here.
 """
 import copy
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -213,12 +214,13 @@ class TestTranchedStructureLoadsAndApplies(unittest.TestCase):
 # (2) The EXACT deductible interest drives the s.20(1)(c) leg, per-tranche
 # ============================================================================
 
-def _tranched_run(investment, line, use_readvanceable=False, lump_sum=0.0,
+def _tranched_run(investment, line, use_readvanceable=False,
                   non_reg_balance=400_000):
     """Run the engine on the #1075 household structured as house 600,000 +
     investment tranche + line. The property block is produced by the REAL
     overlay (apply_structure_overlay) so this test exercises the exact path
-    the sweep will feed the engine (DP#11 -- not a hand-built state)."""
+    the sweep will feed the engine (DP#11 -- not a hand-built state). What the
+    split borrows is invested in year 0, as in the sweep (#726)."""
     base = {"house_value": HOUSE_VALUE, "mortgage_balance": HOUSE_MIN,
             "margin_available": CHARGE - HOUSE_MIN, "mortgage_rate": HOUSE_RATE}
     structure = copy.deepcopy(ALL_IN_ONE)
@@ -246,11 +248,11 @@ def _tranched_run(investment, line, use_readvanceable=False, lump_sum=0.0,
     sim_cfg = SimulationConfig.from_dict(cfg)
     sim = FamilySimulation(sim_cfg, adapter=CanadaAdapter(sim_cfg),
                            use_readvanceable=use_readvanceable,
-                           deduct_later=False, lump_sum=lump_sum)
+                           deduct_later=False, line_draw=sim_cfg.line_draw(0.0))
     return sim.run()
 
 
-def _declared_liabilities_run(investment=80_000, lump_sum=100_000):
+def _declared_liabilities_run(investment=80_000, new_money=100_000):
     """Run the engine on a household whose DEDUCTIBLE investment tranche is
     DECLARED IN LIABILITIES (a kind=mortgage liability with deductible: true,
     sharing the principal's collateral), NOT carved out by a structure
@@ -258,9 +260,10 @@ def _declared_liabilities_run(investment=80_000, lump_sum=100_000):
     tranches and surfaces ``deductible_mortgage_balance`` /
     ``deductible_mortgage_interest`` (the flagged tranche's balance x ITS OWN
     rate) on the config, which is exactly the seam the s.20(1)(c) leg's
-    leg-2 exact-interest path consumes. ``lump_sum`` is a NEW year-0 cash-out
-    advance: with no declared deductible keys the traced path would price the
-    blended product against it, and this fixture pins that the keys win.
+    leg-2 exact-interest path consumes. ``new_money`` is NEW year-0 borrowing,
+    the line's room first and the rest already in the declared mortgage: with
+    no declared deductible keys the traced path would price the blended product
+    against it, and this fixture pins that the keys win.
 
     Returns ``(cfg, results)`` -- the internal config (so the assertions can
     read the mapped deductible keys and the blended mortgage_rate) and the
@@ -287,9 +290,11 @@ def _declared_liabilities_run(investment=80_000, lump_sum=100_000):
     contract_schema.validate_contract(doc)
     cfg = ic.to_internal_config(doc)
     sim_cfg = SimulationConfig.from_dict(cfg)
+    room = sim_cfg.margin_available
+    sim_cfg = dataclasses.replace(sim_cfg, cash_out=new_money - room)
     sim = FamilySimulation(sim_cfg, adapter=CanadaAdapter(sim_cfg),
                            use_readvanceable=False, deduct_later=False,
-                           lump_sum=lump_sum)
+                           line_draw=room)
     return cfg, sim.run()
 
 
@@ -341,7 +346,7 @@ class TestExactDeductibleInterestDrivesTheSmLeg(unittest.TestCase):
         and afterwards the balance/interest fall pro rata with the
         amortizing principal (the #849 erosion, preserved)."""
         cfg, results = _declared_liabilities_run(investment=80_000,
-                                                 lump_sum=100_000)
+                                                 new_money=100_000)
         # The adapter surfaced the tranche's facts from the DECLARED
         # liability: balance 600,000 + 80,000, exact own-rate interest.
         self.assertEqual(cfg["property"]["deductible_mortgage_balance"], 80_000)
@@ -566,7 +571,8 @@ class TestCashBackConditionalOnHouseAmount(unittest.TestCase):
             from simulation import FamilySimulation
             from simulation_config import SimulationConfig
             sim_cfg = SimulationConfig.from_dict(cell['cfg'])
-            sim = FamilySimulation(sim_cfg, adapter=CanadaAdapter(sim_cfg))
+            sim = FamilySimulation(sim_cfg, adapter=CanadaAdapter(sim_cfg),
+                                   line_draw=sim_cfg.line_draw(0.0))
             return sim.run()[0].annual_savings
 
         forgone = next(c for c in self.cells if not c['structure']['cash_back_credited'])
@@ -616,6 +622,8 @@ class TestCashBackConditionalOnHouseAmount(unittest.TestCase):
             'structure_readvanceable': True,
             'structure_tranche_amounts': {'house': 600_000, 'investment': 60_000,
                                           'line': 60_000},
+            'structure_advance': 60_000, 'structure_line_draw': 0,
+            'structure_debt_moved': 0, 'structure_deductible': 60_000,
             'structure_cash_back_amount': CASH_BACK_AMOUNT,
             'structure_cash_back_threshold': HOUSE_MIN,
             'structure_cash_back_credited': True,

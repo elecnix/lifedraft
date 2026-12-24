@@ -18,9 +18,9 @@ checks could not catch (both engines shared the doubled-debt path).
 Issue #577 (later fix): `margin_available` → `heloc_balance` is no longer an
 unconditional mapping. `SimState.initial()` leaves the margin undrawn
 (heloc_balance=0); `FamilySimulation.__init__` books the drawn portion only
-when the caller actually invests it via `lump_sum` (exactly what
+when the caller states it as `line_draw` (exactly what
 simulate.py/optimize.py do). Tests below that exercise an actual draw now go
-through `FamilySimulation(..., lump_sum=...)` rather than bare
+through `FamilySimulation(..., line_draw=...)` rather than bare
 `SimState.initial()`, so the conservation identities here still hold under
 the corrected model — see `test_zero_cashout_is_noop` for the no-draw case.
 
@@ -83,13 +83,13 @@ _MARGIN_AVAILABLE = 200000.0
 
 def _initial_state(cash_out):
     """Build the initial state for a given cash-out, ACTUALLY drawing the
-    margin via lump_sum -- exactly as simulate.py / optimize.py do.
+    margin via line_draw -- exactly as simulate.py / optimize.py do.
 
     Issue #577 moved margin-draw booking out of bare SimState.initial()
     (which has no way to know whether a draw was ever decided -- see
     tests/test_simulation_state.py) and into FamilySimulation.__init__,
     which books the drawn portion once the caller actually invests it via
-    lump_sum. This conservation test is about a draw that DOES happen, so
+    line_draw. This conservation test is about a draw that DOES happen, so
     it must go through FamilySimulation to see that debt.
 
     issue #655: a nonzero cash_out is a new-loan refinance and requires a
@@ -105,14 +105,13 @@ def _initial_state(cash_out):
     # Invested lump sum, sourced exactly as simulate.py / optimize.py do:
     # pre-existing undrawn HELOC margin draw (already reduced by the
     # cash-out it shares a charge with, #664) + cash-out proceeds.
-    lump_sum = config.margin_available + config.cash_out
     from simulation import FamilySimulation
     from countries.canada.adapter import CanadaAdapter
     sim = FamilySimulation(config, adapter=CanadaAdapter(config),
-                            use_readvanceable=False, lump_sum=lump_sum)
+                            use_readvanceable=False, line_draw=config.margin_available)
     state = sim._state
     total_debt = state.mortgage_balance + state.heloc_balance
-    return total_debt, lump_sum
+    return total_debt, sim.lump_sum
 
 
 class TestCashOutMoneyConservation(unittest.TestCase):
@@ -169,9 +168,9 @@ class TestCashOutMoneyConservation(unittest.TestCase):
         config0 = SimulationConfig.from_dict(build_overlay_config(_base_cfg(), overlay0))
         configC = SimulationConfig.from_dict(build_overlay_config(_base_cfg(), overlayC))
         s0 = FamilySimulation(config0, adapter=CanadaAdapter(config0), use_readvanceable=False,
-                               lump_sum=config0.margin_available + config0.cash_out)._state
+                               line_draw=config0.margin_available)._state
         sC = FamilySimulation(configC, adapter=CanadaAdapter(configC), use_readvanceable=False,
-                               lump_sum=configC.margin_available + configC.cash_out)._state
+                               line_draw=configC.margin_available)._state
         # All of the cash-out lands on the mortgage, once.
         self.assertAlmostEqual(
             sC.mortgage_balance - s0.mortgage_balance, cash_out, places=2)
@@ -187,7 +186,7 @@ class TestCashOutMoneyConservation(unittest.TestCase):
         """No cash-out AND no draw decided: cash_out field is 0, mortgage
         debt equals the base, and (#577) heloc_balance is 0 -- bare
         SimState.initial() books debt for NOTHING but what is actually
-        drawn, and nothing has been drawn here (no lump_sum passed). Before
+        drawn, and nothing has been drawn here (no line_draw passed). Before
         the #577 fix this asserted heloc_balance == margin_available
         (200000): the bug was booking the whole undrawn limit as debt
         unconditionally."""

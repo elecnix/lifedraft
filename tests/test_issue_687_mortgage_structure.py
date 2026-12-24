@@ -484,11 +484,10 @@ class TestOptimizeStructureExploration(unittest.TestCase):
         readvanceable -- readvance stays unavailable, same as structure A,
         unless the household ALSO declares it readvanceable.
 
-        NOTE (declared limitation, not hidden): this optimizer DRAWS a
-        declared line in full at year 0 and invests it (#257/#577's
-        pre-existing `lump_sum = margin_available + cash_out`), so this
-        structure is scored as "same total borrowed, part of it carried on
-        the line and invested" -- NOT as "that room kept undrawn as standby
+        NOTE (declared limitation, not hidden): this optimizer can DRAW a
+        declared line at year 0 and invest it (the swept draw, #735), so a
+        fully drawn split is scored as "same total borrowed, part of it
+        carried on the line and invested" -- NOT as "that room kept undrawn as standby
         liquidity." _print_structure_report discloses this inline, above
         the table it biases (DP#32/#585)."""
         split_rows = [r for r in self.results if r["structure_id"] == "split_with_line"]
@@ -668,10 +667,10 @@ class TestRealRunInvariantAcrossStructures(unittest.TestCase):
             start_year=2026, investment_return=0.06, savings_rate=0.10,
         )
         use_readvanceable = bool(structure.get("readvanceable"))
-        lump_sum = config.margin_available if use_readvanceable else 0.0
+        line_draw = config.margin_available if use_readvanceable else 0.0
         sim = FamilySimulation(config, adapter=CanadaAdapter(config),
                                 use_readvanceable=use_readvanceable,
-                                deduct_later=False, lump_sum=lump_sum)
+                                deduct_later=False, line_draw=line_draw)
         return sim.run(), house_value
 
     def test_all_mortgage_never_breaches_the_charge(self):

@@ -516,8 +516,7 @@ class TestCapitalizeInterestEngineBehaviour(unittest.TestCase):
     True = the pre-#1036 capitalization path).
     """
 
-    def _config(self, capitalize_interest, margin_available=200_000,
-                lump_sum=100_000):
+    def _config(self, capitalize_interest, margin_available=200_000):
         # No RRSP room and no savings -> no RRSP-refund HELOC paydown, so the
         # draw holds and the capitalize-vs-service split is observable directly.
         return SimulationConfig(
@@ -545,15 +544,15 @@ class TestCapitalizeInterestEngineBehaviour(unittest.TestCase):
             children=[],
         )
 
-    def _run(self, config, lump_sum):
+    def _run(self, config, line_draw):
         sim = FamilySimulation(config, adapter=CanadaAdapter(config),
                                use_readvanceable=False, deduct_later=False,
-                               lump_sum=lump_sum)
+                               line_draw=line_draw)
         return sim.run()
 
     def test_capitalize_true_capitalizes_interest_into_the_balance(self):
         config = self._config(capitalize_interest=True)
-        results = self._run(config, lump_sum=100_000)
+        results = self._run(config, line_draw=100_000)
         y1 = results[0]
         self.assertGreater(y1.heloc_interest_capitalized, 0.0,
                             "capitalize_interest=True must capitalize the "
@@ -563,7 +562,7 @@ class TestCapitalizeInterestEngineBehaviour(unittest.TestCase):
 
     def test_capitalize_false_services_interest_in_cash(self):
         config = self._config(capitalize_interest=False)
-        results = self._run(config, lump_sum=100_000)
+        results = self._run(config, line_draw=100_000)
         y1 = results[0]
         self.assertEqual(y1.heloc_interest_capitalized, 0.0,
                          "capitalize_interest=False must NOT capitalize any "
@@ -681,7 +680,7 @@ class TestUnfundedInterestNotDeducted(unittest.TestCase):
         config = self._config()
         sim = FamilySimulation(config, adapter=CanadaAdapter(config),
                                use_readvanceable=False, deduct_later=False,
-                               lump_sum=100_000)
+                               line_draw=100_000)
         results = sim.run()
         # There must be a year with a drawn margin and unfunded interest
         # (decumulation spent the non-reg pot the interest is serviced from).
