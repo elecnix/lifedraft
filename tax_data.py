@@ -313,6 +313,10 @@ class TaxYearData:
         if self.qpp_rate:
             required.add("qpp_rate")
         for year, figures in self.cpp_published_ahead.items():
+            if not isinstance(year, int) or year <= self.year:
+                raise ValueError(
+                    f"cpp_published_ahead for {self.country}/{self.province} "
+                    f"takes years after {self.year}, not {year!r}")
             wrong = sorted(name for name in required | set(figures)
                            if name not in required or not figures.get(name))
             if wrong:

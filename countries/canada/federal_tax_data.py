@@ -26,7 +26,8 @@ from tax_data import TaxBracket, TaxYearData
 # https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
 # Second ceiling and CPP2 rate:
 # https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
-# The 5.75% rate applies to 2027 "and each subsequent year" (SI/2026-62):
+# The 5.75% is the 4.75% base rate that SI/2026-62 sets for 2027 "and each
+# subsequent year", plus the employee's half of the 2% additional rate:
 # https://gazette.gc.ca/rp-pr/p2/2026/2026-11-18/html/si-tr62-eng.html
 CPP_CONTRIBUTIONS_2027 = {
     "cpp_max_pensionable": 76700,

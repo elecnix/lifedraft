@@ -23,6 +23,8 @@ The engine charges contributions only on self-employment income in Quebec
 the public contribution calculator.
 """
 
+from dataclasses import fields, replace
+
 import pytest
 
 from countries.canada.adapter import CanadaAdapter
@@ -49,6 +51,7 @@ PUBLISHED_CEILINGS = {
 
 # (province, year): (maximum base contribution, maximum second contribution)
 PUBLISHED_EMPLOYEE_MAXIMUMS = {
+    ("ontario", 2024): (3867.50, 188.00),
     ("ontario", 2025): (4034.10, 396.00),
     ("ontario", 2026): (4230.45, 416.00),
     ("ontario", 2027): (4209.00, 428.00),
@@ -132,7 +135,7 @@ class TestContributionCeilings:
     @pytest.mark.parametrize("jurisdiction", JURISDICTIONS)
     def test_ceilings_are_the_published_ones(self, jurisdiction, year):
         if jurisdiction == "ontario" and year == 2024:
-            pytest.skip("Ontario has no 2024 row; the lookup answers from 2025")
+            pytest.skip("Ontario has no 2024 row; contributions use the federal one")
         row = default_tax_provider().get_year_data(year, "canada", jurisdiction)
         assert (row.cpp_max_pensionable, row.cpp2_max_pensionable) == PUBLISHED_CEILINGS[year]
 
@@ -146,16 +149,18 @@ class TestContributionCeilings:
             assert row.cpp_max_pensionable == pytest.approx(76700 * factor, abs=0.01)
             assert row.cpp2_max_pensionable == pytest.approx(87400 * factor, abs=0.01)
 
-    def test_2027_publishes_no_other_figure(self):
+    @pytest.mark.parametrize("jurisdiction", JURISDICTIONS)
+    def test_2027_moves_nothing_but_the_contribution_figures(self, jurisdiction):
         """Brackets and credits stay projected from 2026 (out of scope)."""
         provider = default_tax_provider()
-        growth = 1 + provider.indexation_rate
-        base = provider.get_year_data(2026, "canada", "federal")
-        row = provider.get_year_data(2027, "canada", "federal")
-        assert row.basic_personal_amount == pytest.approx(
-            base.basic_personal_amount * growth, abs=0.01)
-        assert row.federal_brackets[1].min_income == pytest.approx(
-            base.federal_brackets[1].min_income * growth, abs=0.01)
+        base = provider.get_year_data(2026, "canada", jurisdiction)
+        unpublished = provider._project_from_base(
+            replace(base, cpp_published_ahead={}), 2027)
+        published = provider.get_year_data(2027, "canada", jurisdiction)
+        moved = {f.name for f in fields(TaxYearData)
+                 if getattr(published, f.name) != getattr(unpublished, f.name)}
+        assert moved <= {*CPP_FIGURES, "qpp_rate"}
+        assert {"cpp_max_pensionable", "cpp2_max_pensionable"} <= moved
 
 
 class TestRatesStayWithTheirPlan:
@@ -203,6 +208,12 @@ class TestAnIncompletePublishedRowIsRefused:
         """A Quebec resident is never charged the federal rate."""
         with pytest.raises(ValueError, match="qpp_rate"):
             _row(CPP_FIGURES, qpp_rate=0.063)
+
+    @pytest.mark.parametrize("year", (2025, 2026, "2027"))
+    def test_only_a_later_year_can_be_published_ahead(self, year):
+        with pytest.raises(ValueError, match="after 2026"):
+            TaxYearData(year=2026, country="canada", province="federal",
+                        cpp_published_ahead={year: CPP_FIGURES})
 
     def test_a_field_that_is_not_a_contribution_figure_is_refused(self):
         with pytest.raises(ValueError, match="basic_personal_amount"):

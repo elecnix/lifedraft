@@ -148,7 +148,7 @@ RRSP dollar limits, TFSA limits, YMPE, YAMPE (updated annually by CRA):
 ## CPP/QPP Contribution Rates and Basic Exemption
 - **CRA CPP contribution rates**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/cpp-contributions.html
 - **CPP rates, maximums and exemptions by year**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
-- **CPP rate from 2027 (SI/2026-62)**: https://gazette.gc.ca/rp-pr/p2/2026/2026-11-18/html/si-tr62-eng.html
+- **CPP base rate from 2027, 4.75% (SI/2026-62); the additional 1% makes 5.75%**: https://gazette.gc.ca/rp-pr/p2/2026/2026-11-18/html/si-tr62-eng.html
 - **Key data**: CPP rate 5.95% (employee, 2026), 5.75% (2027 and later); basic exemption $3,500; YMPE $74,600 (2026), $76,700 (2027)
 - **QPP contribution rates**: https://www.revenuquebec.ca/en/businesses/source-deductions-and-employer-contributions/quebec-pension-plan-qpp/contributions/
 - **QPP rates by year (Retraite Québec)**: https://www.retraitequebec.gouv.qc.ca/en/programmes/regime_rentes/travail_cotisations/Pages/revenus-de-travail-admissibles-et-cotisations.aspx
