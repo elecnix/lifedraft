@@ -119,6 +119,26 @@ def test_shortfall_warning_gives_the_total_and_not_the_first_year(capsys):
             "by $6,000 in all.") in capsys.readouterr().out
 
 
+def test_search_report_warns_of_both_failures_of_its_winner(capsys):
+    """Fabricated row: a search winner that runs short and leaves bills unpaid."""
+    from dataclasses import replace
+    from simulate import print_scipy_report
+    ranking = _ranked([{
+        "label": "fails twice", "net_benefit": 1.0, "ltv": 0.5, "cash_out": 1000.0,
+        "drawdown_shortfall": {"first_shortfall_year": 30, "first_shortfall_gap": 1000.0,
+                               "shortfall_years": 3, "total_unmet": 6000.0}}])
+    top = ranking.rows[0]
+    failing = replace(top, exhausted=True, result={
+        **top.result, "ruined": True,
+        "solvency": {"engaged": True, "first_ruin_year": 32, "uncovered_shortfall": 9000.0}})
+    print_scipy_report(replace(ranking, rows=(failing,)))
+    printed = capsys.readouterr().out
+    assert ("runs short of retirement spending from year 30 of the projection, "
+            "by $6,000 in all.") in printed
+    assert ("leaves obligations unpaid from year 32 of the projection, "
+            "$9,000 in all.") in printed
+
+
 # ---------------------------------------------------------------------------
 # 1. test_simulate_imports
 # ---------------------------------------------------------------------------

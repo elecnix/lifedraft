@@ -276,16 +276,16 @@ def test_a_ruined_winner_is_flagged_beside_the_recommendation(compare):
         "yes" if r["ruined"] else "no" for r in run.json["results"]]
 
 
-def test_search_report_flags_a_winner_that_fails(compare):
-    run = compare("--optimize", mortgage=100_000, until_age=92, spending=180_000)
+def test_search_report_flags_a_winner_that_leaves_bills_unpaid(compare):
+    """No loan-to-value pays for this household. The wording for a winner that
+    also runs short is tested on a fabricated row in test_simulate.py."""
+    run = compare("--optimize", mortgage=100_000, **_ALL_RUINED)
     top = run.json["results"][0]
-    report = _section(run.printed, "OPTIMIZER RESULTS", rule="=" * 120)
-    _shows(top["exhausted"] and top["ruined"], "a search winner that fails both ways")
-    short, solvency = top["drawdown_shortfall"], top["solvency"]
-    assert (f"runs short of retirement spending from year {short['first_shortfall_year']} "
-            f"of the projection, by ${short['total_unmet']:,.0f} in all.") in report
+    _shows(top["ruined"], "a search winner that leaves obligations unpaid")
+    solvency = top["solvency"]
     assert (f"leaves obligations unpaid from year {solvency['first_ruin_year']} of the "
-            f"projection, ${solvency['uncovered_shortfall']:,.0f} in all.") in report
+            f"projection, ${solvency['uncovered_shortfall']:,.0f} in all."
+            ) in _section(run.printed, "OPTIMIZER RESULTS", rule="=" * 120)
 
 
 def test_an_unchecked_solvency_never_reads_as_a_pass(compare):
@@ -439,19 +439,6 @@ _REVERTING = json.dumps({"type": "mean_reverting", "long_term_mean": 0.05,
                          "seed": 1})
 
 
-def test_search_optimizes_the_declared_objective(compare):
-    """Net benefit rewards borrowing the most. An estate that should end near
-    zero is served by a small refinance, which only a search under that
-    objective finds."""
-    wealth = compare("--optimize", mortgage=100_000, **_LEVERED)
-    spend_down = compare("--optimize", mortgage=100_000,
-                         objective="min_after_tax_estate", **_LEVERED)
-    most, least = (run.json["results"][0]["cash_out"] for run in (wealth, spend_down))
-    assert 0 < least < most
-    report = _section(spend_down.printed, "OPTIMIZER RESULTS", rule="=" * 120)
-    assert "Ranked by min_after_tax_estate" in report
-
-
 @pytest.fixture
 def searches(monkeypatch):
     """What each search of the run under test ended on, by the plan it varied:
@@ -499,6 +486,31 @@ def test_search_follows_the_declared_return(compare, searches):
     assert low.score < high.score, (
         f"at a declared 3% and 6%, the same plan scores {low.score:,.2f} and "
         f"{high.score:,.2f}")
+
+
+def test_search_optimizes_the_declared_objective(compare, searches):
+    """Every search starts at 30% on a home mortgaged at 20%. Net benefit
+    rewards borrowing the most, and an estate that should end near zero rewards
+    not borrowing, so the two objectives pull the searches opposite ways.
+
+    Not proven here: that a search reaches the best loan between those ends. It
+    can stop before it."""
+    household = {"mortgage": 130_000, "until_age": 56}
+    ended, first, report = {}, {}, {}
+    for objective in (None, "min_after_tax_estate"):
+        searches.clear()
+        run = compare("--optimize", objective=objective, **household)
+        _shows(searches, "any search")
+        ended[objective] = [found.optimal_params["ltv"] for found in searches.values()]
+        first[objective] = run.json["results"][0]
+        report[objective] = _section(run.printed, "OPTIMIZER RESULTS", rule="=" * 120)
+    assert min(ended[None]) == pytest.approx(0.80)
+    assert first[None]["cash_out"] == pytest.approx(0.80 * 650_000 - 130_000)
+    assert "REFINANCE TO 80% LOAN-TO-VALUE" in report[None]
+    assert max(ended["min_after_tax_estate"]) <= 0.20
+    assert first["min_after_tax_estate"]["cash_out"] == 0
+    assert "NO CASH-OUT" in report["min_after_tax_estate"]
+    assert "Ranked by min_after_tax_estate" in report["min_after_tax_estate"]
 
 
 def test_search_can_refinance_without_a_declared_refinance_option(compare):
