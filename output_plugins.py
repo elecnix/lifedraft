@@ -23,8 +23,10 @@ Usage:
 """
 
 import json
+import re
 from dataclasses import dataclass, field
 from enum import Enum
+from html import escape
 from typing import Dict, List, Optional, Any, Tuple
 
 import model_fidelity
@@ -62,6 +64,64 @@ ROLE_NOT_DECLARED_REASON = (
 NOT_DECLARED_REASON = (
     'the household declared no value for this account or assumption, so the '
     'report shows the engine default of nothing rather than inventing one')
+
+
+def html_text(value: Any) -> str:
+    """``value`` as it was typed, for HTML text or a quoted attribute."""
+    return escape(str(value))
+
+
+def _script_json(value: Any) -> str:
+    """JSON that the page embeds. HTML entities are not decoded there, so ``&``, ``<``
+    and ``>`` are written as JSON escapes, and every label reads back as typed."""
+    return (json.dumps(value, default=str)
+            .replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e"))
+
+
+#: What Markdown would read as formatting. At the start of a line: a heading, a list
+#: item, a quote or a checkbox. At its end: the closing marks of a heading. Anywhere: a
+#: backslash before punctuation, a tag, an entity, code, emphasis, the end of a
+#: strikethrough (so ``~5%`` stays as it is) and the middle of a link.
+_MD_SPECIAL = re.compile(
+    r"^(?:#{1,6}(?=\s|$)|[*+-](?=[\s-]|$)|>|\[(?=[ xX]\]))"
+    r"|(?<=^\d)[.)](?=\s|$)|(?<=^\d\d)[.)](?=\s|$)|(?<=\s)#+$"
+    r"|(?P<lt><)|(?P<amp>&(?=#?\w+;))|\\(?=[!-/:-@\[-`{-~])|`"
+    r"|\*(?=\S)|(?<=\S)\*|(?<![^\W_])_|_(?![^\W_])|(?<=[^\s(])~|(?<=\()~(?![^\W_])|\](?=[(\[:])")
+
+#: A field name that our own caveats quote in backticks.
+_MD_CODE = re.compile(r"(`[^`<>&\\\r\n]+`)")
+
+
+def _md_escape(text: str) -> str:
+    def written(match: "re.Match[str]") -> str:
+        if match['lt']:
+            return "&lt;"
+        if match['amp']:
+            return "&amp;"
+        return "".join("\\" + character for character in match[0])
+    return _MD_SPECIAL.sub(written, text)
+
+
+def md_text(value: Any) -> str:
+    """``value`` on one line, as it was typed, for Markdown."""
+    return _md_escape(_one_line(value).strip())
+
+
+def _md_caveat(line: str) -> str:
+    """A model-fidelity line: like ``md_text``, but a quoted field name stays code."""
+    pieces = _MD_CODE.split(_one_line(line).strip())
+    last = len(pieces) - 1
+    for i in range(0, last + 1, 2):
+        # A full stop stands in for the code beside this piece, so that only the first
+        # piece starts the line and only the last one ends it.
+        before, after = "." * (i > 0), "." * (i < last)
+        text = _md_escape(before + pieces[i] + after)
+        pieces[i] = text[len(before):len(text) - len(after)]
+    return "".join(pieces)
+
+
+def _one_line(value: Any) -> str:
+    return " ".join(str(value).splitlines())
 
 
 def _runway_by_scenario(results: List[Dict], *,
@@ -1202,7 +1262,7 @@ class HtmlReport(OutputReport):
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{self.title}</title>
+<title>{html_text(self.title)}</title>
 <style>
   * {{ margin: 0; padding: 0; box-sizing: border-box; }}
   body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f7fa; color: #1a1a2e; padding: 24px; }}
@@ -1241,7 +1301,7 @@ class HtmlReport(OutputReport):
 </head>
 <body>
 <div class="container">
-  <h1>🏠 {self.title}</h1>
+  <h1>🏠 {html_text(self.title)}</h1>
 
   <div class="card">
     <h2>📋 Situation Summary</h2>
@@ -1363,13 +1423,13 @@ class HtmlReport(OutputReport):
                                              objective_name=objective_name)
         if active:
             rows = "".join(
-                f'<tr><td style="text-align:left">{a.summary}'
-                + "".join(f'<br><small>&bull; {f}</small>' for f in a.findings_for(ctx))
+                f'<tr><td style="text-align:left">{html_text(a.summary)}'
+                + "".join(f'<br><small>&bull; {html_text(f)}</small>' for f in a.findings_for(ctx))
                 + f'</td>'
-                f'<td style="text-align:left">{a.biased_figure}</td>'
+                f'<td style="text-align:left">{html_text(a.biased_figure)}</td>'
                 f'<td><span class="tag tag-{"no" if a.direction.value != "unknown" else "refi"}">'
                 f'{a.direction.value}</span></td>'
-                f'<td style="text-align:left">{a.issue}</td></tr>'
+                f'<td style="text-align:left">{html_text(a.issue)}</td></tr>'
                 for a in active
             )
             table = (f'<table><thead><tr><th style="text-align:left">Approximation</th>'
@@ -1379,7 +1439,7 @@ class HtmlReport(OutputReport):
             table = '<p style="color:#666;">No registered approximations are active for this configuration.</p>'
         return f'''<div class="card">
     <h2>🔍 Model Fidelity</h2>
-    <p style="margin-bottom: 10px;"><strong>As of {units['as_of']}</strong> | {units['currency']} | {basis} dollars</p>
+    <p style="margin-bottom: 10px;"><strong>As of {html_text(units['as_of'])}</strong> | {html_text(units['currency'])} | {html_text(basis)} dollars</p>
     {table}
   </div>'''
 
@@ -1390,7 +1450,7 @@ class HtmlReport(OutputReport):
         if not grants:
             return ''
         items = ''.join(
-            f'<li>{_equity_grant_line(g)}</li>' for g in grants
+            f'<li>{html_text(_equity_grant_line(g))}</li>' for g in grants
         )
         return (f'<div class="card"><h2>📝 Equity Grants</h2>'
                 f'<p style="margin-bottom:10px;">Recorded, valued $0 for '
@@ -1406,7 +1466,7 @@ class HtmlReport(OutputReport):
         for c in cats[:8]:
             pct = (c['net_benefit'] / max_val * 100) if max_val else 0
             rows.append(
-                f'<div class="bar-label">{c["label"]}: ${c["net_benefit"]:,.0f}</div>'
+                f'<div class="bar-label">{html_text(c["label"])}: ${c["net_benefit"]:,.0f}</div>'
                 f'<div class="bar-container"><div class="bar" style="width:{pct:.0f}%"></div></div>'
             )
         return "\n".join(rows)
@@ -1630,7 +1690,7 @@ class HtmlReport(OutputReport):
         return f"""
   <div class="card">
     <h2>📅 Execution Plan — Year-by-Year Guide</h2>
-    <p><strong>Scenario:</strong> {strategy.name} | Readvanceable Mortgage: {sm_label} | RRSP Deduction: {dl_label}</p>
+    <p><strong>Scenario:</strong> {html_text(strategy.name)} | Readvanceable Mortgage: {sm_label} | RRSP Deduction: {dl_label}</p>
 
     {sources_uses}
 
@@ -1942,7 +2002,7 @@ class HtmlReport(OutputReport):
             rows.append(
                 f'<tr class="{row_class}">'
                 f'<td>{i+1}</td>'
-                f'<td>{label}</td>'
+                f'<td>{html_text(label)}</td>'
                 f'<td>{ltv:.1%}</td>'
                 f'<td>${nb:,.0f}</td>'
                 f'<td>${lqw:,.0f}</td>'
@@ -1994,14 +2054,11 @@ class HtmlReport(OutputReport):
         if not scenarios:
             return ""
 
-        # Embed the full per-year data for every top scenario. Escape "<"/">" so
-        # the payload cannot break out of the <script> tag.
-        import json as _json
-        payload = _json.dumps(scenarios, default=str)
-        payload_escaped = payload.replace("<", "\u003c").replace(">", "\u003e")
+        # The full per-year data of every top scenario.
+        payload = _script_json(scenarios)
         # JS-side column groups (injected as an f-string field so the JSON
         # braces are not re-interpreted by the f-string parser).
-        groups_js = "var groups = " + _json.dumps(
+        groups_js = "var groups = " + _script_json(
             {name: [[k, h, kind] for (k, h, kind) in cols]
              for name, cols in YEAR_GROUPS.items()}) + ";"
 
@@ -2058,7 +2115,7 @@ class HtmlReport(OutputReport):
         )
         scenario_options = "".join(
             '<option value="' + str(s['rank']) + '">#' + str(s['rank']) + ' '
-            + str(s['label']) + ' ($' + f"{s['net_benefit']:,.0f}" + ')</option>'
+            + html_text(s['label']) + ' ($' + f"{s['net_benefit']:,.0f}" + ')</option>'
             for s in scenarios
         )
 
@@ -2071,7 +2128,7 @@ class HtmlReport(OutputReport):
           {scenario_options}
         </select>
       </label>
-      <span style="font-size:0.85em; color:#999;" id="yby-label">{top['label']}</span>
+      <span style="font-size:0.85em; color:#999;" id="yby-label">{html_text(top['label'])}</span>
     </div>
     <div class="yby-tabs" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px;">
       {tab_buttons}
@@ -2089,7 +2146,7 @@ class HtmlReport(OutputReport):
       Balances, contributions, taxes &amp; readvanceable mortgage strategy, and mortgage / cash flow per
       projection year. Switch tabs to explore each concern; pick a scenario to compare.
     </p>
-    <script type="application/json" id="yby-data">{payload_escaped}</script>
+    <script type="application/json" id="yby-data">{payload}</script>
     <script>
       (function() {{
         var data = JSON.parse(document.getElementById('yby-data').textContent);
@@ -2206,7 +2263,7 @@ class HtmlReport(OutputReport):
                 caveats.append("drew RRSP — taxed at the low job-loss-year rate")
             caveat_txt = "; ".join(caveats) if caveats else "—"
             rows_html.append(
-                f"<tr><td>{row['label']}</td><td><strong>{runway_txt}</strong></td>"
+                f"<tr><td>{html_text(row['label'])}</td><td><strong>{runway_txt}</strong></td>"
                 f"<td>{stress_txt}</td><td>{caveat_txt}</td></tr>")
         return f"""
   <div class="card">
@@ -2240,7 +2297,7 @@ def _md_table(headers: List[str], rows: List[List[str]]) -> str:
     lines = ["| " + " | ".join(headers) + " |",
              "| " + " | ".join("---" for _ in headers) + " |"]
     for r in rows:
-        lines.append("| " + " | ".join(str(c) for c in r) + " |")
+        lines.append("| " + " | ".join(str(c).replace("|", "\\|") for c in r) + " |")
     return "\n".join(lines)
 
 
@@ -2253,11 +2310,11 @@ def _md_fidelity_lines(cfg: Dict, objective_name: Optional[str]) -> List[str]:
     out: List[str] = []
     for line in _model_fidelity_text_lines(cfg, objective_name)[1:]:
         if line.startswith("      * "):
-            out.append(f"  - {line[8:]}")
+            out.append(f"  - {_md_caveat(line[8:])}")
         elif line.startswith("  - "):
-            out.append(f"- {line[4:]}")
+            out.append(f"- {_md_caveat(line[4:])}")
         else:
-            out.append(line)
+            out.append(_md_caveat(line))
     return out
 
 
@@ -2280,7 +2337,7 @@ class MarkdownReport(OutputReport):
         results = _sort_results(self.results, report=report)
         info = _situation_summary(self.base_cfg, report=report)
 
-        parts: List[str] = [f"# {self.title}", ""]
+        parts: List[str] = [f"# {md_text(self.title)}", ""]
 
         # Situation summary
         parts.append("## Situation Summary")
@@ -2319,7 +2376,7 @@ class MarkdownReport(OutputReport):
                          "asset — issue #768, DP#32).")
             parts.append("")
             for el in equity_lines:
-                parts.append(f"- {el}")
+                parts.append(f"- {md_text(el)}")
             parts.append("")
 
         # Best per category
@@ -2328,7 +2385,7 @@ class MarkdownReport(OutputReport):
         parts.append("")
         parts.append(_md_table(
             ["Category", "Net Benefit"],
-            [[c['label'], f"${c['net_benefit']:,.0f}"] for c in cats[:8]],
+            [[md_text(c['label']), f"${c['net_benefit']:,.0f}"] for c in cats[:8]],
         ))
         parts.append("")
 
@@ -2376,7 +2433,7 @@ class MarkdownReport(OutputReport):
                     'placeholder makes it visible as yr 0 instead of "None"'))
                 decum = f"⛔ EXHAUSTED yr {first_year:.0f}"
             scenario_rows.append([
-                i + 1, label, f"{ltv:.1%}", f"${nb:,.0f}", f"${lqw:,.0f}",
+                i + 1, md_text(label), f"{ltv:.1%}", f"${nb:,.0f}", f"${lqw:,.0f}",
                 f"${assets:,.0f}", f"${debt:,.0f}", decum,
             ])
         parts.append(_md_table(
@@ -2393,7 +2450,7 @@ class MarkdownReport(OutputReport):
         yby = _top_year_by_year(results, report=report)
         if yby:
             top_label = _scenario_label(_top_result(results, report=report))
-            parts.append(f"## Year-by-Year Breakdown — #1 Scenario: {top_label}")
+            parts.append(f"## Year-by-Year Breakdown — #1 Scenario: {md_text(top_label)}")
             parts.append("")
             for group in ('Balances', 'Taxes & SM'):
                 cols = YEAR_GROUPS[group]
@@ -2415,7 +2472,7 @@ class MarkdownReport(OutputReport):
             parts.append("## Best RRSP Deduction Schedule")
             parts.append("")
             parts.append("```")
-            parts.extend(schedule_lines)
+            parts.extend(_one_line(line) for line in schedule_lines)
             parts.append("```")
             parts.append("")
 
@@ -2481,7 +2538,7 @@ class MarkdownReport(OutputReport):
                 if verdict.flag('drew_registered'):
                     caveats.append("drew RRSP — taxed at the low job-loss-year rate")
                 caveat_txt = "; ".join(caveats) if caveats else "—"
-                rw_rows.append([row['label'], runway_txt, stress_txt, caveat_txt])
+                rw_rows.append([md_text(row['label']), runway_txt, stress_txt, caveat_txt])
             parts.append(_md_table(
                 ["Scenario", "Runway", "Stress begins", "Caveats"], rw_rows))
             parts.append("")
@@ -2508,7 +2565,7 @@ class MarkdownReport(OutputReport):
             parts.append("## Per-Member Savings Plan")
             parts.append("")
             for p in plan:
-                heading = f"### {p['label']}"
+                heading = f"### {md_text(p['label'])}"
                 suffix = []
                 if p['income']:
                     suffix.append(f"income ${p['income']:,.0f}")
