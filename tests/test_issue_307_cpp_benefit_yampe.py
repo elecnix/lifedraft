@@ -102,6 +102,21 @@ class TestCPP2BenefitProRation:
         ) == pytest.approx(CPP2_MAX_BENEFIT, rel=1e-9)
 
 
+class TestNoSecondCeilingBefore2024:
+    """CPP2 began in 2024, so 2023 has no band between the two ceilings.
+
+    The CRA table of second ceilings starts at 2024. 2023's only ceiling is
+    $66,600.
+    """
+
+    def test_2023_earnings_above_the_ceiling_accrue_no_cpp2(self):
+        assert cpp2_benefit(1900, start_age=65, year=2023) == 0
+
+    def test_2023_has_no_band(self):
+        row = CPP_OAS_BY_YEAR[2023]
+        assert row["cpp2_max_pensionable"] == row["cpp_max_pensionable"] == 66600
+
+
 class TestEstimatorUsesThePublishedCeiling:
     def test_yampe_matches_cra_for_every_second_ceiling_year(self):
         for year, published in CRA_AYMPE.items():

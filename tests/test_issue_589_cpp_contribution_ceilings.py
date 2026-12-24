@@ -58,8 +58,6 @@ PUBLISHED_EMPLOYEE_MAXIMUMS = {
     ("quebec", 2027): (4611.60, 428.00),
 }
 
-SECOND_CEILING_START_YEAR = 2024
-
 
 def _config(kind: str, gross: float, year: int) -> SimulationConfig:
     """One Quebec earner, for one year, with nothing saved."""
@@ -226,9 +224,7 @@ class TestBothSidesUseOneCeiling:
             if pension["cpp_max_pensionable"] != row.cpp_max_pensionable:
                 disagreements.append(
                     (year, "first", pension["cpp_max_pensionable"], row.cpp_max_pensionable))
-            # The second ceiling does not exist before 2024.
-            if (year >= SECOND_CEILING_START_YEAR
-                    and pension["cpp2_max_pensionable"] != row.cpp2_max_pensionable):
+            if pension["cpp2_max_pensionable"] != row.cpp2_max_pensionable:
                 disagreements.append(
                     (year, "second", pension["cpp2_max_pensionable"], row.cpp2_max_pensionable))
         assert disagreements == []
