@@ -368,11 +368,11 @@ def test_optimizer_row_carries_the_schedule_only_when_declared():
                            rate_type='variable', renewal_rates=[0.05])
     row = evaluate_strategy_with_simulation(
         name='t', strategy=strategy, config=_config(_doc(_contrib())),
-        rate_path=rate, include_year_by_year=False)
+        rate_path=rate, include_year_by_year=False, line_draw=0.0)
     assert set(row['deduction_schedule']) == {'primary'}
     row = evaluate_strategy_with_simulation(
         name='t', strategy=strategy, config=_config(_base_doc()),
-        rate_path=rate, include_year_by_year=False)
+        rate_path=rate, include_year_by_year=False, line_draw=0.0)
     assert 'deduction_schedule' not in row
 
 
@@ -491,7 +491,7 @@ class TestScheduleFloorFollowsTheRunsStrategy:
                 rate_path=build_rate_path(name='t', initial_rate=0.05,
                                           term_years=5, rate_type='variable',
                                           renewal_rates=[0.05]),
-                include_year_by_year=False)
+                include_year_by_year=False, line_draw=cfg.line_draw(0.0))
         assert row['deduction_schedule']['primary']['floor'] == floor
 
 

@@ -88,7 +88,7 @@ def reports(tmp_path):
             config = SimulationConfig.from_dict(mapped)
             rows.append({
                 **evaluate_strategy_with_simulation(
-                    "balanced", STRATEGY_BALANCED, config, RATES),
+                    "balanced", STRATEGY_BALANCED, config, RATES, line_draw=0.0),
                 "income_scenario_id": scenario["id"], "label": scenario["label"],
                 "income_scenario_label": scenario["label"], "ltv": 0.0,
                 "cash_out": 0.0})

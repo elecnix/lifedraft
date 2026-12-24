@@ -80,11 +80,11 @@ def _engine_config(hold_draw):
     )
 
 
-def _run(config, lump_sum=100_000):
+def _run(config, line_draw=100_000):
     rp = build_rate_path("test", 0.05, config.projection_years,
                          'variable', [0.05])
     sim = FamilySimulation(config, STRATEGY_BALANCED, rp,
-                           use_readvanceable=False, lump_sum=lump_sum)
+                           use_readvanceable=False, line_draw=line_draw)
     return sim, sim.run()
 
 
@@ -97,7 +97,7 @@ class TestHoldDrawEngineBehaviour(unittest.TestCase):
         priced, serviced in cash, and deducted under s.20(1)(c)."""
         sim, results = _run(_engine_config(hold_draw=True))
         self.assertGreater(sim._state.heloc_balance, 0,
-                           "the draw must be booked (lump_sum via "
+                           "the draw must be booked (line_draw via "
                            "initial_state_for_run)")
         draw = sim._state.heloc_balance
 

@@ -71,8 +71,7 @@ import simulation_rules  # noqa: F401
 # by the retired primary yielding $50k operating income -- exactly the
 # borrow-to-invest retiree the issue says the engine under-prices.
 HOUSE_VALUE = 800_000
-MARGIN_AVAILABLE = 400_000
-LUMP_SUM = 400_000          # drawn from the margin, invested in non-reg
+MARGIN_AVAILABLE = 400_000  # drawn in full, invested in non-reg
 HELOC_RATE = 0.055
 CPP_MONTHLY = 200           # $2,400/yr -- the floor case from the issue
 PENSION = 0
@@ -138,7 +137,7 @@ def _retiree_with_rental_cfg(projection_years=8, birth_year=1956):
 
 def _accumulation_cfg(gross_income=150_000, mortgage_balance=480_000,
                       margin_available=0, living_costs=60_000,
-                      projection_years=5, birth_year=1990):
+                      projection_years=5, birth_year=1990, cash_out=480_000):
     "A working (pre-retirement) household with a drawn margin / advance."
     return {
         "family": {"members": [{"role": "primary", "birth_year": birth_year,
@@ -146,6 +145,7 @@ def _accumulation_cfg(gross_income=150_000, mortgage_balance=480_000,
             "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0}],
             "children": []},
         "property": {"house_value": 800_000, "mortgage_balance": mortgage_balance,
+            "cash_out": cash_out,
             "margin_available": margin_available, "heloc_rate": 0.0470,
             "mortgage_rate": 0.0370 if mortgage_balance else 0.05,
             "ltv_max": 0.80, "amortization_years": 25},
@@ -159,16 +159,16 @@ def _accumulation_cfg(gross_income=150_000, mortgage_balance=480_000,
     }
 
 
-def _run(cfg_dict, lump_sum=LUMP_SUM):
-    "Run the household through the live fold and return the YearResults."
+def _run(cfg_dict):
+    "Draw the whole line, run the live fold and return the YearResults."
     cfg = SimulationConfig.from_dict(cfg_dict)
     sim = FamilySimulation(
         cfg, adapter=CanadaAdapter(cfg), use_readvanceable=False,
-        deduct_later=False, lump_sum=lump_sum)
+        deduct_later=False, line_draw=cfg.margin_available)
     return sim.run()
 
 
-def _run_without_nondrawdown_routing(cfg_dict, lump_sum=LUMP_SUM):
+def _run_without_nondrawdown_routing(cfg_dict):
     """Re-run the SAME household with ONLY the #1083 remainder routing
     disabled (``sm_interest_nondrawdown_tax_saving`` zeroed after
     ``apply_retirement_drawdown`` fires). #1033's drawdown-base routing and
@@ -183,7 +183,7 @@ def _run_without_nondrawdown_routing(cfg_dict, lump_sum=LUMP_SUM):
 
     rule_registry.RULES["retirement_drawdown"] = patched
     try:
-        return _run(cfg_dict, lump_sum=lump_sum)
+        return _run(cfg_dict)
     finally:
         rule_registry.RULES["retirement_drawdown"] = original
 
@@ -365,7 +365,7 @@ class TestNoDoubleCount:
         ADVANCE leg -- a drawn margin here would breach the charge
         invariant, the guard doing its job)."""
         cfg = _accumulation_cfg()
-        rs = _run(cfg, lump_sum=480_000)
+        rs = _run(cfg)
         assert any((r.readvance_tax_savings
                     + r.traced_borrowing_tax_savings) > 0 for r in rs), (
             "premise: the accumulation side-credit must still fire")

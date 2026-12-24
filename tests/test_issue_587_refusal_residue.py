@@ -28,12 +28,12 @@ SPLITTING = _strategy(spousal_splitting=True, rrsp_pct=0.7, spousal_rrsp_pct=0.3
 HALF_AND_QUARTER = _strategy(spousal_splitting=True, rrsp_pct=0.5, spousal_rrsp_pct=0.25)
 
 
-def _run(room, *, lump_sum, free_cash=0.0, time_step='yearly', strategy=None):
-    config = _config(years=3, time_step=time_step,
+def _run(room, *, cash_out, free_cash=0.0, time_step='yearly', strategy=None):
+    config = _config(years=3, time_step=time_step, cash_out=cash_out,
                      primary={'rrsp_room_accumulated': room},
                      spouse={'rrsp_room_accumulated': room / 3})
     return FamilySimulation(config, strategy=strategy or SPLITTING,
-                            use_readvanceable=False, lump_sum=lump_sum,
+                            use_readvanceable=False, line_draw=0.0,
                             free_cash=free_cash)
 
 
@@ -45,11 +45,11 @@ def _report(results):
 
 @pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
 @pytest.mark.parametrize('room, cash', [
-    pytest.param(22_000.0, dict(lump_sum=16_000.0), id='lump'),
-    pytest.param(18_000.0, dict(lump_sum=10_000.0, free_cash=7_000.0), id='lump_and_free_cash'),
+    pytest.param(22_000.0, dict(cash_out=16_000.0), id='lump'),
+    pytest.param(18_000.0, dict(cash_out=10_000.0, free_cash=7_000.0), id='lump_and_free_cash'),
     # Cutting the own plan first instead of the spousal one would clear the cases
     # above and still leave a residue here.
-    pytest.param(7_000.37, dict(lump_sum=10_000.0, strategy=HALF_AND_QUARTER), id='uneven_room'),
+    pytest.param(7_000.37, dict(cash_out=10_000.0, strategy=HALF_AND_QUARTER), id='uneven_room'),
 ])
 def test_a_household_within_its_room_is_told_of_no_refusal(room, cash, time_step):
     results = _run(room, time_step=time_step, **cash).run()

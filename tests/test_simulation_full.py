@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import unittest
 import json
+from dataclasses import replace
 
 from simulation import FamilySimulation, SimulationConfig, YearResult
 from canada_state_accessors import adult_fhsa_slot
@@ -125,9 +126,9 @@ class TestFamilySimulationBasic(unittest.TestCase):
         self.assertEqual(len(results), 3)
 
     def test_run_with_lump_sum(self):
-        cfg = make_test_config()
+        cfg = replace(make_test_config(), cash_out=50000)
         rate_path = build_rate_path("lump", 0.045, 5, "fixed", [0.05], projection_years=3)
-        sim = FamilySimulation(cfg, use_readvanceable=False, rate_path=rate_path, lump_sum=50000)
+        sim = FamilySimulation(cfg, use_readvanceable=False, rate_path=rate_path, line_draw=0.0)
         results = sim.run()
         self.assertEqual(len(results), 3)
         self.assertGreater(results[0].total_rrsp, 0)
@@ -147,9 +148,9 @@ class TestFamilySimulationMonthly(unittest.TestCase):
     def test_monthly_basic(self):
         d = make_test_dict()
         d['assumptions']['time_step'] = 'monthly'
-        cfg = SimulationConfig.from_dict(d)
+        cfg = replace(SimulationConfig.from_dict(d), cash_out=30000)
         rate_path = build_rate_path("monthly", 0.045, 5, "fixed", [0.05], projection_years=3)
-        sim = FamilySimulation(cfg, use_readvanceable=False, rate_path=rate_path, lump_sum=30000)
+        sim = FamilySimulation(cfg, use_readvanceable=False, rate_path=rate_path, line_draw=0.0)
         results = sim.run()
         self.assertEqual(len(results), 3)
 

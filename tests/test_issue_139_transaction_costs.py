@@ -605,10 +605,9 @@ def _run(transaction_cost_year0=0.0, time_step='yearly',
             overlaid_cfg.get('cash_flows', []) + list(cash_flows))
     overlaid_cfg['assumptions']['time_step'] = time_step
     sim_cfg = dataclasses.replace(SimulationConfig.from_dict(overlaid_cfg), **config_fields)
-    lump_sum = sim_cfg.margin_available + sim_cfg.cash_out
     sim = FamilySimulation(sim_cfg, adapter=CanadaAdapter(sim_cfg),
                           use_readvanceable=False, deduct_later=False,
-                          lump_sum=lump_sum)
+                          line_draw=sim_cfg.margin_available)
     return sim.run()
 
 

@@ -226,10 +226,10 @@ def _run_cashout(declared_non_reg: float | None):
     )
     overlaid = apply_overlay(base, overlay)
     sim_cfg = SimulationConfig.from_dict(overlaid)
-    lump_sum = sim_cfg.margin_available + sim_cfg.cash_out
     sim = FamilySimulation(
         sim_cfg, adapter=CanadaAdapter(sim_cfg),
-        use_readvanceable=False, deduct_later=False, lump_sum=lump_sum,
+        use_readvanceable=False, deduct_later=False,
+        line_draw=sim_cfg.margin_available,
     )
     return sim.run(), sim_cfg
 
@@ -399,10 +399,10 @@ def test_contract_advance_split_provably_changes_the_invested_non_reg_lump():
     # cash-out via the overlay, run the sim, and read the year-0 non-reg lump.
     sim_cfg = _contract_to_runnable_cfg(doc)
     assert sim_cfg.refinance_advance_deductible_non_reg == 250_000.0
-    lump = sim_cfg.margin_available + sim_cfg.cash_out
     sim = FamilySimulation(
         sim_cfg, adapter=CanadaAdapter(sim_cfg),
-        use_readvanceable=False, deduct_later=False, lump_sum=lump,
+        use_readvanceable=False, deduct_later=False,
+        line_draw=sim_cfg.margin_available,
     )
     non_reg0 = sim.run()[0].contributions.get("non_reg", 0.0)
     # The declared 250k is capped at the 150k advance -> 150k front-loaded into
@@ -424,10 +424,10 @@ def test_contract_advance_split_provably_changes_the_invested_non_reg_lump():
     assert "refinance_advance_deductible_non_reg" not in legacy_none["property"]
     sim_cfg_none = _contract_to_runnable_cfg(doc_none)
     assert sim_cfg_none.refinance_advance_deductible_non_reg is None
-    lump_none = sim_cfg_none.margin_available + sim_cfg_none.cash_out
     sim_none = FamilySimulation(
         sim_cfg_none, adapter=CanadaAdapter(sim_cfg_none),
-        use_readvanceable=False, deduct_later=False, lump_sum=lump_none,
+        use_readvanceable=False, deduct_later=False,
+        line_draw=sim_cfg_none.margin_available,
     )
     non_reg0_none = sim_none.run()[0].contributions.get("non_reg", 0.0)
     # With no declared split, registered fills first; the non-reg lump is the

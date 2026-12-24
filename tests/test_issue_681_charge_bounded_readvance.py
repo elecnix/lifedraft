@@ -78,9 +78,8 @@ def _household(ltv=0.0, margin_available=400_000, mortgage_balance=157_387,
         savings_rate=0.10,
     )
     overlaid = apply_ltv_overlay(cfg, ltv) if ltv > 0 else cfg
-    lump_sum = overlaid.margin_available + overlaid.cash_out
     sim = FamilySimulation(overlaid, adapter=CanadaAdapter(overlaid),
-                            use_readvanceable=use_readvanceable, lump_sum=lump_sum)
+                            use_readvanceable=use_readvanceable, line_draw=overlaid.margin_available)
     return overlaid, sim.run()
 
 
@@ -250,7 +249,7 @@ class TestInvariantRunsInProductionPath:
                 lambda *a, **kw: float('inf'))
             with pytest.raises(InvariantBreachedError):
                 opt._run_simulation(cfg, STRATEGY_BALANCED, use_readvanceable=True,
-                                     lump_sum=cfg.margin_available)
+                                     line_draw=cfg.margin_available)
         finally:
             rules_leverage.charge_room_for_readvance = original
 

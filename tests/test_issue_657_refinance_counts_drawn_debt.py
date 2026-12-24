@@ -275,8 +275,8 @@ def loans(monkeypatch):
         borrowed.append(overlay.cash_out)
         return [{"net_benefit": 1.0, "strategy": "s"}]
 
-    def strategy(*args, lump_sum, **kwargs):
-        borrowed.append(lump_sum)
+    def strategy(*args, config, line_draw, **kwargs):
+        borrowed.append(config.cash_out + line_draw)
         return {"objective_score": 1.0}
 
     monkeypatch.setattr(optimize, "run_optimization", optimization)

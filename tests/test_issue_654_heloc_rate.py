@@ -84,7 +84,7 @@ class DeclaredHelocRateWinsTest(unittest.TestCase):
 
     def test_year_result_heloc_rate_matches_the_declared_value(self):
         config = _make_config(mortgage_rate=0.02, heloc_rate=0.05)
-        sim = _sim(config, lump_sum=50_000)
+        sim = _sim(config, line_draw=50_000)
         results = sim.run()
         self.assertEqual(results[0].heloc_rate, 0.05)
 
@@ -99,8 +99,8 @@ class DeclaredHelocRateWinsTest(unittest.TestCase):
         equal_cfg = _make_config(mortgage_rate=0.02, heloc_rate=0.02)
         differs_cfg = _make_config(mortgage_rate=0.02, heloc_rate=0.05)
 
-        equal_results = _sim(equal_cfg, lump_sum=drawn).run()
-        differs_results = _sim(differs_cfg, lump_sum=drawn).run()
+        equal_results = _sim(equal_cfg, line_draw=drawn).run()
+        differs_results = _sim(differs_cfg, line_draw=drawn).run()
 
         equal_balance = equal_results[0].heloc_balance
         differs_balance = differs_results[0].heloc_balance
@@ -123,7 +123,7 @@ class DeclaredHelocRateWinsTest(unittest.TestCase):
 
     def test_undeclared_heloc_rate_on_a_drawing_heloc_logs_a_warning(self):
         """DP#32: absence must fail loudly, not silently default. A
-        hand-built config that will actually draw the HELOC (a lump_sum
+        hand-built config that will actually draw the HELOC (a year-0
         margin draw here) but never declared heloc_rate must surface that
         gap, not silently approximate one from the mortgage and say
         nothing (#654). Logged (not raised/warnings.warn'd): this repo's
@@ -132,7 +132,7 @@ class DeclaredHelocRateWinsTest(unittest.TestCase):
         fail outright rather than surface the gap."""
         config = _make_config(mortgage_rate=0.02, heloc_rate=None)
         with self.assertLogs("simulation", level="WARNING") as caught:
-            _sim(config, lump_sum=50_000)
+            _sim(config, line_draw=50_000)
         self.assertTrue(
             any("heloc_rate" in m and "654" in m for m in caught.output),
             f"Expected a loud #654 warning about the undeclared HELOC rate; got: {caught.output}",
@@ -145,7 +145,7 @@ class DeclaredHelocRateWinsTest(unittest.TestCase):
         will never price anything."""
         config = _make_config(mortgage_rate=0.02, heloc_rate=None)
         with self.assertNoLogs("simulation", level="WARNING"):
-            _sim(config)  # no lump_sum, heloc_readvance=False
+            _sim(config)  # no line_draw, heloc_readvance=False
 
 
 class ContractDrivenHelocRateTest(unittest.TestCase):

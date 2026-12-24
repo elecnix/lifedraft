@@ -171,7 +171,8 @@ def _run_results(cfg_dict: dict):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         config = SimulationConfig.from_dict(cfg_dict)
-    sim = FamilySimulation(config, adapter=CanadaAdapter(config))
+    sim = FamilySimulation(config, adapter=CanadaAdapter(config),
+                           line_draw=config.line_draw(0.0))
     return sim.run()
 
 

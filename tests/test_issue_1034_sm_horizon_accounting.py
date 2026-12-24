@@ -509,7 +509,7 @@ class TestHelocInterestServicingEndToEnd:
                              'tfsa_room_accumulated': 20_000}])
         sim = FamilySimulation(
             cfg, adapter=CanadaAdapter(cfg), use_readvanceable=True,
-            lump_sum=cfg.margin_available)
+            line_draw=cfg.margin_available)
         canada = sim._state.jurisdiction_state['canada']
         canada['sm_investment_balance'] = 2_000_000.0
         canada['sm_investment_cost_basis'] = 500_000.0

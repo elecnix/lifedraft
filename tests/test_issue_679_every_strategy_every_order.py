@@ -158,7 +158,7 @@ def test_each_order_draws_what_its_plan_drew(monkeypatch):
     real = optimize.evaluate_strategy_with_simulation
 
     def recorded(**kwargs):
-        drawn.setdefault(kwargs['name'], []).append(kwargs['lump_sum'])
+        drawn.setdefault(kwargs['name'], []).append(kwargs['line_draw'])
         return real(**kwargs)
 
     monkeypatch.setattr(optimize, 'evaluate_strategy_with_simulation', recorded)

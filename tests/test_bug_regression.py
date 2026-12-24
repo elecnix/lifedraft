@@ -269,7 +269,7 @@ class TestDeductLater(unittest.TestCase):
         # Large lump sum to fill RRSP
         sim = FamilySimulation(
             config=config, strategy=strategy,
-            lump_sum=max(0, config.margin_available),
+            line_draw=max(0, config.margin_available),
             use_readvanceable=False, deduct_later=True,
         )
         results = sim.run()

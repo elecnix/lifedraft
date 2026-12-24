@@ -1107,7 +1107,7 @@ if "heloc" in _EXAMPLE_LIABILITY_KINDS:
     CONSUMED["liabilities[kind=heloc].limit"] = ("contract_principal.py", 'prop_cfg["margin_available"] = heloc["limit"]')
     CONSUMED["liabilities[kind=heloc].readvanceable"] = ("contract_principal.py", 'prop_cfg["heloc_readvance"] = heloc.get("readvanceable", False)')
     # issue #577: the heloc's own opening/DRAWN balance never reaches SimState.initial() --
-    # a draw is a simulation decision (FamilySimulation's lump_sum handling), never a fact
+    # a draw is a simulation decision (FamilySimulation's line_draw), never a fact
     # read off this field. See tests/architecture/test_contract_reachability.py.
     # Issue #1036: this leaf is now READ by contract_principal.py -- to REFUSE it
     # loudly when > 0 (the engine starts a HELOC undrawn by design, #577; a

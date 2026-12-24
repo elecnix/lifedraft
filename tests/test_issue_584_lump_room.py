@@ -60,9 +60,10 @@ def _config(*, primary=None, spouse=None, children=(), years=1, annual_return=0.
         'children': list(children)} | extra))
 
 
-def _first_year(strategy, *, lump_sum=LUMP, free_cash=0.0, **config):
-    return FamilySimulation(_config(**config), strategy=strategy,
-                            use_readvanceable=False, lump_sum=lump_sum,
+def _first_year(strategy, *, line_draw=0.0, free_cash=0.0, **config):
+    """The lump is a refinance of ``LUMP``, unless ``config`` states another."""
+    return FamilySimulation(_config(**({'cash_out': LUMP} | config)), strategy=strategy,
+                            use_readvanceable=False, line_draw=line_draw,
                             free_cash=free_cash).run()[0]
 
 
@@ -130,7 +131,7 @@ def test_savings_use_only_the_room_the_lump_leaves(room, tfsa):
 
 @pytest.mark.parametrize('case, filled, non_reg', [
     # The withdrawn cash and the lump fill the room together.
-    pytest.param(dict(strategy=TFSA, lump_sum=30_000.0, free_cash=20_000.0,
+    pytest.param(dict(strategy=TFSA, cash_out=30_000.0, free_cash=20_000.0,
                       primary={'tfsa_room_accumulated': 50_000.0}),
                  {'primary_tfsa': 50_000.0}, SAVINGS, id='after_free_cash'),
     # The lifetime limit, not the yearly room, is what the lump fills.
@@ -158,7 +159,8 @@ def test_the_lump_takes_its_room_before_the_savings():
     borrowed money: a lump that went first is all in the TFSA, and none of its
     interest is deductible."""
     borrowed = dict(house_value=600_000.0, mortgage_balance=100_000.0,
-                    margin_available=LUMP, annual_return=0.05, non_reg_yield_rate=0.02)
+                    margin_available=LUMP, line_draw=LUMP, cash_out=0.0,
+                    annual_return=0.05, non_reg_yield_rate=0.02)
     first = _first_year(TFSA, primary={'tfsa_room_accumulated': LUMP}, **borrowed)
     assert first.margin_deductible_interest == pytest.approx(0.0)
     assert _first_year(TFSA, **borrowed).margin_deductible_interest > 0, "non-vacuity"
@@ -176,7 +178,7 @@ def test_the_optimizer_scores_a_run_that_books_every_dollar(monkeypatch):
     config = _config(primary={'tfsa_room_accumulated': LUMP}, house_value=600_000.0,
                      mortgage_balance=100_000.0, margin_available=LUMP)
     evaluated = optimize.evaluate_strategy_with_simulation(
-        name='tfsa', strategy=TFSA, config=config, lump_sum=LUMP,
+        name='tfsa', strategy=TFSA, config=config, line_draw=LUMP,
         use_readvanceable=False,
         rate_path=build_rate_path('flat', 0.05, 5, 'fixed', [0.05], projection_years=1))
     assert runs, "non-vacuity: the optimizer must run the engine"
@@ -186,19 +188,19 @@ def test_the_optimizer_scores_a_run_that_books_every_dollar(monkeypatch):
 
 # ── The class of defect: every allocated dollar is booked or reported ───────
 
-def _golden(time_step, lump_sum):
+def _golden(time_step, line_draw):
     d = copy.deepcopy(golden_household_config())
     d['assumptions']['time_step'] = time_step
     d['household_budget'] = {'annual_living_costs': 1.0}
     cfg = SimulationConfig.from_dict(d)
     cfg.living_costs = 1.0
-    return FamilySimulation(cfg, use_readvanceable=False, lump_sum=lump_sum).run()
+    return FamilySimulation(cfg, use_readvanceable=False, line_draw=line_draw).run()
 
 
 @pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
-@pytest.mark.parametrize('lump_sum', [0.0, 100_000.0])
-def test_the_golden_household_books_or_reports_every_allocated_dollar(time_step, lump_sum):
-    results = _golden(time_step, lump_sum)
+@pytest.mark.parametrize('line_draw', [0.0, 100_000.0])
+def test_the_golden_household_books_or_reports_every_allocated_dollar(time_step, line_draw):
+    results = _golden(time_step, line_draw)
     assert all(r.solvency_engaged for r in results), "non-vacuity"
     assert_invariant('contributions_booked_or_refused', results, {'start_year': 2026})
 
@@ -210,11 +212,12 @@ def test_the_golden_household_books_or_reports_every_allocated_dollar(time_step,
 def test_every_allocated_dollar_is_booked_or_reported_every_year(time_step, strategy):
     config = _config(
         years=10, annual_return=0.05, time_step=time_step, children=[CHILD],
+        cash_out=LUMP,
         primary={'tfsa_room_accumulated': 10_000.0, 'rrsp_room_accumulated': 10_000.0,
                  'fhsa_room_accumulated': 8_000.0},
         spouse={'tfsa_room_accumulated': 5_000.0, 'rrsp_room_accumulated': 5_000.0})
     results = FamilySimulation(config, strategy=strategy, use_readvanceable=False,
-                               lump_sum=LUMP).run()
+                               line_draw=0.0).run()
     assert all(r.solvency_engaged for r in results), "non-vacuity"
     assert_invariant('contributions_booked_or_refused', results, {'start_year': 2026})
 

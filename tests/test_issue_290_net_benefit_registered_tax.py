@@ -406,7 +406,7 @@ def test_ranking_path_computes_the_estate_once(monkeypatch):
     out = optimize.evaluate_strategy_with_simulation(
         name='once', strategy=STRATEGY_BALANCED, config=config, rate_path=rp,
         use_readvanceable=False, objective=objective.MAX_NET_BENEFIT,
-        include_year_by_year=False)
+        include_year_by_year=False, line_draw=config.line_draw(0.0))
     assert calls == ['optimize']
     import math
     assert math.isfinite(out['net_benefit'])

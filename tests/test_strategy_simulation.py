@@ -330,7 +330,7 @@ class TestFamilySimulation(unittest.TestCase):
         rp = build_rate_path("test", 0.05, 10, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_NO_READVANCE, rp, use_readvanceable=False)
         results = sim.run()
-        # Issue #577: no SM, and no lump_sum draw of the margin either -> the
+        # Issue #577: no SM, and no year-0 draw of the margin either -> the
         # HELOC is never drawn, so heloc_balance must be exactly 0 for the
         # whole horizon (an available-but-undrawn limit is not debt; it must
         # not compound unserviced). Before the fix this asserted > 0, treating
@@ -343,7 +343,7 @@ class TestFamilySimulation(unittest.TestCase):
 
 class TestDebtTracking(unittest.TestCase):
     """Issue #577/DP#18: margin HELOC is tracked as debt only once actually
-    drawn (invested via lump_sum) — never merely because it's available."""
+    drawn (invested via line_draw) — never merely because it's available."""
 
     def _make_config(self, margin=200000, cash_out=0):
         """Build test config with fabricated data (DP#4: role-based).
@@ -386,17 +386,17 @@ class TestDebtTracking(unittest.TestCase):
         )
 
     def test_no_refi_total_debt_includes_margin_heloc(self):
-        """No Refi, margin DRAWN via lump_sum: total_debt = mortgage + margin
+        """No Refi, margin DRAWN via line_draw: total_debt = mortgage + margin
         HELOC (with interest). This test explicitly draws the whole margin
-        (lump_sum=config.margin_available) and invests it — that draw really
+        (line_draw=config.margin_available) and invests it — that draw really
         is debt. (Issue #577: the bug was booking the same $200k as debt even
-        when nothing like this lump_sum draw happened at all.)
+        when nothing like this draw happened at all.)
         """
         config = self._make_config(margin=200000, cash_out=0)
         from countries.canada.rate_model import build_rate_path
         rp = build_rate_path("test", 0.05, 3, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_NO_READVANCE, rp,
-                               use_readvanceable=False, lump_sum=config.margin_available)
+                               use_readvanceable=False, line_draw=config.margin_available)
         results = sim.run()
         final = results[-1]
         # Debt must include margin HELOC (200k) — significantly more than
@@ -408,26 +408,26 @@ class TestDebtTracking(unittest.TestCase):
 
     def test_no_refi_heloc_balance_positive(self):
         """heloc_balance must be > 0 without SM, when the margin is actually
-        DRAWN via lump_sum (contrast with test_simulation_no_smith above,
+        DRAWN via line_draw (contrast with test_simulation_no_smith above,
         which leaves the margin undrawn and correctly expects 0 -- #577)."""
         config = self._make_config(margin=200000, cash_out=0)
         from countries.canada.rate_model import build_rate_path
         rp = build_rate_path("test", 0.05, 3, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_NO_READVANCE, rp,
-                               use_readvanceable=False, lump_sum=config.margin_available)
+                               use_readvanceable=False, line_draw=config.margin_available)
         results = sim.run()
         self.assertGreater(results[-1].heloc_balance, 0)
 
     def test_rrsp_refund_reduces_margin_heloc(self):
         """RRSP contributions generate refunds that pay down the margin HELOC
-        (margin is drawn via lump_sum here, so it is genuine debt)."""
+        (margin is drawn via line_draw here, so it is genuine debt)."""
         config = self._make_config(margin=200000, cash_out=0)
         from countries.canada.rate_model import build_rate_path
         rp = build_rate_path("test", 0.05, 3, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_BALANCED, rp,
-                               use_readvanceable=False, lump_sum=config.margin_available)
+                               use_readvanceable=False, line_draw=config.margin_available)
 
-        # Check that margin HELOC is non-zero at start (it was drawn via lump_sum)
+        # Check that margin HELOC is non-zero at start (it was drawn via line_draw)
         self.assertGreater(sim._state.heloc_balance, 0)
         initial_margin = sim._state.heloc_balance
         
@@ -450,9 +450,9 @@ class TestDebtTracking(unittest.TestCase):
         rp = build_rate_path("test", 0.05, 3, 'variable', [0.05])
         
         sim_no = FamilySimulation(config_no, STRATEGY_NO_READVANCE, rp,
-                                  use_readvanceable=False, lump_sum=config_no.margin_available)
+                                  use_readvanceable=False, line_draw=config_no.margin_available)
         sim_refi = FamilySimulation(config_refi, STRATEGY_NO_READVANCE, rp,
-                                    use_readvanceable=False, lump_sum=config_refi.margin_available)
+                                    use_readvanceable=False, line_draw=config_refi.margin_available)
         
         results_no = sim_no.run()
         results_refi = sim_refi.run()
@@ -478,10 +478,10 @@ class TestDebtTracking(unittest.TestCase):
         
         sim_no = FamilySimulation(config_no, STRATEGY_BALANCED, rp,
                                   use_readvanceable=True, deduct_later=False,
-                                  lump_sum=config_no.margin_available)
+                                  line_draw=config_no.margin_available)
         sim_refi = FamilySimulation(config_refi, STRATEGY_BALANCED, rp,
                                     use_readvanceable=True, deduct_later=False,
-                                    lump_sum=config_refi.margin_available)
+                                    line_draw=config_refi.margin_available)
         
         # Net benefit: simplified (assets - debt at end)
         results_no = sim_no.run()

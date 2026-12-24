@@ -104,7 +104,7 @@ def by_optimize(cfg):
     row = evaluate_strategy_with_simulation(
         'plan', STRATEGY_BALANCED, cfg,
         build_rate_path('flat', 0.05, cfg.projection_years, 'variable', [0.05]),
-        use_readvanceable=False, objective=MAX_AFTER_TAX_ESTATE)
+        use_readvanceable=False, objective=MAX_AFTER_TAX_ESTATE, line_draw=cfg.line_draw(0.0))
     assert row['objective_score'] == row['after_tax_estate']
     return row['after_tax_estate']
 
@@ -181,7 +181,7 @@ def net_benefit_by_optimize(cfg):
     row = evaluate_strategy_with_simulation(
         'plan', STRATEGY_BALANCED, cfg,
         build_rate_path('flat', 0.05, cfg.projection_years, 'variable', [0.05]),
-        use_readvanceable=False, objective=MAX_NET_BENEFIT)
+        use_readvanceable=False, objective=MAX_NET_BENEFIT, line_draw=cfg.line_draw(0.0))
     assert row['objective_score'] == row['net_benefit']
     return row['net_benefit']
 
