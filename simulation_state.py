@@ -1211,33 +1211,8 @@ class SimState:
         # DP#32 shape: a legitimate `fhsa_room_accumulated: 0` ("this
         # person's FHSA room is fully used") fell through to the alias via
         # `or`. Deleted rather than hardened, per DP#9.
-        #
-        # #647: FHSA is a single HOUSEHOLD pot in this engine (#643 -- not
-        # yet split per owner), but the account it represents legally
-        # belongs to ONE named person, who may be the primary OR the
-        # spouse. Reading only `primary.get(...)` silently dropped every
-        # FHSA opened by the spouse (input_contract.py's mapper attributes
-        # fhsa_room_accumulated/fhsa_balance to whichever of primary/spouse
-        # actually owns the account, and refuses a document where BOTH do
-        # -- see _map_registered_balances -- so at most one of the two
-        # dicts below ever genuinely carries either key).
-        def _fhsa_household(key: str):
-            """Explicit presence, never `or`: a real 0 must not be confused
-            with absence (DP#32)."""
-            if key in primary:
-                v = primary.get(key)
-                return 0 if v is None else v
-            if key in spouse:
-                v = spouse.get(key)
-                return 0 if v is None else v
-            return 0
-
-        fhsa_room_val = _fhsa_household('fhsa_room_accumulated')
-        fhsa_balance_val = _fhsa_household('fhsa_balance')
-        # CRA s.146.6(1): participation room = annual limit + carry-forward,
-        # capped at annual_limit + carry_forward_max (Canada FHSA module owns the figures).
+        # The Canada FHSA module owns these figures; _opening_fhsa applies them.
         _fhsa_annual, _fhsa_carry_max, _fhsa_lifetime = _canada_fhsa_limits()
-        fhsa_room_val = min(fhsa_room_val, _fhsa_annual + _fhsa_carry_max)
 
         # DP#9/DP#25/issue #25: All Canada fields in jurisdiction_state['canada'] dict.
         # Issue #700/#643: seed the per-adult RRSP store in canonical adult
@@ -1310,31 +1285,25 @@ class SimState:
         # account, so the spouse's when only the spouse has one (#602). When both
         # adults own one, the spouse's gets slot 1 and the ``fhsa`` rule steps it
         # on its own (#893, #586). With no owner, the primary keeps an empty entry.
-        def _member_fhsa(m: dict, key: str):
-            """Explicit presence, never `or` (DP#32): a real 0 is not absence."""
-            if key in m:
-                v = m.get(key)
-                return 0 if v is None else v
-            return 0
+        # Each account opens with its owner's own figures only (#612).
+        def _opening_fhsa(m: dict) -> dict:
+            # Explicit presence, never `or` (DP#32): a real 0 is not absence.
+            # CRA s.146.6(1): room is at most the annual limit + carry-forward.
+            balance, room, limit = (m.get(key) for key in (
+                'fhsa_balance', 'fhsa_room_accumulated', 'fhsa_lifetime_limit'))
+            return {
+                'balance': 0 if balance is None else balance,
+                'room': 0 if room is None else min(room, _fhsa_annual + _fhsa_carry_max),
+                'lifetime_used': 0.0,
+                'lifetime_limit': _fhsa_lifetime if limit is None else limit,
+            }
 
-        primary_owns_fhsa = ('fhsa_balance' in primary) or ('fhsa_room_accumulated' in primary)
-        spouse_owns_fhsa = spouse and (('fhsa_balance' in spouse) or ('fhsa_room_accumulated' in spouse))
-        first_fhsa_owner = spouse if spouse_owns_fhsa and not primary_owns_fhsa else primary
         adult_fhsa: dict = {}
         if primary:
-            adult_fhsa[first_fhsa_owner.get('id', first_fhsa_owner.get('role'))] = {
-                'balance': fhsa_balance_val,
-                'room': fhsa_room_val,
-                'lifetime_used': 0.0,
-                'lifetime_limit': v if (v := primary.get('fhsa_lifetime_limit')) is not None else _fhsa_lifetime,
-            }
-        if spouse_owns_fhsa and primary_owns_fhsa:
-            adult_fhsa[spouse.get('id', spouse.get('role'))] = {
-                'balance': _member_fhsa(spouse, 'fhsa_balance'),
-                'room': min(_member_fhsa(spouse, 'fhsa_room_accumulated'), _fhsa_annual + _fhsa_carry_max),
-                'lifetime_used': 0.0,
-                'lifetime_limit': v if (v := spouse.get('fhsa_lifetime_limit')) is not None else _fhsa_lifetime,
-            }
+            fhsa_owners = [m for m in (primary, spouse)
+                           if 'fhsa_balance' in m or 'fhsa_room_accumulated' in m]
+            adult_fhsa = {m.get('id', m.get('role')): _opening_fhsa(m)
+                          for m in (fhsa_owners if fhsa_owners else [primary])}
 
         # LIRA/LIF: one household account today (config.lira_data), so a single
         # slot, stored under the spouse when it names them as its owner (#602)
@@ -1381,7 +1350,7 @@ class SimState:
             # (built above), replacing the singleton fhsa_*/lira_*/lif_* pots.
             # #647: fhsa_balance was previously absent from this dict and fell
             # through to _default_canada_state()'s 0.0; the per-adult seed now
-            # carries the declared opening balance in slot 0.
+            # carries each owner's declared opening balance.
             # DP#16/issue #293: CRI/LIRA is auto-included when config.lira_data
             # is present (top-level of input.json, separate from the member RRSP).
             'adult_fhsa': adult_fhsa,
