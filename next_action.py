@@ -62,6 +62,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # their published constants to cost an obligation it discovered from the
 # contract's own dates.
 from countries.canada.resp_rules import (
+    CESG_ELIGIBILITY_END_AGE,
     RESPCalculator,
     get_cesg_contribution_max,
 )
@@ -73,7 +74,8 @@ from countries.canada.fhsa import FHSA_MAX_YEARS_OPEN, FHSA_MAX_AGE
 # default already do; no single module owns "age 71" across RRSP/LIRA.
 RRIF_CONVERSION_AGE = 71   # ITA s.146(3)/s.146.3
 LIRA_CONVERSION_AGE = 71   # Pension benefits standards legislation
-CESG_ELIGIBILITY_END_AGE = 17  # Canada Education Savings Act
+# CESG_ELIGIBILITY_END_AGE is imported from countries.canada.resp_rules --
+# one spelling of the age-17 rule (issue #534 moved the literal there).
 
 
 # ─────────────────────────────────────────────────────────────────────────

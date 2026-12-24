@@ -166,13 +166,13 @@ def test_investment_return_shim_materializes_return_model():
     Relational: the model the engine builds from return_model_data returns exactly
     the deprecated scalar's rate.
     """
-    from return_model import build_return_model_from_config, ReturnEngine
+    from return_model import ReturnModel, ReturnEngine
 
     cfg = _fixture_cfg_with_fixed_return_model()
     del cfg["return_model"]
     cfg["assumptions"]["investment_return"] = 0.09
 
     config = SimulationConfig.from_dict(cfg)
-    model = build_return_model_from_config(config.return_model_data)
+    model = ReturnModel.from_dict(config.return_model_data)
 
     assert ReturnEngine.return_for_year(model, year=0) == 0.09

@@ -43,7 +43,7 @@
         "rrsp": null,
         "tfsa": {
           "contribution_room": 0,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         },
         "fhsa": null,
         "resp": null
@@ -170,11 +170,11 @@
       "room": {
         "rrsp": {
           "contribution_room": 4000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         },
         "tfsa": {
           "contribution_room": 8000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         },
         "fhsa": null,
         "resp": null
@@ -237,11 +237,11 @@
       "room": {
         "rrsp": {
           "contribution_room": 42000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         },
         "tfsa": {
           "contribution_room": 18000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         },
         "fhsa": null,
         "resp": null
@@ -285,11 +285,11 @@
       "room": {
         "rrsp": {
           "contribution_room": 31000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         },
         "tfsa": {
           "contribution_room": 26000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         },
         "fhsa": null,
         "resp": null
@@ -321,7 +321,7 @@
         "fhsa": null,
         "resp": {
           "contribution_room": 4000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         }
       }
     },
@@ -344,7 +344,7 @@
         "fhsa": null,
         "resp": {
           "contribution_room": 4000,
-          "as_of": "2026-01-01"
+          "as_of": "2026-07-12"
         }
       }
     }
@@ -540,7 +540,55 @@
         "contributions_total": 32000,
         "cesg_received": 6400,
         "qesi_received": 3200,
-        "clb_received": 0
+        "clb_received": 0,
+        "beneficiary_history": [
+          {
+            "beneficiary": "ca",
+            "contributions": [
+              { "year": 2017, "amount": 2000 },
+              { "year": 2018, "amount": 2000 },
+              { "year": 2019, "amount": 2000 },
+              { "year": 2020, "amount": 2000 },
+              { "year": 2021, "amount": 2000 },
+              { "year": 2022, "amount": 2000 },
+              { "year": 2023, "amount": 2000 },
+              { "year": 2024, "amount": 2000 }
+            ],
+            "grants": [
+              { "year": 2017, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2018, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2019, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2020, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2021, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2022, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2023, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2024, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 }
+            ]
+          },
+          {
+            "beneficiary": "cb",
+            "contributions": [
+              { "year": 2017, "amount": 2000 },
+              { "year": 2018, "amount": 2000 },
+              { "year": 2019, "amount": 2000 },
+              { "year": 2020, "amount": 2000 },
+              { "year": 2021, "amount": 2000 },
+              { "year": 2022, "amount": 2000 },
+              { "year": 2023, "amount": 2000 },
+              { "year": 2024, "amount": 2000 }
+            ],
+            "grants": [
+              { "year": 2017, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2018, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2019, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2020, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2021, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2022, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2023, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 },
+              { "year": 2024, "cesg_received": 400, "qesi_received": 200, "clb_received": 0 }
+            ]
+          }
+        ]
       }
     },
     {
@@ -737,6 +785,15 @@
       },
       "renewal_date": "2028-09-01",
       "term_start_date": "2023-09-01",
+      "prepayment_privileges": {
+        "original_principal": 350000,
+        "annual_lump_sum_pct": 0.10,
+        "payment_increase_multiplier": 1.0,
+        "penalty_mode": "three_months_interest",
+        "penalty_months_interest": 3,
+        "penalty_rate_basis": "standard_variable",
+        "standard_variable_rate": 0.065
+      },
       "collateral": "principal_residence"
     },
     {
@@ -1212,14 +1269,12 @@
           "id": "no_refi",
           "label": "No refinance",
           "cash_out": 0,
-          "ltv": 0.0,
           "amortization_years": 18
         },
         {
           "id": "refi_50k",
           "label": "Refinance, cash out $50k",
           "cash_out": 50000,
-          "ltv": 0.55,
           "amortization_years": 25,
           "advance_split": {
             "deductible_non_reg": 25000
@@ -1230,7 +1285,6 @@
           "id": "refi_100k",
           "label": "Refinance, cash out $100k, staggered deployment",
           "cash_out": 100000,
-          "ltv": 0.68,
           "amortization_years": 25,
           "deployment_schedule_years": 4,
           "parking_rate": 0.015

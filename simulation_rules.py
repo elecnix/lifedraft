@@ -85,6 +85,9 @@ convention.
     rules_drawdown            the discretionary draw and the forced RRIF minimum
     rules_disposition         a home leaves the balance sheet; the tax settles
     rules_tuition_credit      ITA s.118.5/118.61/118.8 and Quebec's
+    rules_credits             issue #525: the credits a real return carries
+                              (medical, donations, solidarity), priced by the
+                              engine's own credit rules
     rules_solvency            was it affordable, and what had to be sold
     rules_amt                 the year-end minimum-tax assessment
 
@@ -113,6 +116,7 @@ from rule_registry import RULES, RuleContext, YearWorkingState
 import rules_amt              # noqa: F401
 import rules_capital_loss     # noqa: F401
 import rules_contributions    # noqa: F401
+import rules_credits          # noqa: F401
 import rules_debt             # noqa: F401
 import rules_disposition      # noqa: F401
 import rules_drawdown         # noqa: F401
@@ -129,10 +133,9 @@ import rules_tuition_credit   # noqa: F401
 # Ordering is declared as data, not left to emerge from dict/insertion order
 # (issue #584: "order matters and must be explicit"). Each rule's docstring
 # states what it depends on from an earlier rule in this sequence:
-#   contributions -> ledger -> deduction -> HELOC tracing
+#   contributions -> HELOC tracing
 #     -> registered growth -> non-reg growth -> LIRA/LIF -> RESP
-#     -> registered growth -> non-reg growth -> emergency-reserve growth
-#     -> LIRA/LIF -> RESP
+#     -> RRSP ledger -> RRSP deduction
 #     -> mortgage -> margin HELOC interest -> SM readvance -> SM interest
 #     -> SM investment growth -> HELOC interest servicing
 #     -> RRSP-refund paydown -> FHSA
@@ -176,8 +179,6 @@ RULE_ORDER: tuple = (
     # and every consumer runs later in the order.
     'retirement_income',
     'contributions',
-    'rrsp_ledger',
-    'rrsp_deduction',
     'heloc_tracing',
     # issue #850: trace the year-0 lump sum's two borrowings (the mortgage
     # advance, the drawn revolving margin) to purpose. Sits beside
@@ -197,6 +198,13 @@ RULE_ORDER: tuple = (
     'deposit_product_growth',
     'lira_lif',
     'resp',
+    # Issue #576: a study-year RESP withdrawal now reinvests its EAP/PSE
+    # proceeds through the #569 room-filling rule DURING the RESP rule. The
+    # ledger and deduction therefore run after it, so an RRSP slice of that
+    # withdrawal is recorded and claimed in the year it is contributed. No
+    # rule between contributions and here reads the ledger or the deduction.
+    'rrsp_ledger',
+    'rrsp_deduction',
     'mortgage',
     # issue #763: amortize closed-end consumer loans (car_loan/student_loan/
     # personal_loan) BEFORE solvency reads their payment as debt service.
@@ -269,6 +277,11 @@ RULE_ORDER: tuple = (
     # golden invariant is unchanged by construction.
     'principal_disposition',
     'rrsp_refund_heloc_paydown',
+    # Issue #513: declared prepayments of loan principal, AFTER every rule that
+    # sets the year's HELOC / consumer-loan end balances (interest, the RRSP
+    # refund paydown, a principal sale) and BEFORE 'solvency', which charges
+    # the repaid dollars as an outflow. A strict no-op when none is declared.
+    'loan_prepayment',
     'fhsa',
     'contribution_room',
     'retirement_drawdown',
@@ -311,6 +324,16 @@ RULE_ORDER: tuple = (
     # any account balance a rule writes, so its position is free above
     # 'solvency'; it is placed here to sit beside the rule that reads it.
     'tuition_credit',
+    # Issue #525: the credits a real return carries (medical expenses,
+    # donations, the Quebec solidarity credit), priced by the engine's own
+    # credit rules. Runs immediately after 'tuition_credit' -- both reduce the
+    # same per-member ``tax_before``, and the non-refundable floor here is
+    # taken against what tuition left -- and immediately before 'solvency',
+    # its sole consumer, which adds the reduction to `available` so the
+    # cash-flow identity counts the POST-credit after-tax income. A strict
+    # no-op for a household that declares no credits block (the golden path,
+    # DP#32).
+    'credits',
     'solvency',
     # Issue #141: ITA s.53(1)(c) superficial-loss anti-avoidance. Runs AFTER
     # 'solvency' (whose forced-liquidation waterfall is one of the two

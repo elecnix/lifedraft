@@ -99,6 +99,9 @@ _INTERNAL_ROOT_ALLOWED_KEYS = {
     # services alongside the mortgage (SimulationConfig.consumer_loans ->
     # simulation_rules.apply_consumer_loans -> apply_solvency debt service).
     'consumer_loans',
+    # issue #513: declared repayments of loan principal
+    # (SimulationConfig.loan_prepayments -> loan_prepayment rule + savings carve).
+    'loan_prepayments',
     # issue #759: fixed-term, zero-interest installment obligations -- a
     # first-class committed-payment list the engine services alongside the
     # mortgage + consumer loans (SimulationConfig.installments ->
@@ -147,6 +150,10 @@ _INTERNAL_ROOT_ALLOWED_KEYS = {
     # Dated zero-emission vehicle acquisitions. Household-level, not under
     # 'family': the incentive is paid on the vehicle, not to a member.
     'zev_purchases',
+    # Issue #488: dated one-off registered contributions
+    # (SimulationConfig.registered_contributions -> simulation.simulate_year
+    # books them; rules_contributions.apply_rrsp_ledger defers their claim).
+    'registered_contributions',
     # DP#18/DP#24 round-trip metadata (SimulationConfig.to_dict/apply_overlay
     # attach this; a config saved and reloaded must not be rejected for
     # carrying its own provenance).
@@ -278,6 +285,34 @@ def resolve_return_rate(cfg: Dict, year: int = 0, default: float = 0.07) -> floa
         return default
     model = ReturnModel.from_dict(return_model_data)
     return ReturnEngine.return_for_year(model, year)
+
+
+def declared_mean_return(cfg: Dict, years: int) -> float:
+    """The mean annual return ``cfg`` declares: the centre for random returns.
+
+    A fixed model's mean is its rate. A stochastic or mean-reverting model
+    declares its mean, which year 0 of ``resolve_return_rate`` is not: for a
+    stochastic model that is one random draw. A variable or stressed model
+    declares a path, so its mean is the arithmetic average over the ``years``
+    projected.
+
+    Raises ValueError when ``cfg`` declares no return at all (DP#32): a mean
+    nobody stated would centre every simulated path on an invented figure.
+    """
+    model_data = _materialize_return_model_data(cfg)
+    if not model_data:
+        raise ValueError(
+            "The household declares no investment return, so random returns have "
+            "no mean. Declare assumptions.return_model."
+        )
+    model = ReturnModel.from_dict(model_data)
+    if model.type == 'stochastic':
+        return model.mean
+    if model.type == 'mean_reverting':
+        return model.long_term_mean
+    if model.type == 'fixed':
+        return resolve_return_rate(cfg)
+    return sum(resolve_return_rate(cfg, year) for year in range(years)) / years
 
 
 def set_return_rate(cfg: Dict, rate: float) -> Dict:

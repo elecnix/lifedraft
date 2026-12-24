@@ -12,7 +12,7 @@ Split out of ``simulation_rules.py``; the rule bodies are unchanged.
 from __future__ import annotations
 
 from rule_registry import RuleContext, YearWorkingState, rule
-from rules_growth import _blended_pot_rate
+from rules_growth import _blended_pot_rate, _record_foreign_withholding_tax
 
 
 @rule('lira_lif')
@@ -100,6 +100,8 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
             fired = True
         else:
             lira_rate = _blended_pot_rate(ctx, 'lira', ws.opening_lira_balance)
+            _record_foreign_withholding_tax(
+                ws, ctx, 'lira', ws.opening_lira_balance)
             new_lira_balance = ws.opening_lira_balance * (1 + lira_rate)
             fired = True
 
@@ -119,6 +121,7 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
         lif_maximum_withdrawal = max_withdrawal
         actual_withdrawal, updated_fund = fund.withdraw(lif_withdrawal, ctx.calendar_year)
         lif_rate = _blended_pot_rate(ctx, 'lif', updated_fund.balance)
+        _record_foreign_withholding_tax(ws, ctx, 'lif', updated_fund.balance)
         _, grown_fund = updated_fund.grow(lif_rate)
         new_lif_balance = grown_fund.balance
         new_lif_birth_year = grown_fund.owner_birth_year
@@ -128,6 +131,8 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
     elif ws.opening_lif_balance > 0 and ws.opening_lira_balance > 0:
         # Defensive: LIF exists but LIRA hasn't converted yet.
         lif_rate = _blended_pot_rate(ctx, 'lif', ws.opening_lif_balance)
+        _record_foreign_withholding_tax(
+            ws, ctx, 'lif', ws.opening_lif_balance)
         new_lif_balance = ws.opening_lif_balance * (1 + lif_rate)
         fired = True
 
@@ -140,6 +145,86 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.new_lif_reference_rate = new_lif_reference_rate
     return fired
 
+def _reinvest_study_withdrawals(ws: YearWorkingState, ctx: RuleContext,
+                                amount: float) -> None:
+    """Put a study year's EAP/PSE proceeds through the #569 fill rule.
+
+    The RESP rule is the second caller of ``allocate_withdrawn_money`` -- the
+    SAME helper the year-0 ``resp_action``/free-cash path uses -- so a
+    withdrawal-for-school path and a transfer/collapse path are measured on
+    one surface. Room is read from the post-contribution working state and
+    written back there, which is why this rule runs before ``rrsp_ledger`` /
+    ``rrsp_deduction``: an RRSP slice must enter the same ledger and be
+    deductible in the year it is contributed.
+
+    No FHSA/RESP room is offered here: the annual FHSA contribution has not
+    been placed yet, and a study-year withdrawal must not silently refill the
+    RESP it is draining. The remaining waterfall (TFSA -> RRSP -> non-reg) is
+    unchanged. Every dollar is accounted for or the run fails (DP#32).
+    """
+    from strategy import FamilyState, StrategyEngine, allocate_withdrawn_money
+
+    if ctx.strategy is None:
+        raise ValueError(
+            "a study-year RESP withdrawal needs the declared allocation "
+            "strategy to reinvest its EAP/PSE proceeds (#576); "
+            "simulate_year_pure received strategy=None")
+
+    family_state = FamilyState(
+        primary_income=ctx.allocations.get('_primary_income', 0.0),
+        spouse_income=ctx.allocations.get('_spouse_income', 0.0),
+        primary_marginal_rate=ctx.primary_marginal_rate,
+        spouse_marginal_rate=ctx.spouse_marginal_rate,
+        primary_rrsp_room=ws.new_rrsp_room,
+        spouse_rrsp_room=ws.new_spouse_rrsp_room,
+        primary_tfsa_room=ws.new_tfsa_p_room,
+        spouse_tfsa_room=ws.new_tfsa_sp_room,
+        fhsa_room=0.0,
+        fhsa_lifetime_remaining=0.0,
+        resp_eligible_children=0,
+        resp_contribution_capacity=0.0,
+        annual_savings=0.0,
+        bracket_gap=ctx.primary_marginal_rate - ctx.spouse_marginal_rate,
+    )
+    allocation, _ = allocate_withdrawn_money(
+        StrategyEngine(ctx.strategy), family_state, amount)
+    if abs(allocation.total_allocated - amount) > 1e-6:
+        raise RuntimeError(
+            "the #569 room-filling rule left part of a study-year RESP "
+            f"withdrawal unallocated ({allocation.total_allocated!r} of "
+            f"{amount!r}); refusing to drop the difference (#576, DP#32)")
+
+    # Book the destination in the RESP audit map; the ledger and deduction
+    # rules (which run immediately after this rule) fold the RRSP/RRSP-spousal
+    # slices in, and the year-result/solvency seams read the whole map. The
+    # existing contribution fields are left to the `contributions` rule -- a
+    # second writer here would make their producer/consumer order ambiguous.
+    # Put the dollars on the balance sheet; ACB moves with a non-registered
+    # contribution (DP#19).
+    ws.new_rrsp_bal += allocation.primary_rrsp
+    ws.new_spousal_rrsp_bal += allocation.spousal_rrsp
+    ws.new_spouse_rrsp_bal += allocation.spouse_rrsp
+    ws.new_tfsa_p_bal += allocation.primary_tfsa
+    ws.new_tfsa_sp_bal += allocation.spouse_tfsa
+    ws.new_nonreg_bal += allocation.non_reg
+    ws.new_nonreg_acb += allocation.non_reg
+    ws.new_rrsp_room = max(
+        0.0, ws.new_rrsp_room - allocation.primary_rrsp
+        - allocation.spousal_rrsp)
+    ws.new_spouse_rrsp_room = max(
+        0.0, ws.new_spouse_rrsp_room - allocation.spouse_rrsp)
+    ws.new_tfsa_p_room = max(0.0, ws.new_tfsa_p_room - allocation.primary_tfsa)
+    ws.new_tfsa_sp_room = max(0.0, ws.new_tfsa_sp_room - allocation.spouse_tfsa)
+    ws.resp_reinvestment = {
+        'primary_rrsp': allocation.primary_rrsp,
+        'spousal_rrsp': allocation.spousal_rrsp,
+        'spouse_rrsp': allocation.spouse_rrsp,
+        'primary_tfsa': allocation.primary_tfsa,
+        'spouse_tfsa': allocation.spouse_tfsa,
+        'non_reg': allocation.non_reg,
+    }
+
+
 @rule('resp')
 def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """RESP: contribute, grow, then wind down as EAP/PSE across the study
@@ -149,6 +234,7 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     (pre-computed CESG/QESI grants), not on any other rule's ``ws`` output.
     """
     from countries.canada.resp_rules import (
+        RESPCalculator,
         resp_study_window_for_child,
         resp_annual_withdrawal, resp_collapse_aip,
         eap_payment_limit, eap_limited_years,
@@ -166,7 +252,9 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     new_resp_qesi = []
     resp_eap_paid = 0.0
     resp_pse_paid = 0.0
+    resp_study_proceeds = 0.0
     resp_aip_tax = 0.0
+    resp_aip_rrsp_transfer = 0.0
     fired = False
 
     for i in range(n_resp_children):
@@ -243,13 +331,43 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 bal -= (draw['pse'] + draw['eap'])
                 resp_pse_paid += draw['pse']
                 resp_eap_paid += draw['eap']
+                resp_study_proceeds += draw['pse'] + draw['eap']
                 fired = True
             elif bal > 1e-6 and (
                     has_aged_out
                     or (not ctx.config.resp_used_for_education and ctx.calendar_year >= first_year)):
-                collapse = resp_collapse_aip(cesg_i, qesi_i, earnings_i, ctx.primary_marginal_rate)
+                lifetime_remaining = max(
+                    0.0,
+                    RESPCalculator.AIP_RRSP_TRANSFER_LIFETIME_MAX
+                    # Transfers made before this projection have no contract
+                    # field yet (#572); the counter starts at zero.
+                    - ws.opening_resp_aip_rrsp_transferred
+                    - resp_aip_rrsp_transfer,
+                )
+                collapse = resp_collapse_aip(
+                    cesg_i, qesi_i, earnings_i, ctx.primary_marginal_rate,
+                    rrsp_room=ws.new_rrsp_room + ws.new_spouse_rrsp_room,
+                    lifetime_transfer_remaining=lifetime_remaining,
+                )
+                transfer = collapse['rrsp_transfer']
+                primary_transfer = min(transfer, max(0.0, ws.new_rrsp_room))
+                spouse_transfer = transfer - primary_transfer
+                ws.new_rrsp_bal += primary_transfer
+                ws.new_rrsp_room = max(0.0, ws.new_rrsp_room - primary_transfer)
+                ws.new_spouse_rrsp_bal += spouse_transfer
+                ws.new_spouse_rrsp_room = max(
+                    0.0, ws.new_spouse_rrsp_room - spouse_transfer)
+                resp_aip_rrsp_transfer += transfer
                 resp_pse_paid += contrib_i
                 resp_aip_tax += collapse['aip_tax']
+                # Issue #568: the collapse's cash leg must reach the balance
+                # sheet, or the comparison against a transfer has no basis.
+                # Returned contributions are tax-free; the untransferred AIP
+                # arrives net of its ordinary tax and 20% additional tax.
+                # The transferred slice went to the RRSP above instead.
+                cash_proceeds = contrib_i + collapse['net_aip']
+                ws.new_nonreg_bal += cash_proceeds
+                ws.new_nonreg_acb += cash_proceeds
                 bal = 0.0
                 contrib_i = 0.0
                 cesg_i = 0.0
@@ -269,4 +387,9 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.resp_eap_paid = resp_eap_paid
     ws.resp_pse_paid = resp_pse_paid
     ws.resp_aip_tax = resp_aip_tax
+    ws.resp_aip_rrsp_transfer = resp_aip_rrsp_transfer
+    ws.new_resp_aip_rrsp_transferred = (
+        ws.opening_resp_aip_rrsp_transferred + resp_aip_rrsp_transfer)
+    if resp_study_proceeds > 0:
+        _reinvest_study_withdrawals(ws, ctx, resp_study_proceeds)
     return fired

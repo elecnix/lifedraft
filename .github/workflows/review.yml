@@ -1,21 +1,32 @@
 name: review
+
+# One shape across the fleet. The endpoint, the model and the structured-output
+# mode are repository variables, so retargeting this repository is three
+# variable edits and never a workflow edit; the credential is one secret. The
+# action is pinned to a full commit SHA, which also pins the release binary it
+# downloads, and the run log prints the endpoint and model it used.
+
 on:
   pull_request:
+
 permissions:
   contents: read
   pull-requests: write
   checks: write
+
 concurrency:
   group: cite-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: true
+
 jobs:
   review:
     runs-on: ubuntu-latest
     steps:
       - name: Review this pull request with Cite
-        uses: elecnix/cite@534087b12205e442d971bddd7c157354a0c31da1  # v0.14.0
+        uses: elecnix/cite@1460a96b67ac425466c7bde99597d1e312ee8408 # v0.16.1
         with:
-          model_api_key: ${{ secrets.OLLAMA_API_KEY }}
-          model_base_url: https://ollama.com/v1
-          model_id: deepseek-v4.1-flash
-          structured_output: tools
+          model_api_key: ${{ secrets.REVIEW_MODEL_API_KEY }}
+          model_base_url: ${{ vars.REVIEW_MODEL_BASE_URL }}
+          model_id: ${{ vars.REVIEW_MODEL_ID }}
+          structured_output: ${{ vars.REVIEW_MODEL_STRUCTURED_OUTPUT }}
+

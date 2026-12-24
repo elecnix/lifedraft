@@ -17,7 +17,7 @@ This is the scaffold's self-referential seed, not a research publication. The
 input is `tests/_example_doc.py::minimal_example()` at commit 594b6f8: the
 shipped `schema/example.json`, trimmed to the two-generation sub-family the
 adapter maps (the four-generation original is refused by `load_and_map`, see
-#901/#72), with every optional illustrative block stripped. It was frozen once
+#72), with every optional illustrative block stripped. It was frozen once
 with:
 
 ```sh

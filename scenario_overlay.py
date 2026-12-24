@@ -536,8 +536,18 @@ def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
     # RESP cash-out
     if overlay.resp_cash_out > 0:
         cfg['accounts']['resp_current_balance'] = 0
-        if 'resp_composition' in cfg['accounts']:
-            del cfg['accounts']['resp_composition']
+        # The composition splits the balance into what it is made of, so
+        # those four figures leave with the money. ``beneficiary_history`` is
+        # each child's past and stays (#590): the engine reads it for the
+        # lifetime limits and the CESG age 16-17 test, and repaying a grant
+        # does not give the grant room back (ESDC, RESP provider user guide,
+        # section 3.5.12.1, Em20-44-2023-1). Past grants declared only as
+        # plan totals, with no history, are still lost here (#593).
+        composition = cfg['accounts'].get('resp_composition')
+        if composition:
+            for money in ('total_contributions', 'total_cesg_received',
+                          'total_qesi_received', 'investment_earnings'):
+                composition[money] = 0.0
         cfg['property']['free_cash'] = overlay.resp_cash_out
 
     if overlay.investment_return is not None:

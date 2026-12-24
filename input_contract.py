@@ -77,7 +77,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from contract_accounts import _map_account_overrides, map_account_pots
+from contract_accounts import _map_account_overrides, _map_non_reg_cash, map_account_pots
 from contract_assumptions import (
     apply_rate_path_reconciliation, apply_spending_reconciliation,
     map_assumptions, map_emergency_reserve, map_household_budget,
@@ -89,14 +89,21 @@ from contract_decisions import (
     map_superficial_loss,
 )
 from contract_estate import _family_pre_window, _map_estate, map_insurance_premiums
-from contract_liabilities import map_consumer_loans, resolve_liability_facilities
+from contract_liabilities import (
+    map_consumer_loans, map_loan_prepayments, map_mortgage_prepayment_privileges,
+    resolve_liability_facilities,
+)
 from contract_people import (
     _find_primary_and_spouse, _horizon_end_year, _map_child,
     _map_registered_balances, _people_by_id, admit_people, map_members,
+    stale_contribution_rooms,
+    refuse_unmodelled_incomes,
 )
 from contract_principal import map_property_config
 from contract_property import _find_property, _map_owned_properties
+from contract_disability import validate_disability_event
 from contract_schema import load_contract_json, validate_contract
+from contract_contributions import map_registered_contributions
 from contract_transfers import (
     map_cash_flows, map_equity_grants, map_installments, _map_first_home_purchases,
     _map_gifts, _map_private_loans, _map_zev_purchases,
@@ -123,7 +130,12 @@ def to_internal_config(doc: Dict) -> Dict:
     ContractValidationError here, not a confusing KeyError three functions
     deep)."""
     validate_contract(doc)
+    # Issue #600: an income no reader maps is refused, never ignored.
+    refuse_unmodelled_incomes(doc)
+    stale_rooms = stale_contribution_rooms(doc)
     primary_id, spouse_id = _find_primary_and_spouse(doc)
+    # Issue #516: refuse a disability event the engine cannot carry, first.
+    validate_disability_event(doc, primary_id, spouse_id)
     people = _people_by_id(doc)
     couple = {primary_id, spouse_id} - {None}
     horizon_end = _horizon_end_year(doc, primary_id)
@@ -178,13 +190,27 @@ def to_internal_config(doc: Dict) -> Dict:
     prop_cfg = map_property_config(principal, mortgage, heloc,
                                    credit_facility, primary_id, spouse_id,
                                    family_pre_window)
+    # Issue #113: closed-mortgage prepayment privileges reach the one schedule
+    # that can price a dated lump against the year's remaining allowance and
+    # know whether a future repayment closes the loan. A multi-tranche facility
+    # has no single per-tranche schedule to apply them to; the existing tranche
+    # refusal fires if a prepayment is actually declared.
+    prepayment_privileges = (
+        map_mortgage_prepayment_privileges(mortgage)
+        if mortgage is not None and mortgage.get("tranche_count", 1) == 1
+        else None)
+    if prepayment_privileges is not None:
+        prop_cfg["prepayment_privileges"] = prepayment_privileges
 
     consumer_loans = map_consumer_loans(doc)
+    loan_prepayments = map_loan_prepayments(doc, heloc, mortgage, horizon_end)
     refinance_scenarios = map_mortgage_decisions(doc, prop_cfg)
 
     accounts_cfg, lira_cfg, lsif_cfg, portfolio_cfg = map_account_pots(doc, as_of)
     assumptions = doc["assumptions"]
     assumptions_cfg, resp_account_settings = map_assumptions(doc, start_year)
+    if stale_rooms:
+        assumptions_cfg["stale_contribution_rooms"] = stale_rooms
     accounts_cfg.update(resp_account_settings)
 
     # Issue #823: per-account expected_return / locked_until overrides,
@@ -203,6 +229,12 @@ def to_internal_config(doc: Dict) -> Dict:
     # non-registered slice into the s.20(1)(c) deduction. Empty when no
     # account declares a `management_fee` (golden: fee-free).
     accounts_cfg["management_fee_rate"] = account_overrides["management_fee_rate"]
+    # Issue #498: the cash share of the non_reg pot. Written only when an
+    # account declares nature 'cash', so a document without one maps to the
+    # same config as before (DP#13).
+    non_reg_cash = _map_non_reg_cash(doc)
+    if non_reg_cash:
+        accounts_cfg["non_reg_cash"] = non_reg_cash
     # Issue #136: the mixed-pot-zero limitation -- when a kind has BOTH a
     # $0-opening MER-flagged account and a non-MER account, the flagged
     # accounts' fee is unmodeled for the whole run (mer_rate = 0.0). Recorded
@@ -343,6 +375,14 @@ def to_internal_config(doc: Dict) -> Dict:
     if consumer_loans:
         legacy["consumer_loans"] = consumer_loans
 
+    # Issue #513: declared repayments of loan principal
+    # (decisions.loan_prepayments[] -> SimulationConfig.loan_prepayments ->
+    # the loan_prepayment rule + the savings carve in simulation.py). Mapped
+    # only when declared, so a household without one round-trips to "absent"
+    # (DP#24/DP#32).
+    if loan_prepayments:
+        legacy["loan_prepayments"] = loan_prepayments
+
     # Issue #936: deposit products (a plain HISA, a term/GIC, a promotional
     # teaser -- one generic mechanism) reach the optimizer's take/leave sweep as
     # a first-class `deposit_products` list (scenario_discovery
@@ -402,6 +442,14 @@ def to_internal_config(doc: Dict) -> Dict:
                                              family_pre_window=family_pre_window)
     if owned_properties:
         legacy["properties"] = owned_properties
+
+    # Issue #488: dated one-off contributions into registered accounts, each
+    # with its own deduction election. Emitted only when declared, so a
+    # household without any round-trips byte-identically (DP#24/DP#32).
+    registered_contributions = map_registered_contributions(
+        doc, primary_id, spouse_id, horizon_end)
+    if registered_contributions:
+        legacy["registered_contributions"] = registered_contributions
 
     installment_plans = map_installments(doc)
     if installment_plans:

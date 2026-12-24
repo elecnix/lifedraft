@@ -284,7 +284,10 @@ def map_mortgage_decisions(doc: Dict, prop_cfg: Dict[str, Any]) -> List[Dict[str
     #     exactly that -- except it keys the human name off `name`, not `label`.
     #     Mapped, with the rename, so it actually lands.
     #   - A contract `refinance_option` is a CASH-OUT option {id,label,cash_out,
-    #     ltv}. It carries no rate at all. Feeding it to a RATE-scenario builder
+    #     amortization_years}. It carries no rate at all, and no LTV: issue #497
+    #     deleted a per-option `ltv` the schema accepted and nothing read. The
+    #     option's LTV is derived from `cash_out` and the balance sheet by
+    #     scenario_discovery._convert_refinance_scenarios. Feeding it to a RATE-scenario builder
     #     meant every refinance option rendered as "Refinance: Unknown option" at
     #     a hardcoded 5%/variable/5yr default, and its real content (`cash_out`)
     #     was never read by anyone. Its actual consumer is
@@ -309,8 +312,7 @@ def map_mortgage_decisions(doc: Dict, prop_cfg: Dict[str, Any]) -> List[Dict[str
     # the incumbent mortgage's remaining amortization_years. Every declared
     # refinance_option carries its own amortization_years, but
     # apply_ltv_overlay's ``ltv`` is a continuous sweep target, not a
-    # specific chosen option (the same limitation already noted for `.ltv`
-    # above, #601/#595) -- so this takes the first option's value as the
+    # specific chosen option (#601/#595) -- so this takes the first option's value as the
     # household's stated new-loan term. A contract offering refinance
     # options with genuinely different amortizations across cash-out levels
     # is not distinguishable through this single scalar; that is real,

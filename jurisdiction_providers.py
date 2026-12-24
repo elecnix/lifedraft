@@ -95,11 +95,12 @@ def get_provider(name: str) -> Any:
         elif name == 'estate':
             from countries.canada.estate import (
                 compute_estate, couple_terminal_returns, EstatePlan, EstateResult,
-                after_tax_networth_of_own_accounts,
+                after_tax_networth_of_own_accounts, resp_eap_tax,
             )
             from countries.canada.cca import recapture_on_disposition
             provider = {
                 'compute_estate': compute_estate,
+                'resp_eap_tax': resp_eap_tax,
                 # #705: the couple -> death-ordered terminal-return list mapping
                 # (reads the ITA couple plan fields), resolved through the seam
                 # so objective.py keeps zero countries imports (DP#25).
@@ -174,11 +175,12 @@ def _auto_register():
     try:
         from countries.canada.estate import (
             compute_estate, couple_terminal_returns, EstatePlan, EstateResult,
-            after_tax_networth_of_own_accounts,
+            after_tax_networth_of_own_accounts, resp_eap_tax,
         )
         from countries.canada.cca import recapture_on_disposition
         register_provider('estate', {
             'compute_estate': compute_estate,
+            'resp_eap_tax': resp_eap_tax,
             # #705: couple -> death-ordered terminal-return list (DP#25 seam).
             'couple_terminal_returns': couple_terminal_returns,
             'EstatePlan': EstatePlan,

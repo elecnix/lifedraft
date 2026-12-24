@@ -11,7 +11,8 @@ Flow:
 3. Compose all anchor × overlay combinations:
    income × mortgage × refinance × strategy × SM × DL × resp
 4. For each combo, call _get_enumerate().evaluate_overlay(base_cfg, overlay)
-5. Rank by net_benefit
+5. Rank by the input's declared objective (decisions.objective; net benefit
+   when it declares none)
 6. Print report
 
 Usage:
@@ -28,11 +29,12 @@ import math
 import os
 import sys
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 from itertools import product
-from typing import Dict, List, Optional
+from html import escape
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from scenario_discovery import discover_anchors
 # DP#25 (#998): inject the simulation-layer callables scenario_discovery needs
@@ -40,16 +42,44 @@ from scenario_discovery import discover_anchors
 # has ZERO runtime imports from tax_calculator / strategy / simulation_config.
 # Importing simulation_deps configures the injection point at import time.
 import simulation_deps  # noqa: F401  (import side-effect: configures scenario_discovery)
-from config_access import has_readvanceable_facility
+from config_access import declared_mean_return, has_readvanceable_facility
 from scenario_overlay import ScenarioOverlay, build_overlay_config, refinance_amortization_fallback
 from simulation_config import SimulationConfig
 from year_result import YearResult
-from optimize import evaluate_strategy_with_simulation
+from objective import MAX_NET_BENEFIT, ObjectiveFunction
+from optimize import evaluate_strategy_with_simulation, resolve_objective
+from ranking import RankedRow, Ranking, rank_results
 from countries.canada.resp_rules import RESPCalculator
 from tax_calculator import marginal_rate
 
 
-def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: dict = None) -> Dict:
+@dataclass(frozen=True)
+class Candidate:
+    """The plan behind a result row: what ``evaluate_overlay`` was given.
+
+    A row carries it as ``row['candidate']``, so a test of the plan starts from
+    the plan itself and changes one value with ``dataclasses.replace``. The
+    row's own columns are for display. Rebuilding a plan from them loses every
+    field they leave out (issue #591).
+    """
+    overlay: ScenarioOverlay
+    strategy_alloc: Dict
+
+
+def _candidate(row: Dict) -> Candidate:
+    """The plan ``row`` was evaluated from. Raises if the row has none (DP#32):
+    testing another plan under this row's label would be a wrong answer."""
+    if row.get('candidate') is None:
+        raise ValueError(
+            f"Result row {row.get('label')!r} carries no candidate, so the plan "
+            f"it was evaluated from is unknown and can't be tested. Build the "
+            f"row with evaluate_overlay, or set row['candidate']."
+        )
+    return row['candidate']
+
+
+def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: dict = None,
+                     objective: ObjectiveFunction = MAX_NET_BENEFIT) -> Dict:
     """Evaluate a single overlay using the existing simulation modules.
     
     Uses the same pure functions the optimizer uses, but applied to
@@ -60,6 +90,7 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
         overlay: ScenarioOverlay defining the scenario parameters
         strategy_alloc: Dict with allocation percentages from discover_anchors['strategy'].
             If None, auto-discovers from base_cfg using discover_anchors.
+        objective: What the row's ``objective_score`` measures.
     """
     cfg = build_overlay_config(base_cfg, overlay)
     config = SimulationConfig.from_dict(cfg)
@@ -120,6 +151,7 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
         deduct_later=overlay.deduct_later,
         lump_sum=lump_sum,
         free_cash=free_cash,
+        objective=objective,
     )
     
     # Add overlay metadata
@@ -135,25 +167,99 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     result['deduct_later'] = overlay.deduct_later
     result['ltv'] = overlay.ltv
     result['retirement_age'] = overlay.retirement_age
+    result['strategy_id'] = strategy_alloc.get('id')
+    result['candidate'] = Candidate(overlay, strategy_alloc)
 
     return result
 
 
-def print_results(results: List[Dict], title: str = "SCENARIO RESULTS", top_n: int = 20):
+def _ranked_by_net_benefit(ranking: Ranking) -> bool:
+    """Whether the net-benefit column already shows what ordered the rows."""
+    return ranking.objective.name == MAX_NET_BENEFIT.name
+
+
+def _format_score(score: float) -> str:
+    """An objective's score, without a unit: some count dollars, others years
+    or a probability."""
+    return f"{score:,.2f}"
+
+
+def _print_ranking_basis(ranking: Ranking) -> None:
+    """Name the objective behind the order when it is not net benefit."""
+    if not _ranked_by_net_benefit(ranking):
+        print(f"  Ranked by {ranking.objective.name}: a higher score is better.")
+
+
+def _solvency_verdict(result: Dict) -> str:
+    """Whether the plan leaves an obligation unpaid. The check does not run for
+    every household, and a check that did not run is not a pass (DP#32)."""
+    if not result['solvency']['engaged']:
+        return "not checked"
+    return "yes" if result['ruined'] else "no"
+
+
+def _plan_warnings(row: RankedRow) -> str:
+    """What the engine says goes wrong in a plan, as a suffix for its line."""
+    warnings = []
+    if row.exhausted:
+        warnings.append("retirement spending runs short")
+    if _solvency_verdict(row.result) == "yes":
+        warnings.append("obligations go unpaid")
+    return f"  ⚠ {', '.join(warnings)}" if warnings else ""
+
+
+def _print_top_plan_warning(ranking: Ranking) -> None:
+    """Say what the engine found wrong with the plan the report puts first."""
+    if not ranking.rows:
+        return
+    top = ranking.rows[0]
+    if top.exhausted:
+        short = top.result['drawdown_shortfall']
+        print(f"  ⚠ The plan ranked first runs short of retirement spending from year "
+              f"{short['first_shortfall_year']} of the projection, by ${short['total_unmet']:,.0f} in all.")
+    solvency = top.result['solvency']
+    if _solvency_verdict(top.result) == "yes":
+        print(f"  ⚠ The plan ranked first leaves obligations unpaid from year "
+              f"{solvency['first_ruin_year']} of the projection, ${solvency['uncovered_shortfall']:,.0f} in all.")
+    if _solvency_verdict(top.result) == "not checked":
+        print("  Unpaid obligations were not checked. The check needs living costs, a "
+              "property purchase, a carrying cost or a dated expense in the document.")
+
+
+def _top_baseline_rows(ranking: Ranking) -> List[RankedRow]:
+    """The three best-ranked scenarios that keep the RESP, which anchor every
+    follow-up analysis."""
+    return [row for row in ranking.rows if row.result.get("resp_cash_out", 0) == 0][:3]
+
+
+def _print_anchor_scores(ranking: Ranking, anchors: List[RankedRow]) -> None:
+    """Show what put each anchor scenario on top when net benefit did not."""
+    if _ranked_by_net_benefit(ranking):
+        return
+    _print_ranking_basis(ranking)
+    for row in anchors:
+        print(f"    #{row.rank}  score {_format_score(row.score)}  "
+              f"{row.result.get('label', '?')}")
+
+
+def print_results(ranking: Ranking, title: str = "SCENARIO RESULTS", top_n: int = 20,
+                  refused: Sequence[Dict] = ()):
     """Print formatted comparison table."""
     print(f"\n{'=' * 140}")
     print(f"  📊 {title}")
     print(f"{'=' * 140}")
-    
-    sorted_results = sorted(results, key=lambda r: r.get('net_benefit', 0), reverse=True)
+    _print_ranking_basis(ranking)
+    show_score = not _ranked_by_net_benefit(ranking)
     
     header = (f"  {'#':<3} {'Scenario':<55} {'Loan-to-Value':>15} "
               f"{'Net Benefit':>13} {'Liquid NW':>12} {'Assets':>11} "
-              f"{'Debt':>11} {'RRSP':>11} {'TFSA':>10} {'Non-Reg':>10}")
+              f"{'Debt':>11} {'RRSP':>11} {'TFSA':>10} {'Non-Reg':>10}"
+              + (f" {'Score':>16}" if show_score else ""))
     print(header)
     print(f"  {'-' * 138}")
     
-    for i, r in enumerate(sorted_results[:top_n]):
+    for row in ranking.rows[:top_n]:
+        r = row.result
         label = r.get('label', '?')[:54]
         ltv = r.get('ltv', 0)
         nb = r.get('net_benefit', 0)
@@ -164,10 +270,14 @@ def print_results(results: List[Dict], title: str = "SCENARIO RESULTS", top_n: i
         tfsa = r.get('TFSA', 0)
         nonreg = r.get('Non_Reg', 0)
         
-        print(f"  {i+1:<3} {label:<55} {ltv:>14.1%}  "
+        print(f"  {row.rank:<3} {label:<55} {ltv:>14.1%}  "
               f"${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  "
-              f"${debt:>9,.0f}  ${rrsp:>9,.0f}  ${tfsa:>8,.0f}  ${nonreg:>8,.0f}")
+              f"${debt:>9,.0f}  ${rrsp:>9,.0f}  ${tfsa:>8,.0f}  ${nonreg:>8,.0f}"
+              + (f" {_format_score(row.score):>16}" if show_score else "")
+              + _plan_warnings(row))
     
+    _print_top_plan_warning(ranking)
+    _print_refused_searches(refused)
     print()
 
 
@@ -428,8 +538,7 @@ def build_all_overlays(base_cfg: dict, anchors: dict) -> List[Dict]:
 
 def run_sensitivity(
     base_cfg: dict,
-    results: List[Dict],
-    anchors: dict,
+    ranking: Ranking,
     return_range: Optional[List[float]] = None,
 ) -> List[Dict]:
     """Run return-rate sensitivity sweep on top anchor combinations.
@@ -444,43 +553,15 @@ def run_sensitivity(
     sensitivity_results = []
 
     # Pick top-3 non-RESP scenarios as anchors for sensitivity
-    baseline = [r for r in results if r.get("resp_cash_out", 0) == 0]
-    top3 = sorted(baseline, key=lambda r: r.get("net_benefit", 0), reverse=True)[:3]
+    top3 = _top_baseline_rows(ranking)
 
-    for base_result in top3:
+    for anchor in top3:
+        candidate = _candidate(anchor.result)
         for ret in return_range:
-            overlay = ScenarioOverlay(
-                label=f"r={ret:.0%} | {base_result.get('label', '?')[:60]}",
-                cash_out=base_result.get("cash_out", 0),
-                resp_cash_out=0.0,
-                primary_income=base_result.get("primary_income"),  # DP#18: None if not set → keeps base
-                spouse_income=base_result.get("spouse_income"),  # DP#18: None if not set → keeps base
-                mortgage_rate=base_result.get("mortgage_rate", 0.05),  # DP#13: round-number placeholder
-                use_readvanceable=base_result.get("use_readvanceable", False),
-                deduct_later=base_result.get("deduct_later", False),
-                investment_return=ret,
-                ltv=base_result.get("ltv", 0.0),
-                refinance_amortization_years=refinance_amortization_fallback(base_cfg),
-            )
-
-            # Find the matching strategy alloc from anchors
-            strat_id = base_result.get("strategy_id", "")
-            strat_match = next(
-                (s for s in anchors.get("strategy", []) if s.get("id") == strat_id),
-                anchors["strategy"][0] if anchors.get("strategy") else {},
-            )
-            strategy_alloc = {
-                "id": strat_match.get("id", "unknown"),
-                "label": strat_match.get("label", "Strategy"),
-                "rrsp_pct": strat_match.get("rrsp_pct", 0.35),
-                "spousal_rrsp_pct": strat_match.get("spousal_rrsp_pct", 0.10),
-                "tfsa_pct": strat_match.get("tfsa_pct", 0.30),
-                "fhsa_pct": strat_match.get("fhsa_pct", 0.0),
-                "resp_pct": strat_match.get("resp_pct", 0.07),
-                "non_reg_pct": strat_match.get("non_reg_pct", 0.18),
-            }
-
-            result = evaluate_overlay(base_cfg, overlay, strategy_alloc=strategy_alloc)
+            overlay = replace(candidate.overlay, investment_return=ret)
+            result = evaluate_overlay(
+                base_cfg, overlay, strategy_alloc=candidate.strategy_alloc)
+            result["label"] = f"r={ret:.0%} | {overlay.label}"
             result["sensitivity_return"] = ret
             sensitivity_results.append(result)
 
@@ -488,6 +569,7 @@ def run_sensitivity(
     print(f"\n{'=' * 100}")
     print(f"  📈 SENSITIVITY ANALYSIS (return rate sweep)")
     print(f"{'=' * 100}")
+    _print_anchor_scores(ranking, top3)
     print(
         f"  {'Return':>6} {'Strategy':>12} {'Scenario':<55} {'Net Benefit':>13} {'Verdict':>12}"
     )
@@ -635,8 +717,7 @@ def break_even_mortgage_rate(
 
 def run_mortgage_sensitivity(
     base_cfg: dict,
-    results: List[Dict],
-    anchors: dict,
+    ranking: Ranking,
     rate_range: Optional[List[float]] = None,
 ) -> List[Dict]:
     """Print a mortgage-rate sweep table + break-even rate vs the best fixed
@@ -646,8 +727,7 @@ def run_mortgage_sensitivity(
     """
     rates = _mortgage_rate_range(base_cfg, rate_range)
 
-    baseline = [r for r in results if r.get("resp_cash_out", 0) == 0]
-    top3 = sorted(baseline, key=lambda r: r.get("net_benefit", 0), reverse=True)[:3]
+    top3 = _top_baseline_rows(ranking)
 
     print(f"\n{'=' * 100}")
     print("  🏦 MORTGAGE-RATE SENSITIVITY (average rate over the term)")
@@ -657,32 +737,17 @@ def run_mortgage_sensitivity(
         "  the AVERAGE realized rate over the term (fixed-term, or a variable\n"
         "  term whose average lands at this level)."
     )
+    _print_anchor_scores(ranking, top3)
 
     all_rows: List[Dict] = []
-    for base_result in top3:
+    for anchor in top3:
+        base_result = anchor.result
         label = base_result.get("label", "?")
-        anchor_overlay = ScenarioOverlay(
-            label=label,
-            cash_out=base_result.get("cash_out", 0),
-            resp_cash_out=0.0,
-            primary_income=base_result.get("primary_income"),
-            spouse_income=base_result.get("spouse_income"),
-            mortgage_rate=base_result.get("mortgage_rate", 0.05),
-            use_readvanceable=base_result.get("use_readvanceable", False),
-            deduct_later=base_result.get("deduct_later", False),
-            investment_return=base_result.get("investment_return"),
-            ltv=base_result.get("ltv", 0.0),
-            refinance_amortization_years=refinance_amortization_fallback(base_cfg),
-        )
-
-        strat_id = base_result.get("strategy_id", "")
-        strat_match = next(
-            (s for s in anchors.get("strategy", []) if s.get("id") == strat_id),
-            anchors["strategy"][0] if anchors.get("strategy") else {},
-        )
+        candidate = _candidate(base_result)
 
         rows = mortgage_rate_sweep(
-            base_cfg, anchor_overlay, strategy_alloc=strat_match, rate_range=rates
+            base_cfg, candidate.overlay,
+            strategy_alloc=candidate.strategy_alloc, rate_range=rates
         )
         for r in rows:
             r["sensitivity_label"] = label
@@ -700,15 +765,15 @@ def run_mortgage_sensitivity(
                 f"    {r['avg_rate_over_term']:>15.2%}  ${nb:>12,.0f}  {verdict:>8}"
             )
 
-        # Break-even vs the best fixed option = the best net benefit among
-        # the other top scenarios (the fixed alternative to beat).
-        others = [r for r in top3 if r is not base_result]
+        # Break-even vs the best fixed option = the best-ranked of the other
+        # top scenarios (the fixed alternative to beat).
+        others = [row.result for row in top3 if row is not anchor]
         if others:
-            best_fixed = max(others, key=lambda r: r.get("net_benefit", 0))
+            best_fixed = others[0]
             be = break_even_mortgage_rate(
                 base_cfg,
-                anchor_overlay,
-                strategy_alloc=strat_match,
+                candidate.overlay,
+                strategy_alloc=candidate.strategy_alloc,
                 reference_net_benefit=best_fixed.get("net_benefit", 0),
             )
             best_label = best_fixed.get("label", "?")[:30]
@@ -716,12 +781,12 @@ def run_mortgage_sensitivity(
                 # No mortgage rate in the search range makes this anchor match the
                 # best alternative (it never catches up, or always beats it).
                 print(
-                    f"    Break-even avg rate vs best alternative "
+                    f"    Break-even avg rate (net benefit) vs best alternative "
                     f"({best_label}): no break-even within range"
                 )
             else:
                 print(
-                    f"    Break-even avg rate vs best alternative "
+                    f"    Break-even avg rate (net benefit) vs best alternative "
                     f"({best_label}): {be:.2%}"
                 )
 
@@ -734,8 +799,7 @@ def run_mortgage_sensitivity(
 
 def run_monte_carlo(
     base_cfg: dict,
-    results: List[Dict],
-    anchors: dict,
+    ranking: Ranking,
     n_paths: int = 500,
     return_sigma: float = 0.15,
     seed: int = 42,
@@ -748,61 +812,38 @@ def run_monte_carlo(
     print(f"  🎲 MONTE CARLO: {n_paths} stochastic paths (top scenarios)")
     print(f"{'=' * 100}")
 
-    baseline = [r for r in results if r.get("resp_cash_out", 0) == 0]
-    top3 = sorted(baseline, key=lambda r: r.get("net_benefit", 0), reverse=True)[:3]
+    top3 = _top_baseline_rows(ranking)
 
     if not top3:
         print("  No baseline scenarios found.")
         return []
+    _print_anchor_scores(ranking, top3)
+    print("  Paths are measured in net benefit.")
 
-    base_return = base_cfg.get("assumptions", {}).get("investment_return", 0.07)
     annual_vol = return_sigma
     rng = np.random.default_rng(seed)
 
     mc_summary = []
 
-    for i, r in enumerate(top3):
+    for i, anchor in enumerate(top3):
+        r = anchor.result
         label = r.get("label", "?")[:50]
         sm = r.get("use_readvanceable", False)
         dl = r.get("deduct_later", False)
 
-        # Find matching strategy alloc
-        strat_id = r.get("strategy_id", "")
-        strat_match = next(
-            (s for s in anchors.get("strategy", []) if s.get("id") == strat_id),
-            anchors["strategy"][0] if anchors.get("strategy") else {},
-        )
-        strategy_alloc = {
-            "id": strat_match.get("id", "unknown"),
-            "label": strat_match.get("label", "Strategy"),
-            "rrsp_pct": strat_match.get("rrsp_pct", 0.35),
-            "spousal_rrsp_pct": strat_match.get("spousal_rrsp_pct", 0.10),
-            "tfsa_pct": strat_match.get("tfsa_pct", 0.30),
-            "fhsa_pct": strat_match.get("fhsa_pct", 0.0),
-            "resp_pct": strat_match.get("resp_pct", 0.07),
-            "non_reg_pct": strat_match.get("non_reg_pct", 0.18),
-        }
+        candidate = _candidate(r)
+        plan_cfg = build_overlay_config(base_cfg, candidate.overlay)
+        base_return = declared_mean_return(
+            plan_cfg, SimulationConfig.from_dict(plan_cfg).projection_years)
 
         path_results = []
         for _ in range(n_paths):
             mu = math.log(1 + base_return) - 0.5 * annual_vol ** 2
             annual_ret = math.exp(rng.normal(mu, annual_vol)) - 1
 
-            overlay = ScenarioOverlay(
-                label=f"MC-{i}",
-                cash_out=r.get("cash_out", 0),
-                resp_cash_out=0.0,
-                primary_income=r.get("primary_income"),  # DP#18: None if not set → keeps base
-                spouse_income=r.get("spouse_income"),  # DP#18: None if not set → keeps base
-                mortgage_rate=r.get("mortgage_rate", 0.05),  # DP#13: round-number placeholder
-                use_readvanceable=sm,
-                deduct_later=dl,
-                investment_return=annual_ret,
-                ltv=r.get("ltv", 0.0),
-                refinance_amortization_years=refinance_amortization_fallback(base_cfg),
-            )
-
-            sim_result = evaluate_overlay(base_cfg, overlay, strategy_alloc=strategy_alloc)
+            overlay = replace(candidate.overlay, investment_return=annual_ret)
+            sim_result = evaluate_overlay(
+                base_cfg, overlay, strategy_alloc=candidate.strategy_alloc)
             path_results.append(sim_result["net_benefit"])
 
         path_results.sort()
@@ -1008,22 +1049,24 @@ def print_resp_cashout_analysis(results: List[Dict], base_cfg: dict, n_mtr: floa
     print()
 
 
-def export_csv(results: List[Dict], path: str):
-    """Export results to CSV."""
+def export_csv(ranking: Ranking, path: str, refused: Sequence[Dict] = ()):
+    """Export results to CSV. A refused search follows the ranked plans with its
+    reason, and its rank and figures stay empty."""
     import csv
 
-    sorted_results = sorted(results, key=lambda r: r.get("net_benefit", 0), reverse=True)
     with open(path, "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow([
             "rank", "label", "strategy_id", "cash_out", "resp_cash_out",
             "use_readvanceable", "deduct_later", "ltv", "net_benefit",
             "future_value", "total_debt", "RRSP", "Spousal_RRSP", "TFSA",
-            "Non_Reg", "RESP",
+            "Non_Reg", "RESP", "objective", "objective_score", "exhausted",
+            "ruined", "refused",
         ])
-        for i, r in enumerate(sorted_results):
+        for row in ranking.rows:
+            r = row.result
             writer.writerow([
-                i + 1,
+                row.rank,
                 r.get("label", ""),
                 r.get("strategy_id", ""),
                 r.get("cash_out", 0),
@@ -1039,7 +1082,17 @@ def export_csv(results: List[Dict], path: str):
                 r.get("TFSA", 0),
                 r.get("Non_Reg", 0),
                 r.get("RESP", 0),
+                ranking.objective.name,
+                row.score,
+                row.exhausted,
+                _solvency_verdict(r),
+                "",
             ])
+        for search in refused:
+            line = [""] * 21
+            line[1], line[7], line[-1] = (
+                search["label"], f"{search['ltv']:.3f}", search["reason"])
+            writer.writerow(line)
     print(f"  📁 CSV: {path}")
 
     # Year-by-year tidy long-format export (issue #248): one row per
@@ -1050,45 +1103,57 @@ def export_csv(results: List[Dict], path: str):
         yby_path = path[:-4] + "_year_by_year.csv"
     else:
         yby_path = path + "_year_by_year.csv"
-    n_rows = write_year_by_year_csv(results, yby_path)
+    # Hand over the winner alone: the writer picks its own top scenario.
+    n_rows = write_year_by_year_csv([row.result for row in ranking.rows[:1]], yby_path)
     if n_rows:
         print(f"  📁 CSV (year-by-year): {yby_path}")
 
 
-def export_json(results: List[Dict], base_cfg: dict, path: str, **metadata):
+def export_json(ranking: Ranking, base_cfg: dict, path: str,
+                refused: Sequence[Dict] = (), **metadata):
     """Export results to JSON."""
-    sorted_results = sorted(results, key=lambda r: r.get("net_benefit", 0), reverse=True)
 
-    # Strip non-serializable entries
+    # Strip non-serializable entries, including the candidate: it is the plan
+    # as an object, for the sweeps to start from, not a column to report.
     clean = []
-    for r in sorted_results:
-        entry = {k: v for k, v in r.items() if isinstance(v, (int, float, str, bool, list, dict, type(None)))}
+    for row in ranking.rows:
+        entry = {k: v for k, v in row.result.items() if k != 'candidate' and isinstance(v, (int, float, str, bool, list, dict, type(None)))}
         clean.append(entry)
 
     # Convenience: surface the #1 scenario's per-year series at top level
     # so consumers don't have to re-sort (issue #248). Each scenario in
-    # `results` already carries its own `year_by_year` array.
+    # the ranking already carries its own `year_by_year` array.
     top_year_by_year = clean[0].get("year_by_year", []) if clean else []
 
     output = {
         "title": "Refinance Scenario Analysis",
         "metadata": metadata,
+        "objective": ranking.objective.name,
         "count": len(clean),
         "year_by_year": top_year_by_year,
         "results": clean,
+        "refused": list(refused),
     }
     with open(path, "w") as f:
         json.dump(output, f, indent=2, default=str)
     print(f"  📋 JSON: {path}")
 
 
-def export_html(results: List[Dict], base_cfg: dict, path: str):
+def export_html(ranking: Ranking, base_cfg: dict, path: str,
+                refused: Sequence[Dict] = ()):
     """Export results to standalone HTML report."""
     from output_plugins import HtmlReport
 
-    sorted_results = sorted(results, key=lambda r: r.get("net_benefit", 0), reverse=True)
-    report = HtmlReport(sorted_results, base_cfg, title="🏠 Refinance Scenario Analysis")
-    report.write(path)
+    report = HtmlReport([row.result for row in ranking.rows], base_cfg, title="🏠 Refinance Scenario Analysis")
+    page = report.render()
+    if refused:
+        items = "".join(f"<li><strong>{escape(search['label'])}</strong>: "
+                        f"{escape(search['reason'])}</li>" for search in refused)
+        head, heading, rest = page.partition("</h1>")
+        page = (f"{head}{heading}\n  <div class=\"card\"><h2>Refused, not ranked</h2>"
+                f"<ul>{items}</ul></div>{rest}")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(page)
     print(f"  🌐 HTML: {path}")
 
 
@@ -1096,35 +1161,47 @@ def export_html(results: List[Dict], base_cfg: dict, path: str):
 # Scipy optimizer integration (replacing decide_refinance.py)
 # ──────────────────────────────────────────────────────
 
-def run_scipy_optimization(base_cfg: dict, anchors: dict) -> tuple:
+def run_scipy_optimization(base_cfg: dict, anchors: dict,
+                           objective: ObjectiveFunction) -> Tuple[List[Dict], List[Dict]]:
     """Run scipy continuous optimization for LTV and allocations.
-    
-    Returns (results, scipy_results) tuple.
+
+    Returns the plans the engine evaluated and the searches it refused. The
+    plans are the current mortgage under each strategy, then the refinance that
+    strategy's search ended on, each labelled as what it is. A refused search
+    has a ``label``, an ``ltv`` and a ``reason``, and never any figures: the
+    current mortgage beside it is another plan, not its result (DP#32).
+
+    Refuses an objective that ranks by the spread of random returns. The search
+    scores one path, so it would optimize something else (DP#32).
     """
     from scipy_optimizer import ScipyOptimizer
-    from monte_carlo_optimizer import MonteCarloOptimizer
-    from return_model import FixedReturn, StochasticReturn
-    from objective import MAX_NET_BENEFIT
+    from return_model import ReturnModel
     from countries.canada.rate_model import build_rate_path
     from strategy import AllocationStrategy, StrategyType
-    from countries.canada.cashout_optimizer import compute_min_extraction
-    import numpy as np
-    
+    from charge_limits import ChargeLimitExceededError, MissingRefinanceAmortizationError
+    from trajectory_invariants import InvariantBreachedError
+
     config = SimulationConfig.from_dict(base_cfg)
     rp = build_rate_path(
         "Current variable", config.mortgage_rate,
         config.projection_years, 'variable', [config.mortgage_rate],
     )
-    
-    prop = base_cfg["property"]
-    calc = RESPCalculator()
-    
+    # The declared belief about returns, which is also what the engine evaluates
+    # the optimum under. The investment_return scalar is not it.
+    return_model = ReturnModel.from_dict(config.return_model_data)
+    if objective.rank_from_distribution is not None and return_model.type in (
+            'stochastic', 'mean_reverting'):
+        raise SystemExit(
+            f"--optimize cannot search under {objective.name}: that objective ranks by "
+            f"the spread of many random return paths, and the search scores only one. "
+            f"Run compare-scenarios without --optimize to rank the grid under it.")
+    # A searched loan-to-value is exploratory, so it refinances over the same
+    # term as the grid's exploratory levels (issue #655).
+    refinance_years = refinance_amortization_fallback(base_cfg)
+
     print(f"\n  🔍 ScipyOptimizer: searching continuous LTV ∈ [0, 80%]...")
-    
-    best_scipy = None
-    best_score = float('-inf')
-    scipy_results = []
-    
+
+    current, refinanced, refused = [], [], []
     for sd in anchors.get("strategy", []):
         strategy = AllocationStrategy(
             name=sd["label"],
@@ -1140,76 +1217,110 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict) -> tuple:
         )
         for use_readvanceable in anchors.get("sm_options", [False]):
             for deduct_later in anchors.get("deduct_later_options", [False]):
-                scipy_opt = ScipyOptimizer(
+                found, = ScipyOptimizer(
                     config,
-                    return_model=FixedReturn(config.investment_return),
+                    return_model=return_model,
                     rate_path=rp,
                     optimize_vars=['ltv'],
-                )
-                results = scipy_opt.optimize(
+                ).optimize(
                     strategies=[strategy],
-                    objective=MAX_NET_BENEFIT,
+                    objective=objective,
                     use_readvanceable=use_readvanceable,
                     deduct_later=deduct_later,
+                    refinance_amortization_years=refinance_years,
                 )
-                for sr in results:
-                    sr.config_overrides['strategy'] = strategy.name
-                    sr.config_overrides['use_readvanceable'] = use_readvanceable
-                    sr.config_overrides['deduct_later'] = deduct_later
-                    scipy_results.append(sr)
-                    if sr.score > best_score:
-                        best_score = sr.score
-                        best_scipy = sr
-    
-    # Convert scipy results to same format as grid enumeration
-    results = []
-    for sr in scipy_results:
-        co = sr.config_overrides
-        ltv = sr.optimal_params.get('ltv', 0)
-        cashout = max(0, ltv * prop['house_value'] - prop['mortgage_balance'])
-        results.append({
-            'label': f"{co.get('strategy','')} | SM={'on' if co.get('use_readvanceable') else 'off'} | DL={'on' if co.get('deduct_later') else 'off'}",
-            'cash_out': cashout,
-            'resp_cash_out': 0,
-            'use_readvanceable': co.get('use_readvanceable', False),
-            'deduct_later': co.get('deduct_later', False),
-            'ltv': ltv,
-            'net_benefit': sr.score,
-            'future_value': sr.score,
-            'total_debt': 0,
-        })
-    
-    return results, scipy_results
+                label = (f"{strategy.name} | SM={'on' if use_readvanceable else 'off'}"
+                         f" | DL={'on' if deduct_later else 'off'}")
+
+                def evaluate_plan(name: str, **refinance) -> Dict:
+                    """The plan as the grid evaluates one, so its row carries
+                    the candidate it was run from."""
+                    row = evaluate_overlay(base_cfg, ScenarioOverlay(
+                        label=f"{label} | {name}",
+                        mortgage_rate=config.mortgage_rate,
+                        use_readvanceable=use_readvanceable,
+                        deduct_later=deduct_later,
+                        **refinance,
+                    ), strategy_alloc=sd, objective=objective)
+                    row['ltv'] = ((config.mortgage_balance + row['cash_out'])
+                                  / config.house_value)
+                    return row
+
+                current.append(evaluate_plan("Current mortgage"))
+                ltv = found.optimal_params['ltv']
+                cash_out = ltv * config.house_value - config.mortgage_balance
+                if cash_out <= 0:
+                    # Below the current loan-to-value nothing is refinanced, so
+                    # the search ended on the current mortgage itself.
+                    continue
+                name = f"Refinance to {ltv:.1%}"
+                try:
+                    row = evaluate_plan(name, cash_out=cash_out, ltv=ltv,
+                                        refinance_amortization_years=refinance_years)
+                except (ChargeLimitExceededError, MissingRefinanceAmortizationError,
+                        InvariantBreachedError) as refusal:
+                    # Every other invariant is the engine's own bookkeeping, and
+                    # breaking one is a bug, not a loan the property can't carry.
+                    if (isinstance(refusal, InvariantBreachedError)
+                            and refusal.invariant_name
+                            != 'total_secured_debt_within_charge_limit'):
+                        raise
+                    refused.append({'label': f"{label} | {name}", 'ltv': ltv,
+                                    'reason': ' '.join(str(refusal).split())})
+                    continue
+                row['search_converged'] = found.convergence
+                row['search_evaluations'] = found.n_evaluations
+                refinanced.append(row)
+
+    # Equal scores keep this order, so a refinance has to beat the mortgage the
+    # household already has: a search starts at a refinance, and where the score
+    # does not move it ends there too.
+    return current + refinanced, refused
 
 
-def print_scipy_report(scipy_results: list, base_cfg: dict, n_mtr: float, n_income: float):
+def _print_refused_searches(refused: Sequence[Dict]) -> None:
+    """The searches that have no plan to rank, and why."""
+    for search in refused:
+        print(f"  ⛔ Refused, not ranked: {search['label']}")
+        print(f"     {search['reason']}")
+
+
+def print_scipy_report(ranking: Ranking, refused: Sequence[Dict] = ()):
     """Print decision report from scipy optimization results."""
-    import numpy as np
-    from countries.canada.cashout_optimizer import compute_min_extraction
-    
-    if not scipy_results:
+    if not ranking.rows:
         return
-    
-    best = max(scipy_results, key=lambda r: r.score)
-    co = best.config_overrides
-    opt_ltv = best.optimal_params.get('ltv', 0)
-    opt_cash = max(0, opt_ltv * base_cfg['property']['house_value'] - base_cfg['property']['mortgage_balance'])
+
+    best = ranking.rows[0]
+    opt_ltv = best.result['ltv']
+    opt_cash = best.result['cash_out']
     
     print(f"\n{'=' * 120}")
     print("🏠  OPTIMIZER RESULTS — Continuous loan-to-value search")
     print(f"{'=' * 120}")
+    _print_ranking_basis(ranking)
     
-    print(f"\n  🎯 OPTIMAL LOAN-TO-VALUE (found by scipy optimizer)")
+    print(f"\n  🎯 BEST PLAN FOUND (scipy search and the current mortgage)")
     print(f"     {'─' * 90}")
-    print(f"     Optimal loan-to-value:    {opt_ltv:>10.1%}")
+    print(f"     Loan-to-value:            {opt_ltv:>10.1%}")
     print(f"     Cash-out:                 ${opt_cash:>10,.0f}")
-    print(f"     Score:                    ${best.score:>10,.0f}")
-    print(f"     Convergence:              {best.convergence}")
-    print(f"     Evaluations:              {best.n_evaluations}")
+    print(f"     Net benefit:              ${best.result['net_benefit']:>10,.0f}")
+    if not _ranked_by_net_benefit(ranking):
+        print(f"     Score:                     {_format_score(best.score):>10}")
+    print(f"     Plan:                     {best.result['label']}")
+    if 'search_converged' in best.result:
+        print(f"     Convergence:              {best.result['search_converged']}")
+        print(f"     Evaluations:              {best.result['search_evaluations']}")
+    _print_top_plan_warning(ranking)
     
-    if opt_ltv <= 0.001:
-        print(f"\n     ⛔ OPTIMIZER SAYS: DO NOT REFINANCE")
-        print(f"        The optimal loan-to-value is ~0% — keeping current mortgage is best.")
+    if refused:
+        print(f"\n     ⚠️  The engine refused the refinance {len(refused)} of the searches "
+              f"ended on.")
+        print(f"        A smaller one may be allowed and better: the search did not "
+              f"evaluate it. The table lists each refusal.")
+    if opt_cash <= 0:
+        print(f"\n     ⛔ OPTIMIZER SAYS: NO CASH-OUT")
+        print(f"        Of the plans evaluated, the current mortgage at {opt_ltv:.1%} "
+              f"loan-to-value ranks first.")
     elif opt_ltv >= 0.79:
         print(f"\n     ✅ OPTIMIZER SAYS: REFINANCE TO 80% LOAN-TO-VALUE")
         print(f"        Borrow ${opt_cash:,.0f} and invest the excess.")
@@ -1329,6 +1440,7 @@ def main():
     # operates on -- unchanged internals, changed ingestion boundary.
     import input_contract
     base_cfg = input_contract.load_and_map(args.input)
+    objective = resolve_objective(None, base_cfg)
 
     # ── 2. Discover anchors ──
     anchors = discover_anchors(base_cfg, force_retirement_ages=args.retirement_ages)
@@ -1386,10 +1498,11 @@ def main():
 
     # ── 4. Scipy optimization OR grid enumeration ──
     if args.optimize:
-        results, scipy_results = run_scipy_optimization(base_cfg, anchors)
-        if scipy_results:
-            print_scipy_report(scipy_results, base_cfg, n_mtr, n_income)
+        results, refused = run_scipy_optimization(base_cfg, anchors, objective)
+        ranking = rank_results(results, objective)
+        print_scipy_report(ranking, refused)
     else:
+        refused = []
         combinations = build_all_overlays(base_cfg, anchors)
         print(f"\n  🔄 Evaluating {len(combinations)} scenario combinations ...")
 
@@ -1400,11 +1513,14 @@ def main():
                 print(f"     ... {i + 1}/{len(combinations)} evaluated")
             overlay = combo["overlay"]
             strategy_alloc = combo["strategy_alloc"]
-            result = evaluate_overlay(base_cfg, overlay, strategy_alloc=strategy_alloc)
+            result = evaluate_overlay(base_cfg, overlay, strategy_alloc=strategy_alloc,
+                                      objective=objective)
             results.append(result)
+        ranking = rank_results(results, objective)
 
-    # ── 6. Rank and print ──
-    print_results(results, title="SIMULATE — ALL COMBINATIONS", top_n=args.top_n)
+    # ── 6. Print the ranking ──
+    print_results(ranking, title="SIMULATE — ALL COMBINATIONS", top_n=args.top_n,
+                  refused=refused)
 
     # ── 6b. Detailed analysis from enumerate_scenarios ──
     print_category_comparison(results)
@@ -1415,32 +1531,31 @@ def main():
 
     # ── 7. Optional: sensitivity sweep ──
     if args.sensitivity:
-        run_sensitivity(base_cfg, results, anchors)
+        run_sensitivity(base_cfg, ranking)
 
     # ── 7b. Optional: mortgage-rate sensitivity sweep (issue #548) ──
     if args.mortgage_sensitivity:
-        run_mortgage_sensitivity(base_cfg, results, anchors)
+        run_mortgage_sensitivity(base_cfg, ranking)
 
     # ── 8. Monte Carlo (explicit or automatic for SM recommendation) ──
     mc_paths = args.mc
     # Auto-run MC when top scenario involves Smith Manoeuvre (issue #366)
-    sorted_results = sorted(results, key=lambda r: r.get('net_benefit', 0), reverse=True)
-    top_has_sm = sorted_results and sorted_results[0].get('use_readvanceable', False) if mc_paths == 0 else False
+    top_has_sm = (mc_paths == 0 and bool(ranking.rows)
+                  and ranking.rows[0].result['use_readvanceable'])
     if top_has_sm:
         mc_paths = 500  # Default paths for auto-MC
         print(f"\n  ⚠️  Top recommendation uses Smith Manoeuvre — auto-running Monte Carlo")
         print(f"     to surface leverage risk (issue #366). Use --mc to customize.")
     if mc_paths > 0:
         mc_summary = run_monte_carlo(
-            base_cfg, results, anchors,
+            base_cfg, ranking,
             n_paths=mc_paths,
             return_sigma=args.return_sigma,
         )
         # Print risk summary when auto-run
         if top_has_sm and mc_summary:
-            baseline_no_sm = [r for r in results if not r.get('use_readvanceable', False)]
-            baseline_sorted = sorted(baseline_no_sm, key=lambda r: r.get('net_benefit', 0), reverse=True)
-            best_no_sm = baseline_sorted[0]['net_benefit'] if baseline_sorted else 0
+            best_no_sm = next((row.result for row in ranking.rows
+                               if not row.result['use_readvanceable']), None)
             print(f"\n  📋 LEVERAGE RISK SUMMARY (issue #366)")
             print(f"  {'-' * 60}")
             for ms in mc_summary:
@@ -1450,23 +1565,26 @@ def main():
                 print(f"    P50 (median):     ${ms['p50']:>12,.0f}")
                 print(f"    P90 (best 10%):   ${ms['p90']:>12,.0f}")
                 print(f"    P(loss):          {ms['p_loss']:>8.1%}")
-            print(f"\n  Comparison: Best no-SM scenario net benefit: ${best_no_sm:>10,.0f}")
-            print(f"  If P10 < best no-SM, leverage worsens downside risk.")
+            if best_no_sm is None:
+                print(f"\n  Comparison: none, because every scenario uses the Smith Manoeuvre.")
+            else:
+                print(f"\n  Comparison: Best no-SM scenario net benefit: ${best_no_sm['net_benefit']:>10,.0f}")
+                print(f"  If P10 < best no-SM, leverage worsens downside risk.")
             print()
 
     # ── 9. Optional: export outputs ── (DP#15: defaults go to ~/.cache)
     if args.csv:
         from output_paths import output_path
         csv_path = output_path(args.csv) if args.csv != "_default" else output_path("simulate_results.csv")
-        export_csv(results, csv_path)
+        export_csv(ranking, csv_path, refused)
     if args.json:
         from output_paths import output_path
         json_path = output_path(args.json) if not os.path.isabs(args.json) else args.json
-        export_json(results, base_cfg, json_path)
+        export_json(ranking, base_cfg, json_path, refused)
     if args.html:
         from output_paths import output_path
         html_path = output_path(args.html) if not os.path.isabs(args.html) else args.html
-        export_html(results, base_cfg, html_path)
+        export_html(ranking, base_cfg, html_path, refused)
 
     print(f"\n  ✅ Done. {len(results)} scenarios evaluated.\n")
 
