@@ -647,9 +647,9 @@ def check_forced_withdrawals_accounted(results, ctx):
     The LIF minimum once left its account and arrived nowhere (#601). The
     reinvested part is read from the non-registered balance, not from the plan.
 
-    More than $1 is a breach, up to $1 trillion of assets. Above that, the limit
-    is a trillionth of the amounts, because rounding alone passes $1 once they
-    reach quadrillions (#717). The assets count too, not only the withdrawal: the
+    More than $1 is a breach, up to $100 trillion of assets. Above that, the limit
+    is 1e-14 of the amounts, because rounding alone passes $1 once they reach
+    quadrillions (#717). The assets count too, not only the withdrawal: the
     reinvested part is a balance minus an earlier one, so it is rounded at the
     size of the balance.
     """
@@ -657,7 +657,7 @@ def check_forced_withdrawals_accounted(results, ctx):
     violations = []
     for i, r in enumerate(results):
         forced = r.forced_rrif_withdrawal + r.lif_withdrawal
-        tol = ctx.get('tolerance', max(1.0, 1e-12 * max(forced, r.total_assets)))
+        tol = ctx.get('tolerance', max(1.0, 1e-14 * max(forced, r.total_assets)))
         arrived = (r.forced_withdrawal_tax + r.forced_withdrawal_to_spending
                    + r.forced_withdrawal_reinvested)
         if abs(forced - arrived) > tol:
