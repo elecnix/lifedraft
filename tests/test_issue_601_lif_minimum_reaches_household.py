@@ -4,8 +4,12 @@ The minimum left the LIF and arrived nowhere: it paid for no spending, no tax
 was charged on it, and nothing was reinvested. Every test runs the engine.
 """
 
+import json
+from pathlib import Path
+
 import pytest
 
+import input_contract
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from strategy import AllocationStrategy
@@ -13,6 +17,8 @@ from tax_calculator import tax_on_income
 from tax_data import TaxDataProvider
 
 START = 2041
+EXAMPLE = (Path(__file__).resolve().parent.parent
+           / 'examples/lifedraft/single-run-two-adult/input.json')
 
 
 def _run(lif=500_000.0, *, spending=1_000.0, pension=40_000.0, tfsa=0.0,
@@ -148,6 +154,118 @@ def test_the_gap_it_pays_counts_every_fhsa_owner(time_step):
                 == pytest.approx(gap - after_tax, abs=0.01)), year
         assert r.forced_withdrawal_to_spending == pytest.approx(after_tax, abs=0.01)
         assert r.forced_withdrawal_reinvested == pytest.approx(0, abs=0.01)
+
+
+def _sale_document(short, *, time_step, savings=0, home_sale_costs=None):
+    """Both adults work and spend more than they earn. An early LIF is open.
+
+    In 2028 they sell a cottage for ``short`` less than its mortgage. It is not in
+    the document when ``short`` is None. ``home_sale_costs`` sells the home too.
+    """
+    doc = json.loads(EXAMPLE.read_text(encoding='utf-8'))
+
+    def money(amount):
+        return {'amount': amount, 'as_of': doc['as_of']}
+
+    doc['assumptions'].update(
+        time_step=time_step, return_model={'type': 'fixed', 'rate': 0.0},
+        savings_rate=0.0, inflation=0.0, salary_growth=0.0)
+    del doc['assumptions']['emergency_reserve']
+    for account in doc['accounts']:
+        if account['kind'] == 'lira':
+            account.update(owner='p1', balance=money(500_000))
+            account['lira'].update(reference_rate=0.06, conversion_date='2026-09-01')
+        elif account['kind'] == 'non_reg':
+            account.update(balance=money(savings), acb=0)
+        elif account['kind'] in ('tfsa', 'rrsp', 'spousal_rrsp'):
+            account['balance'] = money(0)
+    for debt in doc['liabilities']:
+        if debt['kind'] == 'line_of_credit':
+            debt.update(limit=300_000, rate=0.0)
+    doc['cash_flows'] = []
+    doc['household_budget'] = {'annual_living_costs': 160_000}
+    for choice in doc['decisions']['retirement_age']:
+        choice['candidate_ages'] = [70]
+    if home_sale_costs is not None:
+        doc['properties'][0]['sale'] = {
+            'year': 2028, 'selling_costs': home_sale_costs}
+    if short is not None:
+        owner = doc['properties'][0]['owner']
+        doc['properties'].append({
+            'id': 'cottage', 'owner': owner, 'kind': 'recreational',
+            'value': money(100_000), 'acb': 100_000,
+            'designated_principal_residence_years': [],
+            'sale': {'year': 2028, 'selling_costs': None}})
+        doc['liabilities'].append({
+            'id': 'cottage_mortgage', 'owner': owner, 'kind': 'mortgage',
+            'balance': money(100_000 + short), 'rate': 0.045, 'rate_type': 'fixed',
+            'amortization': {'years': 18, 'payment_monthly': 900},
+            'renewal_date': '2030-09-01', 'term_start_date': '2023-09-01',
+            'collateral': 'cottage'})
+    return doc
+
+
+def _sale_year(short, **kwargs):
+    cfg = SimulationConfig.from_dict(
+        input_contract.to_internal_config(_sale_document(short, **kwargs)))
+    cfg.projection_years = 3
+    result = FamilySimulation(cfg).run()[2]
+    assert not result.any_retired and result.lif_withdrawal > 0
+    return result
+
+
+@pytest.mark.parametrize("savings", [0, 50_000])
+@pytest.mark.parametrize("time_step", ["yearly", "monthly"])
+def test_it_does_not_pay_with_cash_the_sale_used(time_step, savings):
+    """The sale takes 4,000 of the cash that just arrived, and the rest pays.
+
+    The household borrows the 4,000. Older savings stay where they are, because
+    taking them would realize a gain that this step does not price.
+    """
+    kept = _sale_year(None, time_step=time_step, savings=savings)
+    sold = _sale_year(4_000, time_step=time_step, savings=savings)
+    assert kept.forced_withdrawal_to_spending > 4_000
+    assert sold.forced_withdrawal_to_spending == pytest.approx(
+        kept.forced_withdrawal_to_spending - 4_000, abs=0.01)
+    assert (sold.credit_facility_balance - kept.credit_facility_balance
+            == pytest.approx(4_000, abs=0.01))
+    assert sold.non_reg_balance == pytest.approx(kept.non_reg_balance, abs=0.01)
+    assert sold.non_reg_acb == pytest.approx(kept.non_reg_acb, abs=0.01)
+
+
+@pytest.mark.parametrize("savings", [0, 50_000])
+@pytest.mark.parametrize("time_step", ["yearly", "monthly"])
+def test_it_pays_nothing_when_the_sale_used_it_all(time_step, savings):
+    """The whole shortfall is borrowed, and only the sale moves the account.
+
+    With no savings, the sale itself overdraws it. That is #645.
+    """
+    kept = _sale_year(None, time_step=time_step, savings=savings)
+    sold = _sale_year(10_000, time_step=time_step, savings=savings)
+    cash = kept.forced_withdrawal_to_spending
+    assert 0 < cash < 10_000
+    assert sold.forced_withdrawal_to_spending == pytest.approx(0, abs=0.01)
+    assert (sold.credit_facility_balance - kept.credit_facility_balance
+            == pytest.approx(cash, abs=0.01))
+    assert sold.non_reg_balance == pytest.approx(
+        kept.non_reg_balance + cash - 10_000, abs=0.01)
+    assert sold.non_reg_acb == pytest.approx(
+        kept.non_reg_acb + cash - 10_000, abs=0.01)
+
+
+def test_it_pays_no_more_than_the_sale_of_the_home_leaves():
+    """The home is settled before the cash arrives, and leaves the account 4,000
+    below zero. The cash fills that hole first, and the rest pays."""
+    costs = 4_000 + _sale_year(
+        None, time_step='yearly', home_sale_costs=0).principal_sale_proceeds_invested
+    sold = _sale_year(None, time_step='yearly', home_sale_costs=costs)
+    assert sold.principal_sale_proceeds_invested == pytest.approx(-4_000, abs=0.01)
+    after_tax = sold.lif_withdrawal - sold.forced_withdrawal_tax
+    assert after_tax > 4_000
+    assert sold.solvency_shortfall > 0
+    assert sold.forced_withdrawal_to_spending == pytest.approx(
+        after_tax - 4_000, abs=0.01)
+    assert sold.non_reg_balance == pytest.approx(0, abs=0.01)
 
 
 def test_the_conversion_year_forces_nothing_out():
