@@ -214,6 +214,10 @@ RULE_ORDER: tuple = (
     # relative to 'solvency' as 'consumer_loans' (both publish a payment
     # apply_solvency folds into its debt-service term + reserve sizing).
     'installments',
+    # issue #724: carry the separate line of credit with its yearly interest.
+    # BEFORE 'principal_disposition', which repays it when it is secured by a
+    # home that is sold, and before 'solvency', which can draw on it.
+    'credit_facility_interest',
     # Issue #967: service mid-horizon mortgages originated by properties'
     # `purchase.financing` BEFORE solvency reads their payment as debt
     # service -- same position relative to 'solvency' as 'consumer_loans' /
@@ -262,8 +266,8 @@ RULE_ORDER: tuple = (
     # `retirement_drawdown` / `property_disposition` / `solvency`. In the sale
     # year AND every subsequent year, it force-zeros the discharged secured
     # debt (`new_mortgage_balance`, `new_heloc_balance`, `new_sm_heloc`) so
-    # the home + its mortgage + any HELOC/SM secured against it leave the
-    # balance sheet; in the sale year it ALSO computes the PRE-apportioned
+    # the home + its mortgage + any HELOC/SM/separate line secured against it
+    # leave the balance sheet; in the sale year it ALSO computes the PRE-apportioned
     # disposition gain (reusing estate.tax_on_capital_gain_at_death +
     # pre_designation.taxable_gain_fraction, DP#9), bands it against the
     # owners' taxable income, and injects the net proceeds `P_net = V -

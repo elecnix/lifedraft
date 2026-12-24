@@ -83,6 +83,7 @@ EXPECTED_RULE_NAMES = frozenset({
     'mortgage',                    # extract this year's amortization data
     'consumer_loans',              # issue #763: amortize closed-end consumer loans (car/student/personal) into debt service
     'installments',                # issue #759: service fixed-term 0%-interest installment plans (date-scheduled payment) into debt service
+    'credit_facility_interest',    # issue #724: carry the separate line of credit with its yearly interest
     'second_property_mortgage',   # issue #967: service mid-horizon mortgages originated by properties' purchase.financing (originate + amortize to payoff, interest deductible for a rental) into debt service
     'sm_readvance',                # Smith Manoeuvre: readvance principal paydown, BOUNDED by the charge (#681)
     'sm_investment_growth',        # SM investment grows at after-tax rate (issue #576)
@@ -168,6 +169,10 @@ EXPECTED_RULE_ORDER = (
     # debt-service term + reserve sizing). A 0%-interest committed payment
     # schedule, not a callable debt; not among the tax rules.
     'installments',
+    # issue #724: carry the separate line of credit with its yearly interest.
+    # BEFORE 'principal_disposition', which repays it when it is secured by a
+    # home that is sold, and before 'solvency', which can draw on it.
+    'credit_facility_interest',
     # issue #967: service mid-horizon mortgages originated by properties'
     # `purchase.financing` BEFORE solvency reads their payment as debt
     # service -- same position as 'consumer_loans' / 'installments' (all
@@ -681,6 +686,22 @@ def test_every_rule_fires_somewhere_in_representative_households():
                 # against the plan's start_date; simulate_year_pure falls back to
                 # the year INDEX (0) when omitted, which would place year 0 in
                 # calendar year 0 and the plan (start 2026) would never fire.
+                calendar_year=2026,
+            ),
+        )
+    _merge(fired)
+
+    # A household that drew its separate line of credit in an earlier year
+    # (#724): no other household here has one, so its interest rule never fires.
+    with trace_firing() as fired:
+        simulate_year_pure(
+            state=SimState(credit_facility_balance=10_000,
+                           jurisdiction_state={'canada': _default_canada_state()}),
+            year=0,
+            inputs=_build_year_inputs(
+                allocations={'_primary_income': 130_000, '_annual_savings': 0},
+                config=_make_config(credit_facility_limit=50_000, credit_facility_rate=0.05),
+                investment_return=0.06, primary_marginal_rate=0.40,
                 calendar_year=2026,
             ),
         )

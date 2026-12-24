@@ -432,7 +432,8 @@ class SimulationConfig:
     # household builds SimulationConfig.from_dict straight from a legacy dict
     # that never carries `principal_sale`, so this stays None there). When
     # present, the `principal_disposition` rule fires in the sale year: the
-    # home + its mortgage + any HELOC/SM secured against it leave the balance
+    # home + its mortgage + any HELOC/SM/separate line secured against it
+    # leave the balance
     # sheet from the sale year, and the net proceeds (gross value less the
     # discharged debt, selling costs, and the PRE-apportioned disposition tax)
     # are invested into non-reg POST-GROWTH. The shape is the SAME Bite B

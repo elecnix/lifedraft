@@ -378,8 +378,8 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     at its own declared rate, with no investment-purpose tracing at all.
 
     Interest on whatever is drawn CAPITALIZES onto the balance every
-    subsequent year (this rule computes it every year, not only shortfall
-    years, so a balance drawn in year N keeps compounding in year N+1 even
+    subsequent year (`credit_facility_interest` does it every year, not only
+    shortfall years, so a balance drawn in year N keeps compounding in year N+1 even
     if N+1 is solvent) -- a documented simplification (DP#30): this facility
     is a rarely-touched backstop, not the household's primary borrowing
     instrument, and the engine already services HELOC interest in cash where
@@ -467,14 +467,6 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         _peak = max(seasonal_nondiscretionary_monthly)
         _average = sum(seasonal_nondiscretionary_monthly) / 12.0
         ws.emergency_reserve_target += _reserve_months * (_peak - _average)
-    # Issue #689: carries the credit facility's balance forward (with
-    # interest capitalized) EVERY year, including years this rule otherwise
-    # no-ops below (``living_costs`` undeclared, or no shortfall) -- a
-    # balance drawn in an earlier shock year must not evaporate just because
-    # a later year is solvent.
-    ws.new_credit_facility_balance = ws.opening_credit_facility_balance * (
-        1.0 + (ctx.config.credit_facility_rate or 0.0)
-    )
     ws.emergency_reserve_months_covered = months_covered(
         ws.new_emergency_reserve,
         # Issue #760: same essential-outflow base as the reserve target above.
@@ -814,8 +806,12 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # correctly shrinking in a later shock year if an earlier one already
     # drew part of it. A household that never declared this facility gets
     # a reported, honest $0 here -- and the report says so explicitly below
-    # -- rather than a silently invented one.
-    revolving_credit_available = max(
+    # -- rather than a silently invented one. A line secured by the home closes
+    # when the home is sold, so nothing can be drawn from that year on (#724).
+    sale = ctx.config.principal_sale
+    line_is_closed = (ctx.config.credit_facility_secured and sale is not None
+                      and ctx.calendar_year >= sale['year'])
+    revolving_credit_available = 0.0 if line_is_closed else max(
         0.0, ctx.config.credit_facility_limit - ws.new_credit_facility_balance)
     ws.solvency_credit_facility_unrepresentable = ctx.config.credit_facility_limit <= 0
 
@@ -846,9 +842,9 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     # Issue #689: whatever the waterfall drew from the credit facility this
     # year is now DEBT -- added to the balance already carried forward (with
-    # this year's interest) above. It compounds, at credit_facility_rate,
-    # every subsequent year via the capitalization step at the top of this
-    # rule, exactly like margin_heloc_interest does for the HELOC.
+    # this year's interest) by the `credit_facility_interest` rule. It
+    # compounds there, at credit_facility_rate, every subsequent year, exactly
+    # like margin_heloc_interest does for the HELOC.
     ws.new_credit_facility_balance += drawn.get('revolving_credit', 0.0)
 
     non_reg_drawn = drawn.get('non_reg', 0.0)

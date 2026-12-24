@@ -199,8 +199,11 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  32: #601 made `solvency` a second writer of rrif_after_tax_to_spending and
     #      forced_withdrawal_reinvested. Before anyone retires, only that rule
     #      knows the year's need, so it moves the LIF cash from reinvested to spent.
-    assert multi_module_writers == 32, (
-        f"expected 32 multi-module-writer fields, got {multi_module_writers}"
+    #  33: #724 gave new_credit_facility_balance three writers, in this order:
+    #      credit_facility_interest adds the year's interest, principal_disposition
+    #      repays the line when the home that secures it is sold, and solvency draws.
+    assert multi_module_writers == 33, (
+        f"expected 33 multi-module-writer fields, got {multi_module_writers}"
     )
 
 

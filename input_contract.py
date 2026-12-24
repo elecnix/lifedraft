@@ -189,7 +189,7 @@ def to_internal_config(doc: Dict) -> Dict:
     family_pre_window = _family_pre_window(doc, couple_list, start_year)
     prop_cfg = map_property_config(principal, mortgage, heloc,
                                    credit_facility, primary_id, spouse_id,
-                                   family_pre_window)
+                                   family_pre_window, start_year)
     # Issue #113: closed-mortgage prepayment privileges reach the one schedule
     # that can price a dated lump against the year's remaining allowance and
     # know whether a future repayment closes the loan. A multi-tranche facility

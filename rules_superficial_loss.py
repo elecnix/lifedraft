@@ -86,7 +86,8 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
         0.0, -(ws.solvency_realized_gain + ws.sm_unwind_realized_gain
                + ws.loan_prepayment_realized_gain))
     repurchase = (ws.non_reg_alloc
-                  + ws.principal_sale_proceeds_invested
+                  # A sale that brings less than the debts it repays buys nothing.
+                  + max(0.0, ws.principal_sale_proceeds_invested)
                   + ws.sm_readvanced)
     substitutes_declared = bool(ctx.config.superficial_loss_substitute_pairs)
 

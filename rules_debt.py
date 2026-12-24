@@ -345,6 +345,22 @@ def _installment_payment_in_year(plan: Dict[str, Any], calendar_year: int) -> fl
         payment += final
     return payment
 
+@rule('credit_facility_interest')
+def apply_credit_facility_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
+    """Carry the separate line of credit's drawn balance, with a year's interest.
+
+    It runs every year (issue #689): a balance drawn in an earlier shock year
+    must not evaporate because a later year is solvent. It runs before
+    ``principal_disposition``, which repays the line when it is secured by a home
+    that is sold (#724), and before ``solvency``, which can draw on it.
+    """
+    if ws.opening_credit_facility_balance <= 0:
+        return False
+    ws.new_credit_facility_balance = ws.opening_credit_facility_balance * (
+        1.0 + ctx.config.credit_facility_rate)
+    return True
+
+
 @rule('installments')
 def apply_installments(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """Service the household's fixed-term, zero-interest installment

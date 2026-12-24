@@ -1131,7 +1131,8 @@ class YearWorkingState:
     # PRE-apportioned capital-gains tax (already netted out of P_net);
     # `principal_sale_realized_gain` is the pre-inclusion gain surfaced for
     # the AMT base; `principal_sale_discharged_debt` is the mortgage + HELOC
-    # + SM-HELOC debt retired at the sale (transparency + the conservation
+    # + SM-HELOC + separate line (when the home secures it) debt retired at
+    # the sale (transparency + the conservation
     # identity's debt leg). Surfaced on YearResult; NOT added to the year's
     # ordinary income-tax base (computed once, here).
     principal_sale_proceeds_invested: float = 0.0

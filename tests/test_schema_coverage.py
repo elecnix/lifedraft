@@ -1168,12 +1168,12 @@ if "line_of_credit" in _EXAMPLE_LIABILITY_KINDS:
     # SimulationConfig.credit_facility_rate_type) for round-trip
     # completeness (DP#24), same reasoning as liabilities[kind=heloc]
     # .rate_type above: this engine prices a revolving facility off a single
-    # current-year scalar rate either way (apply_solvency reads
-    # ctx.config.credit_facility_rate alone) -- there is no year-over-year
+    # current-year scalar rate either way (apply_credit_facility_interest
+    # reads ctx.config.credit_facility_rate alone) -- there is no year-over-year
     # rate PATH for 'variable' to switch on yet.
     DEAD_ALLOWLIST["liabilities[kind=line_of_credit].rate_type"] = ("#689",
         "mapped to property.credit_facility_rate_type for round-trip completeness, but "
-        "simulation_rules.apply_solvency prices the facility off credit_facility_rate alone, "
+        "rules_debt.apply_credit_facility_interest prices it off credit_facility_rate alone, "
         "for every year -- same finding as liabilities[kind=heloc].rate_type.")
     # .balance.amount -- the DRAWN opening balance has no legacy home, same
     # reasoning as liabilities[kind=heloc].balance.amount (#577): a draw is

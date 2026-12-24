@@ -526,7 +526,8 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
       Δtotal_assets (sell vs hold, sale year) = P_net
         (the proceeds invested -- the hold household has 0 proceeds);
-      Δtotal_debt   (sell vs hold, sale year) = -(mortgage + heloc + sm_heloc)
+      Δtotal_debt   (sell vs hold, sale year) = -(mortgage + heloc + sm_heloc
+                                                 + the line the home secures)
         (the discharged secured debt -- the hold household keeps it);
       Δnet_assets   (sell vs hold, sale year) = P_net + discharged_debt
         = value_share - selling_costs - T
@@ -597,9 +598,13 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
             "resolves these for the marginal rates -- a direct caller must "
             "pass them too).")
 
+    # The separate line of credit is repaid too when the home secures it (#724).
+    secured_line = (ws.new_credit_facility_balance
+                    if ctx.config.credit_facility_secured else 0.0)
     figures = _principal_disposition_for(
-        sale, cal_year, ws.new_mortgage_balance, ws.new_heloc_balance,
-        ws.new_sm_heloc, brackets if brackets is not None else [],
+        sale, cal_year, ws.new_mortgage_balance,
+        ws.new_heloc_balance + secured_line, ws.new_sm_heloc,
+        brackets if brackets is not None else [],
         ctx.primary_taxable_income, ctx.spouse_taxable_income,
         start_year=ctx.config.start_year)
     discharged_debt = figures['discharged_debt']
@@ -609,6 +614,8 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.new_mortgage_balance = 0.0
     ws.new_heloc_balance = 0.0
     ws.new_sm_heloc = 0.0
+    if ctx.config.credit_facility_secured:
+        ws.new_credit_facility_balance = 0.0
     # The SM INVESTMENT (new_sm_investment) is NOT zeroed -- it is a real
     # asset that stays (the loan is discharged, the asset remains, ACB
     # unchanged). Its interest deduction stops (sm_interest prices

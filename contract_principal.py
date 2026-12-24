@@ -27,7 +27,7 @@ from contract_people import _owner_shares
 
 def _map_principal_sale(principal: Optional[Dict], mortgage: Optional[Dict],
                         heloc: Optional[Dict], primary_id: Optional[str],
-                        spouse_id: Optional[str],
+                        spouse_id: Optional[str], *, start_year: int,
                         family_pre_window: Optional[int] = None) -> Optional[Dict[str, Any]]:
     """Issue #956 bite E: map a declared SALE of the PRINCIPAL residence onto
     the config seam the principal's own rule reads.
@@ -36,7 +36,8 @@ def _map_principal_sale(principal: Optional[Dict], mortgage: Optional[Dict],
     `doc["properties"]`; the schema's `property_sale` block (Bite B) is reused
     verbatim -- a declared `sale` here means the household sells the principal
     in `sale.year` (or the calendar year of `sale.date`), the home + its
-    mortgage + any HELOC/SM secured against it leave the balance sheet from
+    mortgage + any HELOC/SM/separate line secured against it leave the
+    balance sheet from
     the sale year, and the net proceeds (gross value less the discharged debt,
     selling costs, and the disposition tax) are invested into the portfolio
     (non-reg). Omitted/null (the golden household and every hold case) -> the
@@ -102,6 +103,13 @@ def _map_principal_sale(principal: Optional[Dict], mortgage: Optional[Dict],
     # guaranteed by the schema's `property_sale` oneOf.
     syear = (sale["year"] if sale.get("year") is not None
              else int(sale["date"][:4]))
+    if syear < start_year:
+        raise ContractAdaptationError(
+            f"Property {principal['id']!r} is sold in {syear}, before the "
+            f"projection starts in {start_year}, so the money it brought in and "
+            f"the debts it repaid would both be missing. Remove the home and the "
+            f"debts the sale repaid, and add the money received to the accounts."
+        )
     sc = sale.get("selling_costs")
     selling_costs = (sc if sc is not None else 0.0) * couple_share
     owner_roles = {
@@ -148,7 +156,8 @@ def _map_principal_sale(principal: Optional[Dict], mortgage: Optional[Dict],
 def map_property_config(principal: Optional[Dict], mortgage: Optional[Dict],
                         heloc: Optional[Dict], credit_facility: Optional[Dict],
                         primary_id: str, spouse_id: Optional[str],
-                        family_pre_window: Optional[int]) -> Dict[str, Any]:
+                        family_pre_window: Optional[int],
+                        start_year: int) -> Dict[str, Any]:
     """The internal ``cfg['property']`` block: the principal residence, the
     charge registered against it, and every facility carved out of that
     charge.
@@ -249,7 +258,7 @@ def map_property_config(principal: Optional[Dict], mortgage: Optional[Dict],
 
     principal_sale = _map_principal_sale(
         principal, mortgage, heloc, primary_id, spouse_id,
-        family_pre_window=family_pre_window)
+        start_year=start_year, family_pre_window=family_pre_window)
     if principal_sale is not None:
         prop_cfg["principal_sale"] = principal_sale
 
