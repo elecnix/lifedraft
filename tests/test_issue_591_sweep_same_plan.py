@@ -23,6 +23,7 @@ from dataclasses import MISSING, fields
 import pytest
 
 import simulate
+from config_access import resolve_return_rate
 from objective import MAX_NET_BENEFIT
 from ranking import rank_results
 from scenario_overlay import ScenarioOverlay, apply_ltv_overlay, build_overlay_config
@@ -222,8 +223,10 @@ def test_break_even_and_every_scenario_keep_their_own_plan(evaluated, run, under
         assert _differences(chosen, overlay, under_test) == {}
         assert strategy == chosen_strategy
     # On the household itself: one that already has the plan applied would book
-    # its cash-out twice. The next test of the same rows needs the plans intact.
-    assert all(h is household for h in evaluated.households)
+    # its cash-out twice. Only Monte Carlo changes it, to set the drawn returns.
+    # The next test of the same rows needs the plans intact.
+    declared = {**household, "return_model": None}
+    assert all({**h, "return_model": None} == declared for h in evaluated.households)
     assert plans == before
 
 
@@ -257,11 +260,15 @@ def test_own_value_gives_back_the_plans_own_figure(evaluated, run):
 
 
 def _monte_carlo_centre(evaluated, household, row):
-    """The return every path uses once the volatility is zero."""
+    """The return every year uses once the volatility is zero."""
     evaluated.clear()
+    evaluated.households.clear()
     simulate.run_monte_carlo(household, _ranked([row]), n_paths=1, return_sigma=0.0)
     (overlay, _, _), = evaluated
-    return overlay.investment_return
+    simulated, = evaluated.households
+    plan = build_overlay_config(simulated, overlay)
+    centre, = {resolve_return_rate(plan, year) for year in range(12)}
+    return centre
 
 
 STOCHASTIC = {"type": "stochastic", "mean": 0.05, "sigma": 0.1, "seed": 7, "n_years": 40}
@@ -294,13 +301,13 @@ def test_monte_carlo_draws_are_centred_on_the_declared_return(monkeypatch):
     draws = []
 
     def record(base_cfg, overlay, strategy_alloc=None):
-        draws.append(overlay.investment_return)
+        draws.extend(base_cfg["return_model"]["rates"])
         return {"net_benefit": 0.0}
 
     monkeypatch.setattr(simulate, "evaluate_overlay", record)
-    simulate.run_monte_carlo(household, _ranked([row]), n_paths=5000)
-    # The standard error is 0.23 points. A lognormal without its volatility
-    # correction would sit 1.2 points too high.
+    simulate.run_monte_carlo(household, _ranked([row]), n_paths=500)
+    # 6,000 draws, so the standard error is 0.21 points. A lognormal without its
+    # volatility correction would sit 1.2 points too high.
     assert math.fsum(draws) / len(draws) == pytest.approx(DECLARED_RETURN, abs=0.006)
 
 
