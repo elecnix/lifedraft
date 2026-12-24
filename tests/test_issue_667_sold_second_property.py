@@ -382,3 +382,29 @@ def test_a_sweep_still_stops_on_any_other_refusal(monkeypatch):
     doc['sensitivity'] = {'presets': {}, 'sweeps': {axis: [LOAN, VALUE + 1]}, 'grids': []}
     with pytest.raises(ContractAdaptationError, match="can't borrow more"):
         sweep.run_sweeps(doc)
+
+
+@TIME_STEPS
+@pytest.mark.parametrize('costs, bought', [(300_000, 100_000), (400_001, -1)])
+def test_the_money_invested_after_a_sale_is_a_purchase(costs, bought, time_step):
+    """Issue #754: buying investments in the year of a loss denies that loss.
+
+    The investments are worth a third less than they cost, and pay part of the
+    bills every year. A sale that costs more than it brings buys nothing.
+    """
+    doc = household(second_property(bought=False, sold=True, selling_costs=costs))
+    for account in doc['accounts']:
+        account['balance'] = money(0 if account['kind'] == 'tfsa' else 600_000)
+        if account['kind'] == 'non_reg':
+            account['acb'] = 900_000
+    results = run(doc, time_step=time_step)
+    held, sold = results[SELL - 1].superficial_loss_pended, results[SELL]
+    assert held > 0
+    assert sold.sale_proceeds_invested == pytest.approx(bought, abs=0.01)
+    if bought > 0:
+        assert sold.superficial_loss_denied > held
+        assert sold.superficial_loss_pended == sold.superficial_loss_released == 0
+    else:
+        assert sold.superficial_loss_denied == 0
+        assert sold.superficial_loss_pended > 0
+        assert sold.superficial_loss_released == held

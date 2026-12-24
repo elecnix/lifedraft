@@ -267,8 +267,10 @@ def test_seam_inventory(inventory: _Inventory):
     #      the RRIF minimum: taxed, spent or reinvested).
     #  66: #601 added property_disposition -> solvency (a sale that costs more
     #      than it brings in is a bill, which solvency pays since #667).
-    assert len(seam_pairs) == 66, (
-        f"expected 66 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  67: #754 added property_disposition -> superficial_loss (the money invested
+    #      after the sale of a rental or a cottage is a purchase).
+    assert len(seam_pairs) == 67, (
+        f"expected 67 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

@@ -40,8 +40,9 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     this step:
 
     - ``ws.non_reg_alloc`` -- this step's contribution to the household's
-      non-registered pot (which includes reinvested declared-sale proceeds
-      the prologue folded into the allocation, #956 bite B);
+      non-registered pot;
+    - ``ws.sale_proceeds_invested`` -- the net proceeds of a sold rental or
+      cottage, which ``property_disposition`` put in the pot (#754);
     - ``ws.principal_sale_proceeds_invested`` -- principal-residence net
       proceeds the ``principal_disposition`` rule injected into non-reg
       post-growth (#956 bite E) -- a same-step re-acquisition, counted
@@ -88,6 +89,7 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     repurchase = (ws.non_reg_alloc
                   # A sale that brings less than the debts it repays buys nothing.
                   + max(0.0, ws.principal_sale_proceeds_invested)
+                  + max(0.0, ws.sale_proceeds_invested)
                   + ws.sm_readvanced)
     substitutes_declared = bool(ctx.config.superficial_loss_substitute_pairs)
 
