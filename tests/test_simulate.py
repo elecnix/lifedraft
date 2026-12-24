@@ -93,6 +93,52 @@ def _fixture_cfg():
     }
 
 
+def _ranked(results):
+    """Rank fabricated rows by net benefit, with the verdicts every engine row
+    carries."""
+    from objective import MAX_NET_BENEFIT
+    from ranking import rank_results
+    return rank_results(
+        [{**r, "objective_name": MAX_NET_BENEFIT.name,
+          "objective_score": r["net_benefit"], "exhausted": False,
+          "ruined": False, "solvency": {"engaged": True}} for r in results],
+        MAX_NET_BENEFIT)
+
+
+def test_shortfall_warning_gives_the_total_and_not_the_first_year(capsys):
+    """Fabricated row: the shortfall is $1,000 in its first year and $6,000 over
+    the three years it lasts."""
+    from dataclasses import replace
+    from simulate import print_results
+    ranking = _ranked([{
+        "label": "short", "net_benefit": 1.0,
+        "drawdown_shortfall": {"first_shortfall_year": 30, "first_shortfall_gap": 1000.0,
+                               "shortfall_years": 3, "total_unmet": 6000.0}}])
+    print_results(replace(ranking, rows=(replace(ranking.rows[0], exhausted=True),)))
+    assert ("runs short of retirement spending from year 30 of the projection, "
+            "by $6,000 in all.") in capsys.readouterr().out
+
+
+def test_search_report_warns_of_both_failures_of_its_winner(capsys):
+    """Fabricated row: a search winner that runs short and leaves bills unpaid."""
+    from dataclasses import replace
+    from simulate import print_scipy_report
+    ranking = _ranked([{
+        "label": "fails twice", "net_benefit": 1.0, "ltv": 0.5, "cash_out": 1000.0,
+        "drawdown_shortfall": {"first_shortfall_year": 30, "first_shortfall_gap": 1000.0,
+                               "shortfall_years": 3, "total_unmet": 6000.0}}])
+    top = ranking.rows[0]
+    failing = replace(top, exhausted=True, result={
+        **top.result, "ruined": True,
+        "solvency": {"engaged": True, "first_ruin_year": 32, "uncovered_shortfall": 9000.0}})
+    print_scipy_report(replace(ranking, rows=(failing,)))
+    printed = capsys.readouterr().out
+    assert ("runs short of retirement spending from year 30 of the projection, "
+            "by $6,000 in all.") in printed
+    assert ("leaves obligations unpaid from year 32 of the projection, "
+            "$9,000 in all.") in printed
+
+
 # ---------------------------------------------------------------------------
 # 1. test_simulate_imports
 # ---------------------------------------------------------------------------
@@ -357,7 +403,7 @@ class TestCsvExport:
         fd, path = tempfile.mkstemp(suffix=".csv", prefix="test_simulate_")
         os.close(fd)
         try:
-            simulate.export_csv(results, path)
+            simulate.export_csv(_ranked(results), path)
             assert os.path.exists(path)
 
             with open(path, "r", newline="") as f:
@@ -435,7 +481,7 @@ class TestJsonExport:
         fd, path = tempfile.mkstemp(suffix=".json", prefix="test_simulate_")
         os.close(fd)
         try:
-            simulate.export_json(results, cfg, path, run_id="test-run-001")
+            simulate.export_json(_ranked(results), cfg, path, run_id="test-run-001")
             assert os.path.exists(path)
 
             with open(path, "r") as f:
@@ -514,7 +560,7 @@ class TestYearByYear:
         fd, path = tempfile.mkstemp(suffix=".json", prefix="test_yby_")
         os.close(fd)
         try:
-            simulate.export_json(results, cfg, path)
+            simulate.export_json(_ranked(results), cfg, path)
             with open(path) as f:
                 data = json.load(f)
             assert len(data["year_by_year"]) == n
@@ -541,7 +587,7 @@ class TestYearByYear:
         os.close(fd)
         sibling = path[:-4] + "_year_by_year.csv"
         try:
-            simulate.export_csv(results, path)
+            simulate.export_csv(_ranked(results), path)
             assert os.path.exists(sibling)
             with open(sibling, newline="") as f:
                 rows = list(csv.DictReader(f))

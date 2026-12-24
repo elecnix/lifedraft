@@ -386,14 +386,24 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     forced_rrif_after_tax = 0.0
     if net_shortfall_pre_rrif > 0.0:
         from countries.canada.retirement_transition import price_forced_rrif_tax
+        from rules_registered_plans import (
+            lif_minimum_of, planned_lif_minimums, working_income_under_lif,
+        )
+        # Issue #601: the LIF minimum is forced cash like the RRIF minimum, so
+        # it covers spending through the same netting.
+        lif_minimums = planned_lif_minimums(ws, ctx)
+        lif_p = lif_minimum_of(lif_minimums, 'primary')
+        lif_s = lif_minimum_of(lif_minimums, 'spouse')
         forced_primary = (ws.opening_rrsp_balance * rrif_min_rate_primary
-                          if rrif_min_rate_primary > 0 else 0.0)
+                          if rrif_min_rate_primary > 0 else 0.0) + lif_p
         forced_spouse = ((ws.opening_spouse_rrsp_balance
                           + ws.opening_spousal_rrsp_balance) * rrif_min_rate_spouse
-                         if rrif_min_rate_spouse > 0 else 0.0)
+                         if rrif_min_rate_spouse > 0 else 0.0) + lif_s
         if (forced_primary > 0.0 or forced_spouse > 0.0):
             tax_p, claw_p = price_forced_rrif_tax(
-                other_taxable_income=other_taxable_primary,
+                other_taxable_income=(
+                    other_taxable_primary
+                    + working_income_under_lif(ctx, 'primary', lif_p)),
                 oas_gross=ri_p.oas,
                 prior_taxable_draw=0.0,
                 forced_taxable=forced_primary,
@@ -401,7 +411,9 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 oas_clawback_threshold=oas_threshold,
                 flat_rate=draw_rate_primary)
             tax_s, claw_s = price_forced_rrif_tax(
-                other_taxable_income=other_taxable_spouse,
+                other_taxable_income=(
+                    other_taxable_spouse
+                    + working_income_under_lif(ctx, 'spouse', lif_s)),
                 oas_gross=ri_s.oas,
                 prior_taxable_draw=0.0,
                 forced_taxable=forced_spouse,

@@ -110,7 +110,7 @@ def _run_year(state, year, config, investment_return=0.07):
         state=state,
         year=year,
         inputs=_build_year_inputs(
-            allocations={'_primary_income': 130000, '_annual_savings': 0},
+            allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
             config=config, investment_return=investment_return,
             primary_marginal_rate=0.40,
         ),

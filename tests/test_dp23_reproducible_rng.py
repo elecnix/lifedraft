@@ -127,23 +127,22 @@ class TestSimulateRunMonteCarloSeed(unittest.TestCase):
         random.seed(12345)
         state_before = random.getstate()
         # Run with a different seed
-        # We need a minimal results/anchors to avoid early return
-        results, anchors = _simulate_row_and_anchors()
+        ranking = _one_scenario_ranking()
         base_cfg = _make_minimal_simulate_cfg()
         # Call with seed different from global
-        run_monte_carlo(base_cfg, results, anchors, n_paths=3, seed=99)
+        run_monte_carlo(base_cfg, ranking, n_paths=3, seed=99)
         # Global state should be unchanged
         state_after = random.getstate()
         self.assertEqual(state_before, state_after,
                          "run_monte_carlo() must not affect global random state")
 
     def test_run_monte_carlo_reproducible_with_same_seed(self):
-        """run_monte_carlo(base_cfg, results, anchors, seed=42) is reproducible."""
+        """run_monte_carlo(base_cfg, ranking, seed=42) is reproducible."""
         from simulate import run_monte_carlo
-        results, anchors = _simulate_row_and_anchors()
+        ranking = _one_scenario_ranking()
         base_cfg = _make_minimal_simulate_cfg()
-        summary1 = run_monte_carlo(base_cfg, results, anchors, n_paths=3, seed=42)
-        summary2 = run_monte_carlo(base_cfg, results, anchors, n_paths=3, seed=42)
+        summary1 = run_monte_carlo(base_cfg, ranking, n_paths=3, seed=42)
+        summary2 = run_monte_carlo(base_cfg, ranking, n_paths=3, seed=42)
         # The summaries should match
         self.assertEqual(len(summary1), len(summary2))
         for s1, s2 in zip(summary1, summary2):
@@ -157,10 +156,10 @@ class TestSimulateRunMonteCarloSeed(unittest.TestCase):
     def test_run_monte_carlo_different_seeds_different_results(self):
         """run_monte_carlo with seed=1 != seed=2."""
         from simulate import run_monte_carlo
-        results, anchors = _simulate_row_and_anchors()
+        ranking = _one_scenario_ranking()
         base_cfg = _make_minimal_simulate_cfg()
-        summary1 = run_monte_carlo(base_cfg, results, anchors, n_paths=10, seed=1)
-        summary2 = run_monte_carlo(base_cfg, results, anchors, n_paths=10, seed=2)
+        summary1 = run_monte_carlo(base_cfg, ranking, n_paths=10, seed=1)
+        summary2 = run_monte_carlo(base_cfg, ranking, n_paths=10, seed=2)
         # At least one metric should differ
         differs = False
         for s1, s2 in zip(summary1, summary2):
@@ -429,8 +428,10 @@ def _make_minimal_simulate_cfg():
     }
 
 
-def _simulate_row_and_anchors():
-    """One result row that carries the plan it stands for, and its anchors."""
+def _one_scenario_ranking():
+    """The ranking of one fabricated row that carries the plan it stands for."""
+    from objective import MAX_NET_BENEFIT
+    from ranking import rank_results
     from scenario_overlay import ScenarioOverlay
     from simulate import Candidate
     strategy = {'id': 'test', 'label': 'Test',
@@ -442,8 +443,9 @@ def _simulate_row_and_anchors():
         mortgage_rate=0.05, ltv=0.5)
     row = {'net_benefit': 1000, 'resp_cash_out': 0, 'label': 'test',
            'use_readvanceable': False, 'deduct_later': False,
-           'candidate': Candidate(overlay, strategy)}
-    return [row], {'strategy': [strategy]}
+           'objective_name': MAX_NET_BENEFIT.name, 'objective_score': 1000,
+           'exhausted': False, 'candidate': Candidate(overlay, strategy)}
+    return rank_results([row], MAX_NET_BENEFIT)
 
 
 def _make_minimal_risk_cfg():
