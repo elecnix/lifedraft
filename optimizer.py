@@ -49,7 +49,7 @@ from simulation_state import SimState, initial_state_for_run
 # second, thinner implementation of "the year step" left to diverge from
 # the one simulate.py uses. See Optimizer._build_context().
 from simulation import SimulationContext, simulate_year
-from return_model import ReturnModel, FixedReturn, build_return_model
+from return_model import ReturnModel, FixedReturn
 from objective import ObjectiveFunction, MAX_NET_BENEFIT, objective_cfg
 from strategy import AllocationStrategy
 from jurisdiction_providers import get_provider

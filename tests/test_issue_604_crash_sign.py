@@ -13,6 +13,7 @@ import pytest
 import input_contract
 from countries.canada.adapter import CanadaAdapter
 from config_access import resolve_return_rate
+import return_model
 from return_model import ReturnModel
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
@@ -91,7 +92,64 @@ def test_a_missing_value_is_refused_by_name(key):
 @pytest.mark.parametrize("crash_pct", [-0.4, 1.5])
 def test_the_engine_refuses_a_value_outside_the_convention(crash_pct):
     with pytest.raises(ValueError, match=r"crash_pct.*from 0 to 1"):
-        ReturnModel(type="stressed", crash_pct=crash_pct)
+        ReturnModel(type="stressed", rate=0.06, crash_year=2,
+                    crash_pct=crash_pct, recovery_years=3)
+
+
+# ── Building a model directly follows the same rule ──────────────────
+
+COMPLETE = {
+    "fixed": {"rate": 0.05},
+    "variable": {"rates": [0.02], "fallback": 0.04},
+    "stochastic": {"mean": 0.05, "sigma": 0.1, "seed": 7, "n_years": 10},
+    "mean_reverting": {"long_term_mean": 0.03, "reversion_speed": 0.3,
+                       "volatility": 0.02, "initial": 0.03, "seed": 7},
+    "stressed": {"baseline_rate": 0.06, "crash_year": 2, "crash_pct": 0.4,
+                 "recovery_years": 3},
+}
+EACH_REQUIRED_VALUE = [(kind, key) for kind, values in COMPLETE.items()
+                       for key in values]
+HELPERS = {
+    "fixed": return_model.FixedReturn,
+    "variable": return_model.VariableReturn,
+    "stochastic": return_model.StochasticReturn,
+    "mean_reverting": return_model.MeanRevertingReturn,
+    "stressed": return_model.StressedReturn,
+}
+
+
+def _fields(kind, values):
+    """The class calls the stressed baseline ``rate``."""
+    return {("rate" if key == "baseline_rate" else key): value
+            for key, value in values.items()} if kind == "stressed" else values
+
+
+@pytest.mark.parametrize("kind, key", EACH_REQUIRED_VALUE)
+def test_the_class_refuses_a_missing_value_by_its_document_name(kind, key):
+    values = {k: v for k, v in COMPLETE[kind].items() if k != key}
+    with pytest.raises(ValueError, match=rf"does not declare {key}$"):
+        ReturnModel(type=kind, **_fields(kind, values))
+
+
+@pytest.mark.parametrize("kind, key", EACH_REQUIRED_VALUE)
+def test_a_helper_fills_no_missing_value(kind, key):
+    values = {k: v for k, v in COMPLETE[kind].items() if k != key}
+    with pytest.raises(ValueError, match=rf"does not declare {key}$"):
+        HELPERS[kind](**values)
+
+
+@pytest.mark.parametrize("kind", COMPLETE)
+def test_zero_is_a_declared_value(kind):
+    zeros = {k: ([] if k == "rates" else 0) for k in COMPLETE[kind]}
+    if kind == "stochastic":
+        zeros["n_years"] = 1
+    model = ReturnModel(type=kind, **_fields(kind, zeros))
+    assert model.return_for_year(0) == 0
+    assert HELPERS[kind](**zeros).return_for_year(0) == 0
+
+
+def test_there_is_no_second_parser():
+    assert not hasattr(return_model, "build_return_model")
 
 
 def test_a_stressed_model_round_trips():
@@ -133,3 +191,50 @@ def test_every_risk_path_draws_from_the_declared_mean_reverting_model(
     assert [(m.long_term_mean, m.volatility, m.initial) for m in models] == [
         (0.03, 0.02, 0.03)] * 3
     assert len({m.seed for m in models}) == 3
+
+
+# ── Readers of a value only one type declares keep their sampling ────
+
+def test_monte_carlo_sensitivity_wraps_a_model_without_a_horizon(monkeypatch):
+    """A variable model declares no ``n_years``: its path wraps after 50."""
+    import sensitivity
+
+    sampled = []
+
+    def record(config, overlay):
+        sampled.append(overlay.investment_return)
+        return {}
+
+    monkeypatch.setattr(sensitivity, "run_scenario", record)
+    sensitivity.monte_carlo(
+        SimulationConfig(), n_simulations=51,
+        return_model=return_model.VariableReturn(rates=[0.08], fallback=0.02))
+
+    assert (sampled[0], sampled[1], sampled[50]) == pytest.approx(
+        (0.08, 0.02, 0.08))
+
+
+def test_monte_carlo_optimizer_samples_a_fixed_model_as_before(monkeypatch):
+    """Its paths are stochastic whatever the declared type; a model with no
+    mean or sigma is sampled at 7% and 15% (#608)."""
+    import monte_carlo_optimizer
+    from test_monte_carlo_optimizer import STRATEGY_BALANCED, _make_config
+
+    drawn = []
+
+    def record(**values):
+        drawn.append((values["mean"], values["sigma"]))
+        return return_model.StochasticReturn(**values)
+
+    monkeypatch.setattr(monte_carlo_optimizer, "StochasticReturn", record)
+    monte_carlo_optimizer.MonteCarloOptimizer(
+        _make_config(), n_simulations=2).optimize(
+            strategies=[STRATEGY_BALANCED], use_readvanceable_options=[True],
+            deduct_later_options=[False])
+
+    assert drawn == [(0.07, 0.15)] * 2
+
+
+def test_a_mean_reverting_model_runs_fifty_years_unless_said():
+    assert ReturnModel(type="mean_reverting",
+                       **COMPLETE["mean_reverting"]).n_years == 50

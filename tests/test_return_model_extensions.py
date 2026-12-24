@@ -5,7 +5,6 @@ Tests for Module Registry Auto-Include Updates (DP#16)
 
 Covers:
 - StressedReturn: crash+recovery modeling
-- build_return_model with stressed and mean_reverting types
 - ReturnModel.from_dict
 - Module registry auto-include for the sections that are still real
 - SCENARIO_SEED §3.2, §8.1 integration tests
@@ -24,7 +23,6 @@ import pytest
 from return_model import (
     ReturnModel, ReturnEngine, FixedReturn, VariableReturn, StochasticReturn, MeanRevertingReturn,
     StressedReturn,
-    build_return_model,
 )
 
 
@@ -37,12 +35,14 @@ class TestStressedReturn:
 
     def test_crash_year_returns_crash_pct(self):
         """Crash year should return the crash percentage."""
-        model = StressedReturn(baseline_rate=0.07, crash_year=2, crash_pct=0.40)
+        model = StressedReturn(baseline_rate=0.07, crash_year=2, crash_pct=0.40,
+                               recovery_years=5)
         assert model.return_for_year(2) == -0.40
 
     def test_pre_crash_returns_baseline(self):
         """Years before crash should return baseline."""
-        model = StressedReturn(baseline_rate=0.07, crash_year=2, crash_pct=0.40)
+        model = StressedReturn(baseline_rate=0.07, crash_year=2, crash_pct=0.40,
+                               recovery_years=5)
         assert model.return_for_year(0) == 0.07
         assert model.return_for_year(1) == 0.07
 
@@ -64,55 +64,35 @@ class TestStressedReturn:
 
     def test_2008_style_crash(self):
         """SCENARIO_SEED §8.1: -40% crash in year 1, 5-year recovery."""
-        model = StressedReturn(crash_year=1, crash_pct=0.40, recovery_years=5)
+        model = StressedReturn(baseline_rate=0.07, crash_year=1, crash_pct=0.40,
+                               recovery_years=5)
         assert model.return_for_year(0) == 0.07  # Pre-crash
         assert model.return_for_year(1) == -0.40  # Crash
         # Recovery years should be positive
         for yr in range(2, 7):
             assert model.return_for_year(yr) > 0
 
-    def test_default_values(self):
-        """Default stressed model should have reasonable values."""
-        model = StressedReturn()
-        assert model.rate == 0.07
-        assert model.crash_year == 2
-        assert model.crash_pct == 0.40
-        assert model.recovery_years == 5
+    def test_there_are_no_default_values(self):
+        with pytest.raises(ValueError, match="baseline_rate"):
+            StressedReturn()
 
 
 # =============================================================================
-# build_return_model Tests
+# Module Registry Auto-Include Tests -- DELETED (epic #603 Track C Phase 2b)
+# =============================================================================
+#
+# This class tested module_registry.check_auto_includes, deleted along with
+# that function (zero production callers, operated on the legacy input
+# shape's auto-include triggers -- portfolio/rental_properties/heloc/
+# life_events blocks that no longer exist). See module_registry.py's module
+# docstring.
+
+# =============================================================================
+# ReturnModel.from_dict Tests
 # =============================================================================
 
-class TestBuildReturnModel:
-    """Test return model factory functions."""
-
-    def test_build_fixed(self):
-        """Factory should create fixed return model."""
-        model = build_return_model('fixed', rate=0.07)
-        assert isinstance(model, ReturnModel)
-        assert model.type == 'fixed'
-        assert model.return_for_year(0) == 0.07
-
-    def test_build_stressed(self):
-        """Factory should create stressed return model."""
-        model = build_return_model('stressed', stressed={
-            'crash_year': 1, 'crash_pct': 0.40, 'recovery_years': 5,
-        })
-        assert isinstance(model, ReturnModel)
-        assert model.type == 'stressed'
-        assert model.return_for_year(1) == -0.40
-
-    def test_build_mean_reverting(self):
-        """Factory should create mean_reverting return model."""
-        model = build_return_model('mean_reverting', mean=0.07, mean_reverting={
-            'reversion_speed': 0.3, 'volatility': 0.02,
-        })
-        assert isinstance(model, ReturnModel)
-        assert model.type == 'mean_reverting'
-        # First year should be close to initial rate
-        rate0 = model.return_for_year(0)
-        assert rate0 > -0.5  # Reasonable range
+class TestFromDict:
+    """The one parser of a ``return_model`` block."""
 
     def test_build_from_config_fixed(self):
         """ReturnModel.from_dict with fixed type."""
@@ -160,16 +140,6 @@ class TestBuildReturnModel:
 
 
 # =============================================================================
-# Module Registry Auto-Include Tests -- DELETED (epic #603 Track C Phase 2b)
-# =============================================================================
-#
-# This class tested module_registry.check_auto_includes, deleted along with
-# that function (zero production callers, operated on the legacy input
-# shape's auto-include triggers -- portfolio/rental_properties/heloc/
-# life_events blocks that no longer exist). See module_registry.py's module
-# docstring.
-
-# =============================================================================
 # SCENARIO_SEED §8 Integration Tests
 # =============================================================================
 
@@ -178,7 +148,8 @@ class TestScenario81StressReturn:
 
     def test_crash_then_recovery(self):
         """-40% crash in year 1, recovery over 5 years."""
-        model = StressedReturn(crash_year=1, crash_pct=0.40, recovery_years=5)
+        model = StressedReturn(baseline_rate=0.07, crash_year=1, crash_pct=0.40,
+                               recovery_years=5)
         # Pre-crash
         assert model.return_for_year(0) > 0
         # Crash

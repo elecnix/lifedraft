@@ -6,7 +6,7 @@ Tests verify:
 - VariableReturn: per-year rates with fallback
 - StochasticReturn: reproducible seeds (DP#23), different seeds diverge
 - MeanRevertingReturn: rates stay within bounds, revert toward mean
-- build_return_model factory function
+- ReturnModel.from_dict
 - Return values are reasonable (no NaN, no infinity, within bounds)
 """
 
@@ -18,7 +18,6 @@ import unittest
 from return_model import (
     ReturnModel, FixedReturn, VariableReturn,
     StochasticReturn, MeanRevertingReturn,
-    build_return_model,
 )
 
 
@@ -36,14 +35,14 @@ class TestFixedReturn(unittest.TestCase):
         m = FixedReturn(-0.05)
         self.assertAlmostEqual(m.return_for_year(0), -0.05)
 
-    def test_default_rate(self):
-        m = FixedReturn()
-        self.assertAlmostEqual(m.return_for_year(0), 0.07)
+    def test_no_default_rate(self):
+        with self.assertRaises(ValueError):
+            FixedReturn()
 
 
 class TestVariableReturn(unittest.TestCase):
     def test_per_year_rates(self):
-        m = VariableReturn(rates=[0.05, 0.06, 0.08])
+        m = VariableReturn(rates=[0.05, 0.06, 0.08], fallback=0.07)
         self.assertAlmostEqual(m.return_for_year(0), 0.05)
         self.assertAlmostEqual(m.return_for_year(1), 0.06)
         self.assertAlmostEqual(m.return_for_year(2), 0.08)
@@ -61,15 +60,15 @@ class TestVariableReturn(unittest.TestCase):
 class TestStochasticReturn(unittest.TestCase):
     def test_reproducible_with_same_seed(self):
         """DP#23: same seed → same sequence."""
-        m1 = StochasticReturn(mean=0.07, sigma=0.15, seed=42)
-        m2 = StochasticReturn(mean=0.07, sigma=0.15, seed=42)
+        m1 = StochasticReturn(mean=0.07, sigma=0.15, seed=42, n_years=50)
+        m2 = StochasticReturn(mean=0.07, sigma=0.15, seed=42, n_years=50)
         for y in range(20):
             self.assertAlmostEqual(m1.return_for_year(y), m2.return_for_year(y))
 
     def test_different_seed_different_path(self):
         """DP#23: different seed → different sequence."""
-        m1 = StochasticReturn(mean=0.07, sigma=0.15, seed=42)
-        m2 = StochasticReturn(mean=0.07, sigma=0.15, seed=99)
+        m1 = StochasticReturn(mean=0.07, sigma=0.15, seed=42, n_years=50)
+        m2 = StochasticReturn(mean=0.07, sigma=0.15, seed=99, n_years=50)
         diffs = sum(1 for y in range(20) if m1.return_for_year(y) != m2.return_for_year(y))
         self.assertGreater(diffs, 0)
 
@@ -100,13 +99,16 @@ class TestStochasticReturn(unittest.TestCase):
 class TestMeanRevertingReturn(unittest.TestCase):
     def test_reproducible_with_same_seed(self):
         """DP#23: same seed → same sequence."""
-        m1 = MeanRevertingReturn(seed=42)
-        m2 = MeanRevertingReturn(seed=42)
+        m1 = MeanRevertingReturn(long_term_mean=0.07, reversion_speed=0.3,
+                                volatility=0.02, initial=0.07, seed=42)
+        m2 = MeanRevertingReturn(long_term_mean=0.07, reversion_speed=0.3,
+                                volatility=0.02, initial=0.07, seed=42)
         for y in range(20):
             self.assertAlmostEqual(m1.return_for_year(y), m2.return_for_year(y))
 
     def test_returns_within_bounds(self):
-        m = MeanRevertingReturn(seed=42, n_years=100)
+        m = MeanRevertingReturn(long_term_mean=0.07, reversion_speed=0.3,
+                                volatility=0.02, initial=0.07, seed=42, n_years=100)
         for y in range(100):
             r = m.return_for_year(y)
             self.assertGreaterEqual(r, -0.15)
@@ -114,38 +116,38 @@ class TestMeanRevertingReturn(unittest.TestCase):
 
     def test_reverts_toward_mean(self):
         """Over 50 years, the average should be near the long-term mean."""
-        m = MeanRevertingReturn(long_term_mean=0.07, seed=42, n_years=100)
+        m = MeanRevertingReturn(long_term_mean=0.07, reversion_speed=0.3,
+                                volatility=0.02, initial=0.07, seed=42, n_years=100)
         avg = sum(m.return_for_year(y) for y in range(100)) / 100
         # Should be within 3% of mean (statistical test, may rarely fail)
         self.assertAlmostEqual(avg, 0.07, delta=0.03)
 
 
-class TestBuildReturnModel(unittest.TestCase):
+class TestFromDict(unittest.TestCase):
     def test_fixed(self):
-        m = build_return_model('fixed', rate=0.05)
-        self.assertIsInstance(m, ReturnModel)
-        self.assertEqual(m.type, 'fixed')
+        m = ReturnModel.from_dict({'type': 'fixed', 'rate': 0.05})
         self.assertAlmostEqual(m.return_for_year(0), 0.05)
 
     def test_variable(self):
-        m = build_return_model('variable', rates_list=[0.04, 0.06])
-        self.assertIsInstance(m, ReturnModel)
-        self.assertEqual(m.type, 'variable')
+        m = ReturnModel.from_dict(
+            {'type': 'variable', 'rates': [0.04, 0.06], 'fallback': 0.07})
         self.assertAlmostEqual(m.return_for_year(0), 0.04)
 
     def test_stochastic(self):
-        m = build_return_model('stochastic', mean=0.08, sigma=0.12, seed=100)
-        self.assertIsInstance(m, ReturnModel)
+        m = ReturnModel.from_dict({'type': 'stochastic', 'mean': 0.08,
+                                   'sigma': 0.12, 'seed': 100, 'n_years': 50})
         self.assertEqual(m.type, 'stochastic')
 
     def test_mean_reverting(self):
-        m = build_return_model('mean_reverting', mean=0.06, seed=50)
-        self.assertIsInstance(m, ReturnModel)
+        m = ReturnModel.from_dict({
+            'type': 'mean_reverting', 'long_term_mean': 0.06,
+            'reversion_speed': 0.3, 'volatility': 0.02, 'initial': 0.06,
+            'seed': 50})
         self.assertEqual(m.type, 'mean_reverting')
 
     def test_unknown_type_raises(self):
         with self.assertRaises(ValueError):
-            build_return_model('nonexistent')
+            ReturnModel.from_dict({'type': 'nonexistent'})
 
 
 class TestReturnEngine(unittest.TestCase):

@@ -40,7 +40,6 @@ from countries.canada.portfolio import (
 from return_model import (
     StressedReturn,
     FixedReturn, VariableReturn,
-    build_return_model,
 )
 from countries.canada.retirement import (
     MemberRetirementData, RetirementState, DrawdownOptimizer,
@@ -123,7 +122,8 @@ class TestDesignPrinciples:
     def test_dp8_compose_through_data(self):
         """DP#8: Strategies and models are data objects, not subclasses."""
         # StressedReturn is a dataclass, not a Strategy subclass
-        model = StressedReturn(crash_year=2, crash_pct=0.40)
+        model = StressedReturn(baseline_rate=0.07, crash_year=2, crash_pct=0.40,
+                               recovery_years=5)
         assert hasattr(model, 'crash_year')
         assert hasattr(model, 'crash_pct')
 
@@ -312,7 +312,8 @@ class TestScenario8xStressTests:
 
     def test_scenario_81_market_crash_while_leveraged(self):
         """§8.1: -40% crash, recovery over 5 years."""
-        model = StressedReturn(crash_year=1, crash_pct=0.40, recovery_years=5)
+        model = StressedReturn(baseline_rate=0.07, crash_year=1, crash_pct=0.40,
+                               recovery_years=5)
 
         # Pre-crash
         assert model.return_for_year(0) == 0.07
