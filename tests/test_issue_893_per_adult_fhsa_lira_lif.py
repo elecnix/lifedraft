@@ -6,8 +6,8 @@ first) plus a growth pass, but left two behaviours single-slot:
 
   1. FHSA CONTRIBUTION: only slot 0 (the primary) was funded/room-allocated; a
      second adult's FHSA compounded but took no new contribution and accrued no
-     room. This fixes that -- the household FHSA budget (now sized against the
-     TOTAL household FHSA room) fills slot 0 first, then spills the remainder
+     room. This fixes that -- the household FHSA budget (now sized against
+     what every owner can take, #588) fills slot 0 first, then spills the remainder
      into each further owner's OWN FHSA, capped to that owner's OWN room and
      lifetime limit, with each owner's room re-accruing the annual limit.
 
@@ -27,13 +27,13 @@ from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from strategy import AllocationStrategy
 from canada_state_accessors import (
-    rebuild_adult_fhsa, convert_further_adult_locked_in, adult_fhsa_total_room, adult_fhsa_total_lifetime_remaining, _canada_fhsa_limits,
+    step_further_fhsa_owners, convert_further_adult_locked_in, adult_fhsa_capacity, _canada_fhsa_limits,
 )
 
 _LIFETIME = _canada_fhsa_limits()[2]
 
 
-# ── per-owner FHSA contribution/allocation (rebuild_adult_fhsa) ──────────────
+# ── per-owner FHSA contribution/allocation (step_further_fhsa_owners) ────────
 
 def _two_fhsa_prior():
     return {
@@ -44,28 +44,29 @@ def _two_fhsa_prior():
     }
 
 
+def _spouse_only(store):
+    """The owners after the first, as the ``fhsa`` rule receives them."""
+    return {'spouse': store['spouse']}
+
+
 def test_further_adult_fhsa_receives_a_contribution_against_its_own_room():
-    """Slot 0 takes the compute scalars (primary contributed its 8k, room
-    re-accrued); the leftover household budget (`overflow`) funds the spouse's
-    OWN FHSA up to the spouse's OWN room, and the spouse's room re-accrues."""
-    new = rebuild_adult_fhsa(
-        _two_fhsa_prior(),
-        balance=8_000.0, room=8_000.0, lifetime_used=8_000.0,
-        lifetime_limit=_LIFETIME, growth=0.0,
-        overflow=8_000.0, annual_limit=8_000.0)
+    """What the primary could not absorb of the household budget funds the
+    spouse's OWN FHSA up to the spouse's OWN room, and that room re-accrues."""
+    new, booked = step_further_fhsa_owners(
+        _spouse_only(_two_fhsa_prior()), contribution=8_000.0, growth=0.0, annual_limit=8_000.0)
     assert new['spouse']['balance'] == 8_000.0
     assert new['spouse']['lifetime_used'] == 8_000.0
     assert new['spouse']['room'] == 8_000.0  # 8000 - 8000 used, + 8000 annual
+    assert booked == 8_000.0
 
 
 def test_further_adult_fhsa_contribution_is_capped_by_its_own_lifetime():
     prior = _two_fhsa_prior()
     prior['spouse']['lifetime_used'] = _LIFETIME - 2_000.0  # only 2k of room left
-    new = rebuild_adult_fhsa(
-        prior, balance=8_000.0, room=8_000.0, lifetime_used=8_000.0,
-        lifetime_limit=_LIFETIME, growth=0.0,
-        overflow=8_000.0, annual_limit=8_000.0)
+    new, booked = step_further_fhsa_owners(
+        _spouse_only(prior), contribution=8_000.0, growth=0.0, annual_limit=8_000.0)
     assert new['spouse']['balance'] == 2_000.0
+    assert booked == 2_000.0  # not the 8,000 offered
     assert new['spouse']['lifetime_used'] == _LIFETIME
 
 
@@ -74,29 +75,29 @@ def test_further_adult_fhsa_with_no_overflow_only_grows():
     compounds (the Step 4 growth-only behaviour), never fabricating a room."""
     prior = _two_fhsa_prior()
     prior['spouse']['balance'] = 30_000.0
-    new = rebuild_adult_fhsa(
-        prior, balance=0.0, room=8_000.0, lifetime_used=0.0,
-        lifetime_limit=_LIFETIME, growth=0.10,
-        overflow=0.0, annual_limit=None)
+    new, booked = step_further_fhsa_owners(
+        _spouse_only(prior), contribution=0.0, growth=0.10, annual_limit=None)
     assert new['spouse']['balance'] == 30_000.0 * 1.10
+    assert booked == 0.0
     assert new['spouse']['lifetime_used'] == 0.0
     assert new['spouse']['room'] == 8_000.0  # annual_limit None => no re-accrual
 
 
-def test_total_room_and_lifetime_helpers_sum_over_owners():
+def test_capacity_applies_each_owners_limits_before_adding():
     canada = {'adult_fhsa': _two_fhsa_prior()}
-    assert adult_fhsa_total_room(canada) == 16_000.0
-    assert adult_fhsa_total_lifetime_remaining(canada) == 2 * _LIFETIME
+    assert adult_fhsa_capacity(canada) == 16_000.0
+    # The first owner keeps their room but has used the whole lifetime limit.
+    canada['adult_fhsa']['primary']['lifetime_used'] = _LIFETIME
+    assert adult_fhsa_capacity(canada) == 8_000.0
 
 
-def test_total_room_helpers_reduce_to_slot_zero_for_a_single_owner():
-    """The golden path: one owner => the household totals ARE slot 0's values,
-    so feeding them to the strategy is byte-identical to the old slot-0 read."""
+def test_capacity_is_the_owners_own_figure_for_a_single_owner():
     canada = {'adult_fhsa': {
         'primary': {'balance': 0.0, 'room': 8_000.0,
                     'lifetime_used': 0.0, 'lifetime_limit': _LIFETIME}}}
-    assert adult_fhsa_total_room(canada) == 8_000.0
-    assert adult_fhsa_total_lifetime_remaining(canada) == _LIFETIME
+    assert adult_fhsa_capacity(canada) == 8_000.0
+    canada['adult_fhsa']['primary']['lifetime_used'] = _LIFETIME - 3_000.0
+    assert adult_fhsa_capacity(canada) == 3_000.0
 
 
 # ── per-owner LIRA -> LIF conversion (convert_further_adult_locked_in) ───────
@@ -234,7 +235,7 @@ def test_single_owner_locked_in_is_a_no_op_for_the_further_adult_pass():
 def _dual_fhsa_config():
     """Two high-income adults, both owning an FHSA with room. A high savings
     rate plus an FHSA-directed strategy funds enough to fill BOTH owners' room
-    (the household FHSA budget is sized against the TOTAL household room)."""
+    (the household FHSA budget is sized against what every owner can take)."""
     return {
         'family': {'members': [
             {'role': 'primary', 'birth_year': 1985, 'gross_income': 200_000,

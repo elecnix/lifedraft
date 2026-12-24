@@ -28,9 +28,44 @@ from enum import Enum
 from typing import Dict, List, Optional, Any, Tuple
 
 import model_fidelity
+from report_fields import Fields
 
 
-def _runway_by_scenario(results: List[Dict]) -> List[Dict]:
+# Issue #483 (DP#32): the reporting layer reads every displayed value through
+# ``report_fields.Fields``, which RAISES when a required field is absent. The
+# reasons below are the declared optionals -- the cases where absence really
+# is a value (a sparse per-year contributions map, a household that owns no
+# property, a category with no candidate at all). Each states WHY, so the
+# escape hatch (#483's own defect: ``.get(key, 0)``) cannot be taken by
+# accident.
+SPARSE_CONTRIBUTIONS_REASON = (
+    'the per-year contributions map is sparse by design (DP#32): a year in '
+    'which nothing went into this account carries no key for it, and that '
+    'absence IS a real $0 contribution -- the account was not funded')
+NO_RESP_CASHOUT_REASON = (
+    'a result row that carries no resp_cash_out came from a sweep that cashed '
+    'no RESP in, so its RESP cash-out is a real $0 -- the LTV/income sweeps tag '
+    'the key only on the scenarios that do cash the RESP in')
+NO_GRANT_REASON = (
+    'the contract declares no contribution-room grant of this kind for this '
+    'member, so the header counts 0 room for them -- the model-fidelity '
+    'section names the undeclared input, and declaring it turns the figure '
+    'into a checked one')
+NO_PROPERTY_REASON = (
+    'a household that declared no owned property is a renter: there is no '
+    'house value, no mortgage and no HELOC margin to report, which is a real '
+    'zero rather than an unread field')
+ROLE_NOT_DECLARED_REASON = (
+    'the household declared no member with this role (a single-adult household '
+    'has no spouse), so every figure for that role is a real zero -- the report '
+    'must still render the household it was given')
+NOT_DECLARED_REASON = (
+    'the household declared no value for this account or assumption, so the '
+    'report shows the engine default of nothing rather than inventing one')
+
+
+def _runway_by_scenario(results: List[Dict], *,
+                        report: str = 'report') -> List[Dict]:
     """One runway row per distinct income scenario, in first-seen order, each
     carrying its best (first in sorted order) result's ``runway`` verdict
     (issue #758). Self-contained -- does not import optimize (DP#25: avoid a
@@ -41,17 +76,27 @@ def _runway_by_scenario(results: List[Dict]) -> List[Dict]:
     The caller prints the loud NOT-CHECKED notice rather than an empty table.
     """
     seen: Dict[str, Dict] = {}
-    for r in results:
-        rw = r.get('runway')
-        if rw is None:
+    for i, r in enumerate(results):
+        f = Fields(r, report=report, where=f'results[{i}]')
+        # Absence of the verdict is the ENGAGED gate (#758), not a value: the
+        # run never declared a living-cost budget. Presence-testing keeps the
+        # loud NOT-CHECKED notice honest; reading it would fabricate a verdict.
+        if not f.has('runway'):
             continue
-        sid = r.get('income_scenario_id', '_')
+        sid = f.opt_text('income_scenario_id', absent='_', reason=(
+            'a single-scenario run declares no income-scenario id, so the '
+            'one scenario it produced is the unnamed baseline')
+        )
         if sid in seen:
             continue
-        seen[sid] = {
-            'label': r.get('income_scenario_label', r.get('strategy', '?')),
-            'runway': rw,
-        }
+        # The label falls back to the row's OWN strategy name only when the
+        # run swept no income scenarios -- read lazily, so a row that carries
+        # its label does not need a strategy field at all (issue #483).
+        if f.has('income_scenario_label'):
+            label = f.text('income_scenario_label')
+        else:
+            label = f.text('strategy')
+        seen[sid] = {'label': label, 'runway': r['runway']}
     return list(seen.values())
 
 
@@ -101,14 +146,24 @@ class OutputReport:
 # Helper: extract common data from results
 # =============================================================================
 
-def _sort_results(results: List[Dict]) -> List[Dict]:
+def _sort_results(results: List[Dict], *, report: str = 'report') -> List[Dict]:
     # Issue #707: a trajectory that exhausted its assets before the horizon
     # sorts below one that did not -- a bankrupt plan is not comparable on
     # terminal net worth and must not be crowned the winner. The score
-    # itself is unchanged (the ledger fact is still reported). Synthetic
-    # rows without 'exhausted' are treated as not-exhausted (safe drop-in).
+    # itself is unchanged (the ledger fact is still reported).
+    # Issue #483: the score is a DISPLAYED number, so a row that never carried
+    # ``net_benefit`` now stops the report instead of ranking as $0 -- a
+    # fabricated zero used to place such a row last and print it as a real
+    # result.
     from decumulation import ranking_key
-    return sorted(results, key=lambda r: ranking_key(r, r.get('net_benefit', 0)), reverse=True)
+    scored = []
+    for i, row in enumerate(results):
+        fields = Fields(row, report=report, where=f'results[{i}]')
+        scored.append((ranking_key(row, fields.num('net_benefit')), i, row))
+    # Stable, like the pre-#483 ``sorted(..., reverse=True)``: equal scores keep
+    # their input order (``(score, -i)`` descending == ``i`` ascending).
+    scored.sort(key=lambda t: (t[0], -t[1]), reverse=True)
+    return [row for _, _, row in scored]
 
 
 # =============================================================================
@@ -138,6 +193,7 @@ YEAR_COLUMNS = [
     ('primary_marginal', 'Prim MTR', 'pct'),
     ('total_family_income', 'Income', 'money'),
     ('annual_savings', 'Savings', 'money'),
+    ('foreign_withholding_tax', 'Foreign WHT', 'money'),
     ('total_assets', 'Assets', 'money'),
     ('total_debt', 'Debt', 'money'),
 ]
@@ -193,6 +249,7 @@ YEAR_GROUPS: Dict[str, List[tuple]] = {
         ('spouse_marginal', 'Spouse MTR', 'pct'),
         ('bracket_gap', 'Bracket Gap', 'pct'),
         ('rrsp_tax_savings', 'RRSP Tax Savings', 'money'),
+        ('foreign_withholding_tax', 'Foreign WHT', 'money'),
         ('readvance_tax_savings', 'SM Tax Savings', 'money'),
         ('readvance_interest', 'SM Interest', 'money'),
         ('sm_qc_deductible', 'QC Deduct. Int', 'money'),
@@ -217,21 +274,24 @@ YEAR_GROUPS: Dict[str, List[tuple]] = {
 }
 
 
-def _year_get(yr: Dict, dotted_key: str) -> float:
-    """Read a (possibly dotted) key from a serialized YearResult dict.
+def _year_get(year: Fields, dotted_key: str) -> float:
+    """Read a (possibly dotted) key from a serialized YearResult row.
 
-    'contributions.primary_rrsp' reads yr['contributions']['primary_rrsp'];
+    'contributions.primary_rrsp' reads year['contributions']['primary_rrsp'];
     'net_worth' is computed as total_assets - total_debt.
+
+    Issue #483: every REQUIRED YearResult field (``dataclasses.asdict`` emits
+    them all, so a real row always carries them) is read loudly -- a row
+    missing 'total_assets' must stop the report, not draw a $0 column. The one
+    genuinely sparse block is 'contributions', declared optional above.
     """
     if dotted_key == 'net_worth':
-        return (yr.get('total_assets', 0) or 0) - (yr.get('total_debt', 0) or 0)
+        return year.num('total_assets') - year.num('total_debt')
     if '.' in dotted_key:
         head, tail = dotted_key.split('.', 1)
-        nested = yr.get(head, {})
-        if isinstance(nested, dict):
-            return nested.get(tail, 0) or 0
-        return 0
-    return yr.get(dotted_key, 0) or 0
+        return year.mapping(head).opt_num(
+            tail, absent=0.0, reason=SPARSE_CONTRIBUTIONS_REASON)
+    return year.num(dotted_key)
 
 
 def _fmt_year_value(value: float, kind: str) -> str:
@@ -243,8 +303,8 @@ def _fmt_year_value(value: float, kind: str) -> str:
     return f"${value:,.0f}"
 
 
-def _net_worth(yr: Dict) -> float:
-    return yr.get('total_assets', 0) - yr.get('total_debt', 0)
+def _net_worth(year: Fields) -> float:
+    return _year_get(year, 'net_worth')
 
 
 # Readvanceable mortgage strategy per-year fields (subset of the 'Taxes & SM'
@@ -257,55 +317,144 @@ _SM_KEYS = (
 )
 
 
-def _is_sm_active(year_by_year: List[Dict]) -> bool:
+def _is_sm_active(year_by_year: List[Fields]) -> bool:
     """True if any readvanceable mortgage strategy field is non-zero across the series."""
     return any(
         _year_get(yr, key) for yr in year_by_year for key in _SM_KEYS
     )
 
 
-def _top_year_by_year(results: List[Dict]) -> List[Dict]:
-    """Return the year_by_year series for the top-ranked scenario, or []."""
+def _is_wht_active(year_by_year: List[Fields]) -> bool:
+    """True if foreign withholding tax was charged in any year (issue #81)."""
+    return any(_year_get(yr, 'foreign_withholding_tax') for yr in year_by_year)
+
+
+def _rank_score(row: Dict, *, report: str, where: str) -> float:
+    """The score a winner fold ranks a row on (DP#9: one spelling).
+
+    A row scored by a non-default objective carries ``objective_score``; one
+    that does not is ranked on its net benefit -- stated here, once, instead of
+    an inferred fallback in each caller (issue #483).
+    """
+    fields = Fields(row, report=report, where=where)
+    return (fields.num('objective_score')
+            if fields.has('objective_score') else fields.num('net_benefit'))
+
+
+def _scenario_label(row: Fields) -> str:
+    """The scenario's display name.
+
+    Issue #483: a swept row carries a ``label`` tagged from its candidate; a
+    headline run (`optimize.main` over ``evaluate_strategy_with_simulation``)
+    carries only the strategy that produced it. Pre-fix the second case printed
+    ``'?'`` -- a placeholder standing in for a name nobody supplied. The row's
+    OWN strategy name is the honest label for that scenario (DP#9: the label
+    comes from the row it names), and a row carrying neither field still fails
+    loudly.
+    """
+    if row.has('label'):
+        return row.text('label')
+    return row.text('strategy')
+
+
+def _top_result(results: List[Dict], *, report: str = 'report') -> Optional[Fields]:
+    """The #1-ranked scenario, as a loud view onto its own row."""
     if not results:
+        return None
+    top = _sort_results(results, report=report)[0]
+    return Fields(top, report=report, where='#1 scenario')
+
+
+def _top_year_by_year(results: List[Dict], *,
+                      report: str = 'report') -> List[Fields]:
+    """The year_by_year series for the top-ranked scenario, or [] when the
+    run produced no scenarios at all."""
+    top = _top_result(results, report=report)
+    if top is None:
         return []
-    top = _sort_results(results)[0]
-    return top.get('year_by_year') or []
+    # Issue #483: an absent series is a missing BLOCK -- a score-only run has
+    # no per-year data at all (#1058) -- so the section is omitted (loudly, by
+    # being absent) rather than drawn from a fabricated empty series. A series
+    # that IS present is read field by field, loudly.
+    return top.rows('year_by_year') if top.has('year_by_year') else []
 
 
-def _situation_summary(cfg: Dict) -> Dict:
-    """Extract key situation data from config for report headers."""
+def _situation_summary(cfg: Dict, *, report: str = 'report') -> Dict:
+    """Extract key situation data from config for report headers.
+
+    Issue #483: a figure the household DECLARED is read loudly. A member with
+    no declared ``rrsp``/``tfsa`` grant is not a member with $0 of room -- the
+    adapter deliberately maps an absent grant to no key (contract_people.py),
+    so a report that showed $0 room would state a fact nobody supplied. The
+    two genuinely optional blocks (an owned property, a declared investment
+    return) say so out loud instead.
+    """
     from member_config import find_member_by_role  # #699 seam (DP#25: data layer)
-    members = cfg.get('family', {}).get('members', [])
-    primary = find_member_by_role(members, 'primary', {})
-    spouse = find_member_by_role(members, 'spouse', {})
-    prop = cfg.get('property', {})
-    house_value = prop.get('house_value', 0)
-    mortgage = prop.get('mortgage_balance', 0)
-    margin = prop.get('margin_available', 0)
+    base = Fields(cfg, report=report, where='base_cfg')
+    member_rows = base.mapping('family').rows('members')
+
+    def _member(role: str) -> Optional[Fields]:
+        found = find_member_by_role([m.raw() for m in member_rows], role)
+        if found is None:
+            return None
+        return Fields(found, report=report, where=f'family.members[{role}]')
+
+    primary = _member('primary')
+    spouse = _member('spouse')
+
+    def _declared(key: str, role: str, member: Optional[Fields]) -> float:
+        """A figure for a member the household declared is read loudly; a role
+        the household never declared at all is a real zero."""
+        if member is None:
+            return Fields({}, report=report,
+                          where=f'family.members[{role}] [not declared]'
+                          ).opt_num(key, absent=0.0, reason=ROLE_NOT_DECLARED_REASON)
+        if key.endswith('_room_accumulated'):
+            # Issue #483: an undeclared GRANT is not a declared $0 of room --
+            # the contract maps an absent grant to no key on purpose
+            # (contract_people.py), and a declared 0 arrives as a real 0. The
+            # header counts the undeclared kind as 0 and says so here; the
+            # model-fidelity section is what tells the household to declare it.
+            return member.opt_num(key, absent=0.0, reason=NO_GRANT_REASON)
+        return member.num(key)
+
+    prop = base.opt_mapping('property', reason=NO_PROPERTY_REASON)
+    house_value = prop.opt_num('house_value', absent=0.0, reason=NO_PROPERTY_REASON)
+    mortgage = prop.opt_num('mortgage_balance', absent=0.0, reason=NO_PROPERTY_REASON)
+    margin = prop.opt_num('margin_available', absent=0.0, reason=NO_PROPERTY_REASON)
     max_cashout = max(0, house_value * 0.80 - mortgage)
-    
-    accounts = cfg.get('accounts', {})
-    total_registered = (
-        primary.get('rrsp_room_accumulated', 0) + spouse.get('rrsp_room_accumulated', 0) +
-        primary.get('tfsa_room_accumulated', 0) + spouse.get('tfsa_room_accumulated', 0)
-    )
+
+    primary_rrsp = _declared('rrsp_room_accumulated', 'primary', primary)
+    spouse_rrsp = _declared('rrsp_room_accumulated', 'spouse', spouse)
+    primary_tfsa = _declared('tfsa_room_accumulated', 'primary', primary)
+    spouse_tfsa = _declared('tfsa_room_accumulated', 'spouse', spouse)
+    total_registered = primary_rrsp + spouse_rrsp + primary_tfsa + spouse_tfsa
     min_cashout = max(0, total_registered - margin)
-    
+
+    accounts = base.opt_mapping('accounts', reason=NOT_DECLARED_REASON)
+    assumptions = base.opt_mapping('assumptions', reason=NOT_DECLARED_REASON)
+
     return {
-        'primary_income': primary.get('gross_income', 0),
-        'spouse_income': spouse.get('gross_income', 0),
+        'primary_income': _declared('gross_income', 'primary', primary),
+        'spouse_income': _declared('gross_income', 'spouse', spouse),
         'house_value': house_value,
         'mortgage_balance': mortgage,
         'margin_available': margin,
         'ltv_current': mortgage / house_value if house_value else 0,
         'cash_out_80': max_cashout,
         'total_registered_room': total_registered,
-        'rrsp_room': primary.get('rrsp_room_accumulated', 0) + spouse.get('rrsp_room_accumulated', 0),
-        'tfsa_room': primary.get('tfsa_room_accumulated', 0) + spouse.get('tfsa_room_accumulated', 0),
-        'resp_balance': accounts.get('resp_current_balance', 0),
+        'rrsp_room': primary_rrsp + spouse_rrsp,
+        'tfsa_room': primary_tfsa + spouse_tfsa,
+        'resp_balance': accounts.opt_num('resp_current_balance', absent=0.0,
+                                         reason=NOT_DECLARED_REASON),
         'min_cashout': min_cashout,
         'min_ltv': (mortgage + min_cashout) / house_value if house_value else 0,
-        'investment_return': cfg.get('assumptions', {}).get('investment_return', 0.07),
+        # Issue #483: the engine's own default return when the household
+        # declared none. Stated here, in words, rather than inferred.
+        'investment_return': assumptions.opt_num(
+            'investment_return', absent=0.07, reason=(
+                'the household declared no investment return, so the header '
+                'shows the engine default the projection itself ran on')),
     }
 
 
@@ -335,24 +484,27 @@ _MEMBER_ACCOUNT_KINDS = [
 ]
 
 
-def _member_display_label(member: Dict) -> str:
+def _member_display_label(member: Fields, role: str) -> str:
     """Role-first display name for a member. Adults are shown by ROLE
     (Primary/Spouse) -- the internal member dict carries no name for them --
     and a child by its declared contract label, falling back to the role when
     unnamed. (The label is the household's OWN runtime data; DP#15 governs what
     ships in THIS repo, not what a user's contract prints at runtime.)"""
-    role = member.get('role', '')
     if role == 'primary':
         return 'Primary'
     if role == 'spouse':
         return 'Spouse'
-    name = member.get('name')
-    if name:  # a present, non-empty display label; both None and '' fall back
+    # A member the contract named keeps that name; an unnamed child falls back
+    # to its role. Both branches are declared, not inferred from falsiness.
+    name = member.opt_text('name', absent='', reason=(
+        'a member the household did not name is shown by its role: only a '
+        'child may be unnamed, and its role label is the honest display'))
+    if name:
         return name
     return role.capitalize() if role else 'Member'
 
 
-def _per_member_savings_plan(cfg: Dict) -> List[Dict]:
+def _per_member_savings_plan(cfg: Dict, *, report: str = 'report') -> List[Dict]:
     """Per-member savings picture (epic #841 bite 5): for EACH family member,
     the registered accounts they own with opening balance + contribution room,
     and -- for a child whose OWN income funds the child's OWN accounts (a
@@ -362,31 +514,59 @@ def _per_member_savings_plan(cfg: Dict) -> List[Dict]:
     Pure presentation (DP#8/DP#25): reads only the mapped contract; recomputes
     no simulation math. A member with no accounts and no room is a real empty
     (DP#32) -- reported as such, never invented into accounts.
+
+    Issue #483: an absent ``{kind}_room_accumulated``/``{kind}_balance`` is the
+    adapter's spelling of "no grant declared for this kind" (the contract maps
+    an absent grant to no key, and a DECLARED 0 to a real 0), so it is read as
+    an explicit optional whose consequence is stated here: the kind is omitted
+    from the row rather than shown as $0 owned.
     """
-    family = cfg.get('family', {})
+    base = Fields(cfg, report=report, where='base_cfg')
+    family = base.mapping('family')
     # Adults (members) then children -- both carry the same per-member fields
     # (role, gross_income, {kind}_room_accumulated, {kind}_balance) out of
     # input_contract.py, so one loop reports them uniformly.
-    people = list(family.get('members', [])) + list(family.get('children', []))
+    people = (family.rows('members')
+              + (family.rows('children') if family.has('children') else []))
     # DP#18/#5: the savings rate is the contract's, zero default (not a
     # household opinion invented by the reporter) -- the SAME source
     # scenario_discovery/child_savings_for_year read.
-    savings_rate = cfg.get('savings', {}).get('rate', 0.0)
+    savings_rate = base.opt_mapping('savings', reason=(
+        'a household that declared no savings rate funds a child\'s accounts at '
+        'the contract default of 0%/yr, which is the same source the fold '
+        'reads (scenario_discovery.child_savings_for_year)')
+    ).opt_num('rate', absent=0.0, reason=(
+        'the contract declares a savings block without a rate, so the child '
+        'contribution the fold computes is 0%/yr of income'))
 
     plans: List[Dict] = []
     for m in people:
+        # Issue #483: a member whose dict carries no role is not admitted as a
+        # child savings subject (the adapter always maps a role for a real
+        # contract, so this is absence, not a value) -- and the report says so
+        # here rather than inferring one from position.
+        role = m.opt_text('role', absent='', reason=(
+            'a hand-built/fixture member dict that carries no role is not a '
+            'child savings subject; a mapped contract always maps one'))
         accounts = []
         for key, label in _MEMBER_ACCOUNT_KINDS:
-            balance = m.get(f'{key}_balance', 0.0)
-            room = m.get(f'{key}_room_accumulated', 0.0)
+            balance = m.opt_num(f'{key}_balance', absent=0.0, reason=(
+                f'the contract declares no {key} account for this member, so '
+                'there is no balance to show; a declared 0 arrives as a real 0'))
+            room = m.opt_num(f'{key}_room_accumulated', absent=0.0, reason=(
+                f'the contract declares no {key} contribution-room grant for '
+                'this member -- the kind is omitted from the row rather than '
+                'reported as $0 of room (contract_people.py keeps a declared 0)'))
             # Only surface an account the member actually owns or has room in;
             # a zero/zero kind is not invented into a row (DP#32).
             if balance or room:
                 accounts.append({'kind': label, 'balance': balance, 'room': room})
 
-        is_child = m.get('role') == 'child'
-        income = m.get('gross_income')  # DP#32: null income displays as 0.0, but 0.0 is a real value
-        income = 0.0 if income is None else income
+        is_child = role == 'child'
+        # DP#32: null income displays as 0.0, but 0.0 is a real value.
+        income = m.opt_num('gross_income', absent=0.0, reason=(
+            'a member with no declared income -- a child, or an adult out of '
+            'the workforce -- genuinely receives nothing this year'))
         # A child is the savings subject whose OWN income funds the child's OWN
         # accounts (#812). The first-year contribution that income funds is
         # income * savings_rate -- the SAME year-0 spelling child_savings_for_year
@@ -395,12 +575,13 @@ def _per_member_savings_plan(cfg: Dict) -> List[Dict]:
         # household plan (the year-by-year breakdown), so no per-member figure
         # is fabricated for them here.
         annual_contribution = income * savings_rate if is_child else None
-        fhsa_room = m.get('fhsa_room_accumulated')
-        fhsa_room = 0.0 if fhsa_room is None else fhsa_room
+        fhsa_room = m.opt_num('fhsa_room_accumulated', absent=0.0, reason=(
+            'a member with no declared FHSA grant has no FHSA room, so no '
+            'first-home plan is surfaced for them'))
 
         plans.append({
-            'label': _member_display_label(m),
-            'role': m.get('role', ''),
+            'label': _member_display_label(m, role),
+            'role': role,
             'is_child': is_child,
             'income': income,
             'accounts': accounts,
@@ -474,7 +655,20 @@ def _cash_out_label(cash_out: float) -> str:
     return "Maximum Refinance (80%)"
 
 
-def _category_bests(results: List[Dict]) -> List[Dict]:
+NO_CANDIDATE_REASON = (
+    'no result in this sweep sits at that refinance band, so there is nothing '
+    'to rank there -- the cell is empty because no candidate exists, not '
+    'because one scored $0')
+
+RESP_COMPOSITION_DERIVED_REASON = (
+    'the contract declares no RESP composition (contributions / CESG / QESI / '
+    'earnings), so the split is DERIVED from the balance at the documented '
+    '50/10/5/35 assumption -- an estimate stated as one, not a missing field '
+    'read as $0')
+
+
+def _category_bests(results: List[Dict], *,
+                    report: str = 'report') -> List[Dict]:
     """Find best result per decision category (issue #789: single source of truth).
 
     Every label on a category_bests entry -- ``cash_out``,
@@ -491,28 +685,32 @@ def _category_bests(results: List[Dict]) -> List[Dict]:
     sm=False and the winner -- always the max-refinance row, because headline
     results run at ltv_max -- was labelled "No Refinance", the inverse of the
     finding.
+
+    Issue #483: the grouping keys and the reported figures are read loudly, so
+    a row the sweep could not have produced (no ``cash_out``, no
+    ``net_benefit``) stops the report instead of being bucketed as a $0
+    "No Refinance" result.
     """
-    groups: Dict[Tuple[str, bool, bool], Dict] = {}
-    for r in results:
+    groups: Dict[Tuple[str, bool, bool], Tuple[Dict, Fields]] = {}
+    for i, r in enumerate(results):
+        row = Fields(r, report=report, where=f'results[{i}]')
         # Skip RESP-cashout variants (they belong to the RESP comparison,
-        # not the refinance category bests). Wrapped rather than `continue`
-        # so the no-RESP branch -- the only one headline results ever take
-        # -- is the one that executes, leaving no uncovered guard line.
-        if r.get('resp_cash_out', 0) == 0:
+        # not the refinance category bests).
+        if row.opt_num('resp_cash_out', absent=0.0,
+                       reason=NO_RESP_CASHOUT_REASON) == 0:
             # The row's OWN values -- the scenario object whose net_benefit
             # the entry will report (DP#9). cash_out is dollars (tagged at
             # the overlay, #789); readvanceable_mortgage is the canonical SM
             # flag the engine stamps on every result row.
-            cash_out = r.get('cash_out', 0)
-            sm = r.get('readvanceable_mortgage', False)
-            dl = r.get('deduct_later', False)
-            key = (_cash_out_label(cash_out), sm, dl)
+            key = (_cash_out_label(row.num('cash_out')),
+                   row.flag('readvanceable_mortgage'),
+                   row.flag('deduct_later'))
             cur = groups.get(key)
-            if cur is None or r.get('net_benefit', 0) > cur.get('net_benefit', 0):
-                groups[key] = r
+            if cur is None or row.num('net_benefit') > cur[1].num('net_benefit'):
+                groups[key] = (r, row)
 
     categories: List[Dict] = []
-    for (co_label, sm, dl), best in groups.items():
+    for (co_label, sm, dl), (best, b) in groups.items():
         sm_label = "Yes (Readvanceable)" if sm else "No"
         dl_label = "Yes (Stagger Years)" if dl else "No"
         # **best FIRST: the row's own data (net_benefit, year_by_year, ...)
@@ -523,18 +721,19 @@ def _category_bests(results: List[Dict]) -> List[Dict]:
             'label': f"{co_label} {sm_label} {dl_label}",
             # The label, derived (DP#9) from the SAME row's cash_out dollars:
             'cash_out': co_label,
-            'cash_out_amount': best.get('cash_out', 0),
-            'ltv': best.get('ltv'),
+            'cash_out_amount': b.num('cash_out'),
+            'ltv': b.num('ltv'),
             'use_readvanceable': sm,
             'deduct_later': dl,
-            'net_benefit': best.get('net_benefit', 0),
-            'liquid_nw': (best.get('future_value', 0) - best.get('total_debt', 0)),
+            'net_benefit': b.num('net_benefit'),
+            'liquid_nw': b.num('future_value') - b.num('total_debt'),
         })
 
     return sorted(categories, key=lambda c: c['net_benefit'], reverse=True)
 
 
-def _optimal_refi_level(results: List[Dict]) -> List[Dict]:
+def _optimal_refi_level(results: List[Dict], *,
+                        report: str = 'report') -> List[Dict]:
     """Compare refi levels per strategy combination.
 
     Issue #789: the SM filter reads the row's canonical
@@ -542,50 +741,79 @@ def _optimal_refi_level(results: List[Dict]) -> List[Dict]:
     rows never carried -- pre-#789 that read returned None for every row and
     ``None == sm`` was always False, so ``filtered`` was empty and this whole
     section silently produced no rows, a parallel inversion to the
-    ``category_bests`` one)."""
-    rows = []
+    ``category_bests`` one).
+
+    Issue #483: every row is read through ``Fields``; a band with no candidate
+    is an explicit "no candidate" (NO_CANDIDATE_REASON), not a $0 score.
+    """
+    rows: List[Dict] = []
     for dl, dl_label in [(True, "Yes (Stagger Years)"), (False, "No")]:
         for sm, sm_label in [(True, "Yes (Readvanceable)"), (False, "No")]:
-            filtered = [r for r in results
-                       if r.get('deduct_later') == dl
-                       and r.get('readvanceable_mortgage', False) == sm
-                       and r.get('resp_cash_out', 0) == 0]
-            no_refi = max([r for r in filtered if r.get('cash_out', 0) == 0],
-                         key=lambda r: r.get('net_benefit', 0), default=None)
-            min_refi = max([r for r in filtered if 0 < r.get('cash_out', 0) < 400000],
-                          key=lambda r: r.get('net_benefit', 0), default=None)
-            max_refi = max([r for r in filtered if r.get('cash_out', 0) > 400000],
-                          key=lambda r: r.get('net_benefit', 0), default=None)
-            
-            scores = {}
-            if no_refi: scores['No Refinance'] = no_refi['net_benefit']
-            if min_refi: scores['Fill Registered Room'] = min_refi['net_benefit']
-            if max_refi: scores['Maximum Refinance (80%)'] = max_refi['net_benefit']
-            
+            filtered: List[Tuple[Dict, Fields]] = []
+            for i, r in enumerate(results):
+                row = Fields(r, report=report, where=f'results[{i}]')
+                if (row.flag('deduct_later') == dl
+                        and row.flag('readvanceable_mortgage') == sm
+                        and row.opt_num('resp_cash_out', absent=0.0,
+                                        reason=NO_RESP_CASHOUT_REASON) == 0):
+                    filtered.append((r, row))
+
+            def _best_at(pred) -> Optional[Tuple[Dict, Fields]]:
+                candidates = [(r, row) for r, row in filtered
+                              if pred(row.num('cash_out'))]
+                if not candidates:
+                    return None
+                return max(candidates, key=lambda t: t[1].num('net_benefit'))
+
+            no_refi = _best_at(lambda cash: cash == 0)
+            min_refi = _best_at(lambda cash: 0 < cash < 400000)
+            max_refi = _best_at(lambda cash: cash > 400000)
+
+            scores: Dict[str, float] = {}
+            if no_refi:
+                scores['No Refinance'] = no_refi[1].num('net_benefit')
+            if min_refi:
+                scores['Fill Registered Room'] = min_refi[1].num('net_benefit')
+            if max_refi:
+                scores['Maximum Refinance (80%)'] = max_refi[1].num('net_benefit')
+
             if scores:
                 best_level = max(scores, key=scores.get)
+                bands = Fields(scores, report=report,
+                               where=f'{sm_label} / {dl_label} refinance bands')
                 rows.append({
                     'sm_label': sm_label,
                     'dl_label': dl_label,
-                    'no_refi': scores.get('No Refinance', 0),
-                    'min_refi': scores.get('Fill Registered Room', 0),
-                    'max_refi': scores.get('Maximum Refinance (80%)', 0),
+                    'no_refi': bands.opt_num('No Refinance', absent=0.0,
+                                             reason=NO_CANDIDATE_REASON),
+                    'min_refi': bands.opt_num('Fill Registered Room', absent=0.0,
+                                              reason=NO_CANDIDATE_REASON),
+                    'max_refi': bands.opt_num('Maximum Refinance (80%)', absent=0.0,
+                                              reason=NO_CANDIDATE_REASON),
                     'best_level': best_level,
                 })
     return rows
 
 
-def _objective_name(results: List[Dict]) -> Optional[str]:
+def _objective_name(results: List[Dict], *,
+                    report: str = 'report') -> Optional[str]:
     """The objective the ranked results were scored on (issue #585).
 
-    Several approximations bite only for some objectives — a pre-tax
+    Several approximations bite only for some objectives -- a pre-tax
     terminal-wealth caveat must not fire for a run ranked on an after-tax
     estate objective. Returns None when the results don't say, which
-    model_fidelity treats as "unknown, so report the caveat" (DP#32).
+    model_fidelity treats as "unknown, so report the caveat" (DP#32): absence
+    here is a stated sentinel, not a fallback number.
+
+    Issue #483: a row that carries ``objective_name: None`` is the same
+    absence; a row whose objective name is a non-string is a defect and
+    raises (``text``).
     """
     if not results:
         return None
-    return _sort_results(results)[0].get('objective_name') or None
+    top = _sort_results(results, report=report)[0]
+    row = Fields(top, report=report, where='#1 scenario')
+    return row.text('objective_name') if row.has('objective_name') else None
 
 
 def _model_fidelity_text_lines(cfg: Dict, objective_name: Optional[str] = None) -> List[str]:
@@ -596,54 +824,84 @@ def _model_fidelity_text_lines(cfg: Dict, objective_name: Optional[str] = None) 
     return lines
 
 
-def _resp_cashout_comparison(results: List[Dict], cfg: Dict) -> List[Dict]:
-    """Compare RESP keep vs EAP vs collapse using actual scenario results."""
-    rows = []
-    resp_balance = cfg.get('accounts', {}).get('resp_current_balance', 0)
+def _resp_cashout_comparison(results: List[Dict], cfg: Dict, *,
+                             report: str = 'report') -> List[Dict]:
+    """Compare RESP keep vs EAP vs collapse using actual scenario results.
+
+    Issue #483: the balance and every scenario figure are read loudly; the
+    composition split, which the contract may not declare, is an explicit
+    derived estimate (RESP_COMPOSITION_DERIVED_REASON) rather than a silent
+    default.
+    """
+    rows: List[Dict] = []
+    base = Fields(cfg, report=report, where='base_cfg')
+    accounts = base.opt_mapping('accounts', reason=NOT_DECLARED_REASON)
+    resp_balance = accounts.opt_num('resp_current_balance', absent=0.0,
+                                    reason=NOT_DECLARED_REASON)
     if resp_balance <= 0:
         return rows
-    
+
     # Tax info for reporting
-    composition = cfg.get('accounts', {}).get('resp_composition', {})
-    contributions = composition.get('total_contributions', resp_balance * 0.50)
-    cesg = composition.get('total_cesg_received', resp_balance * 0.10)
-    qesi = composition.get('total_qesi_received', resp_balance * 0.05)
-    earnings = composition.get('investment_earnings', resp_balance * 0.35)
-    
+    composition = accounts.opt_mapping('resp_composition', reason=(
+        RESP_COMPOSITION_DERIVED_REASON))
+    contributions = composition.opt_num(
+        'total_contributions', absent=resp_balance * 0.50,
+        reason=RESP_COMPOSITION_DERIVED_REASON)
+    cesg = composition.opt_num('total_cesg_received',
+                               absent=resp_balance * 0.10,
+                               reason=RESP_COMPOSITION_DERIVED_REASON)
+    qesi = composition.opt_num('total_qesi_received',
+                               absent=resp_balance * 0.05,
+                               reason=RESP_COMPOSITION_DERIVED_REASON)
+    earnings = composition.opt_num('investment_earnings',
+                                   absent=resp_balance * 0.35,
+                                   reason=RESP_COMPOSITION_DERIVED_REASON)
+
     grant_clawback = cesg + qesi
-    
+
+    # One loud view per row, built once and reused for both refinance bands.
+    viewed = [Fields(r, report=report, where=f'results[{i}]')
+              for i, r in enumerate(results)]
     for cash_out in [0, 500000]:
         label = "No Refinance" if cash_out == 0 else "Maximum Refinance (80%)"
-        keep = [r for r in results if abs(r.get('cash_out', 0) - cash_out) < 50000
-               and r.get('resp_cash_out', 0) == 0]
-        eap = [r for r in results if abs(r.get('cash_out', 0) - cash_out) < 50000
-              and r.get('resp_cash_out', 0) > 0
-              and 'EAP' in r.get('label', '')]
-        collapse = [r for r in results if abs(r.get('cash_out', 0) - cash_out) < 50000
-                   and r.get('resp_cash_out', 0) > 0
-                   and 'Collapse' in r.get('label', '')]
-        
+        keep = [(r, f) for r, f in zip(results, viewed)
+                if abs(f.num('cash_out') - cash_out) < 50000
+                and f.opt_num('resp_cash_out', absent=0.0,
+                              reason=NO_RESP_CASHOUT_REASON) == 0]
+        eap = [(r, f) for r, f in zip(results, viewed)
+               if abs(f.num('cash_out') - cash_out) < 50000
+               and f.opt_num('resp_cash_out', absent=0.0,
+                             reason=NO_RESP_CASHOUT_REASON) > 0
+               and 'EAP' in f.text('label')]
+        collapse = [(r, f) for r, f in zip(results, viewed)
+                    if abs(f.num('cash_out') - cash_out) < 50000
+                    and f.opt_num('resp_cash_out', absent=0.0,
+                                  reason=NO_RESP_CASHOUT_REASON) > 0
+                    and 'Collapse' in f.text('label')]
+
         if keep:
-            best_keep = max(keep, key=lambda r: r.get('net_benefit', 0))
+            best_keep = max(keep, key=lambda t: t[1].num('net_benefit'))
             row = {
                 'refi_level': label,
                 'resp_balance': resp_balance,
-                'keep_net_benefit': best_keep['net_benefit'],
+                'keep_net_benefit': best_keep[1].num('net_benefit'),
                 'contributions': contributions,
                 'grant_clawback': grant_clawback,
                 'earnings': earnings,
             }
             if eap:
-                best_eap = max(eap, key=lambda r: r.get('net_benefit', 0))
-                row['eap_net_benefit'] = best_eap['net_benefit']
-                row['eap_diff'] = best_eap['net_benefit'] - best_keep['net_benefit']
+                best_eap = max(eap, key=lambda t: t[1].num('net_benefit'))
+                row['eap_net_benefit'] = best_eap[1].num('net_benefit')
+                row['eap_diff'] = (best_eap[1].num('net_benefit')
+                                   - best_keep[1].num('net_benefit'))
                 row['eap_tax'] = earnings * 0.15  # student MTR
             if collapse:
-                best_col = max(collapse, key=lambda r: r.get('net_benefit', 0))
-                row['collapse_net_benefit'] = best_col['net_benefit']
-                row['collapse_diff'] = best_col['net_benefit'] - best_keep['net_benefit']
+                best_col = max(collapse, key=lambda t: t[1].num('net_benefit'))
+                row['collapse_net_benefit'] = best_col[1].num('net_benefit')
+                row['collapse_diff'] = (best_col[1].num('net_benefit')
+                                        - best_keep[1].num('net_benefit'))
             rows.append(row)
-    
+
     return rows
 
 
@@ -653,16 +911,21 @@ def _resp_cashout_comparison(results: List[Dict], cfg: Dict) -> List[Dict]:
 
 class TextReport(OutputReport):
     """Plain-text formatted report for terminal output."""
-    
+
+    #: The name this renderer stamps into a missing-field error, so a reader
+    #: knows WHICH report refused to print a $0 (issue #483).
+    REPORT_NAME = 'text report'
+
     def render(self) -> str:
+        report = self.REPORT_NAME
         lines = []
-        results = _sort_results(self.results)
-        info = _situation_summary(self.base_cfg)
-        
+        results = _sort_results(self.results, report=report)
+        info = _situation_summary(self.base_cfg, report=report)
+
         lines.append(f"\n{'=' * 120}")
         lines.append(f"  📊 {self.title}")
         lines.append(f"{'=' * 120}")
-        
+
         # Situation
         lines.append(f"\n  📋 Situation: Primary ${info['primary_income']:,.0f}, Spouse ${info['spouse_income']:,.0f}")
         lines.append(f"     House ${info['house_value']:,.0f} | Mortgage ${info['mortgage_balance']:,.0f} | Margin ${info['margin_available']:,.0f}")
@@ -670,7 +933,8 @@ class TextReport(OutputReport):
 
         # Model fidelity (issue #585 / DP#32): units + any active approximations.
         lines.append(f"\n  🔍 " + "\n     ".join(
-            _model_fidelity_text_lines(self.base_cfg, _objective_name(results))))
+            _model_fidelity_text_lines(self.base_cfg,
+                                       _objective_name(results, report=report))))
 
         # Issue #768: equity grants are recorded, valued $0 for solvency --
         # surfaced so the household knows they were not silently dropped.
@@ -681,48 +945,59 @@ class TextReport(OutputReport):
                 lines.append(f"     {el}")
 
         # Category bests
-        cats = _category_bests(results)
+        cats = _category_bests(results, report=report)
         lines.append(f"\n  🏆 Best per category:")
         for c in cats[:8]:
             lines.append(f"     {c['label']:<35s}: ${c['net_benefit']:>12,.0f}")
-        
+
         # Optimal refi level
-        levels = _optimal_refi_level(results)
+        levels = _optimal_refi_level(results, report=report)
         lines.append(f"\n  🎯 Optimal refinance level:")
         for l in levels:
             best = l['best_level']
             lines.append(f"     {l['sm_label']} {l['dl_label']}: No Refinance ${l['no_refi']:>10,.0f} | Fill Room ${l['min_refi']:>10,.0f} | Max (${l['max_refi']:>10,.0f}) → {best}")
-        
+
         # Top results
         lines.append(f"\n  📈 Top {min(15, len(results))} scenarios:")
         hdr = f"  {'#':<3} {'Scenario':<45} {'Loan-to-Value':>14} {'Net Benefit':>13} {'Liquid NW':>12} {'Assets':>11} {'Debt':>11}"
         lines.append(hdr)
         lines.append(f"  {'-' * 110}")
         for i, r in enumerate(results[:15]):
-            label = r.get('label', '?')[:44]
-            ltv = r.get('ltv', 0) if isinstance(r.get('ltv'), (int, float)) else 0
-            nb = r.get('net_benefit', 0)
-            lqw = (r.get('future_value', 0) - r.get('total_debt', 0))
-            assets = r.get('future_value', 0)
-            debt = r.get('total_debt', 0)
+            # Issue #483: every figure below is a declared engine output, so it
+            # is read loudly -- an absent net_benefit used to print as $0 and
+            # rank the scenario as a real (bad) result.
+            row = Fields(r, report=report, where=f'results[{i}]')
+            label = _scenario_label(row)[:44]
+            ltv = row.num('ltv')
+            nb = row.num('net_benefit')
+            assets = row.num('future_value')
+            debt = row.num('total_debt')
+            lqw = assets - debt
             # Issue #707: a bankrupt scenario's net benefit is NOT an
             # achievable retirement -- mark it inline so a top-to-bottom
             # reader cannot draw a conclusion from the bare number.
             # Explicit absence test (DP#32): not `r.get(k) or {}`.
-            ds = r.get('drawdown_shortfall')
-            ds = ds if ds is not None else {}
-            if ds.get('exhausted'):
-                yr = ds.get('first_shortfall_year')
-                lines.append(f"  {i+1:<3} {label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}  ⛔ EXHAUSTED yr {yr}")
+            shortfall = (row.mapping('drawdown_shortfall')
+                         if row.has('drawdown_shortfall')
+                         else Fields({}, report=report,
+                                     where=f'{row.where}.drawdown_shortfall '
+                                           '[not summarised]'))
+            if shortfall.has('exhausted') and shortfall.flag('exhausted'):
+                yr = shortfall.opt_num('first_shortfall_year', absent=0.0, reason=(
+                    'the shortfall verdict reports the FIRST year the plan ran '
+                    'out; a row flagged exhausted without one is a defect, and '
+                    'this placeholder makes it visible as yr 0 rather than a '
+                    'silent "None"'))
+                lines.append(f"  {i+1:<3} {label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}  ⛔ EXHAUSTED yr {yr:.0f}")
             else:
                 lines.append(f"  {i+1:<3} {label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}")
-        
+
         # Year-by-year breakdown for the #1 scenario (issue #248).
         # Always shown when the data is present (DP#8: compose through data).
-        yby = _top_year_by_year(results)
+        yby = _top_year_by_year(results, report=report)
         if yby:
-            top_label = results[0].get('label', '?')
-            lines.append(f"\n  📅 Year-by-year breakdown — #1 scenario: {top_label}")
+            top = _top_result(results, report=report)
+            lines.append(f"\n  📅 Year-by-year breakdown — #1 scenario: {_scenario_label(top)}")
             # Subset of columns that fit a fixed-width terminal table.
             cols = [
                 ('year', 'Year', 'int', 5),
@@ -742,7 +1017,7 @@ class TextReport(OutputReport):
             for yr in yby:
                 cells = []
                 for key, _, kind, w in cols:
-                    v = yr.get(key, 0)
+                    v = _year_get(yr, key)
                     if kind == 'int':
                         cells.append(f"{int(v):>{w-1}} ")
                     elif kind == 'pct':
@@ -753,25 +1028,26 @@ class TextReport(OutputReport):
                 lines.append("  " + "".join(cells))
 
         # RESP
-        resp = _resp_cashout_comparison(results, self.base_cfg)
+        resp = _resp_cashout_comparison(results, self.base_cfg, report=report)
         if resp:
             lines.append(f"\n  📚 RESP Cash-Out Analysis:")
             for r in resp:
+                row = Fields(r, report=report, where=f"RESP row {r['refi_level']}")
                 lines.append(f"     {r['refi_level']}:")
-                lines.append(f"       Keep RESP:        ${r['keep_net_benefit']:>10,.0f}")
-                if r.get('eap_net_benefit'):
-                    wins = "✅ EAP wins" if r['eap_diff'] > 0 else "❌ Keep RESP"
-                    lines.append(f"       RESP → EAP:       ${r['eap_net_benefit']:>10,.0f}  Δ ${r['eap_diff']:>+10,.0f} — {wins}")
-                if r.get('collapse_net_benefit'):
-                    wins = "Collapse wins" if r['collapse_diff'] > 0 else "Keep RESP"
-                    lines.append(f"       RESP ↘ Collapse:   ${r['collapse_net_benefit']:>10,.0f}  Δ ${r['collapse_diff']:>+10,.0f} — {wins}")
+                lines.append(f"       Keep RESP:        ${row.num('keep_net_benefit'):>10,.0f}")
+                if row.has('eap_net_benefit'):
+                    wins = "✅ EAP wins" if row.num('eap_diff') > 0 else "❌ Keep RESP"
+                    lines.append(f"       RESP → EAP:       ${row.num('eap_net_benefit'):>10,.0f}  Δ ${row.num('eap_diff'):>+10,.0f} — {wins}")
+                if row.has('collapse_net_benefit'):
+                    wins = "Collapse wins" if row.num('collapse_diff') > 0 else "Keep RESP"
+                    lines.append(f"       RESP ↘ Collapse:   ${row.num('collapse_net_benefit'):>10,.0f}  Δ ${row.num('collapse_diff'):>+10,.0f} — {wins}")
                 # Tax breakdown
-                lines.append(f"       (Contributions ${r.get('contributions',0):,.0f} tax-free, grants ${r.get('grant_clawback',0):,.0f} clawed back)")
+                lines.append(f"       (Contributions ${row.num('contributions'):,.0f} tax-free, grants ${row.num('grant_clawback'):,.0f} clawed back)")
 
         # Issue #758: runway (months-to-ruin after an income shock), per
         # income scenario. The number a household wants before signing a
         # mortgage; surfaced beside the ranking, not buried in it.
-        runway_rows = _runway_by_scenario(results)
+        runway_rows = _runway_by_scenario(results, report=report)
         if runway_rows:
             lines.append(f"\n  🛟 Runway — months to insolvency after the income shock (issue #758):")
             lines.append(f"     Headline is a LABELLED interpolation inside an honest bracket")
@@ -779,9 +1055,13 @@ class TextReport(OutputReport):
             lines.append(f"     {'Scenario':<32} {'Runway':<26} {'Stress begins':>14}")
             lines.append(f"     {'-' * 76}")
             for row in runway_rows:
-                rw = row['runway']
-                runway_txt = _format_runway_inline(rw)
-                stress = rw.get('stress_begins_months')
+                verdict = Fields(row['runway'], report=report,
+                                 where=f"runway[{row['label']}]")
+                runway_txt = _format_runway_inline(row['runway'])
+                # The stress date is null when the engagement never dated a
+                # shock -- a stated absence, not a 0th month.
+                stress = (verdict.num('stress_begins_months')
+                          if verdict.has('stress_begins_months') else None)
                 stress_txt = f"~{stress:.0f} mo" if stress is not None else "-"
                 lines.append(f"     {row['label'][:31]:<32} {runway_txt:<26} {stress_txt:>14}")
             lines.append(f"     Runway UNDERSTATES reality: all spend treated as rigid (no")
@@ -794,7 +1074,7 @@ class TextReport(OutputReport):
         # Per-member savings plan (epic #841 bite 5): each family member's OWN
         # accounts, balances, room, and -- for a child savings subject -- the
         # per-year contribution its income funds and any FHSA-first-home plan.
-        plan = _per_member_savings_plan(self.base_cfg)
+        plan = _per_member_savings_plan(self.base_cfg, report=report)
         if plan:
             lines.append(f"\n  👪 Per-member savings plan (epic #841):")
             for p in plan:
@@ -845,20 +1125,26 @@ class JsonReport(OutputReport):
     # include_sensitivity, indent). All callers pass results/base_cfg
     # positionally and the rest by keyword or default — unchanged.
     indent: int = 2
-    
+
+    #: The name this renderer stamps into a missing-field error (issue #483).
+    REPORT_NAME = 'JSON report'
+
     def render(self) -> str:
-        results = _sort_results(self.results)
-        info = _situation_summary(self.base_cfg)
-        
+        report = self.REPORT_NAME
+        results = _sort_results(self.results, report=report)
+        info = _situation_summary(self.base_cfg, report=report)
+
         output = {
             'title': self.title,
             'situation': info,
             # Issue #585 / DP#32: units disclosure + any approximation that
             # biases a headline figure for THIS config, machine-readable.
-            'model_fidelity': model_fidelity.to_dict(self.base_cfg, _objective_name(results)),
-            'category_bests': _category_bests(results),
-            'optimal_refi_level': _optimal_refi_level(results),
-            'resp_cashout': _resp_cashout_comparison(results, self.base_cfg),
+            'model_fidelity': model_fidelity.to_dict(
+                self.base_cfg, _objective_name(results, report=report)),
+            'category_bests': _category_bests(results, report=report),
+            'optimal_refi_level': _optimal_refi_level(results, report=report),
+            'resp_cashout': _resp_cashout_comparison(results, self.base_cfg,
+                                                     report=report),
             # Issue #768: equity grants -- recorded, valued $0 for solvency,
             # surfaced so a machine consumer sees they were not silently
             # dropped (DP#32). Empty list when the household declared none.
@@ -867,7 +1153,7 @@ class JsonReport(OutputReport):
             # level so consumers don't have to re-derive it from `scenarios`.
             # Each scenario dict ALSO carries its own `runway` (serialized
             # RunwayResult); this is the convenience curve view.
-            'runway': _runway_by_scenario(results),
+            'runway': _runway_by_scenario(results, report=report),
             # Issue #758: the shock-date sweep curve (opt-in --runway-sweep),
             # recorded onto assumptions.runway_sweep by optimize.main. Empty
             # when the flag was not set or no shock was authored.
@@ -886,7 +1172,7 @@ class JsonReport(OutputReport):
             'scenarios': results,
             # Convenience: the #1 scenario's per-year series surfaced at top level
             # so consumers don't have to re-sort (issue #248).
-            'year_by_year': _top_year_by_year(results),
+            'year_by_year': [row.raw() for row in _top_year_by_year(results, report=report)],
             'total_scenarios': len(results),
         }
         
@@ -899,13 +1185,17 @@ class JsonReport(OutputReport):
 
 class HtmlReport(OutputReport):
     """Standalone HTML report with embedded CSS (no external dependencies)."""
-    
+
+    #: The name this renderer stamps into a missing-field error (issue #483).
+    REPORT_NAME = 'HTML report'
+
     def render(self) -> str:
-        results = _sort_results(self.results)
-        info = _situation_summary(self.base_cfg)
-        cats = _category_bests(results)
-        levels = _optimal_refi_level(results)
-        resp = _resp_cashout_comparison(results, self.base_cfg)
+        report = self.REPORT_NAME
+        results = _sort_results(self.results, report=report)
+        info = _situation_summary(self.base_cfg, report=report)
+        cats = _category_bests(results, report=report)
+        levels = _optimal_refi_level(results, report=report)
+        resp = _resp_cashout_comparison(results, self.base_cfg, report=report)
         
         return f"""<!DOCTYPE html>
 <html lang="en">
@@ -999,7 +1289,7 @@ class HtmlReport(OutputReport):
     </div>
   </div>
 
-  {self._render_model_fidelity(_objective_name(results))}
+  {self._render_model_fidelity(_objective_name(results, report=report))}
 
   {self._render_equity_grants()}
 
@@ -1026,7 +1316,7 @@ class HtmlReport(OutputReport):
     </p>
   </div>
 
-  {self._render_execution_plan(results[0] if results else {})}
+  {self._render_execution_plan(results[0] if results else {}, report=report)}
 
   <div class="card">
     <h2>📈 Top {min(15, len(results))} Scenarios</h2>
@@ -1040,11 +1330,11 @@ class HtmlReport(OutputReport):
     </table>
   </div>
 
-  {self._render_year_by_year_card(results)}
+  {self._render_year_by_year_card(results, report=report)}
 
-  {self._render_resp_card(resp)}
+  {self._render_resp_card(resp, report=report)}
 
-  {self._render_runway_card(results)}
+  {self._render_runway_card(results, report=report)}
 
   <div class="footer">
     Generated by lifedraft scenario enumerator<br>
@@ -1143,38 +1433,79 @@ class HtmlReport(OutputReport):
             )
         return "\n".join(rows)
 
-    def _render_execution_plan(self, best_result: Dict) -> str:
+    def _render_execution_plan(self, best_result: Dict, *,
+                               report: str = 'HTML report') -> str:
         """Render year-by-year execution plan for the best scenario.
-        
+
         Uses role-based account labels from AllocationResult. Jurisdiction-specific
         details (grant names, tax treatments) are rendered by strategy plugins.
+
+        Issue #483: every figure is read through the loud accessors. This section
+        still RE-DERIVES its sources-and-uses view from the contract instead of
+        reading the result's own per-year series, and it re-runs the projection
+        for the cash-flow table -- that remaining work is #226's, not this
+        issue's; what #483 fixes is that nothing here can print a silent $0 for
+        a value the contract never supplied.
         """
         if not best_result:
             return ""
 
         from strategy import FamilyState, StrategyEngine
 
-        # Try to get strategy from result (may have precomputed allocations)
-        strategy_id = best_result.get('strategy_id', 'balanced')
+        result = Fields(best_result, report=report, where='#1 scenario')
+
+        # Try to get strategy from result (may have precomputed allocations).
+        # The row does not carry the allocation profile that produced it, so the
+        # plan shows the engine's 'balanced' profile -- a display-only stand-in,
+        # and the reason #226 must replace this section with the result's own
+        # year-by-year series.
+        strategy_id = result.opt_text('strategy_id', absent='balanced', reason=(
+            'a swept result row does not record the allocation profile it was '
+            'built from, so the plan shows the engine balanced profile'))
 
         # Calculate total investable funds from config and results
-        cash_out = best_result.get('cash_out', 0)
-        margin = self.base_cfg.get('property', {}).get('margin_available', 0)
+        cash_out = result.num('cash_out')
+        base = Fields(self.base_cfg, report=report, where='base_cfg')
+        prop = base.opt_mapping('property', reason=NO_PROPERTY_REASON)
+        margin = prop.opt_num('margin_available', absent=0.0,
+                              reason=NO_PROPERTY_REASON)
         total_cash = cash_out + margin
 
         # Get property details for sources & uses
-        house_value = self.base_cfg.get('property', {}).get('house_value', 0)
-        mortgage_balance = self.base_cfg.get('property', {}).get('mortgage_balance', 0)
+        house_value = prop.opt_num('house_value', absent=0.0,
+                                   reason=NO_PROPERTY_REASON)
+        mortgage_balance = prop.opt_num('mortgage_balance', absent=0.0,
+                                        reason=NO_PROPERTY_REASON)
 
         # Get member data generically
-        members = self.base_cfg.get('family', {}).get('members', [])
-        primary = members[0] if len(members) > 0 else {}
-        spouse = members[1] if len(members) > 1 else {}
+        family = base.mapping('family')
+        member_rows = family.rows('members')
+        # A household that declared no children has none (DP#16: the block
+        # auto-includes on trigger data); counting is a presence question, so
+        # it is asked as one.
+        child_rows = family.rows('children') if family.has('children') else []
+        primary = member_rows[0] if member_rows else Fields(
+            {}, report=report, where='family.members[<primary>] [not declared]')
+        spouse = member_rows[1] if len(member_rows) > 1 else Fields(
+            {}, report=report, where='family.members[<spouse>] [not declared]')
 
-        # Annual savings from config (no hardcoded defaults - DP#13)
-        primary_income = primary.get('gross_income', 0)
-        spouse_income = spouse.get('gross_income', 0)
-        annual_savings = (primary_income + spouse_income) * self.base_cfg.get('savings', {}).get('rate', 0.20)
+        # Annual savings from the contract's declared rate (DP#13: no hardcoded
+        # default). Issue #483: the pre-fix 20% was a reporter's opinion, not the
+        # fold's -- the fold funds 0% when no rate is declared, and the plan now
+        # shows the same figure the projection used.
+        primary_income = primary.opt_num('gross_income', absent=0.0, reason=(
+            'a member whose contract maps no active employment income (a child, '
+            'or an adult out of the workforce) earns nothing this year'))
+        spouse_income = spouse.opt_num('gross_income', absent=0.0, reason=(
+            'a member whose contract maps no active employment income (a child, '
+            'or an adult out of the workforce) earns nothing this year'))
+        savings_block = base.opt_mapping('savings', reason=(
+            'the contract declares no savings rate, so the fold funds nothing '
+            'and the plan states the same 0%/yr'))
+        annual_savings = (primary_income + spouse_income) * savings_block.opt_num(
+            'rate', absent=0.0, reason=(
+                'the contract declares no savings rate, so the fold funds '
+                'nothing and the plan states the same 0%/yr'))
 
         # Try jurisdiction-aware strategy lookup
         try:
@@ -1191,14 +1522,22 @@ class HtmlReport(OutputReport):
                 resp_pct=0.07, non_reg_pct=0.23,
             )
 
-        # Compute actual year 1 allocation using fill_room
+        # Compute actual year 1 allocation using fill_room. An undeclared grant
+        # is no room to fill, stated once here (contract_people.py keeps a
+        # DECLARED 0 as a real 0, which reads identically in the plan).
+        no_room_reason = ('the contract declares no contribution-room grant for '
+                          'this member and kind, so the plan shows no room to fill')
         state = FamilyState(
-            primary_rrsp_room=primary.get('rrsp_room_accumulated', 0),
-            spouse_rrsp_room=spouse.get('rrsp_room_accumulated', 0),
-            primary_tfsa_room=primary.get('tfsa_room_accumulated', 0),
-            spouse_tfsa_room=spouse.get('tfsa_room_accumulated', 0),
+            primary_rrsp_room=primary.opt_num('rrsp_room_accumulated', absent=0.0,
+                                              reason=no_room_reason),
+            spouse_rrsp_room=spouse.opt_num('rrsp_room_accumulated', absent=0.0,
+                                            reason=no_room_reason),
+            primary_tfsa_room=primary.opt_num('tfsa_room_accumulated', absent=0.0,
+                                              reason=no_room_reason),
+            spouse_tfsa_room=spouse.opt_num('tfsa_room_accumulated', absent=0.0,
+                                            reason=no_room_reason),
             bracket_gap=primary_income - spouse_income,
-            resp_eligible_children=len(self.base_cfg.get('family', {}).get('children', [])),
+            resp_eligible_children=len(child_rows),
         )
 
         engine = StrategyEngine(strategy)
@@ -1215,22 +1554,32 @@ class HtmlReport(OutputReport):
 
         return self._render_plan_template(
             strategy=strategy,
-            primary_name=primary.get('name', 'Primary'),
-            spouse_name=spouse.get('name', 'Spouse'),
-            primary_rrsp_room=primary.get('rrsp_room_accumulated', 0),
-            spouse_rrsp_room=spouse.get('rrsp_room_accumulated', 0),
-            primary_tfsa_room=primary.get('tfsa_room_accumulated', 0),
-            spouse_tfsa_room=spouse.get('tfsa_room_accumulated', 0),
+            primary_name=primary.opt_text('name', absent='Primary', reason=(
+                'an adult member carries no display name -- the plan labels '
+                'them by role')),
+            spouse_name=spouse.opt_text('name', absent='Spouse', reason=(
+                'an adult member carries no display name -- the plan labels '
+                'them by role')),
+            primary_rrsp_room=primary.opt_num('rrsp_room_accumulated', absent=0.0,
+                                              reason=no_room_reason),
+            spouse_rrsp_room=spouse.opt_num('rrsp_room_accumulated', absent=0.0,
+                                            reason=no_room_reason),
+            primary_tfsa_room=primary.opt_num('tfsa_room_accumulated', absent=0.0,
+                                              reason=no_room_reason),
+            spouse_tfsa_room=spouse.opt_num('tfsa_room_accumulated', absent=0.0,
+                                            reason=no_room_reason),
             total_cash=total_cash,
             annual_savings=annual_savings,
             initial_alloc=initial_alloc,
-            use_sm=best_result.get('readvanceable_mortgage', False),
-            deduct_later=best_result.get('deduct_later', False),
-            yearly_cashflow=self._compute_yearly_cashflow(best_result, strategy),
+            use_sm=result.flag('readvanceable_mortgage'),
+            deduct_later=result.flag('deduct_later'),
+            yearly_cashflow=self._compute_yearly_cashflow(best_result, strategy,
+                                                         report=report),
             house_value=house_value,
             mortgage_balance=mortgage_balance,
             refinance_cash=cash_out,
             margin_available=margin,
+            report=report,
         )
 
     def _render_plan_template(self, strategy, primary_name: str, spouse_name: str,
@@ -1240,7 +1589,8 @@ class HtmlReport(OutputReport):
                             initial_alloc, use_sm: bool, deduct_later: bool,
                             yearly_cashflow: List[Dict] = None,
                             house_value: float = 0, mortgage_balance: float = 0,
-                            refinance_cash: float = 0, margin_available: float = 0) -> str:
+                            refinance_cash: float = 0, margin_available: float = 0,
+                            *, report: str = 'HTML report') -> str:
         """Generic plan renderer - jurisdictions can override for specific labels."""
         sm_label = "Enabled (readvanceable mortgage)" if use_sm else "Disabled"
         dl_label = "Spaced over years" if deduct_later else "Immediate claim"
@@ -1275,7 +1625,7 @@ class HtmlReport(OutputReport):
             'spouse_rrsp_room': spouse_rrsp_room,
             'primary_tfsa_room': primary_tfsa_room,
             'spouse_tfsa_room': spouse_tfsa_room,
-        }) if yearly_cashflow else ''
+        }, report=report) if yearly_cashflow else ''
 
         return f"""
   <div class="card">
@@ -1304,16 +1654,29 @@ class HtmlReport(OutputReport):
         """
 
 
-    def _render_yearly_cashflow_table(self, yearly_cashflow: List[Dict], member_rooms: Dict) -> str:
+    def _render_yearly_cashflow_table(self, yearly_cashflow: List[Dict],
+                                     member_rooms: Dict, *,
+                                     report: str = 'HTML report') -> str:
         """Render detailed yearly cash flow table with per-account breakdown.
-        
+
         Available room shows what can be contributed to each account in that year:
         - Year 1: Initial accumulated room from config (carry-forward room)
         - Years 2+: New annual room generated (18% of earned income for RRSP, $7k/$6k for TFSA)
           plus any unused carry-forward room from previous years
+
+        Issue #483: every cell is read through the loud accessors. The caller
+        supplies the per-year ``lump_sum_*`` split the room arithmetic needs
+        (``_render_plan_template`` overwrites it from the year-1 allocation,
+        the single source of that fact); pre-fix those keys were absent and the
+        arithmetic and the RESP column silently used $0.
         """
         if not yearly_cashflow:
             return ""
+
+        cashflow = [Fields(row, report=report,
+                           where=f'yearly_cashflow[{i}]')
+                    for i, row in enumerate(yearly_cashflow)]
+        rooms = Fields(member_rooms, report=report, where='member_rooms')
         
         # Mapping between yearly_cashflow keys and running total keys
         key_map = {
@@ -1327,15 +1690,28 @@ class HtmlReport(OutputReport):
         }
         
         # Initial room from config (accumulated carried-forward room)
-        initial_primary_rrsp = member_rooms.get('primary_rrsp_room', 0)
-        initial_spouse_rrsp = member_rooms.get('spouse_rrsp_room', 0)
-        initial_primary_tfsa = member_rooms.get('primary_tfsa_room', 0)
-        initial_spouse_tfsa = member_rooms.get('spouse_tfsa_room', 0)
-        
-        # Annual room addition (based on Year 2 contributions - these represent annual room)
-        annual_rrsp_primary = yearly_cashflow[1].get('rrsp_primary', 0) if len(yearly_cashflow) > 1 else 0
-        annual_rrsp_spouse = yearly_cashflow[1].get('rrsp_spouse', 0) if len(yearly_cashflow) > 1 else 0
-        annual_tfsa = yearly_cashflow[1].get('tfsa_primary', 0) if len(yearly_cashflow) > 1 else 0
+        initial_primary_rrsp = rooms.num('primary_rrsp_room')
+        initial_spouse_rrsp = rooms.num('spouse_rrsp_room')
+        initial_primary_tfsa = rooms.num('primary_tfsa_room')
+        initial_spouse_tfsa = rooms.num('spouse_tfsa_room')
+
+        # Annual room addition (based on Year 2 contributions - these represent
+        # annual room). A one-year projection has no second year to read an
+        # annual-room rate from, which is a real 0 rather than a missing field.
+        second_year = (Fields(yearly_cashflow[1], report=report,
+                              where='yearly_cashflow[1]')
+                       if len(cashflow) > 1 else Fields(
+                           {}, report=report,
+                           where='yearly_cashflow[1] [projection is one year]'))
+        annual_rrsp_primary = second_year.opt_num('rrsp_primary', absent=0.0, reason=(
+            'a one-year projection has no second year, so no annual room is '
+            'derived from it'))
+        annual_rrsp_spouse = second_year.opt_num('rrsp_spouse', absent=0.0, reason=(
+            'a one-year projection has no second year, so no annual room is '
+            'derived from it'))
+        annual_tfsa = second_year.opt_num('tfsa_primary', absent=0.0, reason=(
+            'a one-year projection has no second year, so no annual room is '
+            'derived from it'))
         
         # Track remaining room after each year (carry-forward)
         remaining_rrsp_primary = initial_primary_rrsp
@@ -1347,17 +1723,18 @@ class HtmlReport(OutputReport):
         running = {k: 0 for k in key_map}
         
         year_tables = ""
-        for idx, yr in enumerate(yearly_cashflow[:10]):
+        for idx, yr in enumerate(cashflow[:10]):
+            # Every column this table shows, read once, loudly (issue #483).
+            v = {key: yr.num(key) for key in (
+                'year', 'rrsp_primary', 'rrsp_spousal', 'rrsp_spouse',
+                'tfsa_primary', 'tfsa_spouse', 'resp', 'non_reg',
+                'rrsp_tax_savings', 'readvance_interest')}
             # Update running totals (cumulative contributions)
             for rt_key, cf_key in key_map.items():
-                running[rt_key] += yr.get(cf_key, 0)
-            
+                running[rt_key] += v[cf_key]
+
             # Calculate available room for this year
-            lump_sum_rrsp_primary = yr.get('lump_sum_primary_rrsp', 0)
-            lump_sum_rrsp_spouse = yr.get('lump_sum_spouse_rrsp', 0)
-            lump_sum_tfsa_primary = yr.get('lump_sum_primary_tfsa', 0)
-            lump_sum_tfsa_spouse = yr.get('lump_sum_spouse_tfsa', 0)
-            
+
             if idx == 0:
                 # Year 1: show initial accumulated room (carry-forward)
                 primary_rrsp_avail = initial_primary_rrsp
@@ -1365,12 +1742,14 @@ class HtmlReport(OutputReport):
                 primary_tfsa_avail = initial_primary_tfsa
                 spouse_tfsa_avail = initial_spouse_tfsa
             else:
-                # Years 2+: remaining room after Year 1 lump_sum + annual room additions
-                # Use Year 1 lump_sum values (embedded in cashflow[0])
-                year1_lump_sum_primary = yearly_cashflow[0].get('lump_sum_primary_rrsp', yearly_cashflow[0].get('rrsp_primary', 0))
-                year1_lump_sum_spouse = yearly_cashflow[0].get('lump_sum_spouse_rrsp', yearly_cashflow[0].get('rrsp_spouse', 0))
-                year1_lump_sum_tfsa_primary = yearly_cashflow[0].get('lump_sum_primary_tfsa', yearly_cashflow[0].get('tfsa_primary', 0))
-                year1_lump_sum_tfsa_spouse = yearly_cashflow[0].get('lump_sum_spouse_tfsa', yearly_cashflow[0].get('tfsa_spouse', 0))
+                # Years 2+: remaining room after Year 1 lump_sum + annual room
+                # additions. Year 1's lump-sums are embedded in cashflow[0] by
+                # the producer (issue #483: they are no longer optional).
+                year1 = cashflow[0]
+                year1_lump_sum_primary = year1.num('lump_sum_primary_rrsp')
+                year1_lump_sum_spouse = year1.num('lump_sum_spouse_rrsp')
+                year1_lump_sum_tfsa_primary = year1.num('lump_sum_primary_tfsa')
+                year1_lump_sum_tfsa_spouse = year1.num('lump_sum_spouse_tfsa')
                 
                 primary_rrsp_avail = max(0, initial_primary_rrsp - year1_lump_sum_primary) + annual_rrsp_primary
                 spouse_rrsp_avail = max(0, initial_spouse_rrsp - year1_lump_sum_spouse) + annual_rrsp_spouse
@@ -1379,43 +1758,46 @@ class HtmlReport(OutputReport):
             
             year_tables += f"""
     <div style="margin-bottom: 20px; border: 1px solid #ddd; padding: 15px; border-radius: 8px; background: #fafafa;">
-      <h4 style="margin-top: 0; color: #0f3460;">Year {yr['year']}</h4>
+      <h4 style="margin-top: 0; color: #0f3460;">Year {int(v['year'])}</h4>
       <table style="width: 100%; margin-top: 5px;">
         <thead>
           <tr><th>Account</th><th>Year Contribution</th><th>End Balance</th><th>Available Room</th><th>Action</th></tr>
         </thead>
         <tbody>
-          <tr><td>RRSP (Primary)</td><td>${yr.get('rrsp_primary', 0):,.0f}</td><td>${running['primary_rrsp']:,.0f}</td><td>${primary_rrsp_avail:,.0f}</td><td>Contribute + deduct now</td></tr>
-          <tr><td>RRSP (Spousal)</td><td>${yr.get('rrsp_spousal', 0):,.0f}</td><td>${running['spousal_rrsp']:,.0f}</td><td>Shares primary room</td><td>For spousal income splitting</td></tr>
-          <tr><td>RRSP (Spouse)</td><td>${yr.get('rrsp_spouse', 0):,.0f}</td><td>${running['spouse_rrsp']:,.0f}</td><td>${spouse_rrsp_avail:,.0f}</td><td>At spouse's lower MTR</td></tr>
-          <tr><td>TFSA (Primary)</td><td>${yr.get('tfsa_primary', 0):,.0f}</td><td>${running['primary_tfsa']:,.0f}</td><td>${primary_tfsa_avail:,.0f}</td><td>Grow tax-free</td></tr>
-          <tr><td>TFSA (Spouse)</td><td>${yr.get('tfsa_spouse', 0):,.0f}</td><td>${running['spouse_tfsa']:,.0f}</td><td>${spouse_tfsa_avail:,.0f}</td><td>Grow tax-free</td></tr>
-          <tr><td>RESP</td><td>${yr.get('resp', 0):,.0f}</td><td>${running['resp']:,.0f}</td><td>Grants available</td><td>CESG/QESI grants apply</td></tr>
-          <tr><td>Non-Reg/SM</td><td>${yr.get('non_reg', 0):,.0f}</td><td>${running['non_reg']:,.0f}</td><td>No limit</td><td>HELOC investment</td></tr>
+          <tr><td>RRSP (Primary)</td><td>${v['rrsp_primary']:,.0f}</td><td>${running['primary_rrsp']:,.0f}</td><td>${primary_rrsp_avail:,.0f}</td><td>Contribute + deduct now</td></tr>
+          <tr><td>RRSP (Spousal)</td><td>${v['rrsp_spousal']:,.0f}</td><td>${running['spousal_rrsp']:,.0f}</td><td>Shares primary room</td><td>For spousal income splitting</td></tr>
+          <tr><td>RRSP (Spouse)</td><td>${v['rrsp_spouse']:,.0f}</td><td>${running['spouse_rrsp']:,.0f}</td><td>${spouse_rrsp_avail:,.0f}</td><td>At spouse's lower MTR</td></tr>
+          <tr><td>TFSA (Primary)</td><td>${v['tfsa_primary']:,.0f}</td><td>${running['primary_tfsa']:,.0f}</td><td>${primary_tfsa_avail:,.0f}</td><td>Grow tax-free</td></tr>
+          <tr><td>TFSA (Spouse)</td><td>${v['tfsa_spouse']:,.0f}</td><td>${running['spouse_tfsa']:,.0f}</td><td>${spouse_tfsa_avail:,.0f}</td><td>Grow tax-free</td></tr>
+          <tr><td>RESP</td><td>${v['resp']:,.0f}</td><td>${running['resp']:,.0f}</td><td>Grants available</td><td>CESG/QESI grants apply</td></tr>
+          <tr><td>Non-Reg/SM</td><td>${v['non_reg']:,.0f}</td><td>${running['non_reg']:,.0f}</td><td>No limit</td><td>HELOC investment</td></tr>
         </tbody>
       </table>
       <p style="margin: 8px 0 0 0; font-size: 0.9em; color: #666;">
-        <strong>Tax Impact:</strong> RRSP tax savings ${yr.get('rrsp_tax_savings', 0):,.0f} | 
-        SM interest ${yr.get('readvance_interest', 0):,.0f} | 
+        <strong>Tax Impact:</strong> RRSP tax savings ${v['rrsp_tax_savings']:,.0f} | 
+        SM interest ${v['readvance_interest']:,.0f} | 
         Refund applied to HELOC paydown
       </p>
     </div>"""
             
             # Update remaining room AFTER this year's contributions
-            remaining_rrsp_primary -= yr.get('rrsp_primary', 0)
-            remaining_rrsp_spouse -= yr.get('rrsp_spouse', 0)
-            remaining_tfsa_primary -= yr.get('tfsa_primary', 0)
-            remaining_tfsa_spouse -= yr.get('tfsa_spouse', 0)
+            remaining_rrsp_primary -= v['rrsp_primary']
+            remaining_rrsp_spouse -= v['rrsp_spouse']
+            remaining_tfsa_primary -= v['tfsa_primary']
+            remaining_tfsa_spouse -= v['tfsa_spouse']
 
         return f"""
     <h3 style="margin-top: 30px; color: #0f3460;">Years 1-10 — Annual Cash Flow Details</h3>
     <p style="color: #666; margin-bottom: 15px;">Per-account contributions with end balances. Year 1 uses accumulated room; Years 2+ add annual room (18% of earned income).</p>
     {year_tables}"""
 
-    def _compute_yearly_cashflow(self, best_result: Dict, strategy) -> List[Dict]:
+    def _compute_yearly_cashflow(self, best_result: Dict, strategy, *,
+                                 report: str = 'HTML report') -> List[Dict]:
         """Compute year-by-year cash flow details for the best scenario.
-        
+
         Runs a mini-simulation to get actual yearly contribution amounts.
+        (Replacing this re-simulation with the result's own ``year_by_year``
+        series is issue #226's; #483 only makes its reads loud.)
         """
         from scenario_overlay import (
             build_overlay_config,
@@ -1430,14 +1812,26 @@ class HtmlReport(OutputReport):
         # Issue #655: best_result['ltv'] is a swept exploration level, not a
         # specific declared refinance option -- same DP#13 placeholder
         # fallback as optimize.py's _scenario_overlay.
+        result = Fields(best_result, report=report, where='#1 scenario')
         overlay = ScenarioOverlay(
             label="Cash Flow Analysis",
-            cash_out=best_result.get('cash_out', 0),
-            primary_income=best_result.get('primary_income'),
-            spouse_income=best_result.get('spouse_income'),
-            mortgage_rate=best_result.get('mortgage_rate', 0.05),
-            use_readvanceable=best_result.get('readvanceable_mortgage', False),
-            deduct_later=best_result.get('deduct_later', False),
+            cash_out=result.num('cash_out'),
+            # Absent income on the row means "no change from the base" (#655):
+            # an explicit optional, never a 0 income.
+            primary_income=result.opt_num('primary_income', absent=None, reason=(
+                'a swept row that never set a primary income means the base '
+                'income applies, not a $0 earner')),
+            spouse_income=result.opt_num('spouse_income', absent=None, reason=(
+                'a swept row that never set a spouse income means the base '
+                'income applies, not a $0 earner')),
+            # The same DP#13 placeholder optimize.py's overlay carries (#655):
+            # a swept LTV level is not a declared rate.
+            mortgage_rate=result.opt_num('mortgage_rate', absent=0.05, reason=(
+                'a swept refinance level is not a declared mortgage rate, so '
+                'the mini-projection runs at the same 5% placeholder the '
+                'overlay itself uses (#655, DP#13)')),
+            use_readvanceable=result.flag('readvanceable_mortgage'),
+            deduct_later=result.flag('deduct_later'),
             refinance_amortization_years=refinance_amortization_fallback(self.base_cfg),
         )
 
@@ -1452,7 +1846,10 @@ class HtmlReport(OutputReport):
             renewal_rates=[overlay.mortgage_rate],
         )
 
-        lump_sum = best_result.get('cash_out', 0) + self.base_cfg.get('property', {}).get('margin_available', 0)
+        base = Fields(self.base_cfg, report=report, where='base_cfg')
+        lump_sum = result.num('cash_out') + base.opt_mapping(
+            'property', reason=NO_PROPERTY_REASON
+        ).opt_num('margin_available', absent=0.0, reason=NO_PROPERTY_REASON)
 
         try:
             from simulation import FamilySimulation
@@ -1473,45 +1870,73 @@ class HtmlReport(OutputReport):
 
         year_results = sim.run()
 
-        # Extract yearly cash flow
+        # Extract yearly cash flow (issue #483). The contributions map is sparse
+        # -- a year that funded nothing carries no key for that account -- which
+        # is a real $0 and is declared once here. Every column the table reads is
+        # emitted, including the year-1 lump-sum split it needs for its room
+        # arithmetic: pre-fix those keys never existed, so the table computed
+        # available room from silent zeros.
+        contribution_keys = {
+            'rrsp_primary': 'primary_rrsp',
+            'rrsp_spousal': 'spousal_rrsp',
+            'rrsp_spouse': 'spouse_rrsp',
+            'tfsa_primary': 'primary_tfsa',
+            'tfsa_spouse': 'spouse_tfsa',
+            'non_reg': 'non_reg',
+            'resp': 'resp',
+        }
         cashflow = []
         for yr in year_results:
-            cashflow.append({
+            contributions = Fields(
+                yr.contributions, report=report,
+                where=f'year {yr.year} contributions')
+            row = {
                 'year': yr.year,
-                'annual_contribution': sum(yr.contributions.values()) if yr.contributions else 0,
-                'rrsp_primary': yr.contributions.get('primary_rrsp', 0),
-                'rrsp_spousal': yr.contributions.get('spousal_rrsp', 0),
-                'rrsp_spouse': yr.contributions.get('spouse_rrsp', 0),
-                'tfsa_primary': yr.contributions.get('primary_tfsa', 0),
-                'tfsa_spouse': yr.contributions.get('spouse_tfsa', 0),
-                'non_reg': yr.contributions.get('non_reg', 0),
+                'annual_contribution': (sum(yr.contributions.values())
+                                        if yr.contributions else 0.0),
                 'readvance_interest': yr.readvance_interest,
                 'rrsp_tax_savings': yr.rrsp_tax_savings,
-            })
+            }
+            for column, contribution_key in contribution_keys.items():
+                row[column] = contributions.opt_num(
+                    contribution_key, absent=0.0, reason=SPARSE_CONTRIBUTIONS_REASON)
+            cashflow.append(row)
 
         return cashflow
 
 
     def _render_result_rows(self, results: List[Dict]) -> str:
+        report = self.REPORT_NAME
         rows = []
         for i, r in enumerate(results):
-            label = r.get('label', '?')[:55]
-            ltv = r.get('ltv', 0) or 0
-            nb = r.get('net_benefit', 0)
-            lqw = (r.get('future_value', 0) or 0) - (r.get('total_debt', 0) or 0)
-            assets = r.get('future_value', 0) or 0
-            debt = r.get('total_debt', 0) or 0
+            # Issue #483: a figure the reader sees is read loudly -- pre-fix an
+            # absent net_benefit printed as a real $0 and ranked the scenario
+            # as an achievable (bad) retirement.
+            row = Fields(r, report=report, where=f'results[{i}]')
+            label = _scenario_label(row)[:55]
+            ltv = row.num('ltv')
+            nb = row.num('net_benefit')
+            assets = row.num('future_value')
+            debt = row.num('total_debt')
+            lqw = assets - debt
             row_class = 'rank-1' if i == 0 else ''
             # Issue #707: a bankrupt scenario is marked inline, in its own
             # cell, so the HTML reader cannot take the net benefit figure as
             # an achievable retirement. Explicit absence test (DP#32).
-            ds = r.get('drawdown_shortfall')
-            ds = ds if ds is not None else {}
+            shortfall = (row.mapping('drawdown_shortfall')
+                         if row.has('drawdown_shortfall')
+                         else Fields({}, report=report,
+                                     where=f'{row.where}.drawdown_shortfall '
+                                           '[not summarised]'))
             exhausted_cell = ''
-            if ds.get('exhausted'):
-                yr = ds.get('first_shortfall_year')
+            if shortfall.has('exhausted') and shortfall.flag('exhausted'):
+                yr = shortfall.opt_num('first_shortfall_year', absent=0.0, reason=(
+                    'the shortfall verdict names the FIRST year the plan ran '
+                    'out; a row flagged exhausted without one is a defect, and '
+                    'the placeholder makes it visible as yr 0 instead of a '
+                    'silent "None"'))
                 exhausted_cell = (f'<td style="color:#b00;font-weight:bold;">'
-                                  f'⛔ EXHAUSTED yr {yr}</td>')
+                                  f'⛔ EXHAUSTED yr {yr:.0f}</td>')
             else:
                 exhausted_cell = '<td></td>'
             rows.append(
@@ -1528,7 +1953,8 @@ class HtmlReport(OutputReport):
             )
         return "\n".join(rows)
 
-    def _render_year_by_year_card(self, results: List[Dict]) -> str:
+    def _render_year_by_year_card(self, results: List[Dict], *,
+                                  report: str = 'HTML report') -> str:
         """Render the rich per-year breakdown for the top scenarios (issue #239).
 
         Surfaces every YearResult field, grouped by concern (Balances,
@@ -1539,22 +1965,31 @@ class HtmlReport(OutputReport):
         A server-side fallback table (Balances group, #1 scenario) is rendered
         so the report is readable without JS and stays test-friendly.
         """
-        ranked = _sort_results(results)
+        ranked = _sort_results(results, report=report)
         scenarios = []
         for i, r in enumerate(ranked, start=1):
-            yby = r.get('year_by_year') or []
+            row = Fields(r, report=report, where=f'results[{i - 1}]')
+            if not row.has('year_by_year') or not row.raw()['year_by_year']:
+                continue
+            yby = row.raw()['year_by_year']
             if not yby:
                 continue
             # DP#32 (#606): an explicit label='' is a value (the caller chose
             # no label), not absence -- only a genuinely missing key falls
-            # back to the strategy name.
-            label = r.get('label')
-            label = r.get('strategy', f'Scenario {i}') if label is None else label
+            # back to the strategy name (#483: the row's own name, not '?').
+            label = _scenario_label(row)
             scenarios.append({
                 'rank': i,
                 'label': label,
-                'net_benefit': r.get('net_benefit', 0),
+                'net_benefit': row.num('net_benefit'),
                 'year_by_year': yby,
+                # The loud view of the same series (issue #483): every column
+                # this report will show -- server-side table AND the embedded
+                # JS payload -- is read through it before the report renders,
+                # so a series the reader would see as $0 stops the build.
+                'year_fields': [Fields(y, report=report,
+                                       where=f"results[{i - 1}].year_by_year[{j}]")
+                                for j, y in enumerate(yby)],
             })
         if not scenarios:
             return ""
@@ -1573,10 +2008,19 @@ class HtmlReport(OutputReport):
         # Server-side fallback: Balances group for the #1 scenario (works without
         # JS; also keeps the report testable with string/<tr> assertions).
         top = scenarios[0]
+        # Issue #483: validate EVERY column of every embedded series, because
+        # the JS tabs display all four groups and a missing field there would
+        # reach the reader as a $0 cell just as the server-side table would.
+        for scenario in scenarios:
+            for year in scenario['year_fields']:
+                for group_cols in YEAR_GROUPS.values():
+                    for key, _header, _kind in group_cols:
+                        _year_get(year, key)
+        top_years = top['year_fields']
         bal_cols = YEAR_GROUPS['Balances']
         header_cells = "".join(f"<th>{h}</th>" for _, h, _ in bal_cols)
         body_rows = []
-        for yr in top['year_by_year']:
+        for yr in top_years:
             cells = []
             for key, _, kind in bal_cols:
                 cells.append(f"<td>{_fmt_year_value(_year_get(yr, key), kind)}</td>")
@@ -1587,11 +2031,11 @@ class HtmlReport(OutputReport):
         # they are visible on first glance (no JS / no tab click required). The
         # JS tabs above still offer the full interactive exploration. (issue #239)
         sm_section = ""
-        if _is_sm_active(top['year_by_year']):
+        if _is_sm_active(top_years):
             sm_cols = YEAR_GROUPS['Taxes & SM']
             sm_header = "".join(f"<th>{h}</th>" for _, h, _ in sm_cols)
             sm_rows = []
-            for yr in top['year_by_year']:
+            for yr in top_years:
                 cells = "".join(
                     f"<td>{_fmt_year_value(_year_get(yr, key), kind)}</td>"
                     for key, _, kind in sm_cols
@@ -1697,25 +2141,28 @@ class HtmlReport(OutputReport):
     </script>
   </div>"""
 
-    def _render_resp_card(self, resp: List[Dict]) -> str:
+    def _render_resp_card(self, resp: List[Dict], *,
+                          report: str = 'HTML report') -> str:
         if not resp:
             return ""
         rows = []
         for r in resp:
+            row = Fields(r, report=report, where=f"RESP row {r['refi_level']}")
             # Keep RESP row
             rows.append(f'<tr><td>{r["refi_level"]}</td><td>Keep RESP</td><td>${r["keep_net_benefit"]:,.0f}</td><td>—</td><td><span class="tag tag-neutral">Baseline</span></td></tr>')
-            if r.get('eap_net_benefit'):
-                wins = "✅ EAP wins" if r['eap_diff'] > 0 else "❌ Keep RESP"
-                tag_class = "tag-yes" if r['eap_diff'] > 0 else "tag-no"
-                rows.append(f'<tr><td>{r["refi_level"]}</td><td>RESP → EAP</td><td>${r["eap_net_benefit"]:,.0f}</td><td>${r["eap_diff"]:+,.0f}</td><td><span class="tag {tag_class}">{wins}</span></td></tr>')
-            if r.get('collapse_net_benefit'):
-                wins = "Collapse wins" if r['collapse_diff'] > 0 else "Keep RESP"
-                tag_class = "tag-yes" if r['collapse_diff'] > 0 else "tag-no"
-                rows.append(f'<tr><td>{r["refi_level"]}</td><td>RESP ↘ Collapse</td><td>${r["collapse_net_benefit"]:,.0f}</td><td>${r["collapse_diff"]:+,.0f}</td><td><span class="tag {tag_class}">{wins}</span></td></tr>')
-        balance = resp[0].get('resp_balance', 0)
-        contrib = resp[0].get('contributions', 0)
-        clawback = resp[0].get('grant_clawback', 0)
-        earnings = resp[0].get('earnings', 0)
+            if row.has('eap_net_benefit'):
+                wins = "✅ EAP wins" if row.num('eap_diff') > 0 else "❌ Keep RESP"
+                tag_class = "tag-yes" if row.num('eap_diff') > 0 else "tag-no"
+                rows.append(f'<tr><td>{r["refi_level"]}</td><td>RESP → EAP</td><td>${row.num("eap_net_benefit"):,.0f}</td><td>${row.num("eap_diff"):+,.0f}</td><td><span class="tag {tag_class}">{wins}</span></td></tr>')
+            if row.has('collapse_net_benefit'):
+                wins = "Collapse wins" if row.num('collapse_diff') > 0 else "Keep RESP"
+                tag_class = "tag-yes" if row.num('collapse_diff') > 0 else "tag-no"
+                rows.append(f'<tr><td>{r["refi_level"]}</td><td>RESP ↘ Collapse</td><td>${row.num("collapse_net_benefit"):,.0f}</td><td>${row.num("collapse_diff"):+,.0f}</td><td><span class="tag {tag_class}">{wins}</span></td></tr>')
+        head = Fields(resp[0], report=report, where='RESP row 0')
+        balance = head.num('resp_balance')
+        contrib = head.num('contributions')
+        clawback = head.num('grant_clawback')
+        earnings = head.num('earnings')
         return f"""
   <div class="card">
     <h2>📚 RESP Cash-Out Analysis</h2>
@@ -1726,13 +2173,14 @@ class HtmlReport(OutputReport):
     </table>
   </div>"""
 
-    def _render_runway_card(self, results: List[Dict]) -> str:
+    def _render_runway_card(self, results: List[Dict], *,
+                            report: str = 'HTML report') -> str:
         """Issue #758: a runway (months-to-ruin) card per income scenario.
         The number a household wants before signing a mortgage, surfaced
         as a first-class card beside the ranking. The headline is a labelled
         interpolation inside an honest bracket; both travel to the reader."""
         rows_html = []
-        runway_rows = _runway_by_scenario(results)
+        runway_rows = _runway_by_scenario(results, report=report)
         if not runway_rows:
             if any('runway' in r for r in results):
                 return """
@@ -1745,13 +2193,16 @@ class HtmlReport(OutputReport):
             return ""
         for row in runway_rows:
             rw = row['runway']
+            verdict = Fields(rw, report=report, where=f"runway[{row['label']}]")
             runway_txt = _format_runway_inline(rw)
-            stress = rw.get('stress_begins_months')
+            # A null stress date is a stated absence (no shock dated), not month 0.
+            stress = (verdict.num('stress_begins_months')
+                      if verdict.has('stress_begins_months') else None)
             stress_txt = f"~{stress:.0f} mo" if stress is not None else "—"
             caveats = []
-            if rw.get('relies_on_credit_facility'):
+            if verdict.flag('relies_on_credit_facility'):
                 caveats.append("leans on an unsecured credit line (lender can cut it)")
-            if rw.get('drew_registered'):
+            if verdict.flag('drew_registered'):
                 caveats.append("drew RRSP — taxed at the low job-loss-year rate")
             caveat_txt = "; ".join(caveats) if caveats else "—"
             rows_html.append(
@@ -1821,9 +2272,13 @@ class MarkdownReport(OutputReport):
     formatting it as headings and tables rather than forking the logic.
     """
 
+    #: The name this renderer stamps into a missing-field error (issue #483).
+    REPORT_NAME = 'Markdown report'
+
     def render(self) -> str:
-        results = _sort_results(self.results)
-        info = _situation_summary(self.base_cfg)
+        report = self.REPORT_NAME
+        results = _sort_results(self.results, report=report)
+        info = _situation_summary(self.base_cfg, report=report)
 
         parts: List[str] = [f"# {self.title}", ""]
 
@@ -1850,7 +2305,8 @@ class MarkdownReport(OutputReport):
         # Model fidelity (issue #585 / DP#32): units + any active approximations.
         parts.append("## Model Fidelity")
         parts.append("")
-        parts.extend(_md_fidelity_lines(self.base_cfg, _objective_name(results)))
+        parts.extend(_md_fidelity_lines(self.base_cfg,
+                                        _objective_name(results, report=report)))
         parts.append("")
 
         # Equity grants (issue #768): recorded, valued $0 for solvency.
@@ -1867,7 +2323,7 @@ class MarkdownReport(OutputReport):
             parts.append("")
 
         # Best per category
-        cats = _category_bests(results)
+        cats = _category_bests(results, report=report)
         parts.append("## Best Per Category")
         parts.append("")
         parts.append(_md_table(
@@ -1877,7 +2333,7 @@ class MarkdownReport(OutputReport):
         parts.append("")
 
         # Optimal refinance level
-        levels = _optimal_refi_level(results)
+        levels = _optimal_refi_level(results, report=report)
         parts.append("## Optimal Refinance Level")
         parts.append("")
         parts.append(_md_table(
@@ -1895,20 +2351,30 @@ class MarkdownReport(OutputReport):
         parts.append("")
         scenario_rows = []
         for i, r in enumerate(top):
-            label = r.get('label', '?')
-            ltv = r.get('ltv', 0) if isinstance(r.get('ltv'), (int, float)) else 0
-            nb = r.get('net_benefit', 0)
-            lqw = (r.get('future_value', 0) or 0) - (r.get('total_debt', 0) or 0)
-            assets = r.get('future_value', 0) or 0
-            debt = r.get('total_debt', 0) or 0
+            # Issue #483: every cell is read loudly -- a bare absent
+            # net_benefit used to print as a real $0 row.
+            row = Fields(r, report=report, where=f'results[{i}]')
+            label = _scenario_label(row)
+            ltv = row.num('ltv')
+            nb = row.num('net_benefit')
+            assets = row.num('future_value')
+            debt = row.num('total_debt')
+            lqw = assets - debt
             # Issue #707: a bankrupt scenario's net benefit is NOT an achievable
             # retirement — mark it inline (explicit absence test, DP#32) so a
             # reader cannot read the bare number as a conclusion.
-            ds = r.get('drawdown_shortfall')
-            ds = ds if ds is not None else {}
+            shortfall = (row.mapping('drawdown_shortfall')
+                         if row.has('drawdown_shortfall')
+                         else Fields({}, report=report,
+                                     where=f'{row.where}.drawdown_shortfall '
+                                           '[not summarised]'))
             decum = ""
-            if ds.get('exhausted'):
-                decum = f"⛔ EXHAUSTED yr {ds.get('first_shortfall_year')}"
+            if shortfall.has('exhausted') and shortfall.flag('exhausted'):
+                first_year = shortfall.opt_num('first_shortfall_year', absent=0.0, reason=(
+                    'the shortfall verdict names the FIRST year the plan ran out; '
+                    'a row flagged exhausted without one is a defect, and the '
+                    'placeholder makes it visible as yr 0 instead of "None"'))
+                decum = f"⛔ EXHAUSTED yr {first_year:.0f}"
             scenario_rows.append([
                 i + 1, label, f"{ltv:.1%}", f"${nb:,.0f}", f"${lqw:,.0f}",
                 f"${assets:,.0f}", f"${debt:,.0f}", decum,
@@ -1924,14 +2390,15 @@ class MarkdownReport(OutputReport):
         # group mirrors the HTML server-side fallback; the Taxes & SM group is
         # added only when the top scenario actually uses the readvanceable
         # strategy (so a non-SM run shows no empty SM table).
-        yby = _top_year_by_year(results)
+        yby = _top_year_by_year(results, report=report)
         if yby:
-            top_label = results[0].get('label', '?')
+            top_label = _scenario_label(_top_result(results, report=report))
             parts.append(f"## Year-by-Year Breakdown — #1 Scenario: {top_label}")
             parts.append("")
             for group in ('Balances', 'Taxes & SM'):
                 cols = YEAR_GROUPS[group]
-                if group == 'Taxes & SM' and not _is_sm_active(yby):
+                if group == 'Taxes & SM' and not (
+                        _is_sm_active(yby) or _is_wht_active(yby)):
                     continue
                 parts.append(f"### {group}")
                 parts.append("")
@@ -1942,15 +2409,26 @@ class MarkdownReport(OutputReport):
                 ))
                 parts.append("")
 
+        # Issue #488: the best deduction schedule for declared contributions.
+        schedule_lines = _deduction_schedule_lines(results)
+        if schedule_lines:
+            parts.append("## Best RRSP Deduction Schedule")
+            parts.append("")
+            parts.append("```")
+            parts.extend(schedule_lines)
+            parts.append("```")
+            parts.append("")
+
         # RESP cash-out analysis
-        resp = _resp_cashout_comparison(results, self.base_cfg)
+        resp = _resp_cashout_comparison(results, self.base_cfg, report=report)
         if resp:
             parts.append("## RESP Cash-Out Analysis")
             parts.append("")
-            balance = resp[0].get('resp_balance', 0)
-            contrib = resp[0].get('contributions', 0)
-            clawback = resp[0].get('grant_clawback', 0)
-            earnings = resp[0].get('earnings', 0)
+            head = Fields(resp[0], report=report, where='RESP row 0')
+            balance = head.num('resp_balance')
+            contrib = head.num('contributions')
+            clawback = head.num('grant_clawback')
+            earnings = head.num('earnings')
             parts.append(
                 f"RESP Balance: **${balance:,.2f}** | Contributions: "
                 f"**${contrib:,.2f}** | Grants (clawed back): **${clawback:,.2f}** "
@@ -1958,18 +2436,19 @@ class MarkdownReport(OutputReport):
             parts.append("")
             resp_rows = []
             for r in resp:
+                row = Fields(r, report=report, where=f"RESP row {r['refi_level']}")
                 resp_rows.append([r['refi_level'], "Keep RESP",
-                                  f"${r['keep_net_benefit']:,.0f}", "—", "Baseline"])
-                if r.get('eap_net_benefit'):
-                    wins = "✅ EAP wins" if r['eap_diff'] > 0 else "❌ Keep RESP"
+                                  f"${row.num('keep_net_benefit'):,.0f}", "—", "Baseline"])
+                if row.has('eap_net_benefit'):
+                    wins = "✅ EAP wins" if row.num('eap_diff') > 0 else "❌ Keep RESP"
                     resp_rows.append([r['refi_level'], "RESP → EAP",
-                                      f"${r['eap_net_benefit']:,.0f}",
-                                      f"${r['eap_diff']:+,.0f}", wins])
-                if r.get('collapse_net_benefit'):
-                    wins = "Collapse wins" if r['collapse_diff'] > 0 else "Keep RESP"
+                                      f"${row.num('eap_net_benefit'):,.0f}",
+                                      f"${row.num('eap_diff'):+,.0f}", wins])
+                if row.has('collapse_net_benefit'):
+                    wins = "Collapse wins" if row.num('collapse_diff') > 0 else "Keep RESP"
                     resp_rows.append([r['refi_level'], "RESP ↘ Collapse",
-                                      f"${r['collapse_net_benefit']:,.0f}",
-                                      f"${r['collapse_diff']:+,.0f}", wins])
+                                      f"${row.num('collapse_net_benefit'):,.0f}",
+                                      f"${row.num('collapse_diff'):+,.0f}", wins])
             parts.append(_md_table(
                 ["Refi Level", "Strategy", "Net Benefit", "Δ vs Keep", "Verdict"],
                 resp_rows,
@@ -1977,7 +2456,7 @@ class MarkdownReport(OutputReport):
             parts.append("")
 
         # Runway (issue #758): months-to-insolvency after the income shock.
-        runway_rows = _runway_by_scenario(results)
+        runway_rows = _runway_by_scenario(results, report=report)
         if runway_rows:
             parts.append("## Runway — Months to Insolvency After the Income Shock")
             parts.append("")
@@ -1990,13 +2469,16 @@ class MarkdownReport(OutputReport):
             rw_rows = []
             for row in runway_rows:
                 rw = row['runway']
+                verdict = Fields(rw, report=report, where=f"runway[{row['label']}]")
                 runway_txt = _format_runway_inline(rw)
-                stress = rw.get('stress_begins_months')
+                # A null stress date is a stated absence (no shock dated), not month 0.
+                stress = (verdict.num('stress_begins_months')
+                          if verdict.has('stress_begins_months') else None)
                 stress_txt = f"~{stress:.0f} mo" if stress is not None else "—"
                 caveats = []
-                if rw.get('relies_on_credit_facility'):
+                if verdict.flag('relies_on_credit_facility'):
                     caveats.append("leans on an unsecured credit line (lender can cut it)")
-                if rw.get('drew_registered'):
+                if verdict.flag('drew_registered'):
                     caveats.append("drew RRSP — taxed at the low job-loss-year rate")
                 caveat_txt = "; ".join(caveats) if caveats else "—"
                 rw_rows.append([row['label'], runway_txt, stress_txt, caveat_txt])
@@ -2021,7 +2503,7 @@ class MarkdownReport(OutputReport):
         # Per-member savings plan (epic #841 bite 5): each family member's OWN
         # accounts, balances, room, and (for a child savings subject) the
         # per-year contribution its income funds plus any FHSA-first-home plan.
-        plan = _per_member_savings_plan(self.base_cfg)
+        plan = _per_member_savings_plan(self.base_cfg, report=report)
         if plan:
             parts.append("## Per-Member Savings Plan")
             parts.append("")
@@ -2078,14 +2560,17 @@ def write_year_by_year_csv(results: List[Dict], path: str,
     """
     import csv
 
-    ranked = _sort_results(results)
+    ranked = _sort_results(results, report='year-by-year CSV export')
     if not all_scenarios:
         ranked = ranked[:1]
 
-    # Determine the field set from the first available year_by_year row.
+    # Determine the field set from the first available year_by_year row. Issue
+    # #483: presence-tested, never `or []` -- a row that carries NO series (a
+    # score-only run, #1058) contributes no columns, which is different from a
+    # series that exists and is empty.
     field_keys: List[str] = []
     for r in ranked:
-        series = r.get('year_by_year') or []
+        series = r['year_by_year'] if 'year_by_year' in r else []
         if series:
             field_keys = list(series[0].keys())
             break
@@ -2095,11 +2580,16 @@ def write_year_by_year_csv(results: List[Dict], path: str,
         writer = csv.writer(f)
         writer.writerow(['scenario_rank', 'scenario_label'] + field_keys)
         for rank, r in enumerate(ranked, start=1):
-            label = r.get('label', '')
-            for yr in (r.get('year_by_year') or []):
+            # A row the sweep never labelled writes an empty name cell -- the
+            # column is the scenario's name, and an empty one is visible.
+            label = r['label'] if 'label' in r else ''
+            for yr in (r['year_by_year'] if 'year_by_year' in r else []):
                 row = [rank, label]
                 for k in field_keys:
-                    v = yr.get(k, '')
+                    # A key this year row does not carry writes an empty cell:
+                    # the column exists because another row has it. Not a
+                    # fabricated zero -- an empty CSV cell (DP#32).
+                    v = yr[k] if k in yr else ''
                     # Flatten dict fields (e.g. contributions) to a compact string.
                     if isinstance(v, dict):
                         v = ';'.join(f"{kk}={vv}" for kk, vv in v.items())
@@ -2175,8 +2665,15 @@ def _print_refinance_basis(results: List[Dict]) -> None:
     with the numbers (DP#9).
     """
     annotated = any(r.get('refinance_annotated') for r in results)
-    declared_counts = {r.get('refinance_declared_count', 0) for r in results}
-    declared_count = max(declared_counts) if declared_counts else 0
+    # Issue #483: an undeclared refinance option is a REAL 0 declarations (#853
+    # only annotates the rows of a contract that declared some), read as such.
+    declared_counts = {
+        Fields(r, report='refinance basis report', where=f'results[{i}]')
+        .opt_num('refinance_declared_count', absent=0.0, reason=(
+            'a row without the #853 annotation comes from a contract that '
+            'declared no refinance options, so it declared 0 of them'))
+        for i, r in enumerate(results)}
+    declared_count = int(max(declared_counts)) if declared_counts else 0
 
     if annotated and declared_count > 0:
         # Issue #853 / DP#33: the declaration is a LENS on the full sweep, not a
@@ -2261,7 +2758,9 @@ def _print_refinance_refusals(results: List[Dict]) -> None:
         return
     print(f"\n  ⚠️  NOT SCORED — {len(refused)} declared refinance option(s) the engine REFUSED:")
     for r in refused:
-        print(f"      • '{r.get('refinance_label')}' (cash-out ${r.get('cashout', 0):,.0f})")
+        refused = Fields(r, report='refinance refusals report',
+                         where=f"refused option {r.get('refinance_label')}")
+        print(f"      • '{r.get('refinance_label')}' (cash-out ${refused.num('cashout'):,.0f})")
         print(f"        {r.get('refinance_refusal')}")
     print(f"      These options are ABSENT from the tables above — do not read their absence as a")
     print(f"      poor ranking; the charge cannot support them at all (#891/#664).")
@@ -2287,18 +2786,22 @@ def _print_ltv_exploration(results: List[Dict]) -> None:
     print(f"  {'LTV':>5s}  {'Cash-out':>10s}  {'Strategy':<40s}  {'Net Benefit':>12s}  {'Total Debt':>12s}  {'TFSA':>10s}  {'RRSP':>10s}")
     print(f"  {'-' * 100}")
     
-    ltvs = sorted(set(r.get('ltv', 0) for r in results))
+    report = 'LTV exploration report'
+    viewed = [Fields(r, report=report, where=f'results[{i}]')
+              for i, r in enumerate(results)]
+    ltvs = sorted({f.num('ltv') for f in viewed})
     for ltv in ltvs:
-        ltv_rows = [r for r in results if r.get('ltv') == ltv]
-        best = max(ltv_rows, key=lambda r: r.get('net_benefit', 0))
-        cash = best.get('cashout', 0)
-        strategy_name = best.get('strategy', '?')
-        if best.get('deduct_later'):
+        ltv_pairs = [(r, f) for r, f in zip(results, viewed) if f.num('ltv') == ltv]
+        ltv_rows = [r for r, _f in ltv_pairs]
+        best, bf = max(ltv_pairs, key=lambda t: t[1].num('net_benefit'))
+        cash = bf.num('cashout')
+        strategy_name = bf.text('strategy')
+        if bf.flag('deduct_later'):
             strategy_name += ' 📋'
-        net = best.get('net_benefit', 0)
-        debt = best.get('total_debt', 0)
-        tfsa = best.get('TFSA', 0)
-        rrsp = best.get('RRSP', 0)
+        net = bf.num('net_benefit')
+        debt = bf.num('total_debt')
+        tfsa = bf.num('TFSA')
+        rrsp = bf.num('RRSP')
         # Issue #853 / DP#33: mark the rungs the household declared with ★ so the
         # declaration is a visible lens on the full curve, not a hidden filter.
         marker = ''
@@ -2313,12 +2816,12 @@ def _print_ltv_exploration(results: List[Dict]) -> None:
     print(f"  {'Strategy':<40s}  {'Avg Net':>10s}  {'Max Net':>10s}")
     print(f"  {'-' * 65}")
     
-    strategies = sorted(set(r.get('strategy', '?') for r in results))
+    strategies = sorted({f.text('strategy') for f in viewed})
     strat_data = []
     for s in strategies:
-        s_rows = [r for r in results if r.get('strategy') == s]
-        avg_net = sum(r.get('net_benefit', 0) for r in s_rows) / len(s_rows) if s_rows else 0
-        max_net = max(r.get('net_benefit', 0) for r in s_rows) if s_rows else 0
+        nets = [f.num('net_benefit') for f in viewed if f.text('strategy') == s]
+        avg_net = sum(nets) / len(nets) if nets else 0.0
+        max_net = max(nets) if nets else 0.0
         strat_data.append((s, avg_net, max_net))
     
     strat_data.sort(key=lambda x: x[1], reverse=True)
@@ -2363,8 +2866,13 @@ def winners_by_income_scenario(results: List[Dict]) -> List[Dict]:
     base_strategy = None
     for sid in scenario_ids:
         rows = [r for r in results if r['income_scenario_id'] == sid]
-        best = max(rows, key=lambda r: r.get('net_benefit', 0))
-        strategy = best.get('strategy', '?')
+        best = max(rows, key=lambda r: Fields(
+            r, report='income-scenario report',
+            where=f"income scenario {r.get('income_scenario_id')}"
+        ).num('net_benefit'))
+        best_fields = Fields(best, report='income-scenario report',
+                             where=f'income scenario {sid}')
+        strategy = best_fields.text('strategy')
         if base_strategy is None:
             base_strategy = strategy
         # DP#32: an explicit default, never `or {}` -- a row that carries no
@@ -2375,8 +2883,8 @@ def winners_by_income_scenario(results: List[Dict]) -> List[Dict]:
             'id': sid,
             'label': rows[0]['income_scenario_label'],
             'strategy': strategy,
-            'deduct_later': best.get('deduct_later', False),
-            'net_benefit': best.get('net_benefit', 0),
+            'deduct_later': best_fields.flag('deduct_later'),
+            'net_benefit': best_fields.num('net_benefit'),
             'changed_from_base': strategy != base_strategy,
             'ruined': bool(solvency.get('ruined', False)),
             'solvency': solvency,
@@ -2500,7 +3008,12 @@ def winners_by_structure_scenario(results: List[Dict]) -> List[Dict]:
         rows = [r for r in results
                 if structure_basis_id(r) == bid
                 and r['structure_id'] == sid and r['income_scenario_id'] == iid]
-        best = max(rows, key=lambda r: r.get('net_benefit', 0))
+        best = max(rows, key=lambda r: Fields(
+            r, report='structure ranking',
+            where=f"structure {r['structure_id']} / scenario {r['income_scenario_id']}"
+        ).num('net_benefit'))
+        best_fields = Fields(best, report='structure ranking',
+                             where=f'structure {sid} / scenario {iid}')
         # DP#32: an explicit default, never `or {}` -- see
         # winners_by_income_scenario's identical comment.
         solvency = best.get('solvency', {})
@@ -2515,12 +3028,15 @@ def winners_by_structure_scenario(results: List[Dict]) -> List[Dict]:
             'structure_label': rows[0]['structure_label'],
             'income_scenario_id': iid,
             'income_scenario_label': rows[0]['income_scenario_label'],
-            'strategy': best.get('strategy', '?'),
-            'deduct_later': best.get('deduct_later', False),
+            'strategy': best_fields.text('strategy'),
+            'deduct_later': best_fields.flag('deduct_later'),
             # issue #735: which draw fraction won for THIS structure -- the
             # question "keep this structure's line undrawn, or draw it?" is
-            # answered per-structure, not assumed away.
-            'draw_fraction': best.get('draw_fraction', 0.0),
+            # answered per-structure, not assumed away. A row that predates
+            # #735 swept no draw, which is a real 0% (issue #483).
+            'draw_fraction': best_fields.opt_num('draw_fraction', absent=0.0, reason=(
+                'a structure row from before #735 swept no draw fraction, so '
+                'nothing of its line was drawn -- a real 0%, not a missing one')),
             # issue #1075: the 3-tranche sweep point that won for THIS
             # structure -- the optimal {house, investment, line} split, read
             # off the row that produced it (None for a share-form structure)
@@ -2529,7 +3045,7 @@ def winners_by_structure_scenario(results: List[Dict]) -> List[Dict]:
             'cash_back_amount': best.get('structure_cash_back_amount'),
             'cash_back_threshold': best.get('structure_cash_back_threshold'),
             'cash_back_credited': best.get('structure_cash_back_credited'),
-            'net_benefit': best.get('net_benefit', 0),
+            'net_benefit': best_fields.num('net_benefit'),
             'ruined': bool(solvency.get('ruined', False)),
             'solvency': solvency,
             # Issue #707: decumulation shortfall beside the solvency verdict.
@@ -2572,7 +3088,10 @@ def structure_ranking_by_income_scenario(winners: List[Dict]) -> Dict[str, List[
     for w in winners:
         by_income.setdefault(w['income_scenario_id'], []).append(w)
     for iid in by_income:
-        by_income[iid].sort(key=lambda w: w.get('net_benefit', 0), reverse=True)
+        by_income[iid].sort(
+            key=lambda w: Fields(w, report='structure ranking',
+                                 where=f"structure ranking {w['structure_id']}"
+            ).num('net_benefit'), reverse=True)
     return by_income
 
 
@@ -2807,7 +3326,7 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
         for i, w in enumerate(rows):
             strategy_name = w['strategy'] + (' 📋' if w['deduct_later'] else '')
             if w['structure_id'] in structures_with_a_line:
-                strategy_name += f" (draw {w.get('draw_fraction', 0.0):.0%})"
+                strategy_name += f" (draw {w['draw_fraction']:.0%})"
             runway_txt = _format_runway_inline(w.get('runway', {}))
             if w['ruined']:
                 ruin_year = w['solvency'].get('first_ruin_year')
@@ -2901,15 +3420,19 @@ def winners_by_property_funding(results: List[Dict]) -> List[Dict]:
     winners = []
     for fid in seen:
         rows = [r for r in results if r['property_funding_id'] == fid]
-        best = max(rows, key=lambda r: r.get(
-            'objective_score', r.get('net_benefit', 0)))
+        best = max(rows, key=lambda row: _rank_score(
+            row, report='property-funding ranking',
+            where=f'funding {fid}'))
+        best_fields = Fields(best, report='property-funding ranking',
+                             where=f'funding {fid}')
         winners.append({
             'id': fid,
             'label': rows[0]['property_funding_label'],
-            'strategy': best.get('strategy', '?'),
-            'net_benefit': best.get('net_benefit', 0),
-            'objective_score': best.get(
-                'objective_score', best.get('net_benefit', 0)),
+            'strategy': best_fields.text('strategy'),
+            'net_benefit': best_fields.num('net_benefit'),
+            'objective_score': (best_fields.num('objective_score')
+                                if best_fields.has('objective_score')
+                                else best_fields.num('net_benefit')),
         })
     return winners
 
@@ -2955,16 +3478,19 @@ def winners_by_borrow_to_invest(results: List[Dict]) -> List[Dict]:
     winners = []
     for bid in seen:
         rows = [r for r in results if r['borrow_to_invest_id'] == bid]
-        best = max(rows, key=lambda r: r.get(
-            'objective_score', r.get('net_benefit', 0)))
+        best = max(rows, key=lambda row: _rank_score(
+            row, report='borrow-to-invest ranking', where=f'draw {bid}'))
+        best_fields = Fields(best, report='borrow-to-invest ranking',
+                             where=f'draw {bid}')
         winners.append({
             'id': bid,
             'label': rows[0]['borrow_to_invest_label'],
             'amount': rows[0]['borrow_to_invest_amount'],
-            'strategy': best.get('strategy', '?'),
-            'net_benefit': best.get('net_benefit', 0),
-            'objective_score': best.get(
-                'objective_score', best.get('net_benefit', 0)),
+            'strategy': best_fields.text('strategy'),
+            'net_benefit': best_fields.num('net_benefit'),
+            'objective_score': (best_fields.num('objective_score')
+                                if best_fields.has('objective_score')
+                                else best_fields.num('net_benefit')),
         })
     return winners
 
@@ -2992,12 +3518,38 @@ def _print_borrow_to_invest_report(results: List[Dict]) -> None:
     print(f"  {'-'*92}")
     for i, w in enumerate(winners):
         amt = f"${w['amount']/1000:.0f}k" if w['amount'] else '—'
-        score = w.get('objective_score', w.get('net_benefit', 0))
+        scored = Fields(w, report='borrow-to-invest ranking',
+                        where=f'draw {w["label"]}')
+        score = (scored.num('objective_score')
+                 if scored.has('objective_score') else scored.num('net_benefit'))
         print(f"  {i+1:<3} {w['label']:<36} {amt:>10} {w['strategy']:<28} "
               f"{score:>12,.0f}")
     print(f"\n  The objective-winner is row 1. The no-draw baseline (—) is the")
     print(f"  frame of reference every draw is read against (DP#33); each draw")
     print(f"  amount is a real re-optimisation, not a restated input (DP#22).")
+
+
+def _deduction_schedule_lines(results: List[Dict]) -> List[str]:
+    """Issue #488: the best RRSP deduction schedule of the #1 scenario, as the
+    text lines every surface prints (one spelling, DP#9). ``[]`` when the
+    household declared no one-off RRSP contribution (the row carries no
+    ``deduction_schedule`` key)."""
+    from deduction_schedule import render_deduction_schedule
+    ranked = _sort_results(results)
+    if not ranked or 'deduction_schedule' not in ranked[0]:
+        return []
+    label = ranked[0].get('label', ranked[0].get('strategy', '?'))
+    lines = render_deduction_schedule(ranked[0]['deduction_schedule'])
+    return [lines[0], f"  (#1 scenario: {label})"] + lines[1:]
+
+
+def _print_deduction_schedule_report(results: List[Dict]) -> None:
+    """Issue #488: print the best deduction schedule on the CLI."""
+    lines = _deduction_schedule_lines(results)
+    if lines:
+        print()
+        for line in lines:
+            print(line)
 
 
 def _print_decumulation_shortfall_report(results: List[Dict], cfg: Dict) -> None:
@@ -3072,8 +3624,10 @@ def _print_decumulation_shortfall_report(results: List[Dict], cfg: Dict) -> None
         if s.get('exhausted'):
             yr = s.get('first_shortfall_year')
             yr_txt = f"year {yr}" if yr else "?"
-            print(f"  {label:<40} {yr_txt:>15} ${s.get('first_shortfall_gap', 0):>11,.0f} "
-                  f"{s.get('shortfall_years', 0):>15} ${s.get('total_unmet', 0):>14,.0f}")
+            gap = Fields(s, report='decumulation shortfall report',
+                         where=f'shortfall of {label}')
+            print(f"  {label:<40} {yr_txt:>15} ${gap.num('first_shortfall_gap'):>11,.0f} "
+                  f"{int(gap.num('shortfall_years')):>15} ${gap.num('total_unmet'):>14,.0f}")
     print()
 
 
@@ -3091,7 +3645,9 @@ def _objective_name_for_results(results: List[Dict]) -> Optional[str]:
     """
     if not results:
         return None
-    best = max(results, key=lambda r: r.get('net_benefit', 0))
+    best = max(results, key=lambda r: Fields(
+        r, report='console report',
+        where=f"result {r.get('label')}").num('net_benefit'))
     # Explicit: `.get()` already returns None when absent; no `or None`
     # (DP#32 -- a present falsy objective name would be clobbered by `or`).
     return best.get('objective_name')
@@ -3131,24 +3687,26 @@ def _print_solvency_report(winners: List[Dict]) -> None:
 
     for w in engaged:
         s = w['solvency']
-        runway = f"{s.get('runway_months_at_start', 0.0):.1f} mo"
+        verdict = Fields(s, report='solvency report', where=f"scenario {w['label']}")
+        runway = f"{verdict.num('runway_months_at_start'):.1f} mo"
         first = s.get('first_shortfall_year')
         first_txt = f"year {first}" if first else "none"
         ruin_year = s.get('first_ruin_year')
         ruin_txt = f"year {ruin_year}" if ruin_year else "no"
-        tax = s.get('forced_liquidation_tax', 0.0)
-        loss = s.get('forced_liquidation_realized_loss', 0.0)
+        tax = verdict.num('forced_liquidation_tax')
+        loss = verdict.num('forced_liquidation_realized_loss')
         print(f"  {w['label']:<28} {runway:>10} {first_txt:>15} {ruin_txt:>10} "
               f"${tax:>16,.0f} ${loss:>14,.0f}")
 
     for w in engaged:
         s = w['solvency']
+        verdict = Fields(s, report='solvency report', where=f"scenario {w['label']}")
         if not s.get('first_shortfall_year'):
             continue
         print(f"\n  ── '{w['label']}' -- what the household was FORCED TO SELL ──")
-        print(f"     Shortfall years: {s.get('shortfall_years', 0)}"
+        print(f"     Shortfall years: {int(verdict.num('shortfall_years'))}"
               f"   |   Declared reserve at start: "
-              f"{s.get('runway_months_at_start', 0.0):.1f} months of essential outflows")
+              f"{verdict.num('runway_months_at_start'):.1f} months of essential outflows")
         by_source = s.get('forced_liquidation_gross_by_source', {})
         if by_source:
             # Printed in WATERFALL ORDER (the order actually drawn), because the
@@ -3160,8 +3718,8 @@ def _print_solvency_report(winners: List[Dict]) -> None:
                     print(f"       {label:<36} ${by_source[src]:>14,.0f} (gross drawn)")
         else:
             print(f"       (nothing left to sell -- every source was already empty)")
-        if s.get('uncovered_shortfall', 0.0) > 0:
-            print(f"     ⛔ UNCOVERED SHORTFALL: ${s['uncovered_shortfall']:,.0f} -- the waterfall "
+        if verdict.num('uncovered_shortfall') > 0:
+            print(f"     ⛔ UNCOVERED SHORTFALL: ${verdict.num('uncovered_shortfall'):,.0f} -- the waterfall "
                   f"exhausted EVERY source and the household is still short.")
         if s.get('credit_facility_unrepresentable'):
             # Issue #689. An honest understatement beats a silent one.

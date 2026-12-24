@@ -18,7 +18,8 @@ Usage:
     
     opt = MonteCarloOptimizer(
         base_config, 
-        return_model=StochasticReturn(mean=0.07, sigma=0.15, seed=42),
+        return_model=StochasticReturn(mean=0.07, sigma=0.15, seed=42,
+                                      n_years=50),
         n_simulations=500,
         seed_base=42,
     )
@@ -37,7 +38,7 @@ from simulation import SimulationConfig, YearResult
 from simulation_state import (
     SimState, simulate_year_pure,
 )
-from return_model import ReturnModel, StochasticReturn, FixedReturn, build_return_model
+from return_model import ReturnModel, StochasticReturn, FixedReturn
 from objective import ObjectiveFunction, MAX_NET_BENEFIT, objective_cfg
 from strategy import AllocationStrategy
 from jurisdiction_providers import get_provider
@@ -120,8 +121,10 @@ class MonteCarloOptimizer(Optimizer):
                             # DP#23: each simulation gets a unique, reproducible seed
                             sim_seed = self.seed_base + sim_idx
                             sim_return = StochasticReturn(
-                                mean=self.return_model.mean if hasattr(self.return_model, 'mean') else 0.07,
-                                sigma=self.return_model.sigma if hasattr(self.return_model, 'sigma') else 0.15,
+                                # Only a stochastic model declares these; any
+                                # other type is sampled at 7% and 15% (#608).
+                                mean=0.07 if self.return_model.mean is None else self.return_model.mean,
+                                sigma=0.15 if self.return_model.sigma is None else self.return_model.sigma,
                                 seed=sim_seed,
                                 n_years=self.base_config.projection_years + 1,
                             )

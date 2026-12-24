@@ -14,8 +14,8 @@ one). They are now::
 
 keyed by the stable entity id from #699, canonical adult order (primary first).
 Same seam pattern as the RRSP (Step 2) / TFSA (Step 3) stores. Slot 0 drives the
-still-single-slot compute; a SECOND adult's FHSA (slot 1) COMPOUNDS via the
-writeback growth pass (the acceptance point of #704). Per-adult FHSA
+still-single-slot compute; a SECOND adult's FHSA (slot 1) COMPOUNDS in the
+``fhsa`` rule (the acceptance point of #704). Per-adult FHSA
 contribution/room allocation and LIRA/LIF 2-owner conversion mechanics are the
 tracked Step 4 follow-up -- opening balances and growth are proven here.
 
@@ -96,8 +96,8 @@ def test_absent_fhsa_slot_reads_as_an_empty_account():
 
 def test_two_adult_fhsas_compound_independently_over_one_year():
     """A previously-refused two-FHSA household now loads, and each adult's FHSA
-    grows in its OWN slot at the investment return -- slot 1 (spouse) via the
-    writeback growth pass, slot 0 (primary) via the compute. Different opening
+    grows in its OWN slot at the investment return -- both in the
+    ``fhsa`` rule. Different opening
     balances -> different post-year balances (no blending into one pot)."""
     sim = _sim(_dual_fhsa())
     sim.run()

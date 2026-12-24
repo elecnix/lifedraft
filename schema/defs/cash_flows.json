@@ -52,6 +52,37 @@
 
     },
 
+    "registered_contribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "contributor", "account", "date", "amount", "source"],
+      "$comment": "Issues #488/#549. One dated, one-off amount routed to a declared investment account or repaid against an eligible liability -- the same declared amount can therefore be compared across RRSP, spousal RRSP, TFSA, RESP, non-registered and loan principal. `source` is required and explicit: savings is carved out of the year's savings flow exactly once; external is a matching cash inflow from outside the modelled cash flow. The adapter refuses (DP#32) an account kind or liability it cannot book, a contributor who cannot fund that destination, a date before as_of or after the horizon, an inapplicable deduction election, and an ambiguous RESP beneficiary.",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "Stable identifier for this contribution." },
+        "contributor": { "$ref": "#/$defs/person_id", "description": "The person who pays the contribution and, for an RRSP, claims its deduction. For an rrsp or tfsa it is the account owner; for a spousal_rrsp it is the OTHER spouse (the account owner is the annuitant). For a joint non_registered or RESP account it must name one of the account's owners/subscribers." },
+        "account": { "$ref": "#/$defs/account_id", "description": "The declared account the amount goes into, or the id of a liability whose principal is repaid. Account kinds: rrsp and spousal_rrsp are deductible, tfsa and non_registered are not, and resp requires `beneficiary` so the contribution is not split across siblings." },
+        "date": { "$ref": "#/$defs/date", "description": "The date the amount is applied (DP#1). Must be on or after as_of -- an amount already paid is in the account's or liability's opening balance -- and within the horizon." },
+        "amount": { "$ref": "#/$defs/money", "description": "The contributed or repaid amount, in dollars. It is booked against the destination's room/balance ahead of the savings flow; an amount above available RRSP/TFSA room, the RESP lifetime limit, or the loan principal is refused, never silently clamped." },
+        "source": { "type": "string", "enum": ["savings", "external"], "description": "How this arm is funded. savings: the amount is carved out of the year's savings allocation exactly once, with no matching external inflow (the same money-conserving carve decisions.loan_prepayments[].source=savings uses). external: the amount arrives from outside the modelled cash flow and is booked as a matching inflow, as #488 did. A loan repayment must use savings: the engine has no external-cash loan-repayment path. Required, never inferred, so one comparison cannot mix funding semantics (issue #549)." },
+        "beneficiary": { "$ref": "#/$defs/person_id", "description": "Required for a RESP contribution and refused for every other destination: the child whose RESP this amount funds. It reaches that beneficiary's grant calculation instead of being split across every RESP child. Opening RESP history remains on the engine's existing pooled split." },
+        "deduction_timing": { "type": "string", "enum": ["contribution_year", "deferred", "scheduled"], "description": "Required for an rrsp or spousal_rrsp contribution and refused for a tfsa (no deduction exists). contribution_year: the deduction is claimed from the contribution's tax year on, under the household's deduction policy. deferred: the deduction is deliberately not claimed until the tax year of deduct_from; it is carried until then (ITA s.146(5), Schedule 7), never lost. scheduled: the household fixed the amount claimed in each tax year (deduction_schedule); the engine claims exactly each slice in its year, whatever its own deduction policy (issue #495)." },
+        "deduct_from": { "$ref": "#/$defs/date", "description": "Required exactly when deduction_timing is deferred: the first tax year (this date's calendar year) in which the deduction may be claimed. Must be in a later calendar year than the contribution." },
+        "deduction_schedule": { "type": "array", "minItems": 1, "description": "Required exactly when deduction_timing is scheduled: the amount of this contribution's deduction claimed in each tax year. The amounts must sum to amount; each year is the contribution's calendar year or later, within the horizon, and listed once. A schedule that leaves part unassigned or over-assigns is refused, never topped up or trimmed (issue #495, DP#32).",
+          "items": { "type": "object", "additionalProperties": false, "required": ["year", "amount"],
+            "properties": {
+              "year": { "type": "integer", "description": "The tax year this slice is claimed in." },
+              "amount": { "$ref": "#/$defs/money", "description": "The amount claimed that year, in dollars." } } } }
+      },
+      "allOf": [
+        { "if": { "properties": { "deduction_timing": { "const": "deferred" } }, "required": ["deduction_timing"] },
+          "then": { "required": ["deduct_from"] },
+          "else": { "not": { "required": ["deduct_from"] } } },
+        { "if": { "properties": { "deduction_timing": { "const": "scheduled" } }, "required": ["deduction_timing"] },
+          "then": { "required": ["deduction_schedule"] },
+          "else": { "not": { "required": ["deduction_schedule"] } } }
+      ]
+    },
+
     "cash_flow": {
       "type": "object",
       "additionalProperties": false,

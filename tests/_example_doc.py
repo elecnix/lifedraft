@@ -106,4 +106,8 @@ def minimal_example() -> Dict:
     for liab in doc.get("liabilities", []):
         liab.pop("cash_back", None)
         liab.pop("cash_back_total", None)
+        # Issue #113: the example illustrates a closed mortgage's prepayment
+        # privileges for the schema-reachability guard. A test that prices
+        # prepayments adds the block back explicitly.
+        liab.pop("prepayment_privileges", None)
     return doc

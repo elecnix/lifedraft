@@ -12,9 +12,8 @@ Split out of ``simulation_rules.py``; the rule body is unchanged.
 
 from __future__ import annotations
 
-from tax_data import default_tax_provider
-
 from rule_registry import RuleContext, YearWorkingState, rule
+from tax_data import default_tax_provider
 
 
 @rule('amt')
@@ -93,13 +92,15 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """
     realized_gain = (ws.drawdown_realized_capital_gain
                     + ws.solvency_realized_gain
-                    + ws.heloc_servicing_realized_gain)
+                    + ws.heloc_servicing_realized_gain
+                    + ws.loan_prepayment_realized_gain)
     # Fast no-op: with no realized gain AND no minimum-tax credit carried in,
     # neither a new minimum-tax assessment nor a recovery is possible (a year
     # with no gain has AMTI == regular taxable income, so the minimum cannot
     # exceed regular tax; with no opening credit there is nothing to recover).
     # The golden household hits this every one of its 46 years (DP#32).
     if realized_gain <= 0 and ws.sm_interest_deduction <= 0 \
+            and ws.federal_non_capital_loss_deducted <= 0 \
             and not ctx.amt_credit_opening and not ctx.qc_imr_credit_opening:
         return False
 
@@ -112,8 +113,11 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         return False
 
     from countries.canada.amt import (
-        AMTParameters, total_tax_with_amt, carry_forward_amt_credit,
-        QuebecIMRParameters, compute_quebec_imr,
+        AMTParameters,
+        QuebecIMRParameters,
+        carry_forward_amt_credit,
+        compute_quebec_imr,
+        total_tax_with_amt,
     )
     from countries.canada.tax_calc import (
         compute_non_refundable_credits,
@@ -133,8 +137,9 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # so their (still-populated) pre-retirement grown income is excluded -- else
     # a retiree realizing a large gain would have regular tax computed as if the
     # salary were still coming in, wrongly suppressing the very AMT the gain owes.
-    # The taxable (50%-included) slice of the realized gain already lives inside
-    # drawdown_taxable (#754), so it is NOT re-added.
+    # The taxable (50%-included) slice of the drawdown's realized gain already
+    # lives inside drawdown_taxable (#754), so it is NOT re-added. The HELOC
+    # servicing sale and the loan prepayment sale (#513) publish theirs apart.
     employment_income = 0.0
     if not ctx.primary_retired:
         employment_income += ctx.primary_income_pre
@@ -144,6 +149,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         employment_income
         + ws.drawdown_taxable
         + ws.heloc_servicing_taxable
+        + ws.loan_prepayment_taxable
         + ws.lif_withdrawal
         + ws.cpp_income
         + ws.oas_income
@@ -157,6 +163,18 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # hardcoded 0.5 that diverges silently if the input declares otherwise.
     inclusion = ctx.config.capital_gains_inclusion
     taxable_capital_gains = inclusion * realized_gain
+
+    # Issue #570: an s.111(1)(a) non-capital-loss carryover is a DEDUCTION from
+    # regular taxable income, not merely a preference-item add-back. Remove only
+    # the loss dollars the income can actually absorb, then hand that SAME
+    # clamped amount to the AMT helper, which adds back the statutory half
+    # (s.127.52(1)(i)). Leaving the full loss in the AMT argument would add back
+    # half of dollars that never reduced income.
+    _pre_loss_taxable_income = taxable_income
+    _loss_deducted = min(
+        max(0.0, ws.federal_non_capital_loss_deducted),
+        _pre_loss_taxable_income)
+    taxable_income = _pre_loss_taxable_income - _loss_deducted
 
     # Regular FEDERAL tax after the Quebec abatement and federal non-refundable
     # credits -- the figure the minimum amount is measured against (CRA T691).
@@ -188,6 +206,11 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # computed as if the deduction never happened. 0.0 for a household
         # with no traced borrowing (the golden path) -> unchanged (DP#32).
         carrying_charges=ws.sm_interest_deduction,
+        # Issue #570: s.111(1)(a) non-capital-loss carryovers deducted this
+        # year are only HALF added back to the AMT base (s.127.52(1)(i)).
+        # Omitting them would compute a minimum tax as if the prior-year loss
+        # had never been deducted. 0.0 for a household with no such loss.
+        non_capital_loss_deducted=_loss_deducted,
         nonrefundable_credits=nr_credits,
         params=AMTParameters.for_year(year, provider),
     )
@@ -197,13 +220,13 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     # ── Federal 7-year carry-forward (ITA s.120.2, #747) ──
     # Recover a carried credit in a year regular tax exceeds the minimum amount,
-    # up to that excess; book this year's own surcharge as a fresh 7-year credit.
+    # up to that excess. This year's own surcharge is booked as a credit
+    # further down, once it is known how much of it was paid (#609).
     fed_room = max(0.0, federal_after_credits - tax['minimum_amount'])
-    fed_recovered, fed_closing = carry_forward_amt_credit(
-        ctx.amt_credit_opening, year, surcharge, fed_room,
+    fed_recovered, _ = carry_forward_amt_credit(
+        ctx.amt_credit_opening, year, 0.0, fed_room,
     )
     ws.amt_credit_recovered = fed_recovered
-    ws.amt_credit_closing = tuple(fed_closing)
 
     # ── Quebec impôt minimum de remplacement (TP-776.42, #747) ──
     # A separate provincial minimum tax (19%, own exemption), measured against
@@ -214,7 +237,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # them -- a conservative overstatement of the QC layer, never a fabrication.
     qc_surcharge = 0.0
     qc_recovered = 0.0
-    qc_closing = tuple(ctx.qc_imr_credit_opening)
+    qc_room = 0.0
     if province in ('quebec', 'qc'):
         regular_qc = quebec_tax(taxable_income, year, provider)
         imr = compute_quebec_imr(
@@ -224,13 +247,11 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         )
         qc_surcharge = imr['imr_surcharge']
         qc_room = max(0.0, regular_qc - imr['imr_minimum'])
-        qc_recovered, qc_closing_list = carry_forward_amt_credit(
-            ctx.qc_imr_credit_opening, year, qc_surcharge, qc_room,
+        qc_recovered, _ = carry_forward_amt_credit(
+            ctx.qc_imr_credit_opening, year, 0.0, qc_room,
         )
-        qc_closing = tuple(qc_closing_list)
     ws.qc_imr_surcharge = qc_surcharge
     ws.qc_imr_credit_recovered = qc_recovered
-    ws.qc_imr_credit_closing = qc_closing
 
     # ── Net cash effect on the non-registered pot ──
     # New minimum-tax surcharges (federal + QC) are charged to the non-reg pot
@@ -263,5 +284,19 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         refund = -net_charge
         ws.new_nonreg_bal += refund
         ws.new_nonreg_acb += refund
+
+    # ── Credits carried out ──
+    # Only tax that was paid comes back later (#609). Credits recovered this
+    # year count as payment. One charge covers both taxes, so when it is paid
+    # in part, each tax's credit is its surcharge times the share paid.
+    paid_share = 1.0 if not ws.amt_unfunded else 1.0 - ws.amt_unfunded / new_charge
+    ws.amt_credit_closing = tuple(carry_forward_amt_credit(
+        ctx.amt_credit_opening, year, surcharge * paid_share, fed_room,
+    )[1])
+    ws.qc_imr_credit_closing = (
+        tuple(carry_forward_amt_credit(
+            ctx.qc_imr_credit_opening, year, qc_surcharge * paid_share, qc_room,
+        )[1])
+        if province in ('quebec', 'qc') else tuple(ctx.qc_imr_credit_opening))
 
     return surcharge > 0 or qc_surcharge > 0 or recovered > 0

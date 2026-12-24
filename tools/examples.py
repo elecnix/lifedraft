@@ -270,16 +270,23 @@ SIMULATE_DECISIONS = {
     "mortgage": "empty_options",
     "objective": "absent",
     "superficial_loss": "absent",
+    # Issue #516: a declared disability becomes dated income segments in the
+    # adapter, so a single run projects it.
+    "disability": "consumed",
+    # Issue #513: a declared prepayment reduces its target's principal in the
+    # fold, so a single run reads it.
+    "loan_prepayments": "consumed",
 }
 # Every property of schema/defs/decisions.json $defs.mortgage_decisions (a
 # test enforces the equality).
 MORTGAGE_OPTION_KEYS = ("refinance_options", "renewal_options", "structure_options")
-# Root-required ``sensitivity`` is an optimizer sweep (sweep.py) and overlay
-# presets (--overlay); a single run reads neither. Measured for #319 on the
-# single-run example: the seed's full presets+sweeps vs {} gave the identical
-# terminal total_assets (7149906.735427627 both). Both must be {} so a
+# Root-required ``sensitivity`` is an optimizer sweep (sweep.py), an optimizer
+# GRID (sweep.py, #526) and overlay presets (--overlay); a single run reads
+# none. Measured for #319 on the single-run example: the seed's full
+# presets+sweeps vs {} gave the identical
+# terminal total_assets (7149906.735427627 both). All must be {} so a
 # document cannot look like it sweeps something it does not.
-SIMULATE_SENSITIVITY_KEYS = ("presets", "sweeps")
+SIMULATE_SENSITIVITY_KEYS = ("presets", "sweeps", "grids")
 # Sweeps declared OUTSIDE decisions: a property purchase's funding_options
 # (#1011, schema/defs/properties.json) is ranked by the optimizer.
 SIMULATE_REFUSED_ANYWHERE = ("funding_options",)
@@ -753,10 +760,13 @@ def simulate_input_problems(doc: object) -> list[str]:
                     f"sensitivity.{key} is not classified for simulate mode; "
                     f"{_SWEEP_HINT}"
                 )
-            elif sensitivity[key] != {}:
+            # "Empty" is the requirement, whatever the block's SHAPE: `presets`
+            # and `sweeps` are objects, `grids` (#526) is an array, so an equality
+            # against `{}` would accuse a correctly empty `"grids": []`.
+            elif sensitivity[key]:
                 problems.append(
-                    f"sensitivity.{key} must be {{}} in simulate mode (a single run "
-                    f"reads no sweep or overlay preset); {_SWEEP_HINT}"
+                    f"sensitivity.{key} must be empty in simulate mode (a single "
+                    f"run reads no sweep, grid or overlay preset); {_SWEEP_HINT}"
                 )
     refused: list[str] = []
     _refused_anywhere({k: v for k, v in doc.items() if k != "decisions"}, "", refused)

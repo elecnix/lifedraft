@@ -28,7 +28,7 @@ import math
 import os
 import sys
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 from itertools import product
@@ -40,13 +40,38 @@ from scenario_discovery import discover_anchors
 # has ZERO runtime imports from tax_calculator / strategy / simulation_config.
 # Importing simulation_deps configures the injection point at import time.
 import simulation_deps  # noqa: F401  (import side-effect: configures scenario_discovery)
-from config_access import has_readvanceable_facility
+from config_access import declared_mean_return, has_readvanceable_facility
 from scenario_overlay import ScenarioOverlay, build_overlay_config, refinance_amortization_fallback
 from simulation_config import SimulationConfig
 from year_result import YearResult
 from optimize import evaluate_strategy_with_simulation
 from countries.canada.resp_rules import RESPCalculator
 from tax_calculator import marginal_rate
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """The plan behind a result row: what ``evaluate_overlay`` was given.
+
+    A row carries it as ``row['candidate']``, so a test of the plan starts from
+    the plan itself and changes one value with ``dataclasses.replace``. The
+    row's own columns are for display. Rebuilding a plan from them loses every
+    field they leave out (issue #591).
+    """
+    overlay: ScenarioOverlay
+    strategy_alloc: Dict
+
+
+def _candidate(row: Dict) -> Candidate:
+    """The plan ``row`` was evaluated from. Raises if the row has none (DP#32):
+    testing another plan under this row's label would be a wrong answer."""
+    if row.get('candidate') is None:
+        raise ValueError(
+            f"Result row {row.get('label')!r} carries no candidate, so the plan "
+            f"it was evaluated from is unknown and can't be tested. Build the "
+            f"row with evaluate_overlay, or set row['candidate']."
+        )
+    return row['candidate']
 
 
 def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: dict = None) -> Dict:
@@ -135,6 +160,8 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     result['deduct_later'] = overlay.deduct_later
     result['ltv'] = overlay.ltv
     result['retirement_age'] = overlay.retirement_age
+    result['strategy_id'] = strategy_alloc.get('id')
+    result['candidate'] = Candidate(overlay, strategy_alloc)
 
     return result
 
@@ -448,39 +475,12 @@ def run_sensitivity(
     top3 = sorted(baseline, key=lambda r: r.get("net_benefit", 0), reverse=True)[:3]
 
     for base_result in top3:
+        candidate = _candidate(base_result)
         for ret in return_range:
-            overlay = ScenarioOverlay(
-                label=f"r={ret:.0%} | {base_result.get('label', '?')[:60]}",
-                cash_out=base_result.get("cash_out", 0),
-                resp_cash_out=0.0,
-                primary_income=base_result.get("primary_income"),  # DP#18: None if not set → keeps base
-                spouse_income=base_result.get("spouse_income"),  # DP#18: None if not set → keeps base
-                mortgage_rate=base_result.get("mortgage_rate", 0.05),  # DP#13: round-number placeholder
-                use_readvanceable=base_result.get("use_readvanceable", False),
-                deduct_later=base_result.get("deduct_later", False),
-                investment_return=ret,
-                ltv=base_result.get("ltv", 0.0),
-                refinance_amortization_years=refinance_amortization_fallback(base_cfg),
-            )
-
-            # Find the matching strategy alloc from anchors
-            strat_id = base_result.get("strategy_id", "")
-            strat_match = next(
-                (s for s in anchors.get("strategy", []) if s.get("id") == strat_id),
-                anchors["strategy"][0] if anchors.get("strategy") else {},
-            )
-            strategy_alloc = {
-                "id": strat_match.get("id", "unknown"),
-                "label": strat_match.get("label", "Strategy"),
-                "rrsp_pct": strat_match.get("rrsp_pct", 0.35),
-                "spousal_rrsp_pct": strat_match.get("spousal_rrsp_pct", 0.10),
-                "tfsa_pct": strat_match.get("tfsa_pct", 0.30),
-                "fhsa_pct": strat_match.get("fhsa_pct", 0.0),
-                "resp_pct": strat_match.get("resp_pct", 0.07),
-                "non_reg_pct": strat_match.get("non_reg_pct", 0.18),
-            }
-
-            result = evaluate_overlay(base_cfg, overlay, strategy_alloc=strategy_alloc)
+            overlay = replace(candidate.overlay, investment_return=ret)
+            result = evaluate_overlay(
+                base_cfg, overlay, strategy_alloc=candidate.strategy_alloc)
+            result["label"] = f"r={ret:.0%} | {overlay.label}"
             result["sensitivity_return"] = ret
             sensitivity_results.append(result)
 
@@ -661,28 +661,11 @@ def run_mortgage_sensitivity(
     all_rows: List[Dict] = []
     for base_result in top3:
         label = base_result.get("label", "?")
-        anchor_overlay = ScenarioOverlay(
-            label=label,
-            cash_out=base_result.get("cash_out", 0),
-            resp_cash_out=0.0,
-            primary_income=base_result.get("primary_income"),
-            spouse_income=base_result.get("spouse_income"),
-            mortgage_rate=base_result.get("mortgage_rate", 0.05),
-            use_readvanceable=base_result.get("use_readvanceable", False),
-            deduct_later=base_result.get("deduct_later", False),
-            investment_return=base_result.get("investment_return"),
-            ltv=base_result.get("ltv", 0.0),
-            refinance_amortization_years=refinance_amortization_fallback(base_cfg),
-        )
-
-        strat_id = base_result.get("strategy_id", "")
-        strat_match = next(
-            (s for s in anchors.get("strategy", []) if s.get("id") == strat_id),
-            anchors["strategy"][0] if anchors.get("strategy") else {},
-        )
+        candidate = _candidate(base_result)
 
         rows = mortgage_rate_sweep(
-            base_cfg, anchor_overlay, strategy_alloc=strat_match, rate_range=rates
+            base_cfg, candidate.overlay,
+            strategy_alloc=candidate.strategy_alloc, rate_range=rates
         )
         for r in rows:
             r["sensitivity_label"] = label
@@ -707,8 +690,8 @@ def run_mortgage_sensitivity(
             best_fixed = max(others, key=lambda r: r.get("net_benefit", 0))
             be = break_even_mortgage_rate(
                 base_cfg,
-                anchor_overlay,
-                strategy_alloc=strat_match,
+                candidate.overlay,
+                strategy_alloc=candidate.strategy_alloc,
                 reference_net_benefit=best_fixed.get("net_benefit", 0),
             )
             best_label = best_fixed.get("label", "?")[:30]
@@ -755,7 +738,6 @@ def run_monte_carlo(
         print("  No baseline scenarios found.")
         return []
 
-    base_return = base_cfg.get("assumptions", {}).get("investment_return", 0.07)
     annual_vol = return_sigma
     rng = np.random.default_rng(seed)
 
@@ -766,43 +748,19 @@ def run_monte_carlo(
         sm = r.get("use_readvanceable", False)
         dl = r.get("deduct_later", False)
 
-        # Find matching strategy alloc
-        strat_id = r.get("strategy_id", "")
-        strat_match = next(
-            (s for s in anchors.get("strategy", []) if s.get("id") == strat_id),
-            anchors["strategy"][0] if anchors.get("strategy") else {},
-        )
-        strategy_alloc = {
-            "id": strat_match.get("id", "unknown"),
-            "label": strat_match.get("label", "Strategy"),
-            "rrsp_pct": strat_match.get("rrsp_pct", 0.35),
-            "spousal_rrsp_pct": strat_match.get("spousal_rrsp_pct", 0.10),
-            "tfsa_pct": strat_match.get("tfsa_pct", 0.30),
-            "fhsa_pct": strat_match.get("fhsa_pct", 0.0),
-            "resp_pct": strat_match.get("resp_pct", 0.07),
-            "non_reg_pct": strat_match.get("non_reg_pct", 0.18),
-        }
+        candidate = _candidate(r)
+        plan_cfg = build_overlay_config(base_cfg, candidate.overlay)
+        base_return = declared_mean_return(
+            plan_cfg, SimulationConfig.from_dict(plan_cfg).projection_years)
 
         path_results = []
         for _ in range(n_paths):
             mu = math.log(1 + base_return) - 0.5 * annual_vol ** 2
             annual_ret = math.exp(rng.normal(mu, annual_vol)) - 1
 
-            overlay = ScenarioOverlay(
-                label=f"MC-{i}",
-                cash_out=r.get("cash_out", 0),
-                resp_cash_out=0.0,
-                primary_income=r.get("primary_income"),  # DP#18: None if not set → keeps base
-                spouse_income=r.get("spouse_income"),  # DP#18: None if not set → keeps base
-                mortgage_rate=r.get("mortgage_rate", 0.05),  # DP#13: round-number placeholder
-                use_readvanceable=sm,
-                deduct_later=dl,
-                investment_return=annual_ret,
-                ltv=r.get("ltv", 0.0),
-                refinance_amortization_years=refinance_amortization_fallback(base_cfg),
-            )
-
-            sim_result = evaluate_overlay(base_cfg, overlay, strategy_alloc=strategy_alloc)
+            overlay = replace(candidate.overlay, investment_return=annual_ret)
+            sim_result = evaluate_overlay(
+                base_cfg, overlay, strategy_alloc=candidate.strategy_alloc)
             path_results.append(sim_result["net_benefit"])
 
         path_results.sort()
@@ -1059,10 +1017,11 @@ def export_json(results: List[Dict], base_cfg: dict, path: str, **metadata):
     """Export results to JSON."""
     sorted_results = sorted(results, key=lambda r: r.get("net_benefit", 0), reverse=True)
 
-    # Strip non-serializable entries
+    # Strip non-serializable entries, including the candidate: it is the plan
+    # as an object, for the sweeps to start from, not a column to report.
     clean = []
     for r in sorted_results:
-        entry = {k: v for k, v in r.items() if isinstance(v, (int, float, str, bool, list, dict, type(None)))}
+        entry = {k: v for k, v in r.items() if k != 'candidate' and isinstance(v, (int, float, str, bool, list, dict, type(None)))}
         clean.append(entry)
 
     # Convenience: surface the #1 scenario's per-year series at top level
@@ -1156,6 +1115,7 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict) -> tuple:
                     sr.config_overrides['strategy'] = strategy.name
                     sr.config_overrides['use_readvanceable'] = use_readvanceable
                     sr.config_overrides['deduct_later'] = deduct_later
+                    sr.config_overrides['strategy_alloc'] = sd
                     scipy_results.append(sr)
                     if sr.score > best_score:
                         best_score = sr.score
@@ -1167,8 +1127,22 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict) -> tuple:
         co = sr.config_overrides
         ltv = sr.optimal_params.get('ltv', 0)
         cashout = max(0, ltv * prop['house_value'] - prop['mortgage_balance'])
+        label = f"{co.get('strategy','')} | SM={'on' if co.get('use_readvanceable') else 'off'} | DL={'on' if co.get('deduct_later') else 'off'}"
+        # The loan apply_ltv_overlay gave the optimizer: below the current LTV
+        # it books no cash-out and leaves the household's loan as it is.
+        overlay = ScenarioOverlay(
+            label=label,
+            cash_out=cashout,
+            mortgage_rate=config.mortgage_rate,
+            use_readvanceable=co['use_readvanceable'],
+            deduct_later=co['deduct_later'],
+            ltv=ltv if cashout > 0 else None,
+            refinance_amortization_years=config.refinance_amortization_years,
+        )
         results.append({
-            'label': f"{co.get('strategy','')} | SM={'on' if co.get('use_readvanceable') else 'off'} | DL={'on' if co.get('deduct_later') else 'off'}",
+            'label': label,
+            'strategy_id': co['strategy_alloc']['id'],
+            'candidate': Candidate(overlay, co['strategy_alloc']),
             'cash_out': cashout,
             'resp_cash_out': 0,
             'use_readvanceable': co.get('use_readvanceable', False),
