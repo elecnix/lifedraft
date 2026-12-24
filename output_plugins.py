@@ -464,6 +464,36 @@ def _rank_score(row: Dict, *, report: str, where: str) -> float:
             if fields.has('objective_score') else fields.num('net_benefit'))
 
 
+#: How many plans the ranked table shows: in all, or for each job choice when
+#: the run compares several.
+_TOP_PLANS = 15
+_TOP_PLANS_PER_JOB_CHOICE = 5
+
+
+def _top_plans(results: List[Dict]) -> Tuple[str, List[Tuple[int, Dict, Optional[str]]]]:
+    """The ranked table's title and rows, as (overall rank, result, job choice).
+
+    With several job choices (``decisions.income``), one cut over the whole
+    ranking can leave a job choice out
+    (https://github.com/elecnix/lifedraft/issues/679). The table then takes the
+    best plans of each, in the overall order and with their overall rank, so a
+    gap in the ranks shows that plans were left out. The job choice is None
+    when there is only one.
+    """
+    ranked = list(enumerate(results, start=1))
+    if len({r['income_scenario_id'] for r in results if 'income_scenario_id' in r}) < 2:
+        shown = ranked[:_TOP_PLANS]
+        return f"Top {len(shown)} Scenarios", [(rank, r, None) for rank, r in shown]
+    taken: Dict[str, int] = {}
+    rows = []
+    for rank, r in ranked:
+        job_choice = r['income_scenario_id']
+        taken[job_choice] = taken.get(job_choice, 0) + 1
+        if taken[job_choice] <= _TOP_PLANS_PER_JOB_CHOICE:
+            rows.append((rank, r, r['income_scenario_label']))
+    return f"{_TOP_PLANS_PER_JOB_CHOICE} Best Plans for Each Job Choice", rows
+
+
 def _scenario_label(row: Fields) -> str:
     """The scenario's display name.
 
@@ -1081,15 +1111,19 @@ class TextReport(OutputReport):
             lines.append(f"     {l['sm_label']} {l['dl_label']}: No Refinance ${l['no_refi']:>10,.0f} | Fill Room ${l['min_refi']:>10,.0f} | Max (${l['max_refi']:>10,.0f}) → {best}")
 
         # Top results
-        lines.append(f"\n  📈 Top {min(15, len(results))} scenarios:")
-        hdr = f"  {'#':<3} {'Scenario':<45} {'Loan-to-Value':>14} {'Net Benefit':>13} {'Liquid NW':>12} {'Assets':>11} {'Debt':>11}"
+        title, top_plans = _top_plans(results)
+        lines.append(f"\n  📈 {title[0]}{title[1:].lower()}:")
+        several_jobs = any(job is not None for _, _, job in top_plans)
+        job_header = f"{'Job choice':<28} " if several_jobs else ""
+        hdr = f"  {'#':<3} {job_header}{'Scenario':<45} {'Loan-to-Value':>14} {'Net Benefit':>13} {'Liquid NW':>12} {'Assets':>11} {'Debt':>11}"
         lines.append(hdr)
-        lines.append(f"  {'-' * 110}")
-        for i, r in enumerate(results[:15]):
+        lines.append(f"  {'-' * (110 + len(job_header))}")
+        for rank, r, job in top_plans:
+            job_cell = '' if job is None else f"{job[:28]:<28} "
             # Issue #483: every figure below is a declared engine output, so it
             # is read loudly -- an absent net_benefit used to print as $0 and
             # rank the scenario as a real (bad) result.
-            row = Fields(r, report=report, where=f'results[{i}]')
+            row = Fields(r, report=report, where=f'results[{rank - 1}]')
             label = _scenario_label(row)[:44]
             ltv = row.num('ltv')
             nb = row.num('net_benefit')
@@ -1111,9 +1145,9 @@ class TextReport(OutputReport):
                     'out; a row flagged exhausted without one is a defect, and '
                     'this placeholder makes it visible as yr 0 rather than a '
                     'silent "None"'))
-                lines.append(f"  {i+1:<3} {label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}  ⛔ EXHAUSTED yr {yr:.0f}")
+                lines.append(f"  {rank:<3} {job_cell}{label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}  ⛔ EXHAUSTED yr {yr:.0f}")
             else:
-                lines.append(f"  {i+1:<3} {label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}")
+                lines.append(f"  {rank:<3} {job_cell}{label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}")
 
         # Year-by-year breakdown for the #1 scenario (issue #248).
         # Always shown when the data is present (DP#8: compose through data).
@@ -1323,6 +1357,9 @@ class HtmlReport(OutputReport):
         cats = _category_bests(results, report=report)
         levels = _optimal_refi_level(results, report=report)
         resp = _resp_cashout_comparison(results, self.base_cfg, report=report)
+        title, top_plans = _top_plans(results)
+        job_header = ('<th>Job choice</th>'
+                      if any(job is not None for _, _, job in top_plans) else '')
         
         return f"""<!DOCTYPE html>
 <html lang="en">
@@ -1446,13 +1483,13 @@ class HtmlReport(OutputReport):
   {self._render_execution_plan(results[0] if results else {}, report=report)}
 
   <div class="card">
-    <h2>📈 Top {min(15, len(results))} Scenarios</h2>
+    <h2>📈 {title}</h2>
     <table>
       <thead>
-        <tr><th>#</th><th>Scenario</th><th>Loan-to-Value</th><th>Net Benefit</th><th>Liquid NW</th><th>Assets</th><th>Debt</th><th>Decumulation</th></tr>
+        <tr><th>#</th>{job_header}<th>Scenario</th><th>Loan-to-Value</th><th>Net Benefit</th><th>Liquid NW</th><th>Assets</th><th>Debt</th><th>Decumulation</th></tr>
       </thead>
       <tbody>
-        {self._render_result_rows(results[:15])}
+        {self._render_result_rows(top_plans)}
       </tbody>
     </table>
   </div>
@@ -2032,21 +2069,22 @@ class HtmlReport(OutputReport):
         return cashflow
 
 
-    def _render_result_rows(self, results: List[Dict]) -> str:
+    def _render_result_rows(self, top_plans: List[Tuple[int, Dict, Optional[str]]]) -> str:
         report = self.REPORT_NAME
         rows = []
-        for i, r in enumerate(results):
+        for rank, r, job in top_plans:
             # Issue #483: a figure the reader sees is read loudly -- pre-fix an
             # absent net_benefit printed as a real $0 and ranked the scenario
             # as an achievable (bad) retirement.
-            row = Fields(r, report=report, where=f'results[{i}]')
+            row = Fields(r, report=report, where=f'results[{rank - 1}]')
             label = _scenario_label(row)[:55]
+            job_cell = '' if job is None else f'<td>{html_text(job)}</td>'
             ltv = row.num('ltv')
             nb = row.num('net_benefit')
             assets = row.num('future_value')
             debt = row.num('total_debt')
             lqw = assets - debt
-            row_class = 'rank-1' if i == 0 else ''
+            row_class = 'rank-1' if rank == 1 else ''
             # Issue #707: a bankrupt scenario is marked inline, in its own
             # cell, so the HTML reader cannot take the net benefit figure as
             # an achievable retirement. Explicit absence test (DP#32).
@@ -2068,7 +2106,8 @@ class HtmlReport(OutputReport):
                 exhausted_cell = '<td></td>'
             rows.append(
                 f'<tr class="{row_class}">'
-                f'<td>{i+1}</td>'
+                f'<td>{rank}</td>'
+                f'{job_cell}'
                 f'<td>{html_text(label)}</td>'
                 f'<td>{ltv:.1%}</td>'
                 f'<td>${nb:,.0f}</td>'
@@ -2475,14 +2514,16 @@ class MarkdownReport(OutputReport):
         parts.append("")
 
         # Top N scenarios
-        top = results[:15]
-        parts.append(f"## Top {min(15, len(results))} Scenarios")
+        title, top_plans = _top_plans(results)
+        parts.append(f"## {title}")
         parts.append("")
+        job_header = (["Job choice"]
+                      if any(job is not None for _, _, job in top_plans) else [])
         scenario_rows = []
-        for i, r in enumerate(top):
+        for rank, r, job in top_plans:
             # Issue #483: every cell is read loudly -- a bare absent
             # net_benefit used to print as a real $0 row.
-            row = Fields(r, report=report, where=f'results[{i}]')
+            row = Fields(r, report=report, where=f'results[{rank - 1}]')
             label = _scenario_label(row)
             ltv = row.num('ltv')
             nb = row.num('net_benefit')
@@ -2505,12 +2546,13 @@ class MarkdownReport(OutputReport):
                     'placeholder makes it visible as yr 0 instead of "None"'))
                 decum = f"⛔ EXHAUSTED yr {first_year:.0f}"
             scenario_rows.append([
-                i + 1, md_text(label), f"{ltv:.1%}", f"${nb:,.0f}", f"${lqw:,.0f}",
+                rank, *([] if job is None else [md_text(job)]), md_text(label),
+                f"{ltv:.1%}", f"${nb:,.0f}", f"${lqw:,.0f}",
                 f"${assets:,.0f}", f"${debt:,.0f}", decum,
             ])
         parts.append(_md_table(
-            ["#", "Scenario", "Loan-to-Value", "Net Benefit", "Liquid NW",
-             "Assets", "Debt", "Decumulation"],
+            ["#", *job_header, "Scenario", "Loan-to-Value", "Net Benefit",
+             "Liquid NW", "Assets", "Debt", "Decumulation"],
             scenario_rows,
         ))
         parts.append("")
