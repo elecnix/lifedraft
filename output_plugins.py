@@ -210,7 +210,7 @@ def _unchecked_notes(rows: List[Dict], verdict: str, key: str) -> List[str]:
 
 def _html_code(text: str) -> str:
     """Text as it was typed, with the field names it quotes in backticks as code."""
-    return re.sub(r"`([^`]*)`", r"<code>\1</code>", escape(text, quote=False))
+    return re.sub(r"`([^`]*)`", r"<code>\1</code>", html_text(text))
 
 
 # Issue #758: the runway rendering is ONE spelling (DP#9), in runway.py;
@@ -2601,7 +2601,7 @@ class MarkdownReport(OutputReport):
                 ["Scenario", "Runway", "Stress begins", "Caveats"], rw_rows))
             parts.append("")
             notes = _unchecked_notes(results, 'runway', 'unengaged_reason')
-            parts += [f"- {note}" for note in notes] or [
+            parts += [f"- {_md_caveat(note)}" for note in notes] or [
                 "Runway UNDERSTATES reality: all spend is treated as rigid and "
                 "contributions are counted as committed — a household in real "
                 "distress stops both, so the true runway is longer. See the "
@@ -2610,8 +2610,9 @@ class MarkdownReport(OutputReport):
         elif any('runway' in r for r in results):
             parts.append("## Runway")
             parts.append("")
+            reasons = _md_caveat(_unchecked_reasons(results, 'runway', 'unengaged_reason'))
             parts.append(
-                f"NOT CHECKED — {_unchecked_reasons(results, 'runway', 'unengaged_reason')} This is NOT a "
+                f"NOT CHECKED — {reasons} This is NOT a "
                 "finding of safety: the household has not been checked, not cleared.")
             parts.append("")
 

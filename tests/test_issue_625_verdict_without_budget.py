@@ -244,12 +244,14 @@ def test_a_note_prints_a_label_with_special_characters_as_typed(reports):
     """Field names in the same note still print as code."""
     def change(doc):
         for scenario in doc["decisions"]["income"]:
-            scenario["label"] = "Pay < rent & fees"
+            scenario["label"] = "Pay < rent & *fees*"
     _, _, rendered = reports(flows=[_flow(-9_000_000)], change=change)
     text = rendered["HtmlReport"]
-    assert f"Pay &lt; rent &amp; fees: {LIMIT}" in text
-    assert f"Pay < rent & fees: {LIMIT}" not in text
+    assert f"Pay &lt; rent &amp; *fees*: {LIMIT}" in text
     assert "<code>household_budget.annual_living_costs</code>" in text
+    text = rendered["MarkdownReport"]
+    assert rf"- Pay &lt; rent & \*fees\*: {LIMIT}" in text
+    assert "(`household_budget.annual_living_costs`)" in text
 
 
 def test_a_finding_with_special_characters_prints_as_typed(reports, monkeypatch):
