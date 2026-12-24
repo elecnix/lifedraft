@@ -336,13 +336,14 @@ class TestTheProjectionDeductsIt:
                 _simulate(time_step, [{'year': 2026, 'amount': 1_500}],
                           budget=budget)
 
-    def test_a_very_large_move_owes_minimum_tax(self, time_step):
+    @pytest.mark.parametrize('role', ['primary', 'spouse'])
+    def test_a_very_large_move_owes_minimum_tax(self, time_step, role):
         """450,000 less a 400,000 move is taxed like 50,000, but half the
         deduction returns to the minimum-tax base: 250,000 is above the
         exemption, 50,000 would not be."""
         move = [{'year': 2026, 'amount': 400_000}]
-        _, plain = _simulate(time_step, income=450_000)
-        _, moved = _simulate(time_step, move, income=450_000)
+        _, plain = _simulate(time_step, income=450_000, role=role)
+        _, moved = _simulate(time_step, move, income=450_000, role=role)
         assert plain[0].amt_surcharge == 0
         assert moved[0].amt_surcharge > 0
         assert moved[1].amt_surcharge == 0
