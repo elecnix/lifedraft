@@ -55,7 +55,8 @@ def _principal_value_for_year(config: SimulationConfig, cal_year: int) -> float:
     deemed disposition); this helper is the ONE spelling of the appreciated
     value every consumer of the principal's gross value reads (DP#9 -- one
     spelling, not a second per consumer): the annual LTV/charge room (the
-    ``apply_sm_readvance`` / ``apply_margin_heloc_interest`` rules), Bite E's
+    ``apply_sm_readvance`` / ``apply_margin_heloc_interest`` rules), the yearly
+    check of those limits (``trajectory_invariants``, #725), Bite E's
     principal-sale gross (the ``apply_principal_disposition`` rule), and the
     estate's terminal FMV (``objective._estate_call_args``).
 

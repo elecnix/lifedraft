@@ -1,7 +1,10 @@
 """The yearly charge check must accept what the yearly rules allow (#725).
 
 A home that gains value secures more, so its line of credit may pass 65% of the
-home's original value. All figures are made up.
+home's original value. A home that loses value doesn't put its old debt in
+breach, but the mortgage and the home-equity line can't rise over the limit of
+that year's value.
+All figures are made up.
 """
 import json
 import os
@@ -42,9 +45,48 @@ def _config(rate):
              'tfsa_room_accumulated': 20_000}])
 
 
-def _run(config):
+def _run(config, readvance=True):
     return FamilySimulation(config, adapter=CanadaAdapter(config),
-                            use_readvanceable=True).run()
+                            use_readvanceable=readvance).run()
+
+
+_SHORTFALL = {
+    # One bill in 2026, larger than the year's cash. The engine borrows for it on
+    # the secured line of credit first, then adds interest to it every year.
+    'expense_segments': [{'description': 'Repairs', 'amount': 180_000, 'from': '2026-01-01',
+                          'to': '2027-01-01', 'non_discretionary': True}],
+    'credit_facility_limit': 80_000, 'credit_facility_rate': 0.07,
+    'credit_facility_rate_type': 'variable', 'credit_facility_secured': True,
+}
+
+# What each household changes from ``_config``, and whether it borrows its
+# repaid principal again. The home's yearly rate is given by the test.
+_HOUSEHOLDS = {
+    'mortgage at the limit': (False, dict(
+        mortgage_balance=400_000, amortization_years=25, margin_available=0)),
+    'mortgage at the limit, borrowing again': (True, dict(
+        mortgage_balance=400_000, amortization_years=25, margin_available=0)),
+    'line close to 65%': (False, dict(
+        mortgage_balance=60_000, amortization_years=25, margin_available=0,
+        heloc_opening_balance=320_000, capitalize_interest=False,
+        # Otherwise each RRSP refund pays the line down.
+        hold_borrow_to_invest_draw=True)),
+    'secured line of credit': (False, dict(
+        mortgage_balance=300_000, amortization_years=25, margin_available=0, **_SHORTFALL)),
+}
+
+
+def _household(name, rate):
+    readvance, changes = _HOUSEHOLDS[name]
+    return replace(_config(rate), **changes), readvance
+
+
+def _over(config, results, share):
+    """The years whose debt is over the limit of that year's value."""
+    return [config.start_year + i for i, r in enumerate(results)
+            if r.heloc_balance + (r.mortgage_balance + r.credit_facility_balance
+                                  if share == 0.80 else 0)
+            > _limit(config, i, share) + 1]
 
 
 def _limit(config, index, share):
@@ -92,23 +134,79 @@ def test_without_a_growth_rate_the_limits_do_not_move(rate):
     assert max(r.heloc_balance for r in results) <= 325_000 + 1
     for name, limit, mortgage in ((_REVOLVING, 325_000, 0),
                                   (_ALL_SECURED, 400_000, results[-1].mortgage_balance)):
-        for over, caught in ((-10, 0), (10, 1)):
-            moved = [*results[:-1],
-                     replace(results[-1], heloc_balance=limit + over - mortgage)]
+        for over, caught in ((-10, 0), (10, 2)):
+            # The last two years, with a debt that doesn't change between them.
+            moved = [*results[:-2], *(
+                replace(results[-1], heloc_balance=limit + over - mortgage)
+                for _ in range(2))]
             assert len(run_invariant(name, moved, run_path_ctx(config))) == caught
 
 
-def _document():
+@pytest.mark.parametrize("name, share", [
+    ('mortgage at the limit', 0.80),
+    ('mortgage at the limit, borrowing again', 0.80),
+    ('line close to 65%', 0.65),
+])
+def test_old_debt_on_a_home_that_loses_value_is_not_a_breach(name, share):
+    config, readvance = _household(name, -0.05)
+    results = _run(config, readvance)
+    assert len(results) == 10
+    assert _over(config, results, share), (
+        "this household no longer owes more than the limit of the year; pick one that does")
+
+
+def test_interest_added_to_a_secured_line_of_credit_is_not_a_new_loan():
+    config, readvance = _household('secured line of credit', -0.05)
+    results = _run(config, readvance)
+    credit = [r.credit_facility_balance for r in results]
+    assert credit[0] > 0, "the bill no longer makes this household borrow"
+    for before, after in zip(credit, credit[1:]):
+        assert after == pytest.approx(before * 1.07)
+    assert _over(config, results, 0.80), (
+        "this household no longer owes more than the limit of the year; pick one that does")
+
+
+@pytest.mark.parametrize("household, name, share", [
+    ('line close to 65%', _REVOLVING, 0.65),
+    ('mortgage at the limit, borrowing again', _ALL_SECURED, 0.80),
+])
+def test_borrowing_over_the_limit_of_a_home_that_lost_value_is_caught(household, name, share):
+    """The engine's own years, with the line raised in 2030 and after."""
+    config, readvance = _household(household, -0.05)
+    results = _run(config, readvance)
+    assert 2030 in _over(config, results, share)
+    assert results[4].heloc_balance == pytest.approx(results[3].heloc_balance, abs=1e-6)
+    for raised, years in ((0.005, []), (0.02, [2030]), (1_000, [2030])):
+        moved = results[:4] + [replace(r, heloc_balance=r.heloc_balance + raised)
+                               for r in results[4:]]
+        violations = run_invariant(name, moved, run_path_ctx(config))
+        assert [v.year for v in violations] == years
+        assert all(f"{_limit(config, 4, share):,.2f}" in v.message
+                   and "the home's value that year" in v.message for v in violations)
+
+
+def _rising_home():
     """The example with a home that gains 3% a year, and a $460,000 mortgage paid
     off in 10 years: the line passes $422,500, 65% of $650,000."""
+    return _document(0.03, 460_000, {"years": 10, "payment_monthly": 4_767}, 60_000, 0)
+
+
+def _falling_home():
+    """The example with a home that loses 5% a year, a $60,000 mortgage and
+    $410,000 drawn on the line, close to $422,500, 65% of $650,000."""
+    return _document(-0.05, 60_000, {"years": 10, "payment_monthly": 622}, 420_000, 410_000)
+
+
+def _document(rate, owed, amortization, limit, drawn):
     with open(_EXAMPLE) as f:
         doc = json.load(f)
-    doc["properties"][0]["appreciation_rate"] = 0.03
+    doc["properties"][0]["appreciation_rate"] = rate
     mortgage = next(x for x in doc["liabilities"] if x["kind"] == "mortgage")
     line = next(x for x in doc["liabilities"] if x["kind"] == "heloc")
-    mortgage["balance"]["amount"] = 460_000
-    mortgage["amortization"] = {"years": 10, "payment_monthly": 4_767}
-    line["limit"] = 60_000
+    mortgage["balance"]["amount"] = owed
+    mortgage["amortization"] = amortization
+    line["limit"] = limit
+    line["balance"]["amount"] = drawn
     decisions = doc["decisions"]
     decisions["horizon"]["until_age"] = 57
     decisions["income"] = decisions["income"][:1]
@@ -120,10 +218,9 @@ def _document():
     return doc
 
 
-def test_compare_scenarios_ranks_a_household_whose_home_gains_value(
-        tmp_path, monkeypatch, capsys):
+def _ranked(doc, tmp_path, monkeypatch, capsys):
     source, report = tmp_path / "input.json", tmp_path / "report.json"
-    source.write_text(json.dumps(_document()))
+    source.write_text(json.dumps(doc))
     monkeypatch.setattr(output_paths, "CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(simulate, "run_monte_carlo", lambda *a, **k: None)
     monkeypatch.setattr(sys, "argv", ["compare-scenarios", "--input", str(source),
@@ -132,6 +229,19 @@ def test_compare_scenarios_ranks_a_household_whose_home_gains_value(
     capsys.readouterr()
     ranked = json.loads(report.read_text())
     assert ranked["refused"] == []
-    lines = [max(y["heloc_balance"] for y in r["year_by_year"]) for r in ranked["results"]]
-    assert max(lines) > 0.65 * 650_000, (
+    assert ranked["results"]
+    return [[y["heloc_balance"] for y in r["year_by_year"]] for r in ranked["results"]]
+
+
+def test_compare_scenarios_ranks_a_household_whose_home_gains_value(
+        tmp_path, monkeypatch, capsys):
+    lines = _ranked(_rising_home(), tmp_path, monkeypatch, capsys)
+    assert max(max(years) for years in lines) > 0.65 * 650_000, (
         "no plan's line passes 65% of the original value; pick a household whose does")
+
+
+def test_compare_scenarios_ranks_a_household_whose_home_loses_value(
+        tmp_path, monkeypatch, capsys):
+    for years in _ranked(_falling_home(), tmp_path, monkeypatch, capsys):
+        assert any(line > 0.65 * 650_000 * 0.95 ** i + 1 for i, line in enumerate(years)), (
+            "this plan's line is never over 65% of the year's value")
