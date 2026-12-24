@@ -28,9 +28,9 @@ This is the SAME economic concept as the deployment-lag carry
 (``deployment_lag.deployment_lag_cost``) -- the opportunity cost of delayed
 deployment -- but at a longer timescale (years, not months) and with a
 linear-decline undeployed balance rather than a flat one.  The borrowed lump
-is already inside ``mortgage_balance`` and the mortgage accrues interest on
-it regardless of deployment timing, so the borrowing rate is NOT an input
-(the debt cost the mortgage already pays is not double-counted).  The cost is
+is already owed, on the mortgage or on the line, and it accrues interest there
+regardless of deployment timing, so the borrowing rate is NOT an input (the
+debt cost already paid is not double-counted).  The cost is
 applied as a year-0-equivalent reduction of the deployable principal (the
 SAME seam ``deployment_lag_cost`` and ``transaction_cost_year0`` use), so it
 flows into every objective the way other one-time year-0 costs do.
@@ -117,9 +117,9 @@ def schedule_cost(
 
     Args:
         lump: the borrowed lump subject to the schedule (>= 0).  For a
-            refinance cash-out this is the cash-out advance; the margin draw
-            (a separate facility) is deployed same-day and carries no
-            schedule.
+            refinance this is all of it, whether the mortgage or the line
+            lends it (#726). A separate draw from the room left on the line
+            carries no schedule.
         years: the number of equal annual tranches (>= 0).  0 or 1 means no
             staggering (the whole lump deploys at year 0 -- today's
             behaviour); the cost is a hard zero.  >= 2 staggers the lump over

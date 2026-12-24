@@ -882,7 +882,7 @@ def map_borrow_to_invest(doc: Dict, heloc: Optional[Dict]) -> List[Dict[str, Any
         limit = helocs[source_id]["limit"]
         drawn = helocs[source_id]["balance"]["amount"]
         room = limit - drawn
-        if amount > room:
+        if amount > room + 0.01:  # a cent, as in year0_line_draw
             raise ContractAdaptationError(
                 f"decisions.borrow_to_invest[id={opt['id']!r}] asks to draw "
                 f"${amount:,.0f} from {source_id!r}, which is over-limit: the "

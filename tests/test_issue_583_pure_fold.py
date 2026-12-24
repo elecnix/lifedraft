@@ -206,7 +206,7 @@ class TestSimulateYearNeedsNothingFromSelfAtCallTime(unittest.TestCase):
 
 
 class TestEngineEntryPointsShareOneOpeningStateConstructor(unittest.TestCase):
-    """Issue #583: generalising Splash's #577 fix (`margin_draw_for_lump_sum`
+    """Issue #583: generalising Splash's #577 fix (one draw rule
     + a cross-engine test pinning FamilySimulation and Optimizer together).
 
     Before this PR, THREE call sites built "the opening state":

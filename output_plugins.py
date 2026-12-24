@@ -3404,14 +3404,17 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
         print(f"\n  ✅ BASIS: your declared refinance option "
               f"'{basis_labels[0] if basis_labels else '?'}' — "
               f"CASH-OUT ${basis_cash_out:,.0f} (LTV {basis_ltv:.1%}).")
-        print(f"      Every structure below is scored at THAT charge, so they are comparable to each")
-        print(f"      other AT the leverage this option takes — not at your current one (#845).")
+        print(f"      Every structure below is scored at the charge this option leaves you (#845).")
         print(f"      This is NOT the LTV-sweep basis: that table ranks STRATEGIES across cash-out")
         print(f"      levels; this one ranks STRUCTURES at ONE fixed charge.")
-        print(f"      ⚖️  ADVANCE vs LINE (#849): at this fixed charge, the structure's")
-        print(f"          revolving_share IS the tap — 0% takes the whole ${basis_cash_out:,.0f} surplus as an")
-        print(f"          amortizing mortgage advance; a share large enough to hold it draws the whole")
-        print(f"          surplus from the revolving line instead; in between splits it, line first.")
+        if has_tranche_rows:
+            print(f"      A split in tranches can borrow more than this option, up to that charge, so the")
+            print(f"      plans below can owe different amounts. The winning split's borrowing is printed below.")
+        if any(r.get('structure_tranche_amounts') is None for r in results):
+            print(f"      ⚖️  ADVANCE vs LINE (#849): at this fixed charge, the structure's")
+            print(f"          revolving_share IS the tap — 0% takes the whole ${basis_cash_out:,.0f} surplus as an")
+            print(f"          amortizing mortgage advance; a share large enough to hold it draws the whole")
+            print(f"          surplus from the revolving line instead; in between splits it, line first.")
 
     # DP#32 / model_fidelity (#585): issue #735 FIXED the approximation this
     # block used to warn about (a revolving line used to be drawn in full,
@@ -3439,8 +3442,8 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
     if has_tranche_rows:
         if basis_cash_out > 0:
             print(f"\n  ℹ️  HOW THE REVOLVING SEGMENT IS MODELLED at this cash-out (#1075):")
-            print(f"      You owe your old debt plus the ${basis_cash_out:,.0f} cash-out. The line lends what the")
-            print(f"      house and investment tranches don't cover, and the rest of its room stays UNDRAWN")
+            print(f"      You owe at least your old debt plus the ${basis_cash_out:,.0f} cash-out. The line lends what")
+            print(f"      the house and investment tranches don't cover, and the rest of its room stays UNDRAWN")
             print(f"      standby liquidity. The line is NOT also swept at #735 draw fractions.")
         else:
             print(f"\n  ℹ️  HOW THE REVOLVING SEGMENT IS MODELLED (#1075):")
@@ -3454,7 +3457,7 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
         # Issue #845/#849: on a cash-out basis the draw is NOT swept -- it is
         # IMPLIED by the sourcing split (explore('mortgage_structure', ...)
         # pins draw_fraction to 0.0; apply_sourcing_overlay already booked
-        # min(cash_out, revolving) as the line's opening balance). Printing
+        # min(cash_out, revolving) as the line's part of it). Printing
         # #735's "evaluated at several draw fractions" here would describe a
         # sweep that did not happen (DP#32).
         print(f"\n  ℹ️  HOW THE REVOLVING SEGMENT IS MODELLED at this cash-out (#845/#849):")
@@ -3548,9 +3551,8 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
     # (house / deductible investment / line) rather than the household fixing
     # them. Read off the winning rows' OWN ``tranche_amounts`` (DP#9: the
     # printed split is the very split the printed net benefit was scored at),
-    # and on a cash-out basis the sourcing (#849: the surplus is drawn
-    # line-first up to the structure's line, the rest as a mortgage advance)
-    # is stated beside it.
+    # and what the split really borrows, from the mortgage and from the line, is
+    # stated beside it (#726).
     tranche_rows = [w for w in winners if w.get('tranche_amounts')]
     if tranche_rows:
         print(f"\n  🧱  OPTIMAL 3-TRANCHE SPLIT (structure_options.tranches -- issue #1075):")

@@ -287,9 +287,9 @@ class SimulationConfig:
     # lag) means no lag -- year-0 deployment exactly as today, byte-identical
     # (DP#32: 0 is a value, not a fallback; the no-lag path is the pre-feature
     # behaviour, and a declared 0 round-trips to absent by design). The lag
-    # applies to the cash_out advance only; a margin draw (a separate facility)
-    # is deployed same-day and carries no lag, so a no-refinance scenario
-    # (cash_out 0) carries no cost regardless of this field. Consumed by
+    # applies to the whole refinance, whether the mortgage or the line lends it
+    # (#726). A separate draw from the room left on the line is deployed the same
+    # day, so a no-refinance scenario carries no cost regardless of this field. Consumed by
     # FamilySimulation's year-0 deployment (the carry reduces the deployable
     # principal passed to fill_room).
     deployment_lag_months: int = 0
