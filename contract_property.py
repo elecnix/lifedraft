@@ -32,39 +32,29 @@ def _find_property(doc: Dict, kind: str) -> Optional[Dict]:
     return None
 
 
-def _sale_calendar_year(sale: Dict) -> int:
-    """The calendar year a property's ``sale`` fires (issue #956 bite C).
+def _dated_year(event: Dict) -> int:
+    """The calendar year of a property's ``sale`` or ``purchase`` (#956 bite C).
 
-    Reads the sweepable numeric ``year`` leaf when present, and derives it from
-    ``date`` otherwise (``int(date[:4])``). An explicit ``is not None`` test --
-    never ``sale.get("year") or int(...)`` (DP#32: a year of 0 is a real value
-    the schema permits, and ``or`` would make it unrepresentable). Exactly one
-    of ``year``/``date`` is guaranteed present by the schema's ``property_sale``
-    oneOf. Mirrors the spelling `_map_property_sale` / `_map_principal_sale`
-    already use to carry the sale year onto the config.
+    Exactly one of ``year`` (which a sweep can range) and ``date`` is declared.
     """
-    return (sale["year"] if sale.get("year") is not None
-            else int(sale["date"][:4]))
+    return (event["year"] if event.get("year") is not None
+            else int(event["date"][:4]))
 
 
-def _property_sold_by_terminal(prop: Dict, terminal_year: Optional[int]) -> bool:
-    """Issue #964: is this property SOLD on/before the terminal (death) year?
+def _owned_at_death(prop: Dict, terminal_year: Optional[int]) -> bool:
+    """Whether the property is still owned in the terminal (death) year.
 
-    A property whose ``sale`` fires on/before the terminal year is NOT owned at
-    death -- the disposition rule already converted it to portfolio cash (the
-    reinvested proceeds), so the estate must NOT value it again at its death-year
-    deemed disposition (that is the double-count #964 is about). A ``sale.year``
-    beyond the terminal year never fires inside the projection -> the property IS
-    still owned at death -> keep it in the estate. ``sale`` absent -> held to the
-    horizon -> keep it. ``terminal_year`` None (the horizon does not date
-    against the primary -- an unreachable estate path in practice, but defended
-    here) -> conservatively keep the property (do not drop a value on an unknown
-    terminal year -- DP#32: absence must not silently zero a real asset).
+    It isn't when it is sold by then (#964): the money from the sale is already in
+    the accounts. Nor when it is bought later (#760): the money for it is still
+    there. ``terminal_year`` is None when the horizon doesn't date against the
+    primary, and the property is then kept, never silently dropped (DP#32).
     """
-    sale = prop.get("sale")
-    if sale is None or terminal_year is None:
-        return False
-    return _sale_calendar_year(sale) <= terminal_year
+    if terminal_year is None:
+        return True
+    sale, purchase = prop.get("sale"), prop.get("purchase")
+    sold = sale is not None and _dated_year(sale) <= terminal_year
+    bought_later = purchase is not None and _dated_year(purchase) > terminal_year
+    return not sold and not bought_later
 
 
 def _annual_amortization_schedule(principal: float, annual_rate: float,
@@ -218,72 +208,26 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         if any(liab["kind"] == "line_of_credit" and liab.get("collateral") == prop["id"]
                for liab in doc.get("liabilities", [])):
             entry["secures_credit_line"] = True
-        # Issue #956 bite A: a declared real annual appreciation rate lets the
-        # property's GROSS value compound year over year (equity = appreciated
-        # value - the static secured mortgage), so a purchase-timing sweep sees
-        # the dominant driver of real-estate timing. Carry the couple's share of
-        # gross value and secured mortgage SEPARATELY (net_equity alone cannot be
-        # appreciated -- the mortgage portion must not grow). Emitted only when
-        # appreciation_rate is declared, so a property with no rate round-trips
-        # byte-identically to #692/#696 (DP#32). The rate is a sweepable numeric
-        # leaf (sensitivity.sweeps) so the optimizer can range the assumption.
+        # The couple's share of the value, of the debts owed at the start and of the
+        # cost, and how much of it belongs to the first adult. The equity, the
+        # sale, the yearly costs and the estate all read them (#760).
         #
-        # Issue #956 bite B: a dated mid-horizon SALE (prop["sale"]) needs the
-        # SAME couple-share gross value, secured mortgage, and adjusted cost
-        # base to price its disposition gain (value_share - acb_share is the
-        # gross gain; the secured_share is the debt retired at sale). The tax
-        # layer built on top of this bite consumes all three. So the shares are
-        # carried whenever appreciation_rate OR sale is declared; a property
-        # with neither still round-trips byte-identically to #692/#696 (DP#32).
-        #
-        # `acb_share`: the couple's share of the adjusted cost base. The schema
-        # declares `property.acb` as `money | null` (a bare number, not an
-        # {amount} object -- read directly, mirroring `_map_pre_property_gains`
-        # which does `prop["acb"] * share`). A null ACB is not unknown-to-zero;
-        # it means "no accrued gain yet" -- a property bought at value has
-        # ACB == value -- so the fallback is `value_share`, never 0.0 (DP#32:
-        # zero is a value, not a fallback).
+        # `acb` is a bare number or null. A null means "no gain yet": a property
+        # bought at its value has a cost equal to its value, never 0 (DP#32). The
+        # estate refuses it for a property still owned at the end.
         appreciation_rate = prop.get("appreciation_rate")
         sale = prop.get("sale")
-        # Issue #967: a financed purchase also needs the couple-share gross
-        # value: the down payment is that value less the loan. So the shares are carried when
-        # appreciation_rate OR sale OR financing is declared; a property with
-        # none of the three still round-trips byte-identical to #692/#696
-        # (DP#32).
-        #
-        # Issue #1010: a carrying_costs block declaring a `fraction_of_value`
-        # ALSO needs the couple-share gross value carried, because the fraction
-        # is applied to the property's CURRENT (appreciating) gross value --
-        # `net_equity` alone cannot be fractioned (it is net of the secured
-        # mortgage, and property tax is assessed on gross value, not equity).
-        # So the gate fires for a non-null `fraction_of_value` too. A
-        # carrying_costs block with only a flat `annual_amount` (no fraction)
-        # does NOT need value_share and stays out of this block, byte-identical
-        # to a household with no appreciation/sale/financing (DP#32).
-        #
-        # Issue #1011: a property whose purchase declares `funding_options`
-        # ALSO needs these shares carried, because the loan of each candidate
-        # funding method is a fraction of the value, so the carry condition is extended to include `has_funding_options`.
-        has_financing = financing is not None
         carrying_costs = prop.get("carrying_costs")
         cc_fraction = (carrying_costs.get("fraction_of_value")
                        if carrying_costs is not None else None)
-        has_funding_options = funding_options is not None
-        if (appreciation_rate is not None or sale is not None or has_financing
-                or cc_fraction is not None or has_funding_options):
-            value_share = prop["value"]["amount"] * couple_share
-            entry["value_share"] = value_share
-            entry["secured_share"] = secured * couple_share
-            acb = prop.get("acb")
-            if acb is not None:
-                entry["acb_share"] = acb * couple_share
-            else:
-                # null ACB = no accrued gain yet (bought at value): the gain
-                # inputs collapse to value_share - value_share == 0, the correct
-                # disposition gain for a just-acquired property (DP#32).
-                entry["acb_share"] = value_share
-            if appreciation_rate is not None:
-                entry["appreciation_rate"] = appreciation_rate
+        entry["value_share"] = prop["value"]["amount"] * couple_share
+        entry["secured_share"] = secured * couple_share
+        acb = prop.get("acb")
+        entry["acb_share"] = (entry["value_share"] if acb is None
+                              else acb * couple_share)
+        entry["primary_fraction"] = shares.get(primary_id, 0.0) / couple_share
+        if appreciation_rate is not None:
+            entry["appreciation_rate"] = appreciation_rate
         # Issue #1010 (epic #956): a property's RECURRING carrying costs
         # (property tax, maintenance, insurance) charged each year over the
         # ownership window through the solvency waterfall. The flat
@@ -399,8 +343,7 @@ def _map_owned_properties(doc: Dict, primary_id: str,
             # `funding_recompute` inputs the per-option overlay needs to
             # materialize a `financing` block for any chosen candidate WITHOUT
             # re-deriving the owner structure / kind / horizon here a second
-            # time. `value_share` (carried above because has_funding_options
-            # extends the carry condition) gives the loan of each option;
+            # time. `value_share` gives the loan of each option;
             # `owner_roles`/`deductible`/`projection_years` let it rebuild the
             # financing block identically to how the fixed-`financing` branch
             # above builds it (DP#9: the schedule itself comes from the SAME pure

@@ -84,7 +84,7 @@ def _doc_with_cottage(appreciation_rate=None):
 
 
 class TestMapperCarriesShares(unittest.TestCase):
-    def test_shares_emitted_only_when_rate_declared(self):
+    def test_rate_and_shares_are_emitted(self):
         entry = contract_property._map_owned_properties(_doc_with_cottage(0.03), "p1", "p2",
             start_year=2026)[0]
         self.assertEqual(entry["appreciation_rate"], 0.03)
@@ -92,12 +92,12 @@ class TestMapperCarriesShares(unittest.TestCase):
         self.assertEqual(entry["secured_share"], 300000)
         self.assertEqual(entry["net_equity"], 200000)
 
-    def test_no_rate_round_trips_byte_identically(self):
+    def test_no_rate_carries_the_shares_and_no_rate(self):
         entry = contract_property._map_owned_properties(_doc_with_cottage(None), "p1", "p2",
             start_year=2026)[0]
-        self.assertNotIn("appreciation_rate", entry)       # #692/#696 byte-identical
-        self.assertNotIn("value_share", entry)
-        self.assertNotIn("secured_share", entry)
+        self.assertNotIn("appreciation_rate", entry)
+        self.assertEqual(entry["value_share"], 500000)     # the estate reads it (#760)
+        self.assertEqual(entry["secured_share"], 300000)
         self.assertEqual(entry["net_equity"], 200000)
 
 

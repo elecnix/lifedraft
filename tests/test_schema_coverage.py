@@ -651,7 +651,7 @@ CONSUMED = {
     "properties[].kind": ("contract_property.py", "def _find_property(doc: Dict, kind: str)"),
     "properties[].value.amount": (
         "optimize.py", "cash_out_to_reach(ltv, house_value=house_value"),
-    "properties[].acb": ("contract_estate.py", 'other_acb += prop["acb"] * couple_share'),
+    "properties[].acb": ("contract_property.py", 'else acb * couple_share)'),
 
     # ── cash_flows[] ──
     "cash_flows[].id": ("contract_transfers.py", "for cf in doc.get(\"cash_flows\", [])"),

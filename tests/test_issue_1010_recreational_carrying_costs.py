@@ -127,25 +127,14 @@ class CarryingCostsReachInternalConfig(unittest.TestCase):
         self.assertEqual(cc["annual_amount"], 3000.0)   # half of 6000
         self.assertEqual(cc["fraction_of_value"], 0.01)  # raw
 
-    def test_value_share_carried_only_when_fraction_is_declared(self):
-        """A carrying_costs with only a flat amount does NOT pull value_share
-        onto the entry (the fold never reads it); one with a fraction DOES (the
-        fold needs the couple-share gross value). DP#32: the gate fires on the
-        component actually consumed, not the block's mere presence."""
-        amount_only = _add_cottage(
-            self.base, carrying_costs={"annual_amount": 6000,
-                                       "fraction_of_value": None})
-        with_frac = _add_cottage(
+    def test_value_share_is_carried_for_a_fraction(self):
+        """The yearly cost is a fraction of the couple's share of the value."""
+        doc = _add_cottage(
             self.base, carrying_costs={"annual_amount": None,
                                        "fraction_of_value": 0.01})
-        amount_legacy = ic.to_internal_config(amount_only)
-        frac_legacy = ic.to_internal_config(with_frac)
-        amount_entry = next(p for p in amount_legacy["properties"]
-                            if p["id"] == "couple_cottage")
-        frac_entry = next(p for p in frac_legacy["properties"]
-                          if p["id"] == "couple_cottage")
-        self.assertNotIn("value_share", amount_entry)
-        self.assertIn("value_share", frac_entry)
+        entry = next(p for p in ic.to_internal_config(doc)["properties"]
+                     if p["id"] == "couple_cottage")
+        self.assertEqual(entry["value_share"], 300_000)
 
     def test_absent_block_emits_no_key(self):
         doc = _add_cottage(self.base)  # no carrying_costs

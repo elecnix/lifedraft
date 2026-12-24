@@ -55,6 +55,7 @@ from year_result import YearResult
 # invisible to it (the #732 estate rationale).
 from member_config import find_member_by_role  # data layer (DP#25 #998)
 from tax_calculator import marginal_rate
+from property_ownership import owned_at_year_end
 from net_benefit_legs import (
     _default_oas_annual,
     lsif_credit_total as _lsif_credit_total,
@@ -686,15 +687,11 @@ def _cca_recapture_for(final: YearResult, cfg: Dict,
     for prop in props:
         if not isinstance(prop, dict):
             continue
-        # Issue #964: a property sold on/before the terminal year is not owned
-        # at death -- skip it (its recapture was realized at the sale).
-        sale = prop.get('sale')
-        if sale is not None and terminal_cal_year is not None:
-            # The internal `sale` block always carries the resolved calendar
-            # `year` (carried by `input_contract._map_property_sale`, which
-            # resolves `date`->`year` at map time) -- read it directly.
-            if sale['year'] <= terminal_cal_year:
-                continue
+        # The sale already taxed the recapture of a property sold by then (#964), and
+        # one bought later has none (#760).
+        if terminal_cal_year is not None and not owned_at_year_end(
+                prop, terminal_cal_year):
+            continue
         rental = prop.get('rental')
         cca = rental.get('cca') if rental else None
         if not cca:
@@ -703,6 +700,37 @@ def _cca_recapture_for(final: YearResult, cfg: Dict,
         total += _recapture_on_disposition(
             cca['fmv_at_disposition'], cca['capital_cost'], ucc)['recapture']
     return total
+
+
+def _properties_at_death(plan, cfg: Dict, terminal_cal_year: int,
+                         house_value: float):
+    """The estate plan with the cottages and rentals owned at the end (#760).
+
+    They are the entries of the yearly balance sheet, in the terminal year. One sold
+    by then left its money in the accounts, and one bought later is not paid yet.
+    """
+    from dataclasses import replace
+    owned = {}
+    for prop in cfg.get('properties', []):
+        if owned_at_year_end(prop, terminal_cal_year):
+            owned[prop['id']] = (prop, prop['value_share'])
+    if plan.property_gains is not None:
+        plan = replace(plan, property_gains=tuple(
+            gain if gain['is_principal'] else {**gain, 'fmv': owned[gain['id']][1]}
+            for gain in plan.property_gains
+            if gain['is_principal'] or gain['id'] in owned))
+    if not owned:
+        return plan
+    others = sum(value for _, value in owned.values())
+    total = house_value + others
+    share = plan.property_primary_share
+    if total > 0:
+        share = (house_value * share + sum(
+            value * prop['primary_fraction'] for prop, value in owned.values())) / total
+    return replace(
+        plan, taxable_property_fmv=others,
+        taxable_property_acb=sum(prop['acb_share'] for prop, _ in owned.values()),
+        property_primary_share=share)
 
 
 def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
@@ -833,6 +861,8 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
             {**g, 'fmv': house_value} if g['is_principal'] else g
             for g in plan.property_gains)
         plan = _replace(plan, property_gains=synced)
+
+    plan = _properties_at_death(plan, cfg, terminal_cal_year, house_value)
 
     # #694 (epic #690 bite 3): a rental that elected CCA has its previously-
     # claimed depreciation RECAPTURED as ordinary income at the deemed disposition

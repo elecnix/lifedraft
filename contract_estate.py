@@ -28,7 +28,7 @@ from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError
 from contract_people import _horizon_end_year, _owner_shares, _people_by_id
-from contract_property import _find_property, _property_sold_by_terminal
+from contract_property import _find_property, _owned_at_death
 
 logger = logging.getLogger(__name__)
 
@@ -227,7 +227,7 @@ def _map_pre_property_gains(doc: Dict, principal: Optional[Dict],
     window = family_window_years(designations)
     gains = []
     for prop, couple_share in owned:
-        if _property_sold_by_terminal(prop, terminal_year):
+        if not _owned_at_death(prop, terminal_year):
             continue
         pid = prop["id"]
         is_principal = pid == principal_id
@@ -340,7 +340,7 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
     # agree, or the estate values a home the household no longer owns.
     terminal_year = _horizon_end_year(doc, primary_id)
     principal_sold = (principal is not None
-                      and _property_sold_by_terminal(principal, terminal_year))
+                      and not _owned_at_death(principal, terminal_year))
 
     principal_fmv = (principal["value"]["amount"] if principal and not principal_sold
                      else 0.0)
@@ -357,32 +357,21 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
             f"accrued gain. State the acb, or designate the residence."
         )
 
-    # Non-principal real property owned by the couple (a cottage, a rental):
-    # ordinary capital property -- value in the estate, gain taxed.
-    other_fmv = 0.0
-    other_acb = 0.0
-    other_primary_amount = 0.0
+    # A cottage or a rental still owned at the end needs a cost, for its gain is
+    # taxed. The estate reads its value, cost and owners from ``cfg['properties']``,
+    # as the yearly balance sheet does (#760).
     for prop in doc.get("properties", []):
         if principal is not None and prop["id"] == principal["id"]:
             continue
-        shares = _owner_shares(prop["owner"])
-        couple_share = sum(v for k, v in shares.items() if k in couple)
-        if couple_share <= 0:
+        if not set(_owner_shares(prop["owner"])) & set(couple):
             continue  # someone else's property (e.g. the grandparents' cottage)
-        # Issue #964: a non-principal property SOLD on/before the terminal year
-        # is not owned at death -- skip it (its proceeds are in the portfolio).
-        if _property_sold_by_terminal(prop, terminal_year):
-            continue
-        if prop.get("acb") is None:
+        if _owned_at_death(prop, terminal_year) and prop.get("acb") is None:
             raise ContractAdaptationError(
                 f"Property {prop['id']!r} (kind={prop['kind']!r}) is not the "
                 f"principal residence, so its accrued gain is taxable at death "
                 f"-- but its `acb` is null. An unknown cost base cannot be "
                 f"defaulted to 0 (that would claim the entire value as gain)."
             )
-        other_fmv += prop["value"]["amount"] * couple_share
-        other_acb += prop["acb"] * couple_share
-        other_primary_amount += prop["value"]["amount"] * shares.get(primary_id, 0.0)
 
     # ── (5b) Per-year PRE allocation across the couple's properties (issue #695,
     # epic #690 bite 4). Until now the year ranges were parsed and never
@@ -395,16 +384,12 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
     property_gains = _map_pre_property_gains(
         doc, principal, principal_acb, couple, primary_id)
 
-    # The property ownership split spans the principal residence AND any others
-    # -- it is a separate fact from the non-registered split (#595: two
-    # unrelated facts must not be derived from one another).
-    principal_primary_amount = (
-        principal_fmv * _owner_shares(principal["owner"]).get(primary_id, 0.0)
-        if principal else 0.0)
-    property_total = principal_fmv + other_fmv
+    # The home's ownership split -- a separate fact from the non-registered split
+    # (#595: two unrelated facts must not be derived from one another). The estate
+    # weighs the other properties in (``objective._properties_at_death``).
     property_primary_share = (
-        (principal_primary_amount + other_primary_amount) / property_total
-        if property_total > 0 else 0.5)
+        _owner_shares(principal["owner"]).get(primary_id, 0.0)
+        if principal is not None else 0.5)
 
     # ── (6) Life insurance: a tax-free death benefit (ITA s.148(1)), absent
     # from the model entirely until now. Only policies INSURING a member of the
@@ -463,8 +448,6 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
         "non_reg_primary_share": non_reg_primary_share,
         "property_primary_share": property_primary_share,
         "life_insurance_death_benefit": death_benefit,
-        "taxable_property_fmv": other_fmv,
-        "taxable_property_acb": other_acb,
         "principal_residence_designated": designated,
         # The STATIC base (ownership-year) value; the objective layer
         # compounds it to the terminal year when a rate is carried below.

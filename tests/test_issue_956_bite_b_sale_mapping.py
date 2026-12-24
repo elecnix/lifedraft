@@ -198,18 +198,17 @@ class MapperBiteAStillCarriesShares(unittest.TestCase):
         self.assertNotIn("sale", entry)
 
 
-class MapperByteIdenticalWhenNeitherDeclared(unittest.TestCase):
-    """DP#32: a property with NEITHER appreciation_rate NOR sale carries none of
-    value_share / secured_share / acb_share / sale -- byte-identical to
-    #692/#696. This is the round-trip the golden fixture depends on."""
+class MapperAlwaysCarriesTheShares(unittest.TestCase):
+    """The estate reads the shares of every property (#760), so one with no growth
+    and no sale carries them too, and nothing about growth or a sale."""
 
-    def test_no_rate_no_sale_carries_nothing(self):
+    def test_no_rate_no_sale_carries_the_shares_only(self):
         entry = contract_property._map_owned_properties(_doc_with_cottage(), "p1", "p2",
             start_year=2026)[0]
         self.assertNotIn("appreciation_rate", entry)
-        self.assertNotIn("value_share", entry)
-        self.assertNotIn("secured_share", entry)
-        self.assertNotIn("acb_share", entry)
+        self.assertEqual(entry["value_share"], 500000)
+        self.assertEqual(entry["secured_share"], 300000)
+        self.assertIn("acb_share", entry)
         self.assertNotIn("sale", entry)
         self.assertEqual(entry["net_equity"], 200000)
 
