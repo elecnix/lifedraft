@@ -161,6 +161,17 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     result['ltv'] = overlay.ltv
     result['retirement_age'] = overlay.retirement_age
     result['strategy_id'] = strategy_alloc.get('id')
+    # Where the shares come from, then whether this row, with its readvance and
+    # deduction choices, is a plan the household declared (#702). A plan built by
+    # hand states neither, and says so.
+    result['strategy_origin'] = strategy_alloc.get('origin', 'unknown')
+    declarations = strategy_alloc.get('declarations', [])
+    result['strategy_declared'] = any(
+        own['prioritize_readvanceable'] == overlay.use_readvanceable
+        and own['deduct_later'] == overlay.deduct_later for own in declarations)
+    result['strategy_note'] = (
+        "your plan" if result['strategy_declared'] else
+        "your shares, with other options than you declared" if declarations else "")
     result['candidate'] = Candidate(overlay, strategy_alloc)
 
     return result
@@ -199,6 +210,12 @@ def _plan_warnings(row: RankedRow) -> str:
     if _solvency_verdict(row.result) == "yes":
         warnings.append("obligations go unpaid")
     return f"  ⚠ {', '.join(warnings)}" if warnings else ""
+
+
+def _declaration_note(row: RankedRow) -> str:
+    """How the row relates to the plans the household declared, as a suffix."""
+    note = row.result.get('strategy_note')
+    return f"  ({note})" if note else ""
 
 
 def _print_top_plan_warning(ranking: Ranking) -> None:
@@ -267,7 +284,7 @@ def print_results(ranking: Ranking, title: str = "SCENARIO RESULTS", top_n: int 
               f"${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  "
               f"${debt:>9,.0f}  ${rrsp:>9,.0f}  ${tfsa:>8,.0f}  ${nonreg:>8,.0f}"
               + (f" {_format_score(row.score):>16}" if show_score else "")
-              + _plan_warnings(row))
+              + _declaration_note(row) + _plan_warnings(row))
     
     _print_top_plan_warning(ranking)
     _print_refused_plans(refused)
@@ -1040,7 +1057,7 @@ def export_csv(ranking: Ranking, path: str, refused: Sequence[Dict] = ()):
             "use_readvanceable", "deduct_later", "ltv", "net_benefit",
             "future_value", "total_debt", "RRSP", "Spousal_RRSP", "TFSA",
             "Non_Reg", "RESP", "objective", "objective_score", "exhausted",
-            "ruined", "refused",
+            "ruined", "strategy_origin", "strategy_declared", "refused",
         ])
         for row in ranking.rows:
             r = row.result
@@ -1065,10 +1082,12 @@ def export_csv(ranking: Ranking, path: str, refused: Sequence[Dict] = ()):
                 row.score,
                 row.exhausted,
                 _solvency_verdict(r),
+                r.get("strategy_origin", ""),
+                r.get("strategy_declared", ""),
                 "",
             ])
         for search in refused:
-            line = [""] * 21
+            line = [""] * 23
             line[1], line[7], line[-1] = (
                 search["label"], f"{search['ltv']:.3f}", search["reason"])
             writer.writerow(line)
@@ -1328,7 +1347,10 @@ def print_discovery(anchors: dict, cfg: dict = None):
     print(f"  {'-' * 60}")
 
     for key, items in anchors.items():
-        if isinstance(items, list):
+        if key == "strategy_not_possible":
+            for plan in items:
+                print(f"  ⛔ Your plan {plan['label']!r} is {plan['reason']}")
+        elif isinstance(items, list):
             if items and isinstance(items[0], dict):
                 labels = [it.get("label", it.get("id", str(it))) for it in items]
                 print(f"  {key}: {len(items)} anchors → {', '.join(str(l) for l in labels[:6])}{'...' if len(labels) > 6 else ''}")
@@ -1574,7 +1596,8 @@ def main():
     if args.json:
         from output_paths import output_path
         json_path = output_path(args.json) if not os.path.isabs(args.json) else args.json
-        export_json(ranking, base_cfg, json_path, refused)
+        export_json(ranking, base_cfg, json_path, refused,
+                    strategy_not_possible=anchors["strategy_not_possible"])
     if args.html:
         from output_paths import output_path
         html_path = output_path(args.html) if not os.path.isabs(args.html) else args.html

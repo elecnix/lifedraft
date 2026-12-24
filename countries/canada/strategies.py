@@ -27,7 +27,7 @@ References:
 """
 
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from return_model import ReturnModel
 from strategy import (
@@ -235,21 +235,7 @@ def discover_strategies(state: FamilyState,
     # (and zeroes when fhsa_first_time_buyer_since is absent, mirroring
     # scenario_discovery._build_family_state); a household that declares no
     # room sees no FHSA variants and is unaffected.
-    if state.fhsa_room > 0 and state.fhsa_lifetime_remaining > 0:
-        fhsa_variants = {}
-        for name, strat in discovered.items():
-            for fhsa_share in _FHSA_SEARCH_PCTS:
-                # DP#32: never invent room -- cap the FHSA share at what the
-                # strategy's non-reg residual can yield so the total stays
-                # ~1.0 and no other target share is silently cut.
-                share = min(fhsa_share, strat.non_reg_pct)
-                if share <= 0:
-                    continue
-                variant = replace(strat,
-                                  fhsa_pct=share,
-                                  non_reg_pct=strat.non_reg_pct - share)
-                fhsa_variants[f"{name}_fhsa_{int(share * 100)}"] = variant
-        discovered.update(fhsa_variants)
+    discovered.update(_fhsa_variants(state, discovered))
 
     return discovered
 
@@ -259,3 +245,66 @@ def register():
     from strategy import _STRATEGY_REGISTRY
     for name, strat in STRATEGIES.items():
         _STRATEGY_REGISTRY[name] = strat
+
+
+def _fhsa_variants(state: FamilyState, strategies: dict) -> dict:
+    """The same strategies with a part of each moved into the FHSA, when the
+    household has room there (issue #1000)."""
+    variants = {}
+    if state.fhsa_room > 0 and state.fhsa_lifetime_remaining > 0:
+        for name, strat in strategies.items():
+            for fhsa_share in _FHSA_SEARCH_PCTS:
+                # DP#32: never invent room -- cap the FHSA share at what the
+                # strategy's non-reg residual can yield so the total stays
+                # ~1.0 and no other target share is silently cut.
+                share = min(fhsa_share, strat.non_reg_pct)
+                if share <= 0:
+                    continue
+                variants[f"{name}_fhsa_{int(share * 100)}"] = replace(
+                    strat, fhsa_pct=share, non_reg_pct=strat.non_reg_pct - share)
+    return variants
+
+
+@dataclass(frozen=True)
+class DiscoveredPlan:
+    """A way to share out the savings, and where it comes from (issue #702).
+
+    ``origin`` says where the shares come from: ``built-in``, ``declared`` by the
+    household, or ``variant`` for shares moved into the FHSA. ``declarations`` holds
+    the household's own plans with exactly these shares, as (id, strategy) pairs, so
+    a built-in plan can have some too. A result is a plan the household declared only
+    when its readvance and deduction choices match one of them as well.
+    """
+    id: str
+    origin: str
+    strategy: AllocationStrategy
+    declarations: tuple = ()
+
+
+def discover_plans(state: FamilyState, declared: dict, **conditions) -> list:
+    """The built-in plans that apply and the household's own, side by side (DP#33).
+
+    ``declared`` maps an id to a plan, as ``cfg['strategies']`` does. Plans with the
+    same shares are one entry. An id alone never makes two plans the same: the
+    household's "balanced" may differ from the built-in one. ``conditions`` are
+    ``discover_strategies``' own arguments.
+    """
+    household = replace(state, fhsa_room=0)  # the variants are added at the end
+    plans = [DiscoveredPlan(name, 'built-in', strategy) for name, strategy
+             in discover_strategies(household, **conditions).items()]
+    for name, data in declared.items():
+        strategy = AllocationStrategy.from_dict(data)
+        same = [i for i, plan in enumerate(plans)
+                if plan.strategy.shares() == strategy.shares()]
+        if not same:
+            plans.append(DiscoveredPlan(name, 'declared', strategy, ((name, strategy),)))
+        for i in same:
+            plans[i] = replace(
+                plans[i], declarations=plans[i].declarations + ((name, strategy),))
+    taken = [plan.strategy.shares() for plan in plans]
+    for plan in list(plans):
+        plans.extend(
+            DiscoveredPlan(name, 'variant', variant) for name, variant
+            in _fhsa_variants(state, {plan.id: plan.strategy}).items()
+            if variant.shares() not in taken)
+    return plans

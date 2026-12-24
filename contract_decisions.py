@@ -719,6 +719,12 @@ def map_contribution_strategies(doc: Dict) -> tuple:
         # than be forced to None, which would poison the bracket-fill maths.
         if strat["deduct_later_bracket_target"] is not None:
             mapped["bracket_target"] = strat["deduct_later_bracket_target"]
+        if strat["id"] in strategies_cfg:
+            # Keeping the last one would drop a plan without a word (#702).
+            raise ContractAdaptationError(
+                f"decisions.contribution_strategy[] declares the id {strat['id']!r} "
+                f"twice, for {strategies_cfg[strat['id']]['name']!r} and "
+                f"{strat['label']!r}. Give each plan its own id.")
         strategies_cfg[strat["id"]] = mapped
 
     # The bracket-fill target is the ONE lever of this block the engine reads

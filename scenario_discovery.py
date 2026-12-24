@@ -20,8 +20,9 @@ Usage:
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
-from typing import Dict, List, Any, Optional, TYPE_CHECKING
+from typing import Dict, List, Any, Optional, Tuple, TYPE_CHECKING
 
 from tax_data import TaxDataProvider
 from jurisdiction_providers import get_provider
@@ -115,9 +116,9 @@ DEFAULT_RETIREMENT_CANDIDATE_AGES = [60, 62, 65, 67, 70]
 # DP#25: Access jurisdiction providers through registry
 STRATEGIES = get_provider('strategies')
 try:
-    from countries.canada.strategies import discover_strategies
+    from countries.canada.strategies import discover_plans
 except ImportError:
-    discover_strategies = None
+    discover_plans = None
 
 
 def _get_tax_brackets(cfg: dict, deps: Optional[SimulationDeps] = None):
@@ -143,7 +144,10 @@ def discover_anchors(cfg: dict, force_retirement_ages: bool = False,
         income: List[dict]          # Each with keys: id, label, primary_income, spouse_income
         mortgage: List[dict]        # Each with keys: id, label, rate, type, term_years
         refinance: List[dict]       # Each with keys: id, label, cash_out, ltv
-        strategy: List[dict]        # Each with keys: id, label, + allocation pcts + flags
+        strategy: List[dict]        # Each with keys: id, label, origin, declarations,
+                                     # + allocation pcts + flags. See DiscoveredPlan for what
+                                     # origin and declarations mean.
+        strategy_not_possible: List[dict]  # Declared plans that can't be ranked: id, label, reason
         resp_action: List[str]      # ['keep', 'eap', 'collapse'] when resp > 0, else ['keep']
         sm_options: List[bool]      # [True, False] if conditions hold, else [False]
         deduct_later_options: List[bool]  # [True, False] on a declared-spouse bracket gap, or when
@@ -194,6 +198,7 @@ def discover_anchors(cfg: dict, force_retirement_ages: bool = False,
         'mortgage': [],
         'refinance': [],
         'strategy': [],
+        'strategy_not_possible': [],
         'resp_action': [],
         'sm_options': [],
         'deduct_later_options': [],
@@ -243,23 +248,20 @@ def discover_anchors(cfg: dict, force_retirement_ages: bool = False,
         # Auto-generate LTV levels
         result['refinance'] = _discover_refinance_scenarios(cfg)
     
-    # Strategy discovery (override check)
-    strategy_scenarios = scenarios.get('strategy', [])
-    if strategy_scenarios:
-        # DP#33 (#890): a declared strategy ANNOTATES the auto-discovered sweep,
-        # it does not REPLACE it -- the household still sees every strategy
-        # DP#6 discovery found, with its own declared split marked in situ.
-        # Matched by the discrete ``id`` (a contribution split is categorical),
-        # so a declared strategy that is not already an auto candidate is added
-        # alongside the sweep rather than collapsing it to one point.
-        result['strategy'] = annotate_declared_over_sweep(
-            _discover_strategy_scenarios(cfg, deps),
-            _convert_strategy_scenarios(strategy_scenarios, deps),
-            key='id', ndigits=None,
-        )
-    else:
-        # Auto-generate using discover_strategies
-        result['strategy'] = _discover_strategy_scenarios(cfg, deps)
+    # Readvanceable mortgage strategy options discovery (trigger-based)
+    result['sm_options'] = _discover_readvanceable_options(cfg, deps)
+
+    # Deduct-later options discovery (trigger-based)
+    result['deduct_later_options'] = _discover_deduct_later_options(cfg, deps)
+
+    # The built-in plans and the household's own, side by side (DP#33, #702)
+    result['strategy'], result['strategy_not_possible'] = _discover_strategy_scenarios(
+        cfg, deps, can_readvance=True in result['sm_options'])
+    if any(own['deduct_later'] for plan in result['strategy']
+           for own in plan['declarations']) and True not in result['deduct_later_options']:
+        # A plan the household declared is ranked even where discovery sees no
+        # reason to try its timing (DP#33).
+        result['deduct_later_options'] = [True, False]
 
     # RESP action discovery (override check)
     resp_action_scenarios = scenarios.get('resp_action', [])
@@ -279,12 +281,6 @@ def discover_anchors(cfg: dict, force_retirement_ages: bool = False,
         # Auto-generate based on resp balance
         result['resp_action'] = _discover_resp_actions(cfg)
     
-    # Readvanceable mortgage strategy options discovery (trigger-based)
-    result['sm_options'] = _discover_readvanceable_options(cfg, deps)
-
-    # Deduct-later options discovery (trigger-based)
-    result['deduct_later_options'] = _discover_deduct_later_options(cfg, deps)
-
     # Child accounts discovery (trigger-based)
     result['child_accounts'] = _discover_child_accounts(cfg, deps)
 
@@ -1122,25 +1118,13 @@ def _calculate_total_registered_room(cfg: dict) -> float:
     return total
 
 
-def _convert_strategy_scenarios(strategy_scenarios: List[dict],
-                                deps: Optional[SimulationDeps] = None) -> List[dict]:
-    """Convert scenarios.strategy format to standard format."""
-    share_names = _resolve_deps(deps).AllocationStrategy.share_names()
-    result = []
-    for scenario in strategy_scenarios:
-        strategy_dict = {
-            'id': scenario.get('id', 'unknown'),
-            'label': scenario.get('label', 'Strategy'),
-            **{name: scenario.get(name, 0.0) for name in share_names},
-            'prioritize_readvanceable': scenario.get('use_smith', False),
-            'deduct_later': scenario.get('deduct_later', False),
-        }
-        result.append(strategy_dict)
-    return result
+def _discover_strategy_scenarios(cfg: dict, deps: Optional[SimulationDeps] = None,
+                                 *, can_readvance: bool) -> Tuple[List[dict], List[dict]]:
+    """The savings plans to rank, then the household's own that can't be.
 
-
-def _discover_strategy_scenarios(cfg: dict, deps: Optional[SimulationDeps] = None) -> List[dict]:
-    """Auto-generate strategy scenarios using DP#6 discovery."""
+    A plan that borrows to invest needs the readvance. Without it, ranking its
+    shares would show another plan under the household's name (#663).
+    """
     deps = _resolve_deps(deps)
     # Build FamilyState from cfg
     family_state = _build_family_state(cfg, deps)
@@ -1175,28 +1159,48 @@ def _discover_strategy_scenarios(cfg: dict, deps: Optional[SimulationDeps] = Non
     heloc_rate = deps.resolve_heloc_rate(cfg, default=0.0)
     capital_gains_inclusion = assumptions.get('capital_gains_inclusion', 0.5)
     
-    # Discover applicable strategies
-    strategies = discover_strategies(
-        family_state, 
+    declared = cfg.get('strategies', {})
+    impossible = {} if can_readvance else {
+        name: plan for name, plan in declared.items() if plan['prioritize_readvanceable']}
+    reason = ('not ranked: borrowing to invest would cost more than it is expected to '
+              'return after tax' if mortgage_cfg['heloc_readvance'] else
+              'not possible: the mortgage has no readvanceable line of credit')
+
+    plans = discover_plans(
+        family_state,
+        {name: plan for name, plan in declared.items() if name not in impossible},
         mortgage_cfg=mortgage_cfg,
         investment_return=investment_return,
         heloc_rate=heloc_rate,
         capital_gains_inclusion=capital_gains_inclusion
     )
-    
-    # Convert to list of dicts
-    result = []
-    for strategy_name, strategy in strategies.items():
-        strategy_dict = {
-            'id': strategy_name,
-            'label': strategy.name,
-            **strategy.shares(),
-            'prioritize_readvanceable': strategy.prioritize_readvanceable,
-            'deduct_later': strategy.deduct_later,
-        }
-        result.append(strategy_dict)
+    ids = Counter(plan.id for plan in plans)
+    names = Counter(plan.strategy.name for plan in plans if plan.origin != 'variant')
+    declared_names = Counter(plan['name'] for plan in declared.values())
 
-    return result
+    def label(plan) -> str:
+        name = plan.strategy.name
+        if ids[plan.id] > 1 or names[name] > 1:
+            name = (f"{name} ({plan.origin}, {plan.id})" if declared_names[name] > 1
+                    else f"{name} ({plan.origin})")
+        if plan.origin == 'variant':
+            name = f"{name}, {plan.strategy.fhsa_pct:.0%} to the FHSA"
+        return name
+
+    return [{
+        'id': plan.id,
+        'label': label(plan),
+        'origin': plan.origin,
+        'declarations': [
+            {'id': name, 'label': own.name, 'deduct_later': own.deduct_later,
+             'prioritize_readvanceable': own.prioritize_readvanceable}
+            for name, own in plan.declarations],
+        **plan.strategy.shares(),
+        'prioritize_readvanceable': plan.strategy.prioritize_readvanceable,
+        'deduct_later': plan.strategy.deduct_later,
+    } for plan in plans], [
+        {'id': name, 'label': plan['name'], 'reason': reason}
+        for name, plan in impossible.items()]
 
 
 def _build_family_state(cfg: dict, deps: Optional[SimulationDeps] = None) -> FamilyState:

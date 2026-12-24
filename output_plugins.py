@@ -1571,7 +1571,18 @@ class HtmlReport(OutputReport):
         try:
             # Canada strategies are registered via DP#16 auto-inclusion
             from countries.canada.strategies import STRATEGIES
-            strategy = STRATEGIES.get(strategy_id, STRATEGIES['balanced'])
+            candidate = best_result.get('candidate')
+            if candidate is None:
+                strategy = STRATEGIES.get(strategy_id, STRATEGIES['balanced'])
+            else:
+                # The row's own plan: its id may be the household's, which no
+                # built-in list has (issue #702).
+                from strategy import AllocationStrategy
+                plan = candidate.strategy_alloc
+                strategy = AllocationStrategy(
+                    name=plan['label'], **AllocationStrategy.shares_of(plan),
+                    prioritize_readvanceable=candidate.overlay.use_readvanceable,
+                    deduct_later=candidate.overlay.deduct_later)
         except (ImportError, KeyError):
             # Fallback: create minimal strategy from result
             from strategy import AllocationStrategy, StrategyType
