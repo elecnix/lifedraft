@@ -201,7 +201,6 @@ class CCAReducesTaxableIncomeAndTracksUCC(unittest.TestCase):
         self.assertEqual(cca["capital_cost"], 380000)
         self.assertEqual(cca["opening_ucc"], 380000)
         # couple owns 100% -> disposition proceeds is the whole property value.
-        self.assertAlmostEqual(cca["fmv_at_disposition"], 500000.0)
 
 
 # ── recapture at the estate (the delayed trigger) ───────────────────────────
@@ -233,24 +232,18 @@ class CCARecaptureAtEstate(unittest.TestCase):
         # estate's total deemed-disposition tax exceeds the no-CCA one's.
         self.assertGreater(est_cca.total_tax, est_no_cca.total_tax)
 
-    def test_recapture_helper_skips_non_dict_props_and_missing_ucc_ledger(self):
-        """The defensive branches of objective._cca_recapture_for: a non-dict
-        entry in ``properties`` is skipped, and a terminal result WITHOUT the
-        fold's UCC ledger (``rental_ucc`` is None -- e.g. a hand-built
-        YearResult) falls back to each rental's DECLARED opening UCC rather than
-        crashing. Recapture is then computed on that opening UCC."""
+    def test_a_rental_that_never_claimed_gives_back_from_its_opening_balance(self):
+        """With no balance kept by the projection, the declared one is used: a cost of
+        380,000 less 300,000. The value above the cost is not depreciation."""
         import types
-        cfg = {"properties": [
-            "not-a-dict",  # a non-dict entry -> skipped
-            {"id": "r", "kind": "rental", "rental": {"cca": {
-                "rate": 0.04, "capital_cost": 380000,
-                "opening_ucc": 300000, "fmv_at_disposition": 500000}}},
-        ]}
-        final = types.SimpleNamespace(rental_ucc=None)  # no UCC ledger on result
-        rec = objective._cca_recapture_for(final, cfg)
-        # UCC falls back to the declared opening 300000; proceeds capped at the
-        # 380000 capital cost -> 380000 - 300000 = 80000 recaptured.
-        self.assertAlmostEqual(rec, 80000.0)
+        prop = {"id": "r", "rental": {"cca": {
+            "rate": 0.04, "capital_cost": 380000, "opening_ucc": 300000}}}
+        final = types.SimpleNamespace(rental_ucc={})
+        cottage = {"id": "c"}
+        self.assertAlmostEqual(
+            objective._cca_recapture_for(final, [(prop, 500000), (cottage, 1)]), 80000.0)
+        self.assertAlmostEqual(
+            objective._cca_recapture_for(final, [(prop, 350000)]), 50000.0)
 
 
 class TestAbsenceIsNoOp(unittest.TestCase):

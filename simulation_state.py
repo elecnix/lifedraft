@@ -37,7 +37,7 @@ from typing import Dict, List, Optional, Tuple
 from copy import deepcopy
 
 from owned_accounts import OwnedAccounts
-from property_ownership import owned_at_year_end, owned_from
+from property_ownership import owned_at_year_end, value_in
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #688: reserve sizing is pure, jurisdiction-agnostic arithmetic and
@@ -866,9 +866,7 @@ def _property_equity_for_year(prop: Dict, cal_year: int, start_year: int) -> flo
     rate = prop.get('appreciation_rate')
     if rate is None or rate == 0.0:
         return prop['net_equity']
-    years_held = max(0, cal_year - owned_from(prop, start_year))
-    appreciated_value = prop['value_share'] * ((1.0 + rate) ** years_held)
-    return appreciated_value - prop['secured_share']
+    return value_in(prop, cal_year, start_year) - prop['secured_share']
 
 
 @dataclass

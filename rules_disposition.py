@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from property_ownership import owned_from, purchase_loan
+from property_ownership import purchase_loan, value_in
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
@@ -35,9 +35,8 @@ from rule_registry import RuleContext, YearWorkingState, rule
 #
 # The conservation identity (verified by tests/test_issue_956_bite_b_sale_core):
 #   P_gross  = value_share * (1+appreciation_rate)^(sale_year - owned_from)
-#             (or value_share when no appreciation_rate -- the SAME value
-#             simulation_state._property_equity_for_year's appreciation branch
-#             computes, so a property sold at its appreciated value realizes
+#             (property_ownership.value_in, which the yearly equity and the
+#             estate read too, so a property sold at its appreciated value realizes
 #             exactly the equity it would have contributed had it been held);
 #   D       = secured_share + owed_at_year_end  (the debts owed at the start,
 #             plus what is left of the loan that bought the property and of the
@@ -171,7 +170,7 @@ def _disposition_cca_recapture_tax(
 
     Proceeds for the recapture ceiling are ``p_gross`` (the couple's
     appreciated gross value at the sale year -- the SAME figure the estate path
-    uses via ``cca['fmv_at_disposition']`` at death, so a mid-horizon sale and
+    uses at death (``value_in``), so a mid-horizon sale and
     a deemed disposition share one property valuation). The UCC is the couple's
     OPENING UCC for the sale year (``opening_rental_ucc[prop_id]``, the closing
     UCC of the prior year, threaded through ``jurisdiction_state``). Nothing is
@@ -251,16 +250,7 @@ def _property_disposition_for(
                 'realized_gain': 0.0}
     if opening_rental_ucc is None:
         opening_rental_ucc = {}  # a direct unit-test caller (no UCC ledger)
-    # P_gross: the appreciated gross value at the sale year, the SAME value
-    # _property_equity_for_year's appreciation branch computes (so a sold
-    # property realizes exactly the equity it would have contributed held).
-    value_share = prop['value_share']
-    rate = prop.get('appreciation_rate')
-    if rate is None or rate == 0.0:
-        p_gross = value_share
-    else:
-        years_held = max(0, cal_year - owned_from(prop, start_year))
-        p_gross = value_share * ((1.0 + rate) ** years_held)
+    p_gross = value_in(prop, cal_year, start_year)
     acb_share = prop['acb_share']
     secured_share = prop['secured_share']
     selling_costs = sale['selling_costs']

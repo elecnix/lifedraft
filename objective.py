@@ -33,7 +33,7 @@ import math
 
 from tax_data import default_tax_provider
 from dataclasses import dataclass
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 # DP#25 (issue #332): import from the canonical data/config layer, not the
 # simulation engine. YearResult and SimulationConfig are both defined in
 # simulation_config.py and only re-exported through simulation.py. objective.py
@@ -55,7 +55,7 @@ from year_result import YearResult
 # invisible to it (the #732 estate rationale).
 from member_config import find_member_by_role  # data layer (DP#25 #998)
 from tax_calculator import marginal_rate
-from property_ownership import owned_at_year_end
+from property_ownership import owned_at_year_end, value_in
 from net_benefit_legs import (
     _default_oas_annual,
     lsif_credit_total as _lsif_credit_total,
@@ -655,82 +655,57 @@ def _terminal_brackets(results: List[YearResult], cfg: Dict) -> list:
         _terminal_calendar_year(results, cfg), province)
 
 
-def _cca_recapture_for(final: YearResult, cfg: Dict,
-                         terminal_cal_year: Optional[int] = None) -> float:
-    """Total COUPLE-level CCA recapture at the deemed disposition of every rental
-    that elected CCA (#694, ITA s.13(1)).
+def _cca_recapture_for(final: YearResult, owned: List[Tuple[Dict, float]]) -> float:
+    """The depreciation taxed as income at death, for the couple (#694, ITA s.13(1)).
 
-    For each rental with a ``cca`` election, recapture the previously-claimed CCA:
-    the disposition proceeds (up to the original capital cost) less the terminal
-    UCC the fold tracked (``final.rental_ucc``, falling back to the declared
-    opening UCC if the property never reached the fold's UCC ledger). Ordinary
-    income (100% inclusion); the estate stacks it on the terminal return. The
-    capital GAIN on the same property is NOT here -- ``compute_estate`` already
-    taxes the whole (FMV - ACB) gain via ``taxable_property_*`` (DP#9: recapture
-    and gain are distinct bases). 0.0 for a household with no CCA election.
-
-    Issue #964: a rental SOLD on/before the terminal (death) year is not owned
-    at death -- its CCA recapture was already realized at its mid-horizon sale
-    (the disposition rule prices it), so it must not be recaptured AGAIN at the
-    deemed disposition. ``terminal_cal_year`` is the estate's terminal calendar
-    year (``start_year + len(results) - 1``), passed by ``_estate_call_args``
-    so the two value the estate on the SAME year; None -> conservatively keep
-    every rental (do not drop a recapture on an unknown terminal year).
+    ``owned`` holds each cottage and rental owned at the end with its value then. A
+    rental gives back what was claimed: its value, up to its cost, less what was left
+    to depreciate. The gain above the cost is taxed apart, by ``compute_estate``.
     """
-    props = cfg.get('properties')
-    if not props:
-        return 0.0  # no properties -> no rental, no recapture
-    ucc_by_prop = getattr(final, 'rental_ucc', None)
-    if ucc_by_prop is None:
-        ucc_by_prop = {}  # a YearResult built without the fold's UCC ledger
+    ucc_by_prop = final.rental_ucc
     total = 0.0
-    for prop in props:
-        if not isinstance(prop, dict):
-            continue
-        # The sale already taxed the recapture of a property sold by then (#964), and
-        # one bought later has none (#760).
-        if terminal_cal_year is not None and not owned_at_year_end(
-                prop, terminal_cal_year):
-            continue
-        rental = prop.get('rental')
-        cca = rental.get('cca') if rental else None
-        if not cca:
-            continue
-        ucc = ucc_by_prop.get(prop['id'], cca['opening_ucc'])
-        total += _recapture_on_disposition(
-            cca['fmv_at_disposition'], cca['capital_cost'], ucc)['recapture']
+    for prop, value in owned:
+        cca = prop['rental'].get('cca') if 'rental' in prop else None
+        if cca is not None:
+            ucc = ucc_by_prop.get(prop['id'], cca['opening_ucc'])
+            total += _recapture_on_disposition(
+                value, cca['capital_cost'], ucc)['recapture']
     return total
 
 
-def _properties_at_death(plan, cfg: Dict, terminal_cal_year: int,
-                         house_value: float):
-    """The estate plan with the cottages and rentals owned at the end (#760).
+def _owned_at_death(cfg: Dict, start_year: int,
+                    terminal_cal_year: int) -> List[Tuple[Dict, float]]:
+    """Each cottage and rental owned at the end, with the couple's share of its value.
 
     They are the entries of the yearly balance sheet, in the terminal year. One sold
-    by then left its money in the accounts, and one bought later is not paid yet.
+    by then left its money in the accounts (#964), and one bought later is not paid
+    yet (#760). The value has grown since the purchase or the start (#761).
     """
+    return [(prop, value_in(prop, terminal_cal_year, start_year))
+            for prop in cfg.get('properties', [])
+            if owned_at_year_end(prop, terminal_cal_year)]
+
+
+def _with_properties(plan, owned: List[Tuple[Dict, float]], house_value: float):
+    """The estate plan with the value, cost and owners of ``_owned_at_death``."""
     from dataclasses import replace
-    owned = {}
-    for prop in cfg.get('properties', []):
-        if owned_at_year_end(prop, terminal_cal_year):
-            owned[prop['id']] = (prop, prop['value_share'])
+    values = {prop['id']: value for prop, value in owned}
     if plan.property_gains is not None:
         plan = replace(plan, property_gains=tuple(
-            gain if gain['is_principal'] else {**gain, 'fmv': owned[gain['id']][1]}
+            gain if gain['is_principal'] else {**gain, 'fmv': values[gain['id']]}
             for gain in plan.property_gains
-            if gain['is_principal'] or gain['id'] in owned))
+            if gain['is_principal'] or gain['id'] in values))
     if not owned:
         return plan
-    others = sum(value for _, value in owned.values())
+    others = sum(values.values())
     total = house_value + others
     share = plan.property_primary_share
     if total > 0:
         share = (house_value * share + sum(
-            value * prop['primary_fraction'] for prop, value in owned.values())) / total
-    return replace(
-        plan, taxable_property_fmv=others,
-        taxable_property_acb=sum(prop['acb_share'] for prop, _ in owned.values()),
-        property_primary_share=share)
+            value * prop['primary_fraction'] for prop, value in owned)) / total
+    return replace(plan, taxable_property_fmv=others,
+                   taxable_property_acb=sum(prop['acb_share'] for prop, _ in owned),
+                   property_primary_share=share)
 
 
 def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
@@ -862,7 +837,8 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
             for g in plan.property_gains)
         plan = _replace(plan, property_gains=synced)
 
-    plan = _properties_at_death(plan, cfg, terminal_cal_year, house_value)
+    owned = _owned_at_death(cfg, sim_start, terminal_cal_year)
+    plan = _with_properties(plan, owned, house_value)
 
     # #694 (epic #690 bite 3): a rental that elected CCA has its previously-
     # claimed depreciation RECAPTURED as ordinary income at the deemed disposition
@@ -871,7 +847,7 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     # cost -- carried on each rental's internal `cca` block. Threaded onto the
     # plan so compute_estate taxes it (100% inclusion, stacked on the terminal
     # return). 0.0 -> byte-identical estate for a household with no CCA election.
-    recapture = _cca_recapture_for(final, cfg, terminal_cal_year)
+    recapture = _cca_recapture_for(final, owned)
     if recapture > 0.0:
         from dataclasses import replace as _replace
         plan = _replace(plan, cca_recapture=recapture)

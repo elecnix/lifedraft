@@ -504,10 +504,8 @@ def _map_owned_properties(doc: Dict, primary_id: str,
             # UCC) and RECAPTURES the previously-claimed CCA as ordinary income
             # at the estate's deemed disposition (ITA s.13(1)). Carried through
             # as declared -- a rental the couple owns whole, so the capital
-            # cost / UCC are the couple's depreciable figures; `fmv_at_disposition`
-            # is the couple's disposition proceeds (value x couple_share, the SAME
-            # figure `_map_estate` taxes the capital gain on), so the recapture
-            # ceiling and the estate gain share one property valuation. Emitted
+            # cost / UCC are the couple's depreciable figures. The estate caps the
+            # recapture at the property's value at death (#761). Emitted
             # only when `cca` is present, so a rental without a CCA election
             # round-trips byte-identically to #693 (DP#32).
             cca = rental.get("cca")
@@ -516,7 +514,6 @@ def _map_owned_properties(doc: Dict, primary_id: str,
                     "rate": cca["rate"],
                     "capital_cost": cca["capital_cost"],
                     "opening_ucc": cca["opening_ucc"],
-                    "fmv_at_disposition": prop["value"]["amount"] * couple_share,
                 }
             # Issue #697 (epic #690 bite 6): a SHORT-TERM rental (Airbnb-style)
             # is a legally and fiscally different animal. When `short_term` is

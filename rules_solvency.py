@@ -20,7 +20,7 @@ from typing import Any, Dict, List, Tuple
 
 from liquidation_waterfall import months_covered, reserve_target
 from property_ownership import (
-    credit_line_is_closed, owned_during, owned_from, purchase_loan,
+    credit_line_is_closed, owned_during, purchase_loan, value_in,
 )
 from rule_registry import RuleContext, YearWorkingState, rule
 
@@ -142,19 +142,7 @@ def _property_carrying_cost_in_year(prop: Dict[str, Any],
         total += amount
     fraction = cc.get('fraction_of_value')
     if fraction is not None and fraction != 0.0:
-        # The couple's share of the CURRENT gross value, appreciating from the
-        # ownership year (the SAME compounding _property_disposition_for uses
-        # for a sale's P_gross). value_share is carried by the adapter whenever
-        # fraction_of_value is non-null (input_contract._map_owned_properties),
-        # so it is present here by construction.
-        value_share = prop['value_share']
-        rate = prop.get('appreciation_rate')
-        if rate is None or rate == 0.0:
-            gross = value_share
-        else:
-            years_held = max(0, calendar_year - owned_from(prop, start_year))
-            gross = value_share * ((1.0 + rate) ** years_held)
-        total += fraction * gross
+        total += fraction * value_in(prop, calendar_year, start_year)
     return total
 
 

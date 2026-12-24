@@ -1,7 +1,7 @@
-"""In which years a declared property is owned (#667).
+"""In which years a declared property is owned (#667), and what it is worth (#761).
 
-The rent, the yearly costs, the mortgage, the equity and the sale all read their
-years here, so none of them can go on after the property is sold.
+The rent, the yearly costs, the mortgage, the equity, the sale and the estate all
+read their years here, so none of them can go on after the property is sold.
 
 A purchase counts for the whole of its calendar year. So does a sale: the
 property brings its rent and costs its payments until December 31, then the sale
@@ -40,6 +40,18 @@ def owned_at_year_end(prop: Dict[str, Any], calendar_year: int) -> bool:
     sale = prop.get('sale')
     sold_this_year = sale is not None and calendar_year == sale['year']
     return owned_during(prop, calendar_year) and not sold_this_year
+
+
+def value_in(prop: Dict[str, Any], calendar_year: int, start_year: int) -> float:
+    """The couple's share of what the property is worth that year.
+
+    It grows from the year after the purchase, or after the projection's start.
+    """
+    rate = prop.get('appreciation_rate')
+    if rate is None or rate == 0.0:
+        return prop['value_share']
+    years_held = max(0, calendar_year - owned_from(prop, start_year))
+    return prop['value_share'] * ((1.0 + rate) ** years_held)
 
 
 def purchase_loan(prop: Dict[str, Any]) -> float:
