@@ -20,6 +20,21 @@ from tax_data import default_tax_provider
 from rule_registry import RuleContext, YearWorkingState, rule
 from rules_growth import _blended_pot_rate, _record_foreign_withholding_tax
 
+# Issue #587: a gap below half a cent is rounding, not a refusal. The allocator
+# and the clamp below subtract the same room in a different order, and a year can
+# add up a lump sum, withdrawn cash and savings, so a contribution that fits its
+# room can exceed it by about 1e-12 dollars, or 1e-8 with amounts thousands of
+# times larger. Reordering the subtractions does not remove that, because the
+# additions round too. A cent is the smallest amount a person can contribute, so
+# half of one is far from both a real refusal and the residue.
+_SMALLEST_REFUSAL = 0.005
+
+
+def _refused(declared: float, booked: float) -> float:
+    """The part of ``declared`` the room clamp declined, 0.0 when it is residue."""
+    gap = declared - booked
+    return 0.0 if 0 < gap < _SMALLEST_REFUSAL else gap
+
 
 @rule('contributions')
 def apply_contributions(ws: YearWorkingState, ctx: RuleContext) -> bool:
@@ -42,13 +57,13 @@ def apply_contributions(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # drop it silently. The booked amounts are unchanged (the clamp still
     # bounds what enters the plan); this only makes the refusal VISIBLE, on
     # the working state, every YearResult, and the model_fidelity caveat.
-    ws.rrsp_refused_own = ws.p_rrsp - p_rrsp_actual
-    ws.rrsp_refused_spousal = ws.s_rrsp - s_rrsp_actual
+    ws.rrsp_refused_own = _refused(ws.p_rrsp, p_rrsp_actual)
+    ws.rrsp_refused_spousal = _refused(ws.s_rrsp, s_rrsp_actual)
     # Issue #176: the spouse's OWN declaration is a third, separate declared
     # line -- an over-room slice here gets its own refused field, mirroring
     # #170 exactly. Booked amounts unchanged (the clamp still bounds what
     # enters the plan); this only makes the refusal VISIBLE.
-    ws.spouse_rrsp_refused = ws.sp_rrsp - sp_rrsp_actual
+    ws.spouse_rrsp_refused = _refused(ws.sp_rrsp, sp_rrsp_actual)
 
     ws.p_rrsp_actual = p_rrsp_actual
     ws.s_rrsp_actual = s_rrsp_actual
