@@ -249,6 +249,12 @@ class RuleContext:
     # constructing a context without it; the live fold always supplies it.
     strategy: object = None
 
+    def marginal_rate_by_share(self, primary_share: float) -> float:
+        """The rate on income that the couple splits: the primary's share at the
+        primary's marginal rate, and the rest at the spouse's."""
+        return (primary_share * self.primary_marginal_rate
+                + (1 - primary_share) * self.spouse_marginal_rate)
+
     @classmethod
     def from_year_inputs(cls, inputs: "YearInputs", *, year: int,
                          prior_gis_countable_income: Optional[float],
