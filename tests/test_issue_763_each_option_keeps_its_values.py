@@ -17,7 +17,6 @@ import input_contract
 import model_fidelity
 import optimize
 import output_paths
-import refinance_terms
 import simulate
 from contract_errors import ContractAdaptationError
 from objective import MAX_NET_BENEFIT
@@ -200,6 +199,7 @@ def test_the_structure_ranking_prices_each_option_with_its_own_values():
     for option in (split, late):
         found = {r["strategy"]: _figures(r) for r in together
                  if r["structure_basis_id"] == option["id"]}
+        assert found
         assert found == {r["strategy"]: _figures(r) for r in ranked(option)}
 
 
@@ -252,6 +252,8 @@ def test_an_amount_that_an_option_borrows_uses_that_option(capsys):
         'Repaid over 15 years, as your option "Borrow 180000" says.')
     optimize._print_headline_basis(_household(largest), 0.80)
     assert "DIFFERENT plans" not in capsys.readouterr().out
+    optimize._print_headline_basis(_household(_STAY, _LONG, largest), 0.80)
+    assert "NOT the 2 other option(s) you declared" in capsys.readouterr().out
 
 
 def test_an_amount_that_two_options_borrow_differently_is_nobodys():
@@ -274,14 +276,15 @@ def test_an_amount_that_two_options_borrow_differently_is_nobodys():
                  "One of your options borrows $50,000, but this plan uses another split "
                  "and delay.", id="split and delay"),
     pytest.param([_option(50_000, 25, deployment_lag_months=9),
-                  _option(50_000, 25, "Borrow at once")],
+                  _option(50_000, 25, "Borrow slowly", deployment_lag_months=3)],
                  "Several of your options borrow $50,000, and they don't all use this "
                  "plan's delay.", id="two options"),
 ])
 def test_the_sentence_names_the_value_that_differs(options, lead):
     """The continuous search can end on a declared amount, with the values for an
     undeclared one."""
-    row = refinance_terms.refinance_row(_household(*options), ScenarioOverlay(
+    from refinance_terms import refinance_row  # so that the other tests load without it
+    row = refinance_row(_household(*options), ScenarioOverlay(
         "Refinance", cash_out=50_000, refinance_amortization_years=25))
     assert row["refinance_amortization_source"] == "all_options"
     assert row["refinance_notes"][0] == (
@@ -289,8 +292,9 @@ def test_the_sentence_names_the_value_that_differs(options, lead):
 
 
 def test_the_sentence_about_the_split_stops_at_the_amount_borrowed():
+    from refinance_terms import refinance_row
     cfg = _household(_option(150_000, 25, advance_split={"deductible_non_reg": 100_000}))
-    row = refinance_terms.refinance_row(cfg, ScenarioOverlay("Refinance", cash_out=40_000))
+    row = refinance_row(cfg, ScenarioOverlay("Refinance", cash_out=40_000))
     assert row["refinance_notes"][1].startswith("The first $40,000 goes to")
 
 

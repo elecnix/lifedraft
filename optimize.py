@@ -912,8 +912,10 @@ def _print_headline_basis(cfg: Dict, ltv_max: float) -> None:
         print(f"      a home-equity line with a drawn balance, or a secured line of credit.")
     declared = cfg.get('scenarios', {}).get('refinance', [])
     largest = _cashout_for_ltv(cfg, ltv_max)
-    if declared and not any(abs(o['cash_out'] - largest) < 0.5 for o in declared):
-        print(f"  ⚠️  BASIS: ltv_max — NOT the {len(declared)} option(s) you declared at")
+    others = [o for o in declared if abs(o['cash_out'] - largest) >= 0.5]
+    if others:
+        print(f"  ⚠️  BASIS: ltv_max — NOT the {len(others)}"
+              f"{' other' if len(others) < len(declared) else ''} option(s) you declared at")
         print(f"      decisions.mortgage.refinance_options. See LTV EXPLORATION above for those,")
         print(f"      ranked head-to-head. These two tables model DIFFERENT plans (#845/#846).")
 
