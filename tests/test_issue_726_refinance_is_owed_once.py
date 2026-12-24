@@ -16,6 +16,7 @@ import os
 import pytest
 
 import input_contract
+import optimize
 import optimizer
 import output_paths
 from charge_limits import ChargeLimitExceededError
@@ -112,6 +113,8 @@ def runs(monkeypatch):
     # Money taken out of the RESP for studies would be counted as invested too.
     monkeypatch.setattr("rules_registered_plans._reinvest_study_withdrawals",
                         lambda ws, ctx, amount: None)
+    # A worker process would not share these recorders.
+    monkeypatch.setattr(optimize, "_resolve_workers", lambda: 1)
     monkeypatch.setattr(FamilySimulation, "run", family_run)
     monkeypatch.setattr(optimizer, "simulate_year", optimizer_year)
     monkeypatch.setattr(StrategyEngine, "fill_room", fill_room)
@@ -250,16 +253,20 @@ def _in_tranches(line, cash_out, house=None):
     cfg = _household()
     if cash_out:
         cfg = apply_overlay(cfg, _refinance(cash_out))
+    cfg["property"] = apply_structure_overlay(cfg["property"], _split(line, house))
+    return cfg
+
+
+def _split(line, house=None):
     if house is None:
         house = min(_MORTGAGE, _MORTGAGE + _LINE - line)
-    cfg["property"] = apply_structure_overlay(cfg["property"], {
-        "id": "tranches", "label": "Tranches",
+    return {
+        "id": "tranches", "label": "Tranches", "readvanceable": False,
         "tranches": [{"kind": "house"}, {"kind": "investment", "deductible": True},
                      {"kind": "line"}],
         "revolving_rate": 0.0545, "revolving_rate_type": "variable",
         "tranche_amounts": {"house": house, "line": line,
-                            "investment": _MORTGAGE + _LINE - line - house}})
-    return cfg
+                            "investment": _MORTGAGE + _LINE - line - house}}
 
 
 @pytest.mark.parametrize("cash_out, line, mortgage, drawn, invested", [
@@ -284,6 +291,30 @@ def test_a_structure_in_tranches_owes_what_it_borrowed(
         assert run["invested"] == pytest.approx(invested, abs=0.01)
         assert run["invested"] == pytest.approx(
             run["mortgage"] + run["line"] - _MORTGAGE, abs=0.01)
+
+
+@pytest.mark.parametrize("line, advance, line_draw, moved, deductible", [
+    (50_000, 100_000, 0, 0, 100_000),
+    (100_000, 50_000, 33_000, 0, 50_000),
+    (190_000, 0, 83_000, 40_000, 0),
+])
+def test_a_ranked_split_keeps_its_option_apart_from_what_it_borrows(
+        runs, monkeypatch, tmp_path, capsys, line, advance, line_draw, moved, deductible):
+    monkeypatch.setattr(output_paths, "CACHE_DIR", str(tmp_path))
+    basis = {"id": "borrow", "label": "Borrow", "source": "declared", "cash_out": 83_000,
+             "ltv": (_MORTGAGE + 83_000) / _HOME}
+    rows = explore("mortgage_structure", _household(), objective=MAX_NET_BENEFIT, cells=[
+        {"basis": basis, "structure": _split(line), "cfg": _in_tranches(line, 83_000),
+         "refusal": None}])
+    assert rows
+    for row in rows:
+        assert (row["structure_basis_id"], row["structure_basis_cash_out"]) == ("borrow", 83_000)
+        assert (row["structure_advance"], row["structure_line_draw"],
+                row["structure_debt_moved"], row["structure_deductible"]) == pytest.approx(
+                    (advance, line_draw, moved, deductible))
+    _print_structure_report_for_basis(rows)
+    assert f"${advance:,.0f} as a mortgage advance, ${line_draw:,.0f} drawn from the line" in (
+        capsys.readouterr().out)
 
 
 def test_interest_on_old_debt_moved_to_the_line_is_not_deductible(runs):

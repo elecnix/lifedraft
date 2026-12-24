@@ -2564,7 +2564,7 @@ class FamilySimulation:
         # the borrowing rate would double-count the debt cost the mortgage
         # already pays -- the same reasoning deployment_lag_cost uses. The
         # return_rate is the portfolio's year-0 return (the same return model
-        # the deployed lump compounds at). The schedule applies to the cash_out
+        # the deployed lump compounds at). The schedule applies to the
         # whole refinance, whether the mortgage or the line lends it (#726). A
         # separate draw from the room left is deployed the same day, and a
         # household with no refinance carries no cost. The full

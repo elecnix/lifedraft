@@ -1413,10 +1413,9 @@ def _compose_structure_cell(cfg: Dict, basis: Dict, structure: Dict) -> List[Dic
     Returns a LIST (the #687 share form composes ONE cell; a tranches-
     declared structure composes one cell PER sweep point).
 
-    A cash-out of 0 takes NO overlay at all and keeps ``apply_structure_
-    overlay``'s existing split of the current charge, byte-for-byte as before
-    this fix: at cash-out $0 there is no surplus to source, so the sourcing
-    question this PR adds does not arise and must not perturb the answer.
+    A cash-out of 0 takes no overlay. A share-form structure then splits the
+    current charge and borrows nothing. A split in tranches can still borrow, when
+    its house and investment tranches exceed the old mortgage (#726).
 
     Issue #1075: a sweep point carrying ``tranche_amounts`` is applied by the
     tranche machinery (``property_structure._apply_tranched_structure`` via
@@ -1547,7 +1546,8 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
     the same charge, and sweeping LTV per structure would let every structure
     top itself back up and hide the difference" -- survives INSIDE each
     refinance option: the charge is fixed by the option, identically for every
-    structure, and only the split moves. What it never justified was pinning
+    structure, and only the split moves. A split in tranches can still borrow
+    more than the option, up to that charge (#726). What it never justified was pinning
     that fixed charge to the CURRENT one while the report recommended another.
 
     Issue #735 FIXED the limitation this docstring used to record here:

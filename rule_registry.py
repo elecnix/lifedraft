@@ -1289,7 +1289,8 @@ class YearWorkingState:
         # and how much of it reached an income-producing use -- can never
         # describe two different lump sums.
         ws.lump_sum = allocations.get('_lump_sum', 0.0)
-        ws.line_draw = allocations.get('_line_draw', 0.0)
+        # A lump sum that doesn't say what came from the line is an error (#726).
+        ws.line_draw = allocations['_line_draw'] if ws.lump_sum else 0.0
         ws.lump_non_reg = allocations.get('_lump_non_reg', 0.0)
 
         return ws

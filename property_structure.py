@@ -530,7 +530,8 @@ def _share_the_debt(property_cfg: dict, new_mortgage: float) -> None:
     $33,000 to the line. One of $440,000 leaves nothing, and $100,000 is invested.
 
     Call it after ``_write_structure_facility``, which writes the room. The draw
-    always fits the line: a split keeps the same total of mortgage and room.
+    always fits the line: the callers size the new mortgage so that the room
+    covers what it leaves out.
     """
     owed = property_cfg.get('mortgage_balance', 0.0)
     refinance = property_cfg.get('cash_out', 0.0)

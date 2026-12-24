@@ -16,10 +16,10 @@ investment return minus the parking earnings::
     carry = lump * (investment_return - parking_rate) * (months / 12)
 
 This is NOT the spread between the debt's interest rate and the parking rate.
-The borrowed lump is already inside ``mortgage_balance`` and the mortgage
-accrues interest on it regardless of when the money is deployed, so charging
-``(borrowing_rate - parking_rate)`` would double-count the debt cost -- the
-mortgage already pays that interest. The only thing the lag changes is what
+The borrowed lump is already owed, on the mortgage or on the line, and it
+accrues interest there regardless of when the money is deployed, so charging
+``(borrowing_rate - parking_rate)`` would double-count the debt cost -- that
+interest is already paid. The only thing the lag changes is what
 the lump EARNS during the window (parking_rate instead of the investment
 return it would have earned deployed), so the carry is the foregone
 investment return net of parking earnings.
@@ -98,8 +98,8 @@ def deployment_lag_cost(
 
     Args:
         lump: the borrowed lump subject to the lag (>= 0). For a refinance
-            cash-out this is the cash-out advance; the margin draw (a separate
-            facility) is deployed same-day and carries no lag.
+            this is all of it, whether the mortgage or the line lends it (#726).
+            A separate draw from the room left on the line carries no lag.
         months: the declared lag in whole months (>= 0). 0 means no lag
             declared; the carry is a hard zero (and round-trips to absent).
         investment_return: the annual rate the lump would have earned had it

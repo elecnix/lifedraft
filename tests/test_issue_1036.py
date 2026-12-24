@@ -342,6 +342,14 @@ class TestBorrowToInvestValidation(unittest.TestCase):
         doc["decisions"]["borrow_to_invest"] = [_btv_option("btv_x", "Draw", 70_000)]
         self._load(doc)
 
+    def test_an_amount_equal_to_the_room_left_is_accepted_to_the_cent(self):
+        """In floating point, 129,133.90 - 83,121.21 is just under 46,012.69."""
+        doc = _mortgage_free_doc()
+        line = next(l for l in doc["liabilities"] if l["kind"] == "heloc")
+        line["limit"], line["balance"]["amount"] = 129_133.90, 83_121.21
+        doc["decisions"]["borrow_to_invest"] = [_btv_option("btv_x", "Draw", 46_012.69)]
+        self._load(doc)
+
     def test_amount_zero_or_negative_is_refused(self):
         doc = _mortgage_free_doc()
         doc["decisions"]["borrow_to_invest"] = [
