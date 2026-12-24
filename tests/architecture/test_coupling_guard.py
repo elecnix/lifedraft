@@ -191,8 +191,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      forced_withdrawal_reinvested, written by rrif_minimum for the yearly
     #      check on forced cash.
     #  294: #625 added living_costs_known, written by solvency for the reports.
-    assert total_fields == 294, (
-        f"expected 294 ws fields, got {total_fields} -- the scanner missed "
+    #  295: #726 added line_draw, set with lump_sum before any rule runs, and
+    #      read by borrowing_purpose.
+    assert total_fields == 295, (
+        f"expected 295 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
