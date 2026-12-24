@@ -138,7 +138,8 @@ static contract and again before `regen` spawns anything:
 - a non-empty `decisions.mortgage` option list (`refinance_options`,
   `renewal_options`, `structure_options`);
 - `decisions.objective` or `decisions.superficial_loss` being present;
-- a non-empty `sensitivity.presets` or `sensitivity.sweeps` (write
+- a non-empty `sensitivity.presets`, `sensitivity.sweeps` or
+  `sensitivity.grids` (write
   `{"presets": {}, "sweeps": {}}`; `sensitivity` is schema-required);
 - a `funding_options` list anywhere (an optimizer-ranked property purchase);
 - any `decisions`, `decisions.mortgage` or `sensitivity` key the table

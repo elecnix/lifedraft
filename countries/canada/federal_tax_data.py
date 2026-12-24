@@ -21,6 +21,23 @@ it can derive from the single canonical source even mid-import.
 from tax_data import TaxBracket, TaxYearData
 
 
+# CPP contribution figures for 2027, published before the 2027 brackets (#589).
+# First ceiling, exemption and rate:
+# https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
+# Second ceiling and CPP2 rate:
+# https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
+# The 5.75% is the 4.75% base rate that SI/2026-62 sets for 2027 "and each
+# subsequent year", plus the employee's half of the 2% additional rate:
+# https://gazette.gc.ca/rp-pr/p2/2026/2026-11-18/html/si-tr62-eng.html
+CPP_CONTRIBUTIONS_2027 = {
+    "cpp_max_pensionable": 76700,
+    "cpp_exemption": 3500,
+    "cpp_rate": 0.0575,
+    "cpp2_max_pensionable": 87400,
+    "cpp2_rate": 0.04,
+}
+
+
 def federal_all_years():
     """Return federal TaxYearData for all known years.
 
@@ -58,7 +75,9 @@ def federal_all_years():
             capital_gains_upper_inclusion_rate=0.0,
             capital_gains_threshold=0.0,
             # DP#20: CPP2 second earnings ceiling (YMPE2)
-            cpp2_max_pensionable=81900,    # CRA 2026: YMPE2 = $81,900
+            # https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
+            cpp2_max_pensionable=85000,    # CRA 2026: YMPE2 = $85,000
+            cpp_published_ahead={2027: CPP_CONTRIBUTIONS_2027},
             cpp2_rate=0.04,                  # CPP2 contribution rate 4% (2024+)
             # DP#52: QPP-specific parameters (zero for federal — only Quebec uses QPP)
             qpp_rate=0.0,
@@ -178,7 +197,7 @@ def federal_all_years():
             capital_gains_inclusion_rate=0.50,  # Flat 50% before 2024
             capital_gains_upper_inclusion_rate=0.0,  # No tier before 2024
             capital_gains_threshold=0.0,
-            # DP#20: CPP2 existed in 2023 but YMPE2 = YMPE (no second ceiling yet)
+            # DP#20: CPP2 began in 2024, so 2023 has no second ceiling: YMPE2 = YMPE
             cpp2_max_pensionable=66600,    # CRA 2023: YMPE2 = YMPE = $66,600
             cpp2_rate=0.04,                  # CPP2 contribution rate 4%
             # DP#52: QPP-specific parameters

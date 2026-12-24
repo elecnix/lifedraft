@@ -18,6 +18,32 @@
       }
     },
 
+    "credit_year": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["year"],
+      "minProperties": 2,
+      "description": "Issue #525: the credits ONE person actually claims on their return for ONE calendar year. The engine computes the credits it has rules for (basic personal amount, abatement, refundable ones, tuition), but a contract had no way to say what a real return carries -- so every projection priced a taxpayer with no life beyond employment and overstated the bill. Each amount here is the fact the return carries: a GROSS amount for medical expenses and donations (the engine applies its own threshold and rate structure), and the CREDIT amount itself for the solidarity credit (there is no gross behind it -- Revenu Quebec computes it, and a return does not enter a gross). One entry per calendar year: two entries for the same year are refused at load, because summing them would be an invented fact (the year's credit is one number). An entry whose credit keys are all null declares 'no credits this year' explicitly and changes no tax. The engine has NO rule for union_dues / professional_dues (an employment deduction, not a credit, and the fold has no employee-deduction mechanism), so a NON-NULL value there is refused loudly at load rather than silently ignored -- see the property descriptions.",
+      "properties": {
+        "year": { "type": "integer", "minimum": 1900, "maximum": 2200, "description": "The calendar tax year this entry's credits are claimed in (the same year-indexing `earnings_history[].year` and `cash_flows` use). DP#1: the year is a stored fact, not a derived age." },
+        "medical_expenses": {
+          "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }],
+          "description": "Issue #525: the person's total ELIGIBLE medical expenses PAID in the year, GROSS -- do not subtract the threshold. The engine applies its own threshold: federal `tax_calc.medical_expense_credit` (ITA s.118.2, lesser of 3% of the member's taxable income and the indexed cap) and, for a Quebec resident, `quebec_medical_expense_credit` (TP-1 Schedule B). Both reduce the member's tax and are non-refundable (floored at the tax otherwise owing). null = none declared." },
+        "donations": {
+          "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }],
+          "description": "Issue #525: the person's total ELIGIBLE charitable donations in the year, GROSS. The engine applies its own two-tier rate structure: federal `tax_calc.charitable_donation_credit` (ITA s.118.1, first $200 at the lowest rate, the rest at 29%/33%) and, for a Quebec resident, `quebec_charitable_donation_credit` (20% on the first $200, 24%/25.75% above). Both are non-refundable. null = none declared." },
+        "solidarity": {
+          "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }],
+          "description": "Issue #525: the Quebec solidarity tax credit (credit de solidarite) the person actually received, as a CREDIT AMOUNT -- not a gross expense. This is a REFUNDABLE credit, so it is subtracted from tax without a non-refundable floor (it can exceed the tax owing, and that refund is real cash). The engine has a rule for this credit (`quebec_solidarity_credit`, income-derived, applied by `compute_total_tax`), but the projection's tax path is the combined-bracket one, which applies NO credits at all -- so a household that declares the amount here is strictly closer to its real return than one that cannot declare it. The declared amount is the measured fact; the engine's income-derived formula models the same program and is NOT also applied (that would double-count). A couple's return carries ONE family amount: declare it once, on either spouse (the household total is what the engine subtracts). null = none declared." },
+        "union_dues": {
+          "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }],
+          "description": "Issue #525: union dues paid in the year. REFUSED when non-null (DP#32). Dues are an EMPLOYMENT DEDUCTION (ITA s.8(1)(i), line 22900), not a credit, and the engine's per-adult tax path has no employee-deduction input -- a declared amount would move no tax, which is exactly the 'declared but invisible' defect this issue exists to end. Declare null (none) or omit; the load refuses a non-null value with the reason. For a SELF-EMPLOYED person, professional dues are already deductible through `incomes[].expenses_annual` (T2125, issue #980), which is a different and correctly modelled path." },
+        "professional_dues": {
+          "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }],
+          "description": "Issue #525: professional dues paid in the year. REFUSED when non-null, for the same reason as union_dues above (an employment deduction with no engine rule). A self-employed professional's dues belong in `incomes[kind=self_employment].expenses_annual`, which the engine deducts from gross fees to derive net business income (issue #980)." }
+      }
+    },
+
     "study_period": {
       "type": "object",
       "additionalProperties": false,
@@ -79,11 +105,29 @@
           ],
           "description": "The single surviving spelling of an employer's matched-retirement-account contribution (#595E collapsed employer_benefits.members[].rrsp_match_pct, family.members[].employer_rrsp_match_pct, and employer_match_pct into this one path, attached to the income it is a term of). Jurisdiction-agnostic: 'into_account' just needs to resolve to an account id, whatever kind that account is in the active jurisdiction."
         },
+        "disability_coverage": {
+          "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/disability_coverage" }],
+          "description": "Issue #516: the long-term disability coverage that comes with this employment income (a group plan). null = this job has no disability coverage, explicitly. Absent = not declared: a contract that declares a decisions.disability event for this person is refused until every employment income of that person active at the event's start states its coverage or null (DP#32: a missing coverage is never read as none)."
+        },
         "employment": {
           "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/employment_contract" }],
           "description": "Issue #767: employment-contract terms that constrain re-employment AFTER this income ends (a job-loss recovery income_override cannot start before the contract/law allows). Present only when kind=employment; null/absent means no contract terms are declared (modelled, not guessed — DP#32). A non_compete with a scope but no months is a PARTIAL declaration and is rejected at load (the schema requires all three of months/scope/geography when non_compete is present), never silently defaulted."
         }
       }
+    },
+
+    "disability_coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["waiting_period_days", "monthly_cap", "replacement_rate", "taxable", "premium_payer"],
+      "properties": {
+        "waiting_period_days": { "type": "integer", "minimum": 0, "description": "Days from the start of the disability before the first benefit is paid (the elimination period). The household lives on its own money over these days." },
+        "monthly_cap": { "$ref": "#/$defs/money", "description": "The plan's maximum monthly benefit, in dollars. The benefit paid is the lower of replacement_rate times the salary at the start of the disability and 12 times this cap, per year." },
+        "replacement_rate": { "type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "The share of the salary at the start of the disability that the plan replaces, before the cap." },
+        "taxable": { "type": "boolean", "description": "Whether the benefit is taxable income. Under ITA s.6(1)(f) a wage-loss replacement benefit is taxable when the employer pays any part of the premium and tax-free when the employee pays all of it, so this must agree with premium_payer; a contradiction is refused." },
+        "premium_payer": { "type": "string", "enum": ["employer", "employee"], "description": "Who pays the plan's premium. employer: the benefit is taxable. employee: the employee pays the whole premium and the benefit is tax-free. A shared premium is not modelled: its benefit is taxable net of the employee's own contributions, which the engine does not track." }
+      },
+      "description": "Issue #516: a long-term disability plan attached to one employment income."
     },
 
     "employment_contract": {
@@ -166,6 +210,11 @@
         "incomes": { "type": "array", "items": { "$ref": "#/$defs/income" } },
         "benefits": { "$ref": "#/$defs/benefit_claim" },
         "entitlements": { "$ref": "#/$defs/benefit_entitlement" },
+        "credits": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/credit_year" },
+          "description": "Issue #525: the credits this person actually claims, one dated entry per calendar year (see `$defs/credit_year`). Applied to this person's OWN tax by the registered `credits` rule. Only a TAXED member the projection reaches -- the primary or the spouse -- can carry this block: a child is not taxed as an individual, and an additional accumulating adult's tax is computed outside the rule's reach, so a credits block on either is REFUSED at load rather than silently changing nothing (the defect this issue is about)."
+        },
         "study_periods": { "type": "array", "items": { "$ref": "#/$defs/study_period" } }
       }
     }

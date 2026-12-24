@@ -36,19 +36,20 @@ Usage:
 
 import json
 import logging
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from dataclasses import dataclass, field, replace
+from typing import Dict, List, NamedTuple, Optional, Tuple
 from copy import deepcopy
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 from tax_calculator import (
-    marginal_rate, tax_on_income,
-    effective_tax_rate, capital_gains_rate,
+    marginal_rate, effective_tax_rate, capital_gains_rate,
 )
 from strategy import (
     AllocationStrategy, StrategyEngine, FamilyState, AllocationResult,
+    allocate_withdrawn_money as _allocate_free_cash,
+    state_after_allocation as _state_after_allocation,
 )
 from jurisdiction import (
     JurisdictionAdapter, QCDeductionResult,
@@ -56,6 +57,9 @@ from jurisdiction import (
 
 # Import config classes from the new module to break cycles
 from scenario_overlay import ScenarioOverlay, build_overlay_config
+from loan_prepayment import (
+    carve_from_savings, check_loan_prepayments_runnable, mortgage_lump_sums,
+)
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #681: the trajectory invariants are LIBRARY code, asserted from the
@@ -177,6 +181,20 @@ def _year_brackets_for(sim_year: int, *, frozen_brackets: bool, brackets: list,
         return brackets
 
 
+def _tax_year_for(sim_year: int, *, frozen_brackets: bool, start_year: int) -> int:
+    """The calendar year whose tax SYSTEM prices ``sim_year`` (DP#20, DP#5).
+
+    ``_year_brackets_for`` above picks the BRACKET table for a projection year
+    and returns the start year's table when the run freezes brackets. The
+    credits, the abatement and the credit phase-outs are the other half of the
+    same year-versioned tax system, so issue #530's tax call must resolve its
+    year the SAME way or a frozen-bracket run would price 2026 credits against
+    a 2050 bracket table. Same rule as ``rules_leverage._year_split_brackets_for``
+    (DP#9: one spelling of the frozen-bracket year).
+    """
+    return start_year if frozen_brackets else sim_year
+
+
 def _mortgage_data_for(year: int, *, amort_annual: list, amort: list) -> Dict:
     """Extract mortgage data from amortization for a given year (DP#26)."""
     for ann in amort_annual:
@@ -186,18 +204,27 @@ def _mortgage_data_for(year: int, *, amort_annual: list, amort: list) -> Dict:
     # Fallback
     months = [m for m in amort if m['year'] == year + 1]
     if months:
+        penalties: Dict[str, float] = {}
+        for month in months:
+            for prepayment_id, penalty in month.get(
+                    'prepayment_penalties', {}).items():
+                penalties[prepayment_id] = penalties.get(prepayment_id, 0.0) + penalty
         return {
             'year': year + 1,
-            'total_payment': sum(m['payment'] for m in months),
+            'total_payment': sum(
+                m['payment'] + m.get('extra_payment', 0.0)
+                + m.get('extra_payment_penalty', 0.0) for m in months),
             'total_interest': sum(m['interest'] for m in months),
             'total_principal': sum(m['principal'] for m in months),
             'total_readvanced': sum(m['principal'] for m in months),
+            'prepayment_penalties': penalties,
             'end_balance': months[-1]['balance'],
             'heloc_end': months[-1].get('heloc_balance', 0),
         }
     return {
         'year': year + 1, 'total_payment': 0, 'total_interest': 0,
         'total_principal': 0, 'total_readvanced': 0,
+        'prepayment_penalties': {},
         'end_balance': 0, 'heloc_end': 0,
     }
 
@@ -285,6 +312,55 @@ def _non_reg_after_tax_return_for(year: int, primary_marginal_rate: float,
     return after_tax_yield + capital_appreciation
 
 
+def _non_reg_after_tax_distribution_for(primary_marginal_rate: float, *,
+                                        portfolio,
+                                        non_reg_yield_rate: float,
+                                        province: str) -> float:
+    """Issue #437: the after-tax rate at which the non-reg pot DISTRIBUTES
+    cash (reinvested in-place), as a pure function of composition and the
+    marginal rate -- never of the balance (#575/DP#32).
+
+    A declared distribution yield is taxed as income in the year it is earned;
+    the tax leaks out of the pot and the after-tax remainder is reinvested, so
+    the pot only retains (1 - effective_rate) of each currently-taxed
+    component. Those reinvested dollars are new cost securities are purchased
+    with, so the drawdown's gain fraction must realize the gain over the new
+    cost, not the original outlay. Only the components taxed as INCOME qualify
+    (interest, eligible/non-eligible dividends, foreign income); the
+    capital-gains yield component is modeled elsewhere in this engine as
+    unrealized appreciation (taxed on withdrawal, never accreted here), and a
+    return_of_capital distribution is the investor's own capital, not new cost
+    -- neither is added to ACB. Absent an explicit ``portfolio.accounts.
+    non_reg`` block, the same configurable ``non_reg_yield_rate`` fallback as
+    the after-tax-return function applies (DP#13), resolved the same way.
+    """
+    non_reg_acct = None
+    if portfolio is not None and portfolio.has_data:
+        non_reg_acct = portfolio.accounts.get('non_reg')
+
+    if non_reg_acct is None:
+        from countries.canada.portfolio import AccountPortfolio, YieldBreakdown
+        non_reg_acct = AccountPortfolio(
+            yield_breakdown=YieldBreakdown(interest=non_reg_yield_rate),
+        )
+
+    from countries.canada.income_type import IncomeType, effective_tax_rate
+    yb = non_reg_acct.yield_breakdown
+    after_tax = 0.0
+
+    def _taxed(rate: float, income_type) -> float:
+        if rate <= 0:
+            return 0.0
+        eff = effective_tax_rate(income_type, primary_marginal_rate, province, 'non_reg')
+        return rate * (1 - eff)
+
+    after_tax += _taxed(yb.interest, IncomeType.INTEREST)
+    after_tax += _taxed(yb.eligible_dividends, IncomeType.ELIGIBLE_DIVIDEND)
+    after_tax += _taxed(yb.non_eligible_dividends, IncomeType.NON_ELIGIBLE_DIVIDEND)
+    after_tax += _taxed(yb.foreign_income, IncomeType.FOREIGN_INCOME)
+    return after_tax
+
+
 def _registered_wht_drag_for(portfolio) -> Optional[Dict[str, float]]:
     """Issue #641: the per-registered-pot WHT drag for this run's portfolio, or
     ``None`` when nothing is declared.
@@ -369,7 +445,10 @@ def _self_employment_net_amount(seg: Dict) -> float:
 
 def _income_components_for_year(base_amount: float, segments: Optional[List[Dict]],
                                  calendar_year: int, salary_growth: float,
-                                 year_index: int) -> Tuple[float, float]:
+                                 year_index: int,
+                                 base_starts: Optional[List[Dict]] = None,
+                                 base_stops: Optional[List[Dict]] = None,
+                                 ) -> Tuple[float, float]:
     """Issue #674 (Gap 1 + Gap 2): ``(total_income, earned_income)`` for ONE
     family member for ONE calendar year.
 
@@ -406,6 +485,20 @@ def _income_components_for_year(base_amount: float, segments: Optional[List[Dict
     Declared segments must not overlap -- silently using one and dropping
     the other is exactly the "returning the first match" trap this codebase
     has fallen into before (AGENTS.md); it raises ``ValueError`` instead.
+
+    Issue #492: ``base_starts`` is the member's ``income_starts`` -- the parts
+    of ``base_amount`` (``{'amount', 'from'}``, annual rates) that began on
+    ``from``. Each part is paid only on the uncovered days on and after its
+    ``from``, so an income that started in March is not paid from January 1
+    in its first year. A start in an earlier year has no effect. The parts
+    are slices of the base, so together they may not exceed it; a larger sum
+    would pay a negative salary and raises ``ValueError`` instead.
+
+    Issue #517: ``base_stops`` is the member's ``income_stops`` -- the parts of
+    ``base_amount`` (``{'amount', 'to'}``) that end on ``to``. Each part is not
+    paid on the uncovered days on and after its ``to``, in any year, so a
+    declared end of employment stops the salary instead of being ignored after
+    the ``as_of`` year. The same ``ValueError`` guards their sum.
     """
     from datetime import date
     # DP#25: the ITA s.146(1) earned-income classification is Canadian tax law;
@@ -428,6 +521,11 @@ def _income_components_for_year(base_amount: float, segments: Optional[List[Dict
         # self_employment), so the helper returns their gross amount unchanged.
         net_amount = (_self_employment_net_amount(seg)
                       if seg.get("kind") == "self_employment" else seg["amount"])
+        # Issue #516: a tax-free disability benefit covers its days (the base
+        # salary is not paid on them) but is not taxable income; it is paid
+        # through _tax_free_income_for_year instead.
+        if seg.get("taxable") is False:
+            net_amount = 0.0
         parsed.append((seg_from, seg_to, seg["kind"], net_amount))
     parsed.sort(key=lambda s: s[0])
 
@@ -446,11 +544,13 @@ def _income_components_for_year(base_amount: float, segments: Optional[List[Dict
     total_income = 0.0
     earned_income = 0.0
     covered_days = 0
+    covered = []
     for seg_from, seg_to, kind, amount in parsed:
         overlap_start = max(seg_from, year_start)
         overlap_end = min(seg_to, year_end) if seg_to is not None else year_end
         if overlap_end <= overlap_start:
             continue
+        covered.append((overlap_start, overlap_end))
         days = (overlap_end - overlap_start).days
         covered_days += days
         fraction = days / days_in_year
@@ -458,12 +558,42 @@ def _income_components_for_year(base_amount: float, segments: Optional[List[Dict
         if is_earned_income(kind):
             earned_income += amount * fraction
 
+    starts = []
+    for start in (base_starts or []):
+        starts.append((date.fromisoformat(start["from"]), start["amount"]))
+    if sum(amount for _, amount in starts) > base_amount:
+        raise ValueError(
+            f"income_starts sum to {sum(a for _, a in starts)}, more than the "
+            f"base income {base_amount} they are parts of (issue #492)."
+        )
+    stops = [(date.fromisoformat(stop["to"]), stop["amount"])
+             for stop in (base_stops or [])]
+    if sum(amount for _, amount in stops) > base_amount:
+        raise ValueError(
+            f"income_stops sum to {sum(a for _, a in stops)}, more than the "
+            f"base income {base_amount} they are parts of (issue #517)."
+        )
+
     remaining_days = days_in_year - covered_days
     if remaining_days > 0:
-        base_this_year = base_amount * (1 + salary_growth) ** year_index
-        fraction = remaining_days / days_in_year
-        total_income += base_this_year * fraction
-        earned_income += base_this_year * fraction  # base income is employment
+        growth = (1 + salary_growth) ** year_index
+        base_this_year = base_amount * growth * (remaining_days / days_in_year)
+        for start_from, amount in starts:
+            # Uncovered days of this year before the part started: it is not
+            # paid on them.
+            cut = min(max(start_from, year_start), year_end)
+            before = (cut - year_start).days - sum(
+                (min(end, cut) - begin).days for begin, end in covered if begin < cut)
+            base_this_year -= amount * growth * before / days_in_year
+        for stop_to, amount in stops:
+            # Uncovered days of this year on and after the part ended: it is
+            # not paid on them.
+            cut = min(max(stop_to, year_start), year_end)
+            after = (year_end - cut).days - sum(
+                (end - max(begin, cut)).days for begin, end in covered if end > cut)
+            base_this_year -= amount * growth * after / days_in_year
+        total_income += base_this_year
+        earned_income += base_this_year  # base income is employment
 
     return total_income, earned_income
 
@@ -564,7 +694,9 @@ def _self_employed_contribution_stack(
 
 def _income_shock_active_for_year(base_amount: float, segments: Optional[List[Dict]],
                                   calendar_year: int, salary_growth: float,
-                                  year_index: int) -> bool:
+                                  year_index: int,
+                                  base_starts: Optional[List[Dict]] = None,
+                                  base_stops: Optional[List[Dict]] = None) -> bool:
     """Issue #761: True when a dated ``income_segments`` override ACTIVE this
     calendar year reduces this member's income BELOW the no-override baseline
     -- i.e. a job-loss / salary-cut shock, the scenario ``decisions.income[]``
@@ -584,13 +716,127 @@ def _income_shock_active_for_year(base_amount: float, segments: Optional[List[Di
     False -- discretionary compression never fires without a dated shock, so a
     contract that declares a split but runs a no-shock scenario reproduces
     today's numbers byte-for-byte (the DP#32/no-op property #761 requires).
+
+    Issue #492: ``base_starts`` (the member's ``income_starts``) reaches BOTH
+    sides of the comparison. The no-override baseline is what the fold pays
+    without segments, so for an income that started this year it is the
+    prorated salary, not the full annual rate; the actual figure is what the
+    fold pays with the segments. Passing it to one side only would compare a
+    prorated figure with an unprorated one: every part-year starter with any
+    override would read as a shock, even a raise. Without starts the baseline
+    is ``base_amount * (1 + salary_growth) ** year_index``, as before.
     """
     if not segments:
         return False
-    baseline_full_year = base_amount * (1 + salary_growth) ** year_index
+    # Issue #517: ``base_stops`` reaches both sides for the same reason: a
+    # declared end of employment is the baseline, not a shock.
+    if base_starts or base_stops:
+        baseline, _ = _income_components_for_year(
+            base_amount, None, calendar_year, salary_growth, year_index,
+            base_starts=base_starts, base_stops=base_stops)
+    else:
+        baseline = base_amount * (1 + salary_growth) ** year_index
     actual, _ = _income_components_for_year(
-        base_amount, segments, calendar_year, salary_growth, year_index)
-    return actual < baseline_full_year - 1e-6
+        base_amount, segments, calendar_year, salary_growth, year_index,
+        base_starts=base_starts, base_stops=base_stops)
+    return actual < baseline - 1e-6
+
+
+def _ended_employment_income_for_year(ended: Optional[List[Dict]],
+                                      calendar_year: int) -> float:
+    """Issue #514: the year's pay from the member's ``income_ended`` -- the
+    employment incomes that ended before ``as_of`` in the ``as_of`` year.
+
+    Each entry is an annual rate over ``[from, to)``; it is paid by day count
+    on the days that window shares with ``calendar_year``. These incomes are
+    not part of the base scalar, so the sum is added to the base and the
+    segments rather than blended with them. No growth applies: the rate is
+    the one declared for that window. Pure function (DP#3).
+    """
+    return _paid_by_day_count(ended or [], calendar_year)
+
+
+def _paid_by_day_count(entries: List[Dict], calendar_year: int) -> float:
+    """Each entry's annual ``amount`` over ``[from, to)`` (``to`` None =
+    open-ended), paid by day count on the days it shares with
+    ``calendar_year``. Pure function (DP#3)."""
+    from datetime import date
+
+    year_start = date(calendar_year, 1, 1)
+    year_end = date(calendar_year + 1, 1, 1)
+    days_in_year = (year_end - year_start).days
+    total = 0.0
+    for entry in entries:
+        start = max(date.fromisoformat(entry["from"]), year_start)
+        end = (min(date.fromisoformat(entry["to"]), year_end)
+               if entry["to"] else year_end)
+        if end > start:
+            total += entry["amount"] * (end - start).days / days_in_year
+    return total
+
+
+def _tax_free_income_for_year(segments: Optional[List[Dict]],
+                              calendar_year: int) -> float:
+    """Issue #516: the year's pay from segments declared ``taxable: False``
+    (a disability benefit whose premium the employee paid, ITA s.6(1)(f)),
+    by day count over the days each shares with ``calendar_year``.
+
+    ``_income_components_for_year`` lets these segments cover their days and
+    counts none of their amount as taxable income; this is the amount, which
+    the folds add to after-tax income. Pure function (DP#3).
+    """
+    return _paid_by_day_count(
+        [seg for seg in (segments or []) if seg.get("taxable") is False],
+        calendar_year)
+
+
+class MemberYearIncome(NamedTuple):
+    """One member's income figures for one calendar year (issue #492)."""
+    income: float           # taxable: segments + the base on uncovered days
+    earned: float           # the RRSP-room base (ITA s.146(1) kinds only)
+    self_employment: float  # the #978 contribution-stack base
+    shock: bool             # #761: an override pays less than the baseline
+    tax_free: float         # #516: tax-free benefits, added after tax
+
+
+def _member_year_income(base_amount: float, member: Dict, calendar_year: int,
+                        salary_growth: float, year_index: int) -> MemberYearIncome:
+    """Issue #492: every income figure the folds read for one member and one
+    year, from one place.
+
+    The yearly fold (``simulate_year``) and the monthly fold
+    (``FamilySimulation._run_monthly``) both need the member's taxable and
+    earned income, the self-employment slice and the shock flag. Each of them
+    used to call the four readers itself, so a new input (such as
+    ``income_starts``) had to be threaded through two copies, and a reader
+    missed in one copy left the two folds disagreeing. Both now call this.
+
+    ``member`` is the member's config dict; its ``income_segments``,
+    ``income_starts``, ``income_stops`` and ``income_ended`` keys are optional (absent = none
+    declared).
+    """
+    segments = member.get('income_segments')
+    starts = member.get('income_starts')
+    stops = member.get('income_stops')  # issue #517
+    income, earned = _income_components_for_year(
+        base_amount, segments, calendar_year, salary_growth, year_index,
+        base_starts=starts, base_stops=stops)
+    # Issue #514: employment that ended earlier in the as_of year is paid on
+    # its own days, on top of the base; it is employment, so it is earned.
+    ended = _ended_employment_income_for_year(
+        member.get('income_ended'), calendar_year)
+    income += ended
+    earned += ended
+    return MemberYearIncome(
+        income=income,
+        earned=earned,
+        self_employment=_self_employment_income_for_year(
+            base_amount, segments, calendar_year, salary_growth, year_index),
+        shock=_income_shock_active_for_year(
+            base_amount, segments, calendar_year, salary_growth, year_index,
+            base_starts=starts, base_stops=stops),
+        tax_free=_tax_free_income_for_year(segments, calendar_year),
+    )
 
 
 def _private_loan_interest_for(
@@ -614,8 +860,8 @@ def _private_loan_interest_for(
     receivable.
 
     When interest IS paid/payable, two effects apply (both to TAXABLE INCOME
-    before ``tax_on_income``, reusing the existing s.20(1)(c) deductible-
-    interest trace, not duplicating it):
+    before the income tax is computed, reusing the existing s.20(1)(c)
+    deductible-interest trace, not duplicating it):
 
     - LENDER accrues taxable interest INCOME -- but ONLY when the lender is a
       declared household member (an external individual is not a simulated
@@ -955,8 +1201,8 @@ def _rental_income_for(
     (income, deduction) shape a private loan already produces (issue #813), so it
     rides the SAME taxable-income adjustment: the operating income is added to,
     and the deductible interest subtracted from, the owner's taxable income
-    before ``tax_on_income`` -- reusing the existing s.20(1)(c) deductible-
-    interest trace, not a new mechanism.
+    before the income tax is computed -- reusing the existing s.20(1)(c)
+    deductible-interest trace, not a new mechanism.
 
     Epic #690 bite 2 (DP#10/DP#25): the ITA/T776 tax law -- net rental income and
     the s.20(1)(c) interest deduction -- lives in the Canada jurisdiction module
@@ -1104,23 +1350,91 @@ def _short_term_rental_facts(cfg) -> Tuple[float, bool]:
     return str_income, registration_required
 
 
-def _income_tax_by_adult(config, income_by_role, loan_by_role, brackets):
+def _projected_income_tax(taxable_income: float, employment_income: float,
+                          self_employment_income: float, *,
+                          tax_year: int, province: str, provider) -> float:
+    """Issue #530: the regular income tax one projected year charges ONE adult.
+
+    The projection used to price each adult with ``tax_calculator.
+    tax_on_income``, which applies the combined brackets and NOTHING ELSE -- no
+    basic personal amount, no Quebec abatement, no non-refundable credits. That
+    charged roughly the personal amount's worth of extra tax, every year, to
+    every taxed adult (Quebec 2026: $2,303 at $60k, $2,303 at $100k, $2,249 at
+    $200k), and every after-tax figure in the projection inherited it.
+
+    ``countries.canada.tax_calc.compute_total_tax`` is where the engine already
+    prices a real return: brackets, the abatement, and every non-refundable
+    credit computed on the income the credits are actually based on. This
+    function is the projection's ONE call into it (DP#9), so the fold charges
+    what the tax calculator says is owed instead of a second, cruder spelling.
+
+    WHY THE RETURNED COMPONENT AND NOT ``total_tax``. Two of the three blocks
+    ``compute_total_tax`` adds on top of the regular tax are ALREADY priced by
+    the fold, elsewhere, and taking them here would double-charge:
+
+    * AMT (``amt_surcharge``): ``rules_amt.apply_amt`` assesses the year's
+      minimum tax at year end over ALL realized income -- capital gains from the
+      drawdown and from every forced liquidation, which this seam never sees.
+    * The Quebec refundable-credit / payroll block (solidarity, QPIP, FSS): the
+      payroll half is charged by ``_self_employed_contribution_stack`` (#978) as
+      a separate pre-savings outflow, and the refundable-credit half is its own
+      deferred wiring (#745).
+
+    So the projection asks for ``combined_before_quebec_credits`` -- federal tax
+    after the abatement and the non-refundable credits, plus provincial tax --
+    and adds neither surcharge nor payroll premium. That keeps this change to
+    "the income tax", which is what #530 is about.
+
+    ``employment_income`` and ``self_employment_income`` describe the SAME
+    dollars inside ``taxable_income``: the credit base (Canada Employment
+    Amount, QPIP/FSS) must be the real one, not a guess. The remaining
+    ``compute_total_tax`` arguments are AMT preference items; the fold has no
+    modelled stock-option deduction or non-capital-loss carryforward at this
+    seam, and passing the carrying charges here would let this call book an AMT
+    surcharge ``rules_amt`` also books (see above).
+
+    DP#3: pure function -- same inputs, same output.
+    """
+    # DP#25: the jurisdiction module is imported lazily -- no Canada import at
+    # simulation.py module scope.
+    from countries.canada.tax_calc import compute_total_tax
+
+    result = compute_total_tax(
+        taxable_income,
+        employment_income=employment_income,
+        self_employment_income=self_employment_income,
+        year=tax_year,
+        province=province,
+        provider=provider,
+    )
+    return result['breakdown']['combined_before_quebec_credits']
+
+
+def _income_tax_by_adult(config, income_by_role, loan_by_role, brackets, *,
+                         employment_by_role, self_employment_by_role,
+                         tax_year: int, provider):
     """Issue #701 (Step 5 of #643): tax each adult individually via a loop.
 
     Canada has no joint filing, so each adult's marginal rate and pre-credit
-    tax (``tax_on_income``) fall on that adult's OWN, private-loan-interest-
-    adjusted income (issue #813). Looping over ``config.adults()`` reproduces
-    the former hardcoded primary/spouse pair EXACTLY for a two-adult household
-    and generalizes to N adults in one place.
+    income tax fall on that adult's OWN, private-loan-interest-adjusted income
+    (issue #813). Looping over ``config.adults()`` reproduces the former
+    hardcoded primary/spouse pair EXACTLY for a two-adult household and
+    generalizes to N adults in one place.
+
+    Issue #530: the tax itself is now the engine's own -- ``compute_total_tax``
+    via :func:`_projected_income_tax`, so the personal amount, the abatement and
+    the non-refundable credits are charged instead of the brackets alone. The
+    marginal RATE stays the combined bracket rate: it is the marginal decision
+    rate the rest of the fold sizes savings and drawdown against, and the
+    credits are not a rate.
 
     ``simulate_year_pure`` keeps its two-slot (primary/spouse) signature this
     step, so both slots are always populated: a role the household does not
     declare (e.g. no spouse -- ``config.adults()`` omits it) is backfilled from
     its own zero-income slot, keeping that retained interface byte-identical to
-    the prior code (``marginal_rate``/``tax_on_income`` are non-zero at $0 of
-    income only for the rate, so the backfill -- not a dropped slot -- is what
-    preserves behaviour). Returns ``{role: {'rate', 'taxable_income',
-    'tax_before'}}``.
+    the prior code (``marginal_rate`` is non-zero at $0 of income only for the
+    rate, so the backfill -- not a dropped slot -- is what preserves behaviour).
+    Returns ``{role: {'rate', 'taxable_income', 'tax_before'}}``.
     """
     def _slot(role):
         income = income_by_role[role]
@@ -1129,7 +1443,10 @@ def _income_tax_by_adult(config, income_by_role, loan_by_role, brackets):
         return {
             'rate': marginal_rate(income, brackets),
             'taxable_income': taxable,
-            'tax_before': tax_on_income(taxable, brackets),
+            'tax_before': _projected_income_tax(
+                taxable, employment_by_role[role],
+                self_employment_by_role[role],
+                tax_year=tax_year, province=config.province, provider=provider),
         }
 
     result = {adult['role']: _slot(adult['role']) for adult in config.adults()}
@@ -1140,8 +1457,8 @@ def _income_tax_by_adult(config, income_by_role, loan_by_role, brackets):
     return result
 
 
-def _extra_adult_specs(cfg, sim_year: int, salary_growth: float, year: int,
-                       year_brackets) -> list:
+def _extra_adult_specs(cfg, sim_year: int, salary_growth: float, year: int, *,
+                       tax_year: int, provider) -> list:
     """Issue #899 (part a): for each ADDITIONAL accumulating adult (the adults
     beyond the primary couple -- ``config.adults()[2:]``), the year's income,
     its earned-income component (RRSP-room base), the individually-computed tax
@@ -1151,43 +1468,86 @@ def _extra_adult_specs(cfg, sim_year: int, salary_growth: float, year: int,
     Empty for a two-adult household, so every caller's downstream loop is a
     strict no-op there -- the byte-identical guarantee for the golden invariant.
     Uses the SAME dated-income mechanism (`_income_components_for_year`) and the
-    SAME year-versioned brackets the primary couple's tax uses (DP#9 -- one
-    income/tax spelling for every member). These adults never retire across the
-    horizon (guaranteed by input_contract's admission gate), so their income is
-    always the pre-retirement grown employment figure -- no drawdown path.
+    SAME income tax the primary couple's :func:`_income_tax_by_adult` charges
+    (``_projected_income_tax``, issue #530; DP#9 -- one income/tax spelling for
+    every member, so an extra adult is never priced with the other, cruder
+    formula). These adults never retire across the horizon (guaranteed by
+    input_contract's admission gate), so their income is always the
+    pre-retirement grown employment figure -- no drawdown path.
     """
-    from tax_calculator import tax_on_income
     specs = []
     for adult in cfg.adults()[2:]:
-        income, earned = _income_components_for_year(
-            adult.get('gross_income', 0.0), adult.get('income_segments'),
-            sim_year, salary_growth, year)
-        tax = tax_on_income(income, year_brackets)
+        adult_year = _member_year_income(
+            adult.get('gross_income', 0.0), adult, sim_year, salary_growth, year)
+        income, earned = adult_year.income, adult_year.earned
+        self_employment = adult_year.self_employment
+        employment = max(0.0, income - self_employment)
+        tax = _projected_income_tax(
+            income, employment, self_employment,
+            tax_year=tax_year, province=cfg.province, provider=provider)
         specs.append({
             'id': adult.get('id', adult.get('role')),
             'role': adult.get('role'),
             'income': income,
             'earned_income': earned,
+            # The employment/self-employment slices of the SAME income, so the
+            # per-adult loop prices the credits on the real base (#530).
+            'employment_income': employment,
+            'self_employment_income': self_employment,
             'tax': tax,
             'savings': (income - tax) * cfg.savings_rate,
         })
     return specs
 
 
-def _adult_income_maps(primary_income, spouse_income, p_loans, s_loans,
-                       extra_specs):
-    """Issue #899 (part a): the ``income_by_role`` / ``loan_by_role`` maps the
-    per-adult tax loop (:func:`_income_tax_by_adult`) consumes, extended with
-    the additional accumulating adults' income (no private-loan interest is
-    modelled for an extra adult, so their loan entry is a hard zero). For a
-    two-adult household ``extra_specs`` is empty, so these are exactly the
-    former primary/spouse-only maps -- byte-identical."""
-    income_by_role = {'primary': primary_income, 'spouse': spouse_income}
+def _adult_maps(primary_income, spouse_income, p_loans, s_loans,
+                primary_self_emp, spouse_self_emp, extra_specs):
+    """The four per-role maps the per-adult tax loop consumes, for every adult.
+
+    Returns ``(income_by_role, loan_by_role, employment_by_role,
+    self_employment_by_role)``:
+
+    * ``income`` / ``loan`` -- issue #899 (part a): the adult's taxable income
+      before the (income, deduction) adjustment, and that adjustment itself. No
+      private-loan interest is modelled for an extra adult, so their loan entry
+      is a hard zero. For a two-adult household ``extra_specs`` is empty, so
+      these are exactly the former primary/spouse-only maps --
+      byte-identical.
+    * ``employment`` / ``self_employment`` -- issue #530: the slices of that
+      SAME income the engine's tax calculator needs so the Canada Employment
+      Amount and the Quebec payroll bases are computed on the real figures. The
+      self-employment slice is what ``_self_employment_income_for_year``
+      already extracts (a ``kind == 'self_employment'`` segment's net business
+      income, day-blended); the base salary-grown income is EMPLOYMENT income,
+      so the employment slice is the remainder. Both are hard-zero for a member
+      with neither (#899's extra adults never retire, so their slice needs no
+      retirement zeroing here).
+
+    One function, one loop over ``extra_specs``: the four maps must stay
+    aligned by role, and computing them in one place is what keeps them so
+    (DP#9 -- a second spelling is how one map silently loses a role).
+    """
+    income_by_role = {
+        'primary': primary_income,
+        'spouse': spouse_income,
+    }
     loan_by_role = {'primary': p_loans, 'spouse': s_loans}
+    employment_by_role = {
+        'primary': max(0.0, primary_income - primary_self_emp),
+        'spouse': max(0.0, spouse_income - spouse_self_emp),
+    }
+    self_employment_by_role = {
+        'primary': primary_self_emp,
+        'spouse': spouse_self_emp,
+    }
     for s in extra_specs:
-        income_by_role[s['role']] = s['income']
-        loan_by_role[s['role']] = (0.0, 0.0)
-    return income_by_role, loan_by_role
+        role = s['role']
+        income_by_role[role] = s['income']
+        loan_by_role[role] = (0.0, 0.0)
+        employment_by_role[role] = s['employment_income']
+        self_employment_by_role[role] = s['self_employment_income']
+    return (income_by_role, loan_by_role,
+            employment_by_role, self_employment_by_role)
 
 
 def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult, 'object']:
@@ -1214,7 +1574,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     )
     from canada_state_accessors import (
         adult_rrsp_slot, adult_tfsa_slot,
-        adult_fhsa_total_room, adult_fhsa_total_lifetime_remaining,
+        adult_fhsa_capacity,
     )
 
     cfg = ctx.config
@@ -1225,34 +1585,22 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # not just the base salary-grown flat amount) ──
     primary_member = next((m for m in cfg.family_members if m.get('role') == 'primary'), {})
     spouse_member = next((m for m in cfg.family_members if m.get('role') == 'spouse'), {})
-    primary_income, primary_earned_income = _income_components_for_year(
-        ctx.primary_income, primary_member.get('income_segments'),
-        sim_year, salary_growth, year)
-    spouse_income, spouse_earned_income = _income_components_for_year(
-        ctx.spouse_income, spouse_member.get('income_segments'),
-        sim_year, salary_growth, year)
-    # Issue #978: each member's SELF-EMPLOYMENT income slice for the year --
-    # the base for the mandatory Quebec self-employed contribution stack
-    # (QPP both halves + QPIP self-employed + individual HSF) the working-phase
-    # cash flow charges below. $0 for a member with no `kind == 'self_employment'`
-    # segment (DP#32 absence-safe), so the golden household (employment only) is
-    # a strict no-op.
-    primary_self_emp = _self_employment_income_for_year(
-        ctx.primary_income, primary_member.get('income_segments'),
-        sim_year, salary_growth, year)
-    spouse_self_emp = _self_employment_income_for_year(
-        ctx.spouse_income, spouse_member.get('income_segments'),
-        sim_year, salary_growth, year)
-    # Issue #761: a working-life year whose income is reduced below baseline
-    # by a dated decisions.income[] shock -- compresses the discretionary
-    # portion of living_costs in apply_solvency when a split is declared.
-    income_shock_active = (
-        _income_shock_active_for_year(
-            ctx.primary_income, primary_member.get('income_segments'),
-            sim_year, salary_growth, year)
-        or _income_shock_active_for_year(
-            ctx.spouse_income, spouse_member.get('income_segments'),
-            sim_year, salary_growth, year))
+    # Issue #978: ``self_employment`` is the base for the mandatory Quebec
+    # self-employed contribution stack the working-phase cash flow charges
+    # below ($0 without a self_employment segment, DP#32 absence-safe).
+    # Issue #761: ``shock`` compresses the discretionary portion of
+    # living_costs in apply_solvency when a split is declared.
+    p_year = _member_year_income(ctx.primary_income, primary_member,
+                                 sim_year, salary_growth, year)
+    s_year = _member_year_income(ctx.spouse_income, spouse_member,
+                                 sim_year, salary_growth, year)
+    primary_income, primary_earned_income = p_year.income, p_year.earned
+    spouse_income, spouse_earned_income = s_year.income, s_year.earned
+    primary_self_emp = p_year.self_employment
+    spouse_self_emp = s_year.self_employment
+    income_shock_active = p_year.shock or s_year.shock
+    # Issue #516: tax-free benefits, paid after tax (0.0 without one).
+    primary_tax_free, spouse_tax_free = p_year.tax_free, s_year.tax_free
 
     # ── Issue #294 / epic #795 bite 1: retirement transition ──
     # Once a member reaches retirement_age, stop their employment income
@@ -1285,17 +1633,21 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         # Issue #978: the stack is on WORKING self-employment income -- a
         # retired member earns no self-employment salary, so charge no stack.
         primary_self_emp = 0.0
+        primary_tax_free = 0.0
     if s_retired:
         spouse_income = 0.0
         spouse_earned_income = 0.0
         spouse_self_emp = 0.0
+        spouse_tax_free = 0.0
 
     total_income = primary_income + spouse_income
     for ch in cfg.children:
         if ch.get('gross_income', 0) > 0:
             total_income += ch['gross_income'] * (1 + salary_growth) ** year
 
-    annual_savings = total_income * cfg.savings_rate
+    # Issue #516: a tax-free benefit is money to save from, but it is not
+    # income: total_income is also the CESG/QESI family-income test below.
+    annual_savings = (total_income + primary_tax_free + spouse_tax_free) * cfg.savings_rate
 
     # DP#18: apply CashFlow events
     for cf in cfg.cash_flows:
@@ -1317,10 +1669,10 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # Issue #813: private loan interest -- the lender accrues taxable
     # interest income (in their bracket) and the borrower's interest is
     # deductible under s.20(1)(c) only when use=investment. Applied to TAXABLE
-    # INCOME here (before tax_on_income), reusing the same income-reduction
-    # trace as RRSP/Smith deductions -- NOT a new deduction mechanism. All
-    # zero when no private loans are declared (the golden household). Minor-
-    # lender attribution (s.74.2) is handled inside the helper.
+    # INCOME here (before the income tax is computed), reusing the same
+    # income-reduction trace as RRSP/Smith deductions -- NOT a new deduction
+    # mechanism. All zero when no private loans are declared (the golden
+    # household). Minor-lender attribution (s.74.2) is handled inside the helper.
     _p_loan_inc, _s_loan_inc, _p_loan_ded, _s_loan_ded = _private_loan_interest_for(
         cfg, sim_year, primary_member, spouse_member)
 
@@ -1353,28 +1705,43 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # Issue #693: the rental operating income and its s.20(1)(c) interest
     # deduction join the SAME per-role taxable-income adjustment as the private
     # loan (income added, deduction subtracted -- one spelling, DP#9).
-    _extra_specs = _extra_adult_specs(cfg, sim_year, salary_growth, year, year_brackets)
+    _extra_specs = _extra_adult_specs(
+        cfg, sim_year, salary_growth, year,
+        tax_year=_tax_year_for(sim_year, frozen_brackets=ctx.frozen_brackets,
+                               start_year=ctx.start_year),
+        provider=ctx.tax_provider)
     # Issue #694: CCA is an additional NON-CASH deduction against rental income,
     # so it joins the interest deduction in the TAXABLE-income adjustment (income
     # added, deduction + CCA subtracted) but -- unlike the interest -- it is NOT
     # subtracted from after-tax cash below (see _after_tax_by_role): depreciation
     # lowers the tax bill without consuming cash.
-    _income_by_role, _loan_by_role = _adult_income_maps(
+    # Issue #530: the employment/self-employment slices join the income/loan
+    # maps here, so the engine's tax calculator computes the credits and the
+    # payroll bases on the REAL figures (see the per-adult loop below).
+    (_income_by_role, _loan_by_role, _employment_by_role,
+     _self_employment_by_role) = _adult_maps(
         primary_income, spouse_income,
         (_p_loan_inc + _p_rent_op, _p_loan_ded + _p_rent_ded + _p_rent_cca),
         (_s_loan_inc + _s_rent_op, _s_loan_ded + _s_rent_ded + _s_rent_cca),
-        _extra_specs)
-    _adult_tax = _income_tax_by_adult(cfg, _income_by_role, _loan_by_role, year_brackets)
+        primary_self_emp, spouse_self_emp, _extra_specs)
+    _adult_tax = _income_tax_by_adult(
+        cfg, _income_by_role, _loan_by_role, year_brackets,
+        employment_by_role=_employment_by_role,
+        self_employment_by_role=_self_employment_by_role,
+        tax_year=_tax_year_for(sim_year, frozen_brackets=ctx.frozen_brackets,
+                               start_year=ctx.start_year),
+        provider=ctx.tax_provider)
     primary_rate = _adult_tax['primary']['rate']
     spouse_rate = _adult_tax['spouse']['rate']
 
     # Issue #679: after-tax employment income for the cash-flow solvency
-    # identity (simulation_rules.apply_solvency). Actual combined tax on
-    # each earner's own income (tax_on_income), not a flat marginal-rate
-    # approximation -- each earner is taxed separately (Canada has no joint
-    # filing), same per-person split the RRSP-deduction rules already use
-    # above/below. Approximation this shares with the rest of the engine's
-    # tax modeling: CPP/EI payroll premiums are not separately deducted
+    # identity (simulation_rules.apply_solvency). The engine's OWN income tax
+    # on each earner's own income (``_projected_income_tax`` -> #530), not a
+    # flat marginal-rate approximation and not the brackets alone -- each earner
+    # is taxed separately (Canada has no joint filing), same per-person split
+    # the RRSP-deduction rules already use above/below. Approximation this
+    # shares with the rest of the engine's tax modeling: CPP/EI payroll premiums
+    # are not separately deducted
     # (no employee-premium model exists anywhere else in this engine
     # either). Epic #795 bite 3: each taxed member's OWN federal (+ QC
     # provincial) tuition credit (#764, non-refundable, #784 carry-forward,
@@ -1426,9 +1793,9 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         spouse_self_emp, cfg.province, sim_year)
     _after_tax_by_role = {
         'primary': primary_income + (_p_rent_op - _p_rent_ded) - primary_tax_before
-        - primary_contrib_stack,
+        - primary_contrib_stack + primary_tax_free,
         'spouse': spouse_income + (_s_rent_op - _s_rent_ded) - spouse_tax_before
-        - spouse_contrib_stack,
+        - spouse_contrib_stack + spouse_tax_free,
     }
     # Issue #899 (part a): the household solvency figure is the PRIMARY couple's
     # after-tax income only. An additional accumulating adult is a separate
@@ -1471,6 +1838,17 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         cfg.children, getattr(cfg, 'gifts', []), child_savings_after_tax,
         state.jurisdiction_state.get('canada', {}).get('child_accounts', []))
     adult_annual_savings = annual_savings - sum(child_savings) - sum(child_gifts)
+    # Issue #513/#113: dollars the household repays against a loan's principal
+    # come out of the savings the strategy would have invested (DP#18:
+    # redirected, not created); the loan_prepayment rule lowers the loan by the
+    # same sum. The mortgage penalty is read from the schedule for THIS year,
+    # where the shared annual allowance and any full-repayment clause were
+    # already applied.
+    mort = _mortgage_data_for(year, amort_annual=ctx.amort_annual, amort=ctx.amort)
+    adult_annual_savings, _ = carve_from_savings(
+        adult_annual_savings, cfg.loan_prepayments, sim_year,
+        cfg.registered_contributions,
+        mortgage_penalties=mort.get('prepayment_penalties'))
     # Issue #859 (Part A): the LOAN-kind portion of that gift funding (a subset,
     # capped to the SAME room). It does not affect the carve or the child's
     # growth (both already use the total child_gifts) -- it is threaded onto the
@@ -1481,30 +1859,134 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         cfg.children, getattr(cfg, 'gifts', []), child_savings_after_tax,
         state.jurisdiction_state.get('canada', {}).get('child_accounts', []))
 
-    # ── Build FamilyState for strategy engine ──
+    # ── Issue #488: declared one-off registered contributions this year ──
+    # Booked AHEAD of the savings flow: their amounts reserve room before the
+    # strategy engine allocates savings, then join the year's allocation
+    # below. Funded from outside the modelled cash flow, so they are also a
+    # matching inflow (free_cash_invested). All zeros for a household that
+    # declares none (DP#32: byte-identical fold).
+    from declared_contributions import declared_for_year
+    declared, declared_deferred, declared_resp, declared_external = \
+        declared_for_year(
+            cfg.registered_contributions, sim_year, ctx.start_year)
     _canada = state.jurisdiction_state.get('canada', {})
+    _p_rrsp_room = adult_rrsp_slot(_canada, 0)[1]  # #700: per-adult own_room
+    _s_rrsp_room = adult_rrsp_slot(_canada, 1)[1]
+    _p_tfsa_room = adult_tfsa_slot(_canada, 0)[1]  # #700: per-adult room
+    _s_tfsa_room = adult_tfsa_slot(_canada, 1)[1]
+    for _label, _amount, _room in (
+            ("primary's RRSP + spousal RRSP",
+             declared['primary_rrsp'] + declared['spousal_rrsp'], _p_rrsp_room),
+            ("spouse's RRSP", declared['spouse_rrsp'], _s_rrsp_room),
+            ("primary's TFSA", declared['primary_tfsa'], _p_tfsa_room),
+            ("spouse's TFSA", declared['spouse_tfsa'], _s_tfsa_room)):
+        if _amount > _room + 1e-6:
+            # An over-contribution is a penalty-taxed fact the engine does not
+            # model. Clamping it would silently drop declared money while the
+            # matching inflow still arrived (DP#18/DP#32), so it is refused.
+            raise ValueError(
+                f"registered_contributions: the declared {_label} "
+                f"contribution of ${_amount:,.2f} in {sim_year} exceeds the "
+                f"${_room:,.2f} of room available that year; an "
+                f"over-contribution is not modelled (issue #488).")
+    if cfg.registered_contributions:
+        _p_rrsp_room -= declared['primary_rrsp'] + declared['spousal_rrsp']
+        _s_rrsp_room -= declared['spouse_rrsp']
+        _p_tfsa_room -= declared['primary_tfsa']
+        _s_tfsa_room -= declared['spouse_tfsa']
+
+    # ── Issue #534: RESP capacity from the rule, before the allocation ──
+    # Per beneficiary: what this year can still earn a grant on -- the base
+    # match, or the base match plus one match of catch-up when unused CESG
+    # room exists (resp_rules.resp_contribution_capacity). The sum is the
+    # ceiling the strategy engine sees, and the same figures split the
+    # household allocation below, so the child whose window is still open
+    # receives the share that can actually earn the grant.
+    _resp_ceiling = None
+    _resp_split_weights = []
+    _resp_declared_by_index = [0.0] * len(ctx.resp_children)
+    if ctx.resp_children:
+        # Issue #549: a named declared amount reaches its beneficiary ahead of
+        # the savings split. Reserve it against that child's lifetime
+        # contribution limit and grant-earning capacity, then remove only that
+        # child's weight from the annual split -- the existing sharing and
+        # grant room of the other beneficiaries stay unchanged.
+        if len(ctx.resp_children) != len(cfg.children):
+            raise ValueError(
+                "RESP child models must stay aligned with cfg.children: "
+                f"{len(ctx.resp_children)} models for {len(cfg.children)} "
+                f"declared children. A declared beneficiary cannot be matched "
+                f"to lifetime room or a grant bucket without that 1:1 order "
+                f"(#549, DP#32).")
+        capacities = [
+            ctx.resp_calc.resp_contribution_capacity(c, sim_year)[
+                'contribution_capacity']
+            for c in ctx.resp_children
+        ]
+        for i, (child, child_cfg) in enumerate(
+                zip(ctx.resp_children, cfg.children, strict=True)):
+            child_id = child_cfg.get('id')
+            named = declared_resp.get(child_id, 0.0)
+            remaining = (ctx.resp_calc.RESP_LIFETIME_CONTRIBUTION_LIMIT
+                         - child.total_contributions)
+            if named > remaining + 1e-6:
+                raise ValueError(
+                    f"registered_contributions: the declared RESP amount of "
+                    f"${named:,.2f} for {child_id!r} in {sim_year} exceeds the "
+                    f"${remaining:,.2f} of lifetime contribution room left; an "
+                    f"over-contribution is not modelled (#549, DP#32).")
+            _resp_declared_by_index[i] = named
+        # A named amount consumes only ITS beneficiary's grant-earning
+        # capacity. Subtracting the whole declaration from the household
+        # ceiling would let an over-declaration to one child erase a sibling's
+        # still-open CESG room.
+        _resp_ceiling = sum(
+            max(0.0, capacity - _resp_declared_by_index[i])
+            for i, capacity in enumerate(capacities))
+        _resp_split_weights = [
+            max(0.0, ctx.resp_calc.resp_split_weight(c, sim_year)
+                - _resp_declared_by_index[i])
+            for i, c in enumerate(ctx.resp_children)
+        ]
+
+    # ── Build FamilyState for strategy engine ──
+    _fhsa_capacity = adult_fhsa_capacity(_canada) if ctx.has_fhsa else 0
     family_state = FamilyState(
         primary_income=primary_income,
         spouse_income=spouse_income,
         primary_marginal_rate=primary_rate,
         spouse_marginal_rate=spouse_rate,
-        primary_rrsp_room=adult_rrsp_slot(_canada, 0)[1],  # #700: per-adult own_room
-        spouse_rrsp_room=adult_rrsp_slot(_canada, 1)[1],
-        primary_tfsa_room=adult_tfsa_slot(_canada, 0)[1],  # #700: per-adult room
-        spouse_tfsa_room=adult_tfsa_slot(_canada, 1)[1],
-        # Issue #893: size the household FHSA budget against the TOTAL household
-        # room/lifetime so a SECOND owner's FHSA is funded (the per-owner fill
-        # happens in rebuild_adult_fhsa). One owner => slot 0's values.
-        fhsa_room=adult_fhsa_total_room(_canada),
-        fhsa_lifetime_remaining=adult_fhsa_total_lifetime_remaining(_canada) if ctx.has_fhsa else 0,
+        primary_rrsp_room=_p_rrsp_room,
+        spouse_rrsp_room=_s_rrsp_room,
+        primary_tfsa_room=_p_tfsa_room,
+        spouse_tfsa_room=_s_tfsa_room,
+        # Issues #893, #588: size the household FHSA budget by what every owner
+        # can take (the per-owner fill happens in the ``fhsa`` rule). That figure
+        # already applies each owner's room and lifetime limit, so it is both.
+        fhsa_room=_fhsa_capacity,
+        fhsa_lifetime_remaining=_fhsa_capacity,
         resp_eligible_children=sum(1 for c in ctx.resp_children if c.cesg_eligible(sim_year)),
         resp_annual_match_cap=ctx.resp_calc.cesg_contribution_max(sim_year),  # #1046: was 0, zeroed the min-term
+        # Issue #534: the ceiling comes from CESG ROOM, so a stated share can
+        # fund the catch-up instead of stopping at the base match. None (no
+        # children) leaves the legacy ceiling, which allocates nothing either.
+        resp_contribution_capacity=_resp_ceiling,
         annual_savings=adult_annual_savings,
         bracket_gap=primary_rate - spouse_rate,
     )
 
     # ── Allocate savings ──
     engine = StrategyEngine(ctx.strategy)
+
+    # Issue #569: withdrawn registered money is year-0 investable cash, and it
+    # goes through the SAME room-filling waterfall as a one-off lump. It is
+    # allocated BEFORE the year's savings and reserved against the room those
+    # later allocations see, so the same dollar cannot fill the same room
+    # twice. Zero free cash leaves the state untouched (DP#32).
+    free_cash_alloc = AllocationResult()
+    if ctx.free_cash > 0 and year == 0:
+        free_cash_alloc, family_state = _allocate_free_cash(
+            engine, family_state, ctx.free_cash)
 
     # Issue #679: the dollars of this year's contributions that came from
     # BORROWING (the year-0 leveraged lump sum: a HELOC margin draw + a
@@ -1565,7 +2047,12 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             deployable_lump, family_state,
             deductible_non_reg_first=ctx.config.refinance_advance_deductible_non_reg,
         )
-        annual_alloc = engine.allocate(family_state)
+        # Issue #584: the lump keeps its place first, and the year's savings see
+        # only the room it leaves. A saving with no room left follows the
+        # strategy's own path to the next account; allocated from the opening
+        # room, it would be dropped by the year step's clamp.
+        annual_alloc = engine.allocate(
+            _state_after_allocation(family_state, lump_alloc))
         lump_non_reg = lump_alloc.non_reg
         borrowed_investment = (
             lump_alloc.primary_rrsp + lump_alloc.spousal_rrsp + lump_alloc.spouse_rrsp
@@ -1586,23 +2073,48 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     else:
         alloc = engine.allocate(family_state)
 
-    # Issue #914: the household's declared RESP action (EAP vs collapse)
-    # resolves to net proceeds that arrive as year-0 FREE CASH (booked as
-    # property.free_cash by apply_overlay, threaded as ctx.free_cash). Unlike
-    # the leveraged lump sum it is NOT borrowed -- it adds no HELOC debt and
-    # establishes no s.20(1)(c) deductibility, so it stays OUT of
-    # borrowed_investment / lump_non_reg above. It is invested at year 0 into
-    # the non-registered account (the one landing that never silently drops
-    # dollars to a registered-room cap downstream, and whose ACB the invested
-    # cash correctly establishes). free_cash_invested is the matching INFLOW
-    # the solvency identity needs so the contribution it funds is not read as a
-    # shortfall (the same inflow==outflow logic as borrowed_investment). 0.0 in
-    # every year but year 0, and in year 0 for a household with no free cash
-    # (DP#32 -- the absent path is byte-for-byte today's behaviour).
-    free_cash_invested = 0.0
+    # Issue #569: join the withdrawn cash's allocation to the year's own
+    # contributions. Its registered slices consumed room before the savings
+    # flow ran, and its non-registered slice is the strategy's explicit
+    # residual -- no dollar is credited as cash and left uninvested. The
+    # additions are guarded by the trigger itself so a household with no
+    # withdrawn cash keeps the exact same (including int-typed) allocations
+    # and byte-identical reports (DP#32).
     if ctx.free_cash > 0 and year == 0:
-        free_cash_invested = ctx.free_cash
-        alloc.non_reg += ctx.free_cash
+        alloc.primary_rrsp += free_cash_alloc.primary_rrsp
+        alloc.spousal_rrsp += free_cash_alloc.spousal_rrsp
+        alloc.spouse_rrsp += free_cash_alloc.spouse_rrsp
+        alloc.primary_tfsa += free_cash_alloc.primary_tfsa
+        alloc.spouse_tfsa += free_cash_alloc.spouse_tfsa
+        alloc.fhsa += free_cash_alloc.fhsa
+        alloc.resp += free_cash_alloc.resp
+        alloc.non_reg += free_cash_alloc.non_reg
+
+    # Issue #569: the household's declared RESP action arrives as year-0 free
+    # cash. Its contribution was booked above; this is only the matching
+    # solvency INFLOW, never a second contribution. Zero in every year but
+    # year 0 and for a household with no withdrawn cash (DP#32).
+    free_cash_invested = (
+        ctx.free_cash if year == 0 and ctx.free_cash > 0 else 0.0)
+
+    # Issue #488: the declared one-off contributions join the allocation (they
+    # fit the room they reserved above, so nothing is clamped) and arrive as
+    # non-borrowed cash -- the same inflow==outflow
+    # discipline as free cash above. Zero when none are declared.
+    # Skipped entirely when nothing is declared, so no value (or its type)
+    # changes for any other household.
+    if cfg.registered_contributions:
+        alloc.primary_rrsp += declared['primary_rrsp']
+        alloc.spousal_rrsp += declared['spousal_rrsp']
+        alloc.spouse_rrsp += declared['spouse_rrsp']
+        alloc.primary_tfsa += declared['primary_tfsa']
+        alloc.spouse_tfsa += declared['spouse_tfsa']
+        alloc.resp += declared['resp']
+        alloc.non_reg += declared['non_reg']
+        # Issue #549: only an externally funded arm is a matching inflow. A
+        # savings-funded arm was carved from adult_annual_savings above, so
+        # counting it here would create the money a second time.
+        free_cash_invested += declared_external
 
     # ── Build allocations dict for pure function ──
     allocations = {
@@ -1636,16 +2148,29 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         '_lump_sum': ctx.lump_sum if year == 0 else 0.0,
         '_lump_non_reg': lump_non_reg,
     }
+    if declared_deferred:
+        # Issue #488: read by rules_contributions.apply_rrsp_ledger.
+        allocations['_declared_rrsp_deferred'] = declared_deferred
 
     # ── Compute RESP CESG/QESI grants (pre-computed, passed as data) ──
     resp_data = []
     if ctx.resp_children:
-        for ch in ctx.resp_children:
-            ch_contrib = alloc.resp / max(1, len(ctx.resp_children))
+        # Issue #534: split by capacity (proportional), so the closed-window
+        # beneficiary no longer takes half of every dollar, and pay the grant
+        # with the CATCH-UP calculation so accumulated room is actually used.
+        # Issue #549: split only the savings-flow portion; the named declared
+        # amounts were reserved for their own beneficiary above.
+        _annual_resp = alloc.resp - sum(_resp_declared_by_index)
+        resp_shares = ctx.resp_calc.resp_contribution_split(
+            _annual_resp, _resp_split_weights)
+        for i, (ch, ch_contrib) in enumerate(zip(ctx.resp_children, resp_shares)):
+            ch_contrib += _resp_declared_by_index[i]
             rd = {'contribution': ch_contrib, 'cesg': 0.0, 'qesi': 0.0}
             if ch.cesg_eligible(sim_year):
-                cesg_result = ctx.resp_calc.calculate_cesg(
-                    ch_contrib, ch, sim_year, total_income)
+                capacity = ctx.resp_calc.resp_contribution_capacity(ch, sim_year)
+                cesg_result = ctx.resp_calc.calculate_cesg_with_catchup(
+                    ch_contrib, ch, sim_year, total_income,
+                    unused_room=capacity['room_available'])
                 qesi_result = ctx.resp_calc.calculate_qesi(
                     ch_contrib, ch, sim_year, total_income)
                 rd['cesg'] = cesg_result['total_cesg']
@@ -1670,7 +2195,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # ── Rates for this year ──
     mortgage_rate = ctx.rate_path.get_rate(year)
     heloc_rate = ctx.heloc_path.get_heloc_rate(year, ctx.rate_path.rate_type)
-    mort = _mortgage_data_for(year, amort_annual=ctx.amort_annual, amort=ctx.amort)
+    # ``mort`` was read before the savings carve; it is the SAME schedule row
+    # the rules below consume (DP#9).
 
     # ── FHSA contribution from allocation strategy (issue #124) ──
     fhsa_contrib = alloc.fhsa if ctx.has_fhsa else 0.0
@@ -1683,6 +2209,10 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # DP#27: Compute income-type-specific after-tax return for non-reg
     non_reg_atr = _non_reg_after_tax_return_for(
         year, primary_rate, ctx.return_model.return_for_year(year),
+        portfolio=ctx.portfolio, non_reg_yield_rate=cfg.non_reg_yield_rate,
+        province=cfg.province)
+    non_reg_dist = _non_reg_after_tax_distribution_for(
+        primary_rate,
         portfolio=ctx.portfolio, non_reg_yield_rate=cfg.non_reg_yield_rate,
         province=cfg.province)
 
@@ -1703,6 +2233,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             calendar_year=sim_year,  # issue #343: drives LIRA→LIF conversion at age 71
             allocations=allocations,
             config=cfg,
+            strategy=ctx.strategy,
             investment_return=ctx.return_model.return_for_year(year),
             mortgage_rate=mortgage_rate,
             heloc_rate=heloc_rate,
@@ -1717,6 +2248,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             rrsp_annual_limit=rrsp_limit,
             tfsa_annual_limit=tfsa_limit,
             non_reg_after_tax_return=non_reg_atr,
+            non_reg_after_tax_distribution_rate=non_reg_dist,
             # Issue #641: registered pots' foreign-WHT drag from their declared
             # holdings (None when no registered composition -- golden no-op).
             registered_wht_drag=_registered_wht_drag_for(ctx.portfolio),
@@ -1998,10 +2530,10 @@ class FamilySimulation:
         # charging the borrowing rate would double-count the debt cost the
         # mortgage already pays. The investment_return is the portfolio's
         # year-0 return -- the same return model the deployed lump compounds at
-        # (the monthly path's own year-0 step uses return_for_year(0) for the
-        # lump's growth; a config with per-account return overrides still uses
-        # the global year-0 return here, the same single-scalar limitation the
-        # lag itself carries -- the lump splits across pots via fill_room). The
+        # (monthly mode compounds that annual return monthly; a config with
+        # per-account return overrides still uses the global year-0 return
+        # here, the same single-scalar limitation the lag itself carries --
+        # the lump splits across pots via fill_room). The
         # lag applies to the cash_out advance only (a margin draw is a separate
         # facility deployed same-day); a no-refinance scenario (cash_out 0)
         # carries no cost. The full borrowed lump stays on the debt side and the
@@ -2116,13 +2648,9 @@ class FamilySimulation:
         # does not second-guess the zero -- and warnings.warn is a hard test
         # failure under this repo's filterwarnings=["error"] pytest config,
         # which would make it identical to a raise for every caller.
-        from canada_state_accessors import (
-            adult_fhsa_total_room,
-            adult_fhsa_total_lifetime_remaining,
-        )
+        from canada_state_accessors import adult_fhsa_capacity
         _canada = self._state.jurisdiction_state.get('canada', {})
-        if (adult_fhsa_total_room(_canada) > 0
-                and adult_fhsa_total_lifetime_remaining(_canada) > 0
+        if (adult_fhsa_capacity(_canada) > 0
                 and self.strategy.fhsa_pct <= 0):
             logger.warning(
                 "This household declares FHSA contribution room "
@@ -2168,12 +2696,19 @@ class FamilySimulation:
     def amort(self):
         """Amortization schedule — lazily computed from adapter."""
         if not hasattr(self, '_lazy_amort'):
+            # Issue #513: declared mortgage prepayments are dated lump sums the
+            # schedule is computed WITH, so every later year's interest and
+            # balance follow from them.
+            lumps = mortgage_lump_sums(
+                self.config.loan_prepayments, self.config.start_year)
             self._lazy_amort = self.adapter.amortization_schedule(
                 principal=self.config.mortgage_balance,
                 rate_path=self.rate_path,
                 amortization_years=self.config.amortization_years,
                 projection_months=self.config.projection_years * 12,
                 readvance_smith=self.use_readvanceable,
+                lump_sums=lumps,
+                prepayment_privileges=self.config.mortgage_prepayment_privileges,
             )
         return self._lazy_amort
     
@@ -2196,14 +2731,49 @@ class FamilySimulation:
         """RESP child models — lazily created from adapter."""
         if not hasattr(self, '_lazy_resp_children'):
             children = []
-            for ch in self.config.children:
+            # Issue #549: a declared RESP amount is priced against the history
+            # the contract already declares. That history is pooled in the
+            # engine state and keeps its existing even split across the plan's
+            # beneficiaries; seeding it lets the lifetime CESG/QESI caps and
+            # unused room bind instead of pretending every child starts at $0.
+            declared_resp = any(
+                e['plan'] == 'resp'
+                for e in self.config.registered_contributions)
+            canada = self._state.jurisdiction_state.get('canada', {})
+            opening_contributions = canada.get('resp_contributions', [])
+            opening_cesg = canada.get('resp_cesg', [])
+            opening_qesi = canada.get('resp_qesi', [])
+            # Issue #295: the contract's declared history, keyed by beneficiary
+            # id. An absent entry is unknown, not zero; a child born inside the
+            # projection has a complete record by construction.
+            beneficiary_history = (
+                self.config.resp_composition or {}).get('beneficiary_history', {})
+            for i, ch in enumerate(self.config.children):
                 child_birth_year = ch.get('birth_year', self.config.start_year - ch.get('age', 0) if ch.get('age', 0) > 0 else 0)
+                history, history_reaches_back = (
+                    self.adapter.resp_beneficiary_history(
+                        ch, beneficiary_history, self.config.start_year))
                 child = self.adapter.create_resp_child(
                     name=ch.get('name', 'Child'),
                     birth_year=child_birth_year,
                     province=ch.get('province', self.config.province),  # DP#8/#16: from config, not hardcoded
                     resp_balance=self.config.resp_current_balance / len(self.config.children) if self.config.children else 0,
+                    # Issue #534: this model can only see grant room accrue
+                    # from the years it models unless #295's declared history
+                    # supplies the whole record. A child who predates the
+                    # projection without that history therefore starts at the
+                    # base match, never at an invented catch-up.
+                    room_accrual_start_year=(
+                        None if declared_resp or history_reaches_back
+                        else self.config.start_year),
+                    history=history,
+                    preprojection_history_declared=(
+                        history is not None or child_birth_year >= self.config.start_year),
                 )
+                if history is None and declared_resp:
+                    child.total_contributions = opening_contributions[i]
+                    child.total_cesg_received = opening_cesg[i]
+                    child.total_qesi_received = opening_qesi[i]
                 children.append(child)
             self._lazy_resp_children = children
         return self._lazy_resp_children
@@ -2330,6 +2900,15 @@ class FamilySimulation:
         after the fold completes (the only mutation), preserving the previous
         contract exactly.
         """
+        # Issue #488: refuse a run that would silently drop a declared
+        # one-off contribution (monthly step, or a date past the projection).
+        from declared_contributions import check_declared_contributions_runnable
+        check_declared_contributions_runnable(
+            self.config.registered_contributions, self.start_year,
+            self.config.projection_years, self.config.time_step)
+        check_loan_prepayments_runnable(
+            self.config.loan_prepayments, self.start_year,
+            self.config.projection_years)
         if self.config.time_step == 'monthly':
             return self._run_monthly()
 
@@ -2378,8 +2957,7 @@ class FamilySimulation:
         from canada_state_accessors import (
             adult_rrsp_slot,
             adult_tfsa_slot,
-            adult_fhsa_total_room,
-            adult_fhsa_total_lifetime_remaining,
+            adult_fhsa_capacity,
         )
         from strategy import StrategyEngine
         
@@ -2387,212 +2965,28 @@ class FamilySimulation:
         results = []
         state = self._state
         salary_growth = cfg.salary_growth
-        # Issue #674: looked up once, reused by both the year-0 lump-sum
-        # block and the per-year loop below.
+        # Issue #674: looked up once, reused by every year of the loop below.
         primary_member = next((m for m in cfg.family_members if m.get('role') == 'primary'), {})
         spouse_member = next((m for m in cfg.family_members if m.get('role') == 'spouse'), {})
-
-        # Process lump-sum at year 0 start (same as yearly path)
-        # Issue #914: the year-0 allocation fires for a borrowed lump sum OR
-        # for non-borrowed free cash (RESP-collapse/EAP proceeds) -- the monthly
-        # path must consume free_cash the same way the yearly fold does, or the
-        # two time-steps diverge (DP#9). free_cash rides in as an extra non-reg
-        # contribution with no debt and no s.20(1)(c) tracing; when only free
-        # cash is present, fill_room(0) returns all zeros so borrowed_investment
-        # stays 0.
-        if (self.lump_sum > 0 or self.free_cash > 0) and state is not None:
-            # Issue #674: honour a dated income_segment covering the
-            # lump-sum's own calendar year (start_year) the same way the
-            # per-year loop below does -- a job-loss scenario whose window
-            # opens at year 0 must apply to the year-0 allocation too.
-            primary_income, primary_earned_income = _income_components_for_year(
-                self._primary_income, primary_member.get('income_segments'),
-                self.start_year, salary_growth, 0)
-            spouse_income, spouse_earned_income = _income_components_for_year(
-                self._spouse_income, spouse_member.get('income_segments'),
-                self.start_year, salary_growth, 0)
-            primary_rate = marginal_rate(primary_income, self.brackets)
-            spouse_rate = marginal_rate(spouse_income, self.brackets) if spouse_income > 0 else 0
-            canada = state.jurisdiction_state.get('canada', {})
-            lump_state = FamilyState(
-                primary_income=primary_income,
-                spouse_income=spouse_income,
-                primary_marginal_rate=primary_rate,
-                spouse_marginal_rate=spouse_rate,
-                primary_rrsp_room=adult_rrsp_slot(canada, 0)[1],  # #700: per-adult own_room
-                spouse_rrsp_room=adult_rrsp_slot(canada, 1)[1],
-                primary_tfsa_room=adult_tfsa_slot(canada, 0)[1],  # #700: per-adult room
-                spouse_tfsa_room=adult_tfsa_slot(canada, 1)[1],
-                fhsa_room=adult_fhsa_total_room(canada) if self.has_fhsa else 0,  # #893: total household room
-                fhsa_lifetime_remaining=adult_fhsa_total_lifetime_remaining(canada) if self.has_fhsa else 0,
-                resp_eligible_children=0,
-                annual_savings=0,
-                bracket_gap=primary_rate - spouse_rate,
-            )
-            engine = StrategyEngine(self.strategy)
-            # Issue #792: honour a declared deductible-vs-registered advance
-            # split (None = today's registered-first internal optimization).
-            # Issue #137: a declared deployment lag's carry cost reduces the
-            # deployable principal at year 0 (the year-0-equivalent reduction).
-            # _lump_sum below stays the FULL borrowed lump so the year-0 purpose
-            # tracing is untouched; only the fill_room input is reduced. 0.0
-            # when no lag is declared (golden no-op). Finding #6: the carry is
-            # floored at zero before subtracting so a negative carry (parking
-            # earning more than the investment return) cannot inflate invested
-            # principal above the borrowed lump; the raw negative carry is still
-            # surfaced on the year-0 result for observability.
-            # Issue #139: the signed NET year-0 refinance-origination transaction
-            # cost/credit is subtracted (a net cost) at the SAME seam (reused,
-            # not reinvented). FLOORED at zero (max(..., 0.0)) so a net credit
-            # never inflates the deployable principal above the borrowed lump
-            # (DP#18 money conservation); the adapter routes any excess net
-            # credit as a year-0 savings cash flow instead. 0.0 when none
-            # declared (golden no-op, DP#32); installments and account_transfer_in
-            # flow as dated cash flows, not this seam.
-            deployable_lump = max(0.0, self.lump_sum - max(self.deployment_lag_cost, 0.0) - max(self.deployment_schedule_cost, 0.0) - max(self.transaction_cost_year0, 0.0))
-            lump_alloc = engine.fill_room(
-                deployable_lump, lump_state,
-                deductible_non_reg_first=self.config.refinance_advance_deductible_non_reg,
-            )
-            
-            # Issue #286: the year-0 taxable income (employment + rental/loan
-            # income - s.20(1)(c) interest - CCA) the lump's RRSP deduction is
-            # valued against -- the same helpers, brackets and opening UCC the
-            # regular year-0 step below uses (DP#9: one spelling).
-            lump_brackets = self._get_year_brackets(self.start_year)
-            _lp_loan_inc, _ls_loan_inc, _lp_loan_ded, _ls_loan_ded = _private_loan_interest_for(
-                cfg, self.start_year, primary_member, spouse_member)
-            (_lp_rent_op, _ls_rent_op, _lp_rent_ded, _ls_rent_ded,
-             _lp_rent_cca, _ls_rent_cca, _) = _rental_income_for(
-                cfg, self.start_year, primary_member, spouse_member,
-                state.jurisdiction_state.get('canada', {}).get('rental_ucc', {}))
-            _l_income_by_role, _l_loan_by_role = _adult_income_maps(
-                primary_income, spouse_income,
-                (_lp_loan_inc + _lp_rent_op, _lp_loan_ded + _lp_rent_ded + _lp_rent_cca),
-                (_ls_loan_inc + _ls_rent_op, _ls_loan_ded + _ls_rent_ded + _ls_rent_cca),
-                _extra_adult_specs(cfg, self.start_year, salary_growth, 0, lump_brackets))
-            lump_taxable = _income_tax_by_adult(
-                cfg, _l_income_by_role, _l_loan_by_role, lump_brackets)
-
-            # Apply lump sum as year-0 allocation via simulate_year_pure
-            lump_allocations = {
-                'primary_rrsp': lump_alloc.primary_rrsp,
-                'spousal_rrsp': lump_alloc.spousal_rrsp,
-                'spouse_rrsp': lump_alloc.spouse_rrsp,
-                'primary_tfsa': lump_alloc.primary_tfsa,
-                'spouse_tfsa': lump_alloc.spouse_tfsa,
-                'fhsa': lump_alloc.fhsa,
-                'resp': 0,
-                # Issue #914: borrowed non-reg + non-borrowed free cash. Only
-                # the borrowed portion feeds _lump_sum/_lump_non_reg below.
-                'non_reg': lump_alloc.non_reg + self.free_cash,
-                '_primary_income': primary_income,
-                '_spouse_income': spouse_income,
-                # Issue #286: the RRSP deduction's taxable-income base for the
-                # lump's year-0 claim -- the SAME year-0 taxable income the
-                # regular year-0 step taxes (computed just above with the
-                # same helpers). The ledger's same-year cap stops the regular
-                # year-0 step from claiming this headroom a second time.
-                '_primary_taxable_income': lump_taxable['primary']['taxable_income'],
-                '_spouse_taxable_income': lump_taxable['spouse']['taxable_income'],
-                '_primary_earned_income': primary_earned_income,
-                '_spouse_earned_income': spouse_earned_income,
-                '_annual_savings': 0,
-                # Issue #850: this path's spelling of the same year-0 fact the
-                # yearly fold passes -- the borrowed lump's non-registered
-                # (income-producing, hence s.20(1)(c)-qualifying) portion, read
-                # off the SAME `fill_room` allocation. Here it is unambiguously
-                # the whole lump's non-reg share: this dict carries ONLY the
-                # lump-sum allocation, with no salary-funded savings mixed in.
-                '_lump_sum': self.lump_sum,
-                '_lump_non_reg': lump_alloc.non_reg,
-            }
-            lump_return = self.return_model.return_for_year(0)
-            result0, state = simulate_year_pure(
-                state=state,
-                year=0,
-                inputs=_build_year_inputs(
-                    calendar_year=self.start_year,  # issue #343: calendar year for date-computed gates
-                    allocations=lump_allocations,
-                    config=cfg,
-                    investment_return=lump_return,
-                    mortgage_rate=self.rate_path.get_rate(0),
-                    heloc_rate=self.heloc_path.get_heloc_rate(0, self.rate_path.rate_type),
-                    mortgage_data=self._get_mortgage_data(0),
-                    use_readvanceable=self.use_readvanceable,
-                    deduct_later=self.deduct_later,
-                    primary_marginal_rate=primary_rate,
-                    spouse_marginal_rate=spouse_rate,
-                    resp_data=None,
-                    fhsa_contribution=lump_alloc.fhsa if self.has_fhsa else 0.0,
-                    fhsa_annual_limit=self.tax_provider.get_fhsa_limit(self.start_year) if self.has_fhsa else None,
-                    rrsp_annual_limit=self.tax_provider.get_rrsp_limit(self.start_year),
-                    tfsa_annual_limit=self.tax_provider.get_tfsa_limit(self.start_year),
-                    non_reg_after_tax_return=self._get_non_reg_after_tax_return(
-                        0, primary_rate, lump_return),
-                    registered_wht_drag=_registered_wht_drag_for(self._portfolio),
-                    # Issue #679: every dollar of this lump is BORROWED (margin draw
-                    # + mortgage cash-out), so it is an inflow as well as an outflow.
-                    # The solvency rule is inert on this monthly path today (it never
-                    # receives living_costs, so it no-ops), but threading this now
-                    # means whoever wires the budget through here does not silently
-                    # reintroduce the false-ruin-on-leverage bug.
-                    borrowed_investment=(
-                        lump_alloc.primary_rrsp + lump_alloc.spousal_rrsp
-                        + lump_alloc.spouse_rrsp + lump_alloc.primary_tfsa
-                        + lump_alloc.spouse_tfsa + lump_alloc.fhsa + lump_alloc.non_reg
-                    ),
-                    # Issue #914: the non-borrowed free cash invested this year --
-                    # the inflow that funds its own non-reg contribution (no debt).
-                    free_cash_invested=self.free_cash,
-                    # Issue #137: surface the year-0 deployment-lag carry cost on
-                    # the year-0 result (this is the monthly path's year-0 step).
-                    deployment_lag_cost=self.deployment_lag_cost,
-                    # Issue #74: surface the year-0 staggered-deployment
-                    # schedule cost on the monthly path's year-0 step (mirrors
-                    # the yearly path's field).
-                    deployment_schedule_cost=self.deployment_schedule_cost,
-                    # Issue #139: surface the year-0 net refinance-origination
-                    # transaction cost/credit on the monthly path's year-0 step
-                    # too (mirrors the yearly path's field below).
-                    transaction_cost_year0=self.transaction_cost_year0,
-                ),
-            )
-            # Lump sum uses year 0 result; don't append to results (it's pre-projection)
 
         for year in range(cfg.projection_years):
             sim_year = self.start_year + year
 
             # ── Compute incomes for this year (issue #674: dated
             # income_segments, not just the base salary-grown flat amount) ──
-            primary_income, primary_earned_income = _income_components_for_year(
-                self._primary_income, primary_member.get('income_segments'),
-                sim_year, salary_growth, year)
-            spouse_income, spouse_earned_income = _income_components_for_year(
-                self._spouse_income, spouse_member.get('income_segments'),
-                sim_year, salary_growth, year)
-            # Issue #978: each member's SELF-EMPLOYMENT income slice for the
-            # year -- the base for the mandatory Quebec self-employed
-            # contribution stack the working-phase cash flow charges below.
-            # $0 for a member with no `kind == 'self_employment'` segment
-            # (DP#32 absence-safe), so the golden household is a no-op.
-            primary_self_emp = _self_employment_income_for_year(
-                self._primary_income, primary_member.get('income_segments'),
-                sim_year, salary_growth, year)
-            spouse_self_emp = _self_employment_income_for_year(
-                self._spouse_income, spouse_member.get('income_segments'),
-                sim_year, salary_growth, year)
-            # Issue #761: a working-life year whose income is reduced below
-            # baseline by a dated decisions.income[] shock -- compresses the
-            # discretionary portion of living_costs in apply_solvency when a
-            # split is declared.
-            income_shock_active = (
-                _income_shock_active_for_year(
-                    self._primary_income, primary_member.get('income_segments'),
-                    sim_year, salary_growth, year)
-                or _income_shock_active_for_year(
-                    self._spouse_income, spouse_member.get('income_segments'),
-                    sim_year, salary_growth, year))
+            # The same per-member figures as the yearly fold (#978
+            # self-employment stack base, #761 shock flag), from one helper.
+            p_year = _member_year_income(self._primary_income, primary_member,
+                                         sim_year, salary_growth, year)
+            s_year = _member_year_income(self._spouse_income, spouse_member,
+                                         sim_year, salary_growth, year)
+            primary_income, primary_earned_income = p_year.income, p_year.earned
+            spouse_income, spouse_earned_income = s_year.income, s_year.earned
+            primary_self_emp = p_year.self_employment
+            spouse_self_emp = s_year.self_employment
+            income_shock_active = p_year.shock or s_year.shock
+            # Issue #516: tax-free benefits, paid after tax (see the yearly fold).
+            primary_tax_free, spouse_tax_free = p_year.tax_free, s_year.tax_free
 
             # ── Issue #294 / epic #795 bite 1: retirement transition ──
             # Once a member reaches retirement_age, stop their employment
@@ -2623,17 +3017,21 @@ class FamilySimulation:
                 # Issue #978: the stack is on WORKING self-employment income --
                 # a retired member earns no self-employment salary.
                 primary_self_emp = 0.0
+                primary_tax_free = 0.0
             if s_retired:
                 spouse_income = 0.0
                 spouse_earned_income = 0.0
                 spouse_self_emp = 0.0
+                spouse_tax_free = 0.0
 
             total_income = primary_income + spouse_income
             for ch in cfg.children:
                 if ch.get('gross_income', 0) > 0:
                     total_income += ch['gross_income'] * (1 + salary_growth) ** year
 
-            annual_savings = total_income * cfg.savings_rate
+            # Issue #516: saved from, but kept out of the CESG/QESI income test.
+            annual_savings = ((total_income + primary_tax_free + spouse_tax_free)
+                              * cfg.savings_rate)
             
             # DP#18: apply CashFlow events
             for cf in cfg.cash_flows:
@@ -2658,10 +3056,10 @@ class FamilySimulation:
             # Issue #813: private loan interest -- lender accrues taxable
             # interest income (their bracket); borrower's interest deductible
             # under s.20(1)(c) only when use=investment. Applied to taxable
-            # income before tax_on_income (reuses the income-reduction trace,
-            # not a new deduction mechanism). All zero when no private loans
-            # are declared (the golden household); minor-lender attribution
-            # (s.74.2) is handled inside the helper.
+            # income before the income tax is computed (reuses the
+            # income-reduction trace, not a new deduction mechanism). All zero
+            # when no private loans are declared (the golden household);
+            # minor-lender attribution (s.74.2) is handled inside the helper.
             _p_loan_inc, _s_loan_inc, _p_loan_ded, _s_loan_ded = _private_loan_interest_for(
                 cfg, sim_year, primary_member, spouse_member)
             # Issue #693 (epic #690 bite 2): a declared rental's net rental income
@@ -2689,13 +3087,28 @@ class FamilySimulation:
             # income, so it joins the interest deduction in the TAXABLE-income
             # adjustment but -- unlike the interest -- is NOT subtracted from
             # after-tax cash below (depreciation lowers tax without consuming cash).
-            _extra_specs = _extra_adult_specs(cfg, sim_year, salary_growth, year, year_brackets)
-            _income_by_role, _loan_by_role = _adult_income_maps(
+            _extra_specs = _extra_adult_specs(
+                cfg, sim_year, salary_growth, year,
+                tax_year=_tax_year_for(sim_year,
+                                       frozen_brackets=self.frozen_brackets,
+                                       start_year=self.start_year),
+                provider=self.tax_provider)
+            # Issue #530: the employment/self-employment slices join the
+            # income/loan maps (see simulate_year's identical block).
+            (_income_by_role, _loan_by_role, _employment_by_role,
+             _self_employment_by_role) = _adult_maps(
                 primary_income, spouse_income,
                 (_p_loan_inc + _p_rent_op, _p_loan_ded + _p_rent_ded + _p_rent_cca),
                 (_s_loan_inc + _s_rent_op, _s_loan_ded + _s_rent_ded + _s_rent_cca),
-                _extra_specs)
-            _adult_tax = _income_tax_by_adult(cfg, _income_by_role, _loan_by_role, year_brackets)
+                primary_self_emp, spouse_self_emp, _extra_specs)
+            _adult_tax = _income_tax_by_adult(
+                cfg, _income_by_role, _loan_by_role, year_brackets,
+                employment_by_role=_employment_by_role,
+                self_employment_by_role=_self_employment_by_role,
+                tax_year=_tax_year_for(sim_year,
+                                       frozen_brackets=self.frozen_brackets,
+                                       start_year=self.start_year),
+                provider=self.tax_provider)
             primary_rate = _adult_tax['primary']['rate']
             spouse_rate = _adult_tax['spouse']['rate']
             primary_tax_before = _adult_tax['primary']['tax_before']
@@ -2732,9 +3145,9 @@ class FamilySimulation:
                 spouse_self_emp, cfg.province, sim_year)
             _after_tax_by_role = {
                 'primary': primary_income + (_p_rent_op - _p_rent_ded) - primary_tax_before
-                - primary_contrib_stack,
+                - primary_contrib_stack + primary_tax_free,
                 'spouse': spouse_income + (_s_rent_op - _s_rent_ded) - spouse_tax_before
-                - spouse_contrib_stack,
+                - spouse_contrib_stack + spouse_tax_free,
             }
             # Issue #899 (part a): household solvency is the PRIMARY couple's
             # after-tax income only (see the annual path for the full rationale);
@@ -2777,35 +3190,91 @@ class FamilySimulation:
                 cfg.children, getattr(cfg, 'gifts', []), child_savings_after_tax,
                 state.jurisdiction_state.get('canada', {}).get('child_accounts', []))
             adult_annual_savings = annual_savings - sum(child_savings) - sum(child_gifts)
+            # Issue #513/#113: the same savings carve as simulate_year_pure's.
+            mort = self._get_mortgage_data(year)
+            adult_annual_savings, _ = carve_from_savings(
+                adult_annual_savings, cfg.loan_prepayments, sim_year,
+                mortgage_penalties=mort.get('prepayment_penalties'))
             # Issue #859 (Part A): the loan-kind subset of that funding, threaded
             # onto loan_funded_principal for the family balance sheet (DP#18).
             child_loans = child_loan_funded_for_year(
                 cfg.children, getattr(cfg, 'gifts', []), child_savings_after_tax,
                 state.jurisdiction_state.get('canada', {}).get('child_accounts', []))
 
+            # Issue #534: the household's RESP ceiling for the YEAR, from each
+            # beneficiary's grant room (None without children).
+            _resp_split_weights = [
+                self.resp_calc.resp_split_weight(ch, sim_year)
+                for ch in self.resp_children
+            ]
+            _resp_ceiling = (
+                self.resp_calc.resp_household_ceiling(self.resp_children, sim_year)
+                if self.resp_children else None)
+
+            # What the year's allocations may use: every room at the opening of
+            # the year. The year-0 cash, the FHSA pass and the twelve months
+            # below all draw on this one budget.
+            _canada = state.jurisdiction_state.get('canada', {})
+            _fhsa_capacity = adult_fhsa_capacity(_canada) if self.has_fhsa else 0
+            room_state = FamilyState(
+                primary_income=primary_income,
+                spouse_income=spouse_income,
+                primary_marginal_rate=primary_rate,
+                spouse_marginal_rate=spouse_rate,
+                primary_rrsp_room=adult_rrsp_slot(_canada, 0)[1],  # #700: per-adult own_room
+                spouse_rrsp_room=adult_rrsp_slot(_canada, 1)[1],
+                primary_tfsa_room=adult_tfsa_slot(_canada, 0)[1],  # #700: per-adult room
+                spouse_tfsa_room=adult_tfsa_slot(_canada, 1)[1],
+                fhsa_room=_fhsa_capacity,  # #588: applies each owner's room and lifetime limit
+                fhsa_lifetime_remaining=_fhsa_capacity,
+                resp_eligible_children=sum(1 for c in self.resp_children if c.cesg_eligible(sim_year)),
+                resp_annual_match_cap=self.resp_calc.cesg_contribution_max(sim_year),  # #1046
+                resp_contribution_capacity=_resp_ceiling,
+                annual_savings=adult_annual_savings,
+                bracket_gap=primary_rate - spouse_rate,
+            )
+
+            # ── Year-0 cash: withdrawn registered money, then the borrowed lump ──
+            # Issue #278: placed here, inside the one real year 0, in the yearly
+            # path's order. It used to run a whole extra year-0 step, which grew
+            # every account and serviced every debt a second time. Each placement
+            # takes its room out of ``room_state``, so the savings allocated
+            # below cannot claim room the cash has already filled.
+            free_cash_alloc = lump_alloc = None
+            borrowed_investment = 0.0  # issue #679: the lump's own inflow
+            lump_non_reg = 0.0         # issue #850: its s.20(1)(c)-qualifying part
+            if year == 0 and self.free_cash > 0:
+                free_cash_alloc, room_state = _allocate_free_cash(
+                    StrategyEngine(self.strategy), room_state, self.free_cash)
+            if year == 0 and self.lump_sum > 0:
+                # The carry (#137), schedule (#74) and net origination (#139)
+                # costs reduce what is DEPLOYED, never the debt; each is floored
+                # at zero so a gain cannot invest money nobody borrowed (see
+                # simulate_year's identical seam).
+                deployable_lump = max(0.0, self.lump_sum - max(self.deployment_lag_cost, 0.0) - max(self.deployment_schedule_cost, 0.0) - max(self.transaction_cost_year0, 0.0))
+                lump_alloc = StrategyEngine(self.strategy).fill_room(
+                    deployable_lump, room_state,
+                    deductible_non_reg_first=cfg.refinance_advance_deductible_non_reg,
+                )
+                room_state = _state_after_allocation(room_state, lump_alloc)
+                borrowed_investment = lump_alloc.total_allocated
+                lump_non_reg = lump_alloc.non_reg
+
             # FHSA is an annual contribution — allocate it first from annual savings
             fhsa_contrib = 0.0
             if self.has_fhsa:
-                canada = state.jurisdiction_state.get('canada', {})
-                fhsa_state = FamilyState(
-                    primary_income=primary_income,
-                    spouse_income=spouse_income,
-                    primary_marginal_rate=primary_rate,
-                    spouse_marginal_rate=spouse_rate,
-                    primary_rrsp_room=adult_rrsp_slot(canada, 0)[1],  # #700: per-adult own_room
-                    spouse_rrsp_room=adult_rrsp_slot(canada, 1)[1],
-                    primary_tfsa_room=adult_tfsa_slot(canada, 0)[1],  # #700: per-adult room
-                    spouse_tfsa_room=adult_tfsa_slot(canada, 1)[1],
-                    fhsa_room=adult_fhsa_total_room(canada),  # #893: total household room
-                    fhsa_lifetime_remaining=adult_fhsa_total_lifetime_remaining(canada),
-                    resp_eligible_children=sum(1 for c in self.resp_children if c.cesg_eligible(sim_year)),
-                    resp_annual_match_cap=self.resp_calc.cesg_contribution_max(sim_year),  # #1046
-                    annual_savings=adult_annual_savings,
-                    bracket_gap=primary_rate - spouse_rate,
-                )
-                fhsa_engine = StrategyEngine(self.strategy)
-                fhsa_alloc = fhsa_engine.allocate(fhsa_state)
-                fhsa_contrib = fhsa_alloc.fhsa
+                # RESP capacity None: this pass has always sized the FHSA against
+                # the base-match ceiling, and only its FHSA amount is kept.
+                fhsa_contrib = StrategyEngine(self.strategy).allocate(
+                    replace(room_state, resp_contribution_capacity=None)).fhsa
+
+            # Issue #534: the RESP ceiling is an ANNUAL figure, so each
+            # month may consume one twelfth of it. Applied whole (as the old
+            # base-match cap was) a monthly run could allocate twelve times
+            # the annual capacity.
+            _month_resp_ceiling = (
+                room_state.resp_contribution_capacity / 12.0
+                if self.resp_children else None)
 
             # Monthly savings after deducting annual FHSA contribution
             monthly_savings = (adult_annual_savings - fhsa_contrib) / 12
@@ -2818,22 +3287,18 @@ class FamilySimulation:
                      'resp': 0, 'non_reg': 0}
             
             for month in range(12):
-                _canada = state.jurisdiction_state.get('canada', {})
-                month_state = FamilyState(
-                    primary_income=primary_income,
-                    spouse_income=spouse_income,
-                    primary_marginal_rate=primary_rate,
-                    spouse_marginal_rate=spouse_rate,
-                    primary_rrsp_room=adult_rrsp_slot(_canada, 0)[1] - accum['primary_rrsp'] - accum['spousal_rrsp'],  # #700
-                    spouse_rrsp_room=adult_rrsp_slot(_canada, 1)[1] - accum['spouse_rrsp'],
-                    primary_tfsa_room=adult_tfsa_slot(_canada, 0)[1] - accum['primary_tfsa'],  # #700
-                    spouse_tfsa_room=adult_tfsa_slot(_canada, 1)[1] - accum['spouse_tfsa'],
+                month_state = replace(
+                    room_state,
+                    primary_rrsp_room=room_state.primary_rrsp_room - accum['primary_rrsp'] - accum['spousal_rrsp'],
+                    spouse_rrsp_room=room_state.spouse_rrsp_room - accum['spouse_rrsp'],
+                    primary_tfsa_room=room_state.primary_tfsa_room - accum['primary_tfsa'],
+                    spouse_tfsa_room=room_state.spouse_tfsa_room - accum['spouse_tfsa'],
                     fhsa_room=0,  # FHSA already allocated annually
                     fhsa_lifetime_remaining=0,
-                    resp_eligible_children=sum(1 for c in self.resp_children if c.cesg_eligible(sim_year)),
-                    resp_annual_match_cap=self.resp_calc.cesg_contribution_max(sim_year),  # #1046
+                    # Issue #534: one twelfth of each beneficiary's annual
+                    # capacity, so twelve months cannot exceed the year.
+                    resp_contribution_capacity=_month_resp_ceiling,
                     annual_savings=monthly_savings,
-                    bracket_gap=primary_rate - spouse_rate,
                 )
                 month_engine = StrategyEngine(self.strategy)
                 month_alloc = month_engine.allocate(month_state)
@@ -2845,7 +3310,14 @@ class FamilySimulation:
                 accum['resp'] += month_alloc.resp
                 accum['non_reg'] += month_alloc.non_reg
             accum['fhsa'] = fhsa_contrib
-            
+
+            # Issue #278: the year-0 cash joins the year's own contributions, so
+            # the single step below books, grants and grows both once.
+            for cash_alloc in (free_cash_alloc, lump_alloc):
+                if cash_alloc is not None:
+                    for name in accum:
+                        accum[name] += getattr(cash_alloc, name)
+
             # ── Build allocations dict for pure function ──
             allocations = {
                 'primary_rrsp': accum['primary_rrsp'],
@@ -2865,17 +3337,28 @@ class FamilySimulation:
                 '_primary_earned_income': primary_earned_income,
                 '_spouse_earned_income': spouse_earned_income,
                 '_annual_savings': annual_savings,
+                # Issue #850: how much was borrowed and invested this year, and
+                # how much of it reached an income-producing use (see
+                # simulate_year's identical keys).
+                '_lump_sum': self.lump_sum if year == 0 else 0.0,
+                '_lump_non_reg': lump_non_reg,
             }
             
             # ── Compute RESP CESG/QESI grants ──
             resp_data = []
             if self.resp_children:
-                for ch in self.resp_children:
-                    ch_contrib = accum['resp'] / max(1, len(self.resp_children))
+                # Issue #534: same split and catch-up calculation as the
+                # yearly prologue (DP#9: one rule, two time steps).
+                resp_shares = self.resp_calc.resp_contribution_split(
+                    accum['resp'], _resp_split_weights)
+                for ch, ch_contrib in zip(self.resp_children, resp_shares):
                     rd = {'contribution': ch_contrib, 'cesg': 0.0, 'qesi': 0.0}
                     if ch.cesg_eligible(sim_year):
-                        cesg_result = self.resp_calc.calculate_cesg(
-                            ch_contrib, ch, sim_year, total_income)
+                        capacity = self.resp_calc.resp_contribution_capacity(
+                            ch, sim_year)
+                        cesg_result = self.resp_calc.calculate_cesg_with_catchup(
+                            ch_contrib, ch, sim_year, total_income,
+                            unused_room=capacity['room_available'])
                         qesi_result = self.resp_calc.calculate_qesi(
                             ch_contrib, ch, sim_year, total_income)
                         rd['cesg'] = cesg_result['total_cesg']
@@ -2899,7 +3382,8 @@ class FamilySimulation:
             # ── Rates and mortgage data ──
             mortgage_rate = self.rate_path.get_rate(year)
             heloc_rate = self.heloc_path.get_heloc_rate(year, self.rate_path.rate_type)
-            mort = self._get_mortgage_data(year)
+            # ``mort`` was read before the savings carve; it is the SAME
+            # schedule row the pure step below consumes (DP#9).
             
             # ── Pure simulation step (DP#26: same inputs -> same outputs) ──
             # DP#20: year-specific contribution limits
@@ -2927,6 +3411,7 @@ class FamilySimulation:
                     calendar_year=sim_year,  # issue #343: drives LIRA→LIF conversion at age 71
                     allocations=allocations,
                     config=cfg,
+                    strategy=self.strategy,
                     investment_return=ret_effective,
                     mortgage_rate=mortgage_rate,
                     heloc_rate=heloc_rate,
@@ -2936,11 +3421,16 @@ class FamilySimulation:
                     primary_marginal_rate=primary_rate,
                     spouse_marginal_rate=spouse_rate,
                     resp_data=resp_data if resp_data else None,
-                    fhsa_contribution=fhsa_contrib,
+                    fhsa_contribution=accum['fhsa'] if self.has_fhsa else 0.0,
                     fhsa_annual_limit=self.tax_provider.get_fhsa_limit(sim_year) if self.has_fhsa else None,
                     rrsp_annual_limit=rrsp_limit,
                     tfsa_annual_limit=tfsa_limit,
                     non_reg_after_tax_return=non_reg_atr,
+                    non_reg_after_tax_distribution_rate=_non_reg_after_tax_distribution_for(
+                        primary_rate,
+                        portfolio=self._portfolio,
+                        non_reg_yield_rate=cfg.non_reg_yield_rate,
+                        province=cfg.province),
                     registered_wht_drag=_registered_wht_drag_for(self._portfolio),
                     # epic #795 bite 1: the retirement transition OUTPUTS are no
                     # longer passed by the prologue -- the registered
@@ -2975,11 +3465,15 @@ class FamilySimulation:
                     # (mirrors the annual path, DP#9).
                     primary_taxable_income=primary_taxable_income,
                     spouse_taxable_income=spouse_taxable_income,
+                    # Issues #679/#914: the inflows that fund the year-0 cash's
+                    # own contributions, so the solvency identity does not read
+                    # them as a shortfall (see simulate_year's identical block).
+                    borrowed_investment=borrowed_investment,
+                    free_cash_invested=(
+                        self.free_cash if year == 0 and self.free_cash > 0 else 0.0),
                     # Epic #841 bite 2 / issue #812: model each child's OWN accounts
                     # this year (DP#9: same targets, same fold step as the yearly
-                    # path). The year-0 lump-sum PRE-step above passes no such
-                    # targets, so a child's accounts grow exactly ONCE per year --
-                    # here, in this real per-year step.
+                    # path).
                     child_allocation_pcts={
                         'tfsa': self.strategy.child_tfsa_pct,
                         'fhsa': self.strategy.child_fhsa_pct,
@@ -2993,28 +3487,13 @@ class FamilySimulation:
                     # Issue #899 (part a): each additional accumulating adult's OWN
                     # end-of-year RRSP/TFSA (empty for a two-adult household).
                     extra_adult_accounts=extra_adult_accounts,
-                    # Issue #137 (finding #2): surface the year-0 deployment-lag
-                    # carry cost on this per-year step's result, mirroring the yearly
-                    # path (simulate_year's `deployment_lag_cost=ctx
-                    # .deployment_lag_cost if year == 0 else 0.0`). The monthly path's
-                    # pre-projection step computes a year-0 result0 that is NOT
-                    # appended (it only deploys the lump), so without this the first
-                    # appended result would carry deployment_lag_cost=0.0 even when a
-                    # carry was applied -- the cost would be paid but invisible.
+                    # Issues #137/#74/#139: surface the year-0 carry, schedule and
+                    # net origination costs on the year-0 result (see
+                    # simulate_year's identical fields).
                     deployment_lag_cost=(
                         self.deployment_lag_cost if year == 0 else 0.0),
-                    # Issue #74: surface the year-0 staggered-deployment schedule
-                    # cost on this per-year step's result, mirroring the yearly
-                    # path. The monthly path's pre-projection step computes a
-                    # year-0 result0 that is NOT appended, so this per-year loop
-                    # is where the year-0 schedule cost must surface.
                     deployment_schedule_cost=(
                         self.deployment_schedule_cost if year == 0 else 0.0),
-                    # Issue #139: surface the year-0 net refinance-origination
-                    # transaction cost/credit on this per-year step's result,
-                    # mirroring the yearly path. The monthly path's pre-projection
-                    # step computes a year-0 result0 that is NOT appended, so this
-                    # per-year loop is where the year-0 net cost must surface.
                     transaction_cost_year0=(
                         self.transaction_cost_year0 if year == 0 else 0.0),
                 ),

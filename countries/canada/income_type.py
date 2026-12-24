@@ -76,14 +76,20 @@ STOCK_OPTION_DEDUCTION_RATE = 0.50
 
 # ── Foreign withholding tax by account type ────────────────────────────────
 
+# The 15% general portfolio dividend rate under the Canada-US tax treaty:
+# the named fallback every withholding caller uses when the household declares
+# no rate (issue #81, DP#2). A declared rate is an input; this constant is only
+# the documentation-quality default for absent input.
+WHT_TREATY_RATE = 0.15
+
 WHT_BY_ACCOUNT = {
     # (country, account_type) -> withholding rate
     ('us', 'rrsp'): 0.00,    # Treaty exemption for US equities in RRSP
-    ('us', 'tfsa'): 0.15,   # No treaty exemption in TFSA
-    ('us', 'non_reg'): 0.15, # Recoverable via foreign tax credit
-    ('intl', 'rrsp'): 0.15, # One-level WHT (not treaty-exempt for non-US)
-    ('intl', 'tfsa'): 0.15,  # Not recoverable
-    ('intl', 'non_reg'): 0.15,  # Partially recoverable
+    ('us', 'tfsa'): WHT_TREATY_RATE,   # No treaty exemption in TFSA
+    ('us', 'non_reg'): WHT_TREATY_RATE, # Recoverable via foreign tax credit
+    ('intl', 'rrsp'): WHT_TREATY_RATE, # One-level WHT (not treaty-exempt for non-US)
+    ('intl', 'tfsa'): WHT_TREATY_RATE,  # Not recoverable
+    ('intl', 'non_reg'): WHT_TREATY_RATE,  # Partially recoverable
 }
 
 
@@ -310,7 +316,8 @@ def _provincial_non_eligible_dtc(province: str, year: int = 2026) -> float:
 
 
 def wht_drag(account_type: str, foreign_country: str = 'us',
-             wht_recoverable: bool = True, dividend_yield: float = 0.02) -> float:
+             wht_recoverable: bool = True, dividend_yield: float = 0.02,
+             wht_rate_international: Optional[float] = None) -> float:
     """Compute the annual WHT drag in basis points.
     
     DP#30: Models tax impact, not investment selection.
@@ -322,12 +329,17 @@ def wht_drag(account_type: str, foreign_country: str = 'us',
         wht_recoverable: Whether WHT is recoverable via FTC
         dividend_yield: Expected dividend yield (e.g., 0.02 = 2%).
             DP#2/DP#13: This is a configurable parameter, not a hardcoded opinion.
+        wht_rate_international: Issue #81: the declared international-equity
+            withholding rate. None keeps the account/country table's rate;
+            0.0 is a declared zero (DP#32).
     
     Returns:
         Annual drag in basis points (e.g., 22 = 22 bps)
     """
     wht_key = (foreign_country, account_type)
-    wht_rate = WHT_BY_ACCOUNT.get(wht_key, 0.15)
+    wht_rate = WHT_BY_ACCOUNT.get(wht_key, WHT_TREATY_RATE)
+    if foreign_country == 'intl' and wht_rate_international is not None:
+        wht_rate = wht_rate_international
     if wht_recoverable:
         return 0.0  # Recoverable WHT has no drag
     return wht_rate * dividend_yield * 10000  # Convert to bps

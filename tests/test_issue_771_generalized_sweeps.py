@@ -175,6 +175,7 @@ def test_first_shortfall_year_is_read_off_the_optimizer_winner(monkeypatch):
         "label": "bankrupt-but-top",
         "objective_score": 123.0,
         "net_benefit": 123.0,
+        "after_tax_estate": 123.0,
         "drawdown_shortfall": {
             "engaged": True, "exhausted": True,
             "first_shortfall_year": 19, "first_shortfall_gap": 4000.0,
@@ -205,7 +206,7 @@ def test_run_sweeps_covers_every_declared_axis(monkeypatch):
         "savings_rate": [0.2],
     }
     monkeypatch.setattr(sweep, "run_optimization",
-                        lambda *a, **k: [{"objective_score": 1.0, "net_benefit": 1.0, "label": "x"}])
+                        lambda *a, **k: [{"objective_score": 1.0, "net_benefit": 1.0, "after_tax_estate": 1.0, "label": "x"}])
     report = sweep.run_sweeps(doc)
     assert set(report) == {"assumptions.retirement.spending_target", "savings_rate"}
 
@@ -306,12 +307,16 @@ def _row_stub(value, **over):
         "plan_objective_score": 1_000_000.0, "plan_label": None,
         "plan_engaged": True, "plan_exhausted": False,
         "plan_first_shortfall_year": None, "plan_shortfall_years": 0,
+        "plan_solvency_engaged": True, "plan_ruined": False,
+        "plan_first_ruin_year": None,
         "winner_present": True,
         "winner_strategy": "winner-x", "winner_drawdown_order_id": "configured",
         "winner_draw_fraction": 0.0,
         "winner_objective_score": 1_000_000.0, "winner_label": None,
         "winner_engaged": True, "winner_exhausted": False,
         "winner_first_shortfall_year": None, "winner_shortfall_years": 0,
+        "winner_solvency_engaged": True, "winner_ruined": False,
+        "winner_first_ruin_year": None,
     }
     row.update(over)
     return row
@@ -427,7 +432,7 @@ def test_cli_prints_a_table_for_a_declared_sweep(monkeypatch, capsys):
     monkeypatch.setattr(sweep.contract_schema, "load_contract_json", lambda p: doc)
     monkeypatch.setattr(sweep.contract_schema, "validate_contract", lambda d: None)
     monkeypatch.setattr(sweep, "run_optimization",
-                        lambda *a, **k: [{"objective_score": 42.0, "net_benefit": 42.0, "label": "x"}])
+                        lambda *a, **k: [{"objective_score": 42.0, "net_benefit": 42.0, "after_tax_estate": 42.0, "label": "x"}])
     sweep._main()
     out = capsys.readouterr().out
     assert "assumptions.retirement.spending_target" in out

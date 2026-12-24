@@ -95,6 +95,26 @@ OPENING_MORTGAGE = 400_000
 OPENING_MARGIN = 150_000  # undrawn HELOC room -- never drawn in this scenario (#577 target)
 
 
+def _golden_resp_history(beneficiary: str) -> dict:
+    """Issue #295: the golden plan's declared per-beneficiary REÉÉ history.
+
+    The $40,000 account composition splits evenly: $10,000 contributed,
+    $2,000 CESG and $1,000 QESI per child. The four dated $2,500 contributions
+    sit before age 15 for both children, so child_a is 16 at the projection
+    start with a history that satisfies the gate rather than missing one.
+    """
+    return {
+        'beneficiary': beneficiary,
+        'contribution_years': [[2020, 2_500], [2021, 2_500],
+                               [2022, 2_500], [2023, 2_500]],
+        'total_contributions': 10_000.0,
+        'total_before_age_15': 10_000.0,
+        'total_cesg_received': 2_000.0,
+        'total_qesi_received': 1_000.0,
+        'total_clb_received': 0.0,
+    }
+
+
 def golden_household_config() -> dict:
     """A couple + 2 children, long-horizon (age 95), every account type.
 
@@ -123,6 +143,18 @@ def golden_household_config() -> dict:
         },
         'accounts': {
             'resp_current_balance': 40_000,
+            'resp_composition': {
+                # The default composition the engine applied before #295
+                # (50% contributions, 10% CESG, 5% QESI, remainder earnings).
+                'total_contributions': 20_000,
+                'total_cesg_received': 4_000,
+                'total_qesi_received': 2_000,
+                'investment_earnings': 14_000,
+                'beneficiary_history': {
+                    'child_a': _golden_resp_history('child_a'),
+                    'child_b': _golden_resp_history('child_b'),
+                },
+            },
             'rrsp_annual_max': 31_000,
         },
         'assumptions': {

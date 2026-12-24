@@ -35,6 +35,7 @@ function calling that function directly is correct):
 Fabricated round numbers, role-based names (DP#4/DP#15).
 """
 import copy
+import dataclasses
 import unittest
 
 import sys
@@ -584,12 +585,13 @@ def _txn_base_config() -> dict:
 
 
 def _run(transaction_cost_year0=0.0, time_step='yearly',
-         cash_flows=None):
+         cash_flows=None, **config_fields):
     """Drive the engine end-to-end: apply_overlay books the cash-out
     refinance, the net year-0 transaction cost is set on the property dict
     (the from_dict path the adapter writes), and FamilySimulation.run()
     folds the projection. ``cash_flows`` (optional) extends the config's
-    cash_flows (the installment path). Returns the list of YearResult."""
+    cash_flows (the installment path) and ``config_fields`` replace the named
+    SimulationConfig fields. Returns the list of YearResult."""
     base_cfg = _txn_base_config()
     overlay = ScenarioOverlay(
         label='txn_test', cash_out=TXN_CASH_OUT,
@@ -602,7 +604,7 @@ def _run(transaction_cost_year0=0.0, time_step='yearly',
         overlaid_cfg['cash_flows'] = (
             overlaid_cfg.get('cash_flows', []) + list(cash_flows))
     overlaid_cfg['assumptions']['time_step'] = time_step
-    sim_cfg = SimulationConfig.from_dict(overlaid_cfg)
+    sim_cfg = dataclasses.replace(SimulationConfig.from_dict(overlaid_cfg), **config_fields)
     lump_sum = sim_cfg.margin_available + sim_cfg.cash_out
     sim = FamilySimulation(sim_cfg, adapter=CanadaAdapter(sim_cfg),
                           use_readvanceable=False, deduct_later=False,
@@ -721,43 +723,37 @@ class TransactionCostIntegrationTest(unittest.TestCase):
             self.assertEqual(r.transaction_cost_year0, 0.0)
 
     def test_installment_vs_lump_produce_different_trajectories(self):
-        """Finding 2: an installment is NOT a year-0 lump. A $2400 COST paid
-        as a year-0 deployable-seam lump (reducing the deployable principal
-        so NET proceeds are what deploys) projects to a DIFFERENT trajectory
-        than the SAME $2400 cost paid as a 12-month installment via cash
-        flows (spanning 2026 + 2027). The two are now economically
-        comparable: both are real $2400 costs (the prior version compared a
-        net CREDIT lump that conjured free money -- fixed by Finding 1's
-        deployable-seam floor). The lump removes $2400 of deployable
-        principal at year 0 (a full year-0 opportunity cost: that $2400 never
-        compounds), so it ends LOWER than the installment, which phases the
-        cost across two calendar years (less removed from compounding early)."""
-        # Lump: a $2400 net COST at year 0 through the deployable seam
-        # (reduces the deployable principal; the full borrowed lump stays on
-        # the debt side -- DP#18 money conservation).
-        lump = _run(transaction_cost_year0=2_400.0)
-        # Installment: the SAME $2400 cost paid over 12 months starting
-        # mid-2026 as cash flows (7 months in 2026 (Jun-Dec) + 5 months in
-        # 2027 (Jan-May) -- the adapter's calendar-year aggregation).
+        """Finding 2: an installment is NOT a year-0 lump. The same 2,400 cost
+        paid in year 0 (it reduces the deployed principal) and paid over 12
+        months from mid-2026 (it reduces the savings of 2026 and 2027) gives two
+        different trajectories.
+
+        Which one ends higher depends on the accounts each payment comes out of,
+        because a sheltered dollar grows faster than a taxed one. With no yearly
+        tax on non-registered growth, every account grows alike, and the only
+        difference left in total assets is the 1,000 paid a year later: it earns
+        one more year of growth, which then compounds to the end. (Paying from
+        2027's savings also lowers that year's RRSP refund. The refund repays
+        the HELOC, so that effect is in the debt, not in total assets.)"""
         installment_flows = transaction_costs.installment_cash_flows(
             {"id": "b", "event": "account_transfer_in", "amount": 2400,
              "direction": "cost", "anchor": "year_0",
              "installments": {"months": 12}}, "2026-06-30")
-        # A 12-month schedule from mid-2026 spans 2026 + 2027 (7 + 5 months).
-        years = {f["year"] for f in installment_flows}
-        self.assertEqual(years, {2026, 2027})
-        installment = _run(transaction_cost_year0=0.0,
-                           cash_flows=installment_flows)
-        # The two trajectories differ -- the installment does NOT remove the
-        # full $2400 from year-0 compounding the way the lump does.
-        self.assertNotEqual(
-            round(lump[-1].total_assets, 6),
-            round(installment[-1].total_assets, 6))
-        # The lump (a full year-0 deployable reduction) ends LOWER than the
-        # installment (which phases the cost across two years), because the
-        # lump's $2400 never compounds from year 0 while the installment's
-        # later payments still earn a partial year of growth first.
-        self.assertLess(lump[-1].total_assets, installment[-1].total_assets)
+        # Jun-Dec 2026 is 7 payments of 200, Jan-May 2027 is 5.
+        self.assertEqual({f["year"]: f["amount"] for f in installment_flows},
+                         {2026: -1_400.0, 2027: -1_000.0})
+
+        def terminal_assets(**household):
+            return [_run(**household, **payment)[-1].total_assets for payment in (
+                {'transaction_cost_year0': 2_400.0}, {'cash_flows': installment_flows})]
+
+        lump, installment = terminal_assets()
+        self.assertNotEqual(round(lump, 6), round(installment, 6))
+
+        lump, installment = terminal_assets(non_reg_yield_rate=0.0)
+        growth = 1 + TXN_GROSS_RETURN
+        self.assertAlmostEqual(installment - lump,
+                               1_000.0 * (growth ** 10 - growth ** 9), places=4)
 
     def test_account_transfer_in_fee_and_reimbursement_via_cash_flows(self):
         """A fee-out cost and a reimbursement credit (account_transfer_in

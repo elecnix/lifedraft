@@ -145,10 +145,10 @@ KNOWN_UNREACHED: dict[str, str] = {
     # step) builds an HBPAccount for a child who becomes a first-time home buyer,
     # withdrawing up to HBP_MAX_WITHDRAWAL from the child's RRSP non-taxably and
     # tracking its 15-year repayment schedule.
-    "countries.canada.ird_penalty": (
-        "#724 — IRD / breakage penalty on discharging a fixed-rate mortgage. "
-        "Priced nowhere, so every refinance in the optimizer is penalty-free."
-    ),
+    # #513 (countries.canada.ird_penalty) was REMOVED from this allowlist when a
+    # declared mortgage PREPAYMENT started pricing its break penalty through
+    # compute_breakage_penalty (contract_liabilities._mortgage_prepayment_penalty).
+    # A refinance in the optimizer is still penalty-free (#724).
     "countries.canada.provinces.ontario.ontario_credits": (
         "#745 — NOT a dead clone: the production tax path computes no Ontario "
         "surtax, health premium, trillium, LIFT, or sales-tax credit, so an "
