@@ -356,6 +356,21 @@ def _reconcile_rate_paths(rate_paths: Dict,
     return conflicts
 
 
+def _refuse_unsecured_mortgage(doc: Dict) -> None:
+    """Issue #595: without a principal residence, a mortgage must be secured on
+    a property the household declares. Otherwise nothing says what the debt
+    bought, and a report would put it on a property it has nothing to do with."""
+    properties = {prop["id"] for prop in doc["properties"]}
+    for debt in doc["liabilities"]:
+        if debt["kind"] == "mortgage" and debt.get("collateral") not in properties:
+            raise ContractAdaptationError(
+                f"mortgage {debt['id']!r} has collateral {debt.get('collateral')!r}, "
+                f"which is not a declared property, and the household declares no "
+                f"principal residence. Set its collateral to the id of the property "
+                f"that secures it, declare that property, or remove the mortgage."
+            )
+
+
 def resolve_liability_facilities(doc: Dict, principal: Optional[Dict]) -> tuple:
     """The household's three borrowing facilities, as
     ``(mortgage, heloc, credit_facility)``.
@@ -389,6 +404,8 @@ def resolve_liability_facilities(doc: Dict, principal: Optional[Dict]) -> tuple:
     if mortgage is None:
         mortgage = _aggregate_mortgage_facility(
             doc, None, aggregate_tranches=False)
+        if mortgage is not None and principal is None:
+            _refuse_unsecured_mortgage(doc)
     heloc = _find_liability(doc, "heloc", principal["id"] if principal else None) \
         or _find_liability(doc, "heloc")
     # issue #689: a revolving line of credit, secured or not. NOT looked up
