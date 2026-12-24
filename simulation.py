@@ -1967,6 +1967,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         resp_contribution_capacity=_resp_ceiling,
         annual_savings=adult_annual_savings,
         bracket_gap=primary_rate - spouse_rate,
+        has_spouse=cfg.member_by_role('spouse') is not None,
     )
 
     # ── Allocate savings ──
@@ -3216,6 +3217,7 @@ class FamilySimulation:
                 resp_contribution_capacity=_resp_ceiling,
                 annual_savings=adult_annual_savings,
                 bracket_gap=primary_rate - spouse_rate,
+                has_spouse=cfg.member_by_role('spouse') is not None,
             )
 
             # ── Year-0 cash: withdrawn registered money, then the borrowed lump ──

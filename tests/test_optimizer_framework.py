@@ -142,6 +142,16 @@ class TestDeterministicRisk(unittest.TestCase):
         self.assertEqual(rm.n_simulations, 1)
         self.assertEqual(rm.max_drawdown, 0.0)
     
+    def test_years_to_recovery_counts_from_the_lowest_year_to_the_peak(self):
+        """Net worth falls from 300,000 to 240,000, and is back two years later."""
+        from optimizer import Optimizer
+        from year_result import YearResult
+        results = [YearResult(year=year, total_assets=net_worth + 200_000, total_debt=200_000)
+                   for year, net_worth in enumerate([300_000, 240_000, 270_000, 300_000, 290_000])]
+        rm = Optimizer.compute_deterministic_risk(results, score=1)
+        self.assertEqual(rm.max_drawdown, 60_000)
+        self.assertEqual(rm.years_to_recovery, 2)
+
     def test_grid_optimizer_populates_risk_measures(self):
         """DP#29: GridOptimizer now populates risk_measures in RankedScenario."""
         opt = GridOptimizer(_make_config())

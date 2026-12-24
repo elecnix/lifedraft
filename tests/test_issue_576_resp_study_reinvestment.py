@@ -124,6 +124,7 @@ def test_reinvestment_refuses_a_short_allocation_instead_of_dropping_money():
 
     ctx = SimpleNamespace(
         strategy=AllocationStrategy(), allocations={},
+        config=SimpleNamespace(member_by_role=lambda role: None),
         primary_marginal_rate=0.0, spouse_marginal_rate=0.0)
     with mock.patch(
             'strategy.allocate_withdrawn_money',

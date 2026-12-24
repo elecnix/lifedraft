@@ -332,6 +332,10 @@ def rebuild_adult_rrsp(prior_adult_rrsp: dict, *, primary_own: float,
     driven by the two-slot compute -- admitted only at Step 8/#698) are carried
     forward unchanged.
     """
+    if len(prior_adult_rrsp) < 2 and (spouse_own or spousal_as_annuitant):
+        raise ValueError(
+            f'the household has no spouse to hold {spouse_own + spousal_as_annuitant:,.2f} '
+            f'of RRSP money; writing the year back would lose it')
     new_store: dict = {}
     for i, aid in enumerate(prior_adult_rrsp):
         if i == 0:

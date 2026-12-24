@@ -2184,6 +2184,7 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
             spouse_rrsp_room=spouse_mem.get('rrsp_room_accumulated', 0),
             primary_tfsa_room=primary.get('tfsa_room_accumulated', 0),
             spouse_tfsa_room=spouse_mem.get('tfsa_room_accumulated', 0),
+            has_spouse=bool(spouse_mem),
             fhsa_room=fhsa_room_declared,
             fhsa_lifetime_remaining=fhsa_lifetime_declared,
         )
@@ -2400,6 +2401,7 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
         spouse_rrsp_room=spouse_mem.get('rrsp_room_accumulated', 0),
         primary_tfsa_room=primary.get('tfsa_room_accumulated', 0),
         spouse_tfsa_room=spouse_mem.get('tfsa_room_accumulated', 0),
+        has_spouse=bool(spouse_mem),
     )
     # Issue #677: see run_optimization() -- the HELOC's own declared rate,
     # never the mortgage's, resolved via the one canonical helper.
