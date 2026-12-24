@@ -2,8 +2,8 @@
   "engine_entry": "input_contract.load_and_map -> SimulationConfig.from_dict -> FamilySimulation(config, adapter=CanadaAdapter(config)).run()",
   "mode": "simulate",
   "projection": {
-    "full_report_bytes": 393741,
-    "full_report_digest": "sha256:c62dd6f04f91b40b63377f86c06481d7613c14a4421802769cd364338afff2fc",
+    "full_report_bytes": 396791,
+    "full_report_digest": "sha256:5f2e92bb6bee9317438a2631a43cf934b6d64ca0cf9454a36e8f68b254b8c4f5",
     "function": "tools/examples.py::project_simulation",
     "series_columns": [
       "year",
@@ -1229,6 +1229,8 @@
     "mortgage_payment": 0,
     "mortgage_principal": 0.0,
     "mortgage_rate": 0.045,
+    "moving_expenses_carried": 0.0,
+    "moving_expenses_deducted": 0.0,
     "net_benefit": 0.0,
     "net_rental_income": 0.0,
     "non_reg_acb": 2860238.1378437723,
