@@ -558,8 +558,8 @@ def test_the_optimizer_fold_refuses_an_unreachable_prepayment_too():
 @pytest.mark.parametrize("source", ["savings", "non_reg"])
 @pytest.mark.parametrize("lump_sum", [0, 20_000])
 def test_a_monthly_run_applies_a_first_year_prepayment_once(source, lump_sum):
-    """A monthly run with a lump sum steps year 0 twice (the lump, then the
-    year); the prepayment belongs to the year alone."""
+    """A first-year prepayment lowers the loan once in a monthly run, with or
+    without a year-0 lump sum (issue #278)."""
     amount = 2_000
 
     def first_year(prepayment):

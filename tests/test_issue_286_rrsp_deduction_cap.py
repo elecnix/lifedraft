@@ -210,8 +210,9 @@ def test_deduct_later_total_at_least_deduct_now_when_fully_claimed():
 # ── INV-8: two steps in the same tax year share one cap ─────────────────────
 
 def test_same_year_two_steps_do_not_double_claim():
-    """The monthly path runs a year-0 lump step, then the regular year-0
-    step. Both claim against the SAME year's income."""
+    """Two calls of the step for one tax year claim against the SAME year's
+    income. No engine path does this since issue #278; the ledger still must
+    not claim the same headroom twice."""
     cfg = _config()
     r_lump, s1 = _step(SimState.initial(cfg), 0, cfg, own=200_000)
     r_reg, s2 = _step(s1, 0, cfg)

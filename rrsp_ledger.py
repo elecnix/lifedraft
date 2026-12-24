@@ -139,10 +139,9 @@ class RRSPListLedger:
     def _claimed_in_year(self, year: int, roles: tuple) -> float:
         """Amount of ``roles``' contributions already deducted in ``year``.
 
-        Issue #286: two engine steps can claim against the SAME tax year (the
-        monthly path's year-0 lump step, then the regular year-0 step). The
-        per-year cap must see what the first step already claimed, or the
-        second would claim the same income headroom again and re-create the
+        Issue #286: several claims can fall in the SAME tax year. The per-year
+        cap must see what an earlier one already claimed, or the next would
+        claim the same income headroom again and re-create the
         impossible refund this function exists to prevent."""
         return sum(e['amount'] for e in self._entries
                    if e['deducted'] and e['deduction_year'] == year

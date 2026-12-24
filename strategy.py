@@ -845,8 +845,8 @@ def state_after_allocation(state: FamilyState,
                            alloc: AllocationResult) -> FamilyState:
     """The same family state with every room ``alloc`` consumed subtracted.
 
-    Used when two allocations share one year's room (a borrowed lump sum and
-    withdrawn registered money reinvested after it, issue #569; or the RESP
+    Used when two allocations share one year's room (withdrawn registered
+    money and a borrowed lump sum placed after it, issues #569/#278; or the RESP
     withdrawals of a study year, issue #576), so the second allocation cannot
     promise room the first already used. Every amount is floored at zero,
     matching the fold's own room clamping; the caller keeps the original
