@@ -105,6 +105,46 @@ def test_a_bonus_is_received_before_it_is_invested(household, mode):
 
 
 @MODES
+@pytest.mark.parametrize("amount", [15_000, -10_000])
+def test_a_dated_amount_changes_what_the_household_owns_exactly_once(
+        tmp_path, mode, amount):
+    """Money in equals money out plus what is kept. Without children, returns or fund
+    costs, the tax refund of the year is the only other thing that changes. The
+    household is 5,000 short: counting a bonus twice would hide that, and not
+    counting it would add 15,000 to it."""
+    def run(flows, budget):
+        doc = _doc(mode, 0.15, 50, budget)
+        adults = {"p1", "p2"}
+        doc["people"] = [p for p in doc["people"] if p["id"] in adults]
+        for person in doc["people"]:
+            person["relationships"] = [
+                r for r in person["relationships"] if r["person"] in adults]
+        doc["accounts"] = [a for a in doc["accounts"] if a["kind"] != "resp"]
+        doc["assumptions"]["mortality"] = [
+            m for m in doc["assumptions"]["mortality"] if m["person"] in adults]
+        for product in doc["assumptions"]["products"].values():
+            product.update(mer=0.0, foreign_income=0.0, capital_gains=0.0,
+                           withholding_exposure=0.0)
+        doc["cash_flows"] = flows
+        path = tmp_path / "input.json"
+        path.write_text(json.dumps(doc))
+        cfg = input_contract.load_and_map(str(path))
+        cfg["return_model"] = {"type": "fixed", "rate": 0.0}
+        config = SimulationConfig.from_dict(cfg)
+        results = FamilySimulation(config, adapter=CanadaAdapter(config)).run()
+        return results[YEAR - START]
+
+    probe = run([], 50_000)
+    budget = (50_000 + 5_000 + probe.after_tax_income - probe.debt_service
+              - probe.contributions_total - probe.solvency_spending_outflow)
+    before, after = run([], budget), run([_flow(amount)], budget)
+    assert before.solvency_shortfall == pytest.approx(5_000, abs=0.01)
+    assert after.solvency_shortfall == pytest.approx(5_000, abs=0.01)
+    refund = after.rrsp_tax_savings - before.rrsp_tax_savings
+    assert _worth(after) - _worth(before) == pytest.approx(amount + refund, abs=0.01)
+
+
+@MODES
 def test_an_expense_within_savings_is_spent_once(household, mode):
     """It leaves the contributions and joins the spending: no shortfall."""
     before, after = household(mode)[YEAR], household(mode, flows=[_flow(-10_000)])[YEAR]
