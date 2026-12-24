@@ -301,7 +301,7 @@ def _risk_ensemble_scores(
     rate_path: RatePath,
     use_readvanceable: bool,
     deduct_later: bool,
-    lump_sum: float,
+    line_draw: float,
     free_cash: float,
     objective: ObjectiveFunction,
     cfg_dict: Dict,
@@ -345,7 +345,7 @@ def _risk_ensemble_scores(
             rate_path=rate_path,
             use_readvanceable=use_readvanceable,
             deduct_later=deduct_later,
-            lump_sum=lump_sum,
+            line_draw=line_draw,
             free_cash=free_cash,
             return_model=rm,
         )
@@ -360,10 +360,11 @@ def evaluate_strategy_with_simulation(
     rate_path: RatePath,
     use_readvanceable: bool = True,
     deduct_later: bool = False,
-    lump_sum: float = 0.0,
     free_cash: float = 0.0,
     objective: ObjectiveFunction = None,
     include_year_by_year: bool = True,
+    *,
+    line_draw: float,
 ) -> Dict:
     """Evaluate a strategy using the modular simulation engine.
 
@@ -374,6 +375,8 @@ def evaluate_strategy_with_simulation(
     Args:
         objective: ObjectiveFunction for scoring (default: MAX_NET_BENEFIT).
                    Per DP#22, the optimizer ranks, it doesn't choose.
+        line_draw: What is drawn from the home-equity line in year 0, usually
+                   ``config.line_draw(fraction)`` (issue #726).
 
     The returned dict always carries ``year_by_year`` — the serialized per-year
     series (issue #248), which the JSONL session logger (issue #239) persists
@@ -399,7 +402,7 @@ def evaluate_strategy_with_simulation(
         rate_path=rate_path,
         use_readvanceable=use_readvanceable,
         deduct_later=deduct_later,
-        lump_sum=lump_sum,
+        line_draw=line_draw,
         free_cash=free_cash,
     )
     results = sim.run()
@@ -438,7 +441,7 @@ def evaluate_strategy_with_simulation(
     if objective.rank_from_distribution is not None:
         _ensemble = _risk_ensemble_scores(
             config, adapter, strategy, rate_path, use_readvanceable,
-            deduct_later, lump_sum, free_cash, objective, cfg_dict)
+            deduct_later, line_draw, free_cash, objective, cfg_dict)
         if _ensemble is not None:
             objective_score = objective.aggregate(_ensemble, cfg_dict)
     brackets = default_tax_provider().get_combined_brackets()
@@ -1594,11 +1597,9 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
         cfg_structure = cell['cfg']
         if basis['cash_out'] > 0:
             # Issue #845/#849: on a CASH-OUT basis the draw is IMPLIED by the
-            # sourcing split -- apply_sourcing_overlay already booked
-            # min(cash_out, revolving) as the line's opening balance, and
-            # optimizer.py invests `margin_available * draw_fraction +
-            # cash_out`. Sweeping the fraction here would invest the same
-            # borrowed dollar twice (see apply_sourcing_overlay's docstring).
+            # sourcing split -- apply_sourcing_overlay wrote the line's part as
+            # property.refinance_line_draw, and config.line_draw(0.0) is
+            # exactly that part (#726).
             # The "keep the line undrawn" question is answered by the
             # structure's OWN share instead: a line larger than the surplus
             # keeps its residual room undrawn, and the cash-out $0 basis below
@@ -1659,6 +1660,9 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
             r['structure_basis_source'] = basis['source']
             r['structure_basis_cash_out'] = basis['cash_out']
             r['structure_basis_ltv'] = basis['ltv']
+            # Issue #726: what this structure really borrows, and from where.
+            r['structure_advance'] = cfg_structure['property'].get('cash_out', 0.0)
+            r['structure_line_draw'] = cfg_structure['property'].get('refinance_line_draw', 0.0)
         all_results.extend(results)
 
     all_results.sort(key=lambda r: ranking_key(r, r.get('net_benefit', 0)), reverse=True)
@@ -2248,13 +2252,6 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
             renewal_rates=[config.mortgage_rate],
         )
 
-        # issue #257: invested lump sum = HELOC draw (pre-existing undrawn margin)
-        # + cash-out proceeds. margin_available is NOT inflated by cash_out, so the
-        # cash-out is sourced from config.cash_out (set by apply_overlay /
-        # run_at_each_ltv). This keeps invested capital == total new debt, each
-        # borrowed dollar counted exactly once.
-        cashout = config.cash_out
-
         # issue #735: what fraction of margin_available is actually drawn
         # and invested at year 0 is a DECISION, not a constant -- the
         # ``draw_fraction_options`` PARAMETER (default [0.0], undrawn, see
@@ -2267,7 +2264,6 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
             use_readvanceable = strategy.prioritize_readvanceable
             deduct_later = strategy.deduct_later
             for draw_fraction in draw_fraction_options:
-                lump_sum = config.margin_available * draw_fraction + cashout
                 # `name` (unsuffixed) is deliberately what's passed as
                 # ``result['strategy']`` -- pass 2 below looks each row's
                 # strategy up in `discovered` BY this exact key, so it must
@@ -2281,7 +2277,7 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
                     rate_path=rate_path,
                     use_readvanceable=use_readvanceable,
                     deduct_later=deduct_later,
-                    lump_sum=lump_sum,
+                    line_draw=config.line_draw(draw_fraction),
                     objective=objective,
                     include_year_by_year=include_year_by_year,
                 )
@@ -2337,7 +2333,7 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
                         rate_path=rate_path,
                         use_readvanceable=own_row['readvanceable_mortgage'],
                         deduct_later=own_row['deduct_later'],
-                        lump_sum=config.margin_available * draw_fraction + cashout,
+                        line_draw=config.line_draw(draw_fraction),
                         objective=objective,
                         include_year_by_year=include_year_by_year,
                     )
@@ -2379,6 +2375,11 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
     use_new_format = 'family' in cfg and 'members' in cfg.get('family', {})
     if not use_new_format:
         return None
+
+    # Issue #701: compare the timings on the refinanced household, as the
+    # ranking does, so the money invested is owed.
+    cfg = build_overlay_config(cfg, _scenario_overlay(
+        cfg, max_refinance_ltv(cfg), 'RRSP deduction timing'))
 
     brackets = default_tax_provider().get_combined_brackets()
     config = SimulationConfig.from_dict(cfg)
@@ -2430,14 +2431,13 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
         rate_type='variable',
         renewal_rates=[config.mortgage_rate],
     )
-    cashout = _cashout_for_ltv(cfg, max_refinance_ltv(cfg))
     # issue #735: undrawn by default, same fix as run_optimization/
     # GridOptimizer -- this A/B (deduct-now vs. deduct-later) comparison
     # does not itself sweep a draw-fraction dimension (it is not ranking
     # structures, only comparing two deduction TIMINGS on the SAME
     # accumulation decision), so it fixes the bug at the correct default
     # (0.0) rather than adding a sweep loop nothing here would consume.
-    lump_sum = config.margin_available * 0.0 + cashout
+    line_draw = config.line_draw(0.0)
 
     # Apples-to-apples: for each strategy, simulate it BOTH ways (the only
     # honest deduct-timing comparison — same allocation, only the deduction
@@ -2456,7 +2456,7 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
                 rate_path=rate_path,
                 use_readvanceable=strat.prioritize_readvanceable,
                 deduct_later=deduct_later,
-                lump_sum=lump_sum,
+                line_draw=line_draw,
                 objective=objective,
                 include_year_by_year=False,  # score-only caller — skip year_by_year serialization, #1058
             )

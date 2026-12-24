@@ -91,9 +91,8 @@ def apply_borrowing_purpose(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ``apply_margin_heloc_interest`` never deducted. This rule is where the two
     borrowings acquire a traced purpose, so ``apply_sm_interest`` can price
     them on the same deduction rule the readvance line already uses (DP#9 --
-    the arithmetic is ``simulation_state.borrowing_purpose_tracings``, beside
-    the ``margin_draw_for_lump_sum`` rule whose split it reuses, not a fourth
-    copy here).
+    the arithmetic is ``simulation_state.borrowing_purpose_tracings``, not a
+    fourth copy here).
 
     Fires at YEAR 0 ONLY. The purpose of a borrowing is fixed when the money is
     spent; every later year carries the same trace forward, and it is the
@@ -115,7 +114,7 @@ def apply_borrowing_purpose(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.new_advance_tracing, ws.new_margin_tracing = borrowing_purpose_tracings(
         lump_sum=ws.lump_sum,
         lump_non_reg=ws.lump_non_reg,
-        margin_available=ctx.config.margin_available,
+        line_draw=ws.line_draw,
         # The post-refinance charge this run opened with: the advance's blended
         # denominator (the pre-existing, personal-purpose balance plus the
         # advance itself). Read off the OPENING balance, before this year's

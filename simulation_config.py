@@ -165,7 +165,12 @@ class SimulationConfig:
     # issue #257: refinance cash-out (mortgage increase whose proceeds are
     # invested). Recorded as debt once (via mortgage_balance); the proceeds are
     # added to the invested lump sum. margin_available is NOT inflated by this.
+    # issue #726: exactly what the refinance added to mortgage_balance.
     cash_out: float = 0.0
+    # issue #726: the part of a refinance that a mortgage structure takes from
+    # the line instead (property_structure.py). It is still in margin_available,
+    # and every run of this household draws it and invests it.
+    refinance_line_draw: float = 0.0
 
     # issue #1039: the OPENING DRAWN position of the mortgage-paired HELOC
     # (liabilities[kind=heloc].balance.amount), mapped by from_dict() off
@@ -189,8 +194,7 @@ class SimulationConfig:
     # year 0. 0.0 is the DP#32-correct default -- a declared facility that is
     # simply left UNDRAWN, not a fabricated draw the household never made.
     # Before this fix, every caller sized the year-0 lump sum as
-    # `margin_available + cash_out` unconditionally (simulation_state.
-    # margin_draw_for_lump_sum), so a declared facility was ALWAYS drawn in
+    # `margin_available + cash_out` unconditionally, so a declared facility was ALWAYS drawn in
     # full and invested -- charging its cost (interest on a fully drawn
     # balance) while denying its benefit (standby liquidity in a #679
     # shortfall, which can only ever find room there if the room was never
@@ -198,9 +202,8 @@ class SimulationConfig:
     # it doesn't choose), not a SimulationConfig field: a household does not
     # "declare" what fraction of a facility it will draw at time zero of a
     # hypothetical projection, so there is no fact for a config field to
-    # hold. Each caller that sizes a year-0 lump sum computes
-    # `margin_available * draw_fraction + cash_out` with its OWN draw
-    # fraction, explicit at the call site -- ``GridOptimizer.optimize()``'s
+    # hold. Each caller passes ``line_draw(fraction)`` to the engine with its
+    # OWN draw fraction, explicit at the call site -- ``GridOptimizer.optimize()``'s
     # ``draw_fraction_options`` parameter (default ``[0.0]``, sweepable),
     # ``optimize.run_optimization()``'s parameter of the same name, and
     # ``ScenarioOverlay.draw_fraction`` (``simulate.py``'s path) -- rather
@@ -816,6 +819,13 @@ class SimulationConfig:
         place instead of ~20 inline role lookups.
         """
         return adult_members(self.family_members)
+
+    def line_draw(self, fraction: float) -> float:
+        """What a run draws from the line in year 0 (issue #726): the part of a
+        refinance that a mortgage structure takes from it, and ``fraction`` of
+        the room that is then left."""
+        return self.refinance_line_draw + fraction * (
+            self.margin_available - self.refinance_line_draw)
 
     @property
     def is_readvanceable(self) -> bool:

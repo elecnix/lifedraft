@@ -213,8 +213,8 @@ def _apply_tranched_structure(property_cfg: dict, structure: Dict) -> dict:
     happens to reach it (DP#32).
 
     Money is conserved by construction: the three amounts partition the
-    charge exactly, and the engine books mortgage debt for house + investment
-    and (when drawn) the line -- every borrowed dollar once (DP#18).
+    charge exactly, and ``_share_the_debt`` draws from the line what the
+    mortgage doesn't cover -- every borrowed dollar once (DP#18, #726).
 
     Raises:
         ValueError: an invalid tranche spec (``_validate_tranche_spec``).
@@ -318,7 +318,6 @@ def _apply_tranched_structure(property_cfg: dict, structure: Dict) -> dict:
         charge, new_mortgage, new_margin, combined_max, revolving_max,
         charge_ltv_limit, heloc_ltv_limit)
 
-    property_cfg['mortgage_balance'] = new_mortgage
     property_cfg['mortgage_rate'] = blended_rate
     if investment > 0 and investment_tranche is not None and investment_tranche.get('deductible'):
         property_cfg['deductible_mortgage_balance'] = investment
@@ -333,6 +332,7 @@ def _apply_tranched_structure(property_cfg: dict, structure: Dict) -> dict:
     facility['revolving_rate'] = line_rate
     facility['revolving_rate_type'] = line_rate_type
     _write_structure_facility(property_cfg, facility, new_margin)
+    _share_the_debt(property_cfg, new_mortgage)
     return property_cfg
 
 
@@ -508,6 +508,40 @@ def _refuse_structure_over_charge(structure: Dict, revolving_share: float,
         )
 
 
+def _share_the_debt(property_cfg: dict, new_mortgage: float) -> None:
+    """Split what the household owes between ``new_mortgage`` and the line, and
+    write where each borrowed dollar comes from (issue #726).
+
+    ``property_cfg`` still has the mortgage before the split, refinance
+    included. What the new mortgage doesn't cover is drawn from the line. That
+    draw replaces old debt first: this part is an opening balance with a
+    personal purpose, so it is neither invested nor deductible. The rest is the
+    line's part of the refinance. Everything borrowed on top of the old debt is
+    invested: ``cash_out`` on the mortgage and ``refinance_line_draw`` on the line.
+
+    With $340,000 owed and $83,000 borrowed, a mortgage of $390,000 leaves
+    $33,000 to the line. One of $440,000 leaves nothing, and $100,000 is invested.
+
+    Call it after ``_write_structure_facility``, which writes the room. The draw
+    always fits the line: a split keeps the same total of mortgage and room.
+    """
+    owed = property_cfg.get('mortgage_balance', 0.0)
+    refinance = property_cfg.get('cash_out', 0.0)
+    before = owed - refinance
+    draw = max(0.0, owed - new_mortgage)
+    replaced = max(0.0, before - new_mortgage)
+
+    property_cfg['mortgage_balance'] = new_mortgage
+    property_cfg['cash_out'] = max(0.0, new_mortgage - before)
+    property_cfg['refinance_line_draw'] = draw - replaced
+    if replaced > _CHARGE_TOLERANCE:
+        opening = property_cfg.get('heloc_opening_balance', 0.0)
+        invested = opening * property_cfg.get('heloc_opening_investment_portion', 0.0)
+        property_cfg['heloc_opening_balance'] = opening + replaced
+        property_cfg['heloc_opening_investment_portion'] = invested / (opening + replaced)
+        property_cfg['margin_available'] -= replaced
+
+
 def _write_structure_facility(property_cfg: dict, structure: Dict,
                               new_margin: float) -> None:
     """Write (or clear) the revolving-facility fields this structure implies.
@@ -546,8 +580,7 @@ def apply_sourcing_overlay(property_cfg: dict, structure: Dict) -> dict:
     ``apply_overlay`` has just advanced ``cash_out`` and left undrawn room
     beside it. Composing the two naively books the leftover room as mortgage
     debt (money from nowhere) and, at ``draw_fraction > 0``, invests the same
-    borrowed dollar twice (``lump_sum = margin_available * draw_fraction +
-    cash_out``, ``optimizer.py``). Measured on ``schema/example.json``'s own
+    borrowed dollar twice. Measured on ``schema/example.json``'s own
     numbers, the naive composition mis-booked $100,000 of debt.
 
     The question this DOES answer -- the irreversible notary-day one #849
@@ -574,15 +607,14 @@ def apply_sourcing_overlay(property_cfg: dict, structure: Dict) -> dict:
       mortgage_balance = drawn - line_draw
 
     Money is conserved by construction, for EVERY share: the household still
-    owes exactly ``drawn``, and ``optimizer.py`` still invests exactly
-    ``cash_out`` (``margin_available * 0.0 + cash_out``) while booking
-    ``margin_draw_for_lump_sum(cash_out, revolving) = line_draw`` of it as
-    HELOC debt. That is why ``explore('mortgage_structure', ...)`` pins the
-    draw fraction to 0.0 on a cash-out basis: at a fixed charge the draw is
-    IMPLIED by the sourcing split, and sweeping it again would invest
-    borrowed money twice. Any residual room (``revolving - line_draw``, when
-    the structure carves out a line larger than the surplus) stays undrawn --
-    real standby liquidity, correctly costing nothing.
+    owes exactly ``drawn``. ``_share_the_debt`` records the line's part as
+    ``refinance_line_draw`` and the mortgage's as ``cash_out``, and the engine
+    draws the first and invests both (#726). That is why
+    ``explore('mortgage_structure', ...)`` pins the draw fraction to 0.0 on a
+    cash-out basis: at a fixed charge the draw is IMPLIED by the sourcing
+    split. Any residual room (``revolving - line_draw``, when the structure
+    carves out a line larger than the surplus) stays undrawn -- real standby
+    liquidity, correctly costing nothing.
 
     ``revolving_share`` of ``None`` (the no-structure-declared identity case)
     returns ``property_cfg`` untouched, same as ``apply_structure_overlay``
@@ -597,10 +629,9 @@ def apply_sourcing_overlay(property_cfg: dict, structure: Dict) -> dict:
     # machinery, not the share machinery -- see ``apply_structure_overlay``'s
     # identical routing. For the tranched form the sweep point's AMOUNTS
     # already ARE the post-refinance drawn/room split (the investment
-    # tranche is the advance; the line holds the rest as room), so the
-    # sourcing line-draw re-split does not apply -- the year-0 lump-sum
-    # machinery (``margin_draw_for_lump_sum``) still prices how much of the
-    # surplus is drawn from the line when a cash-out is invested.
+    # tranche is the advance; the line holds the rest), so the sourcing
+    # line-draw re-split does not apply -- ``_share_the_debt`` draws from the
+    # line what those amounts leave uncovered.
     if structure.get('tranches') is not None:
         return _apply_tranched_structure(property_cfg, structure)
 
@@ -636,8 +667,8 @@ def apply_sourcing_overlay(property_cfg: dict, structure: Dict) -> dict:
         new_mortgage, new_margin, combined_max, revolving_max,
         charge_ltv_limit, heloc_ltv_limit)
 
-    property_cfg['mortgage_balance'] = new_mortgage
     _write_structure_facility(property_cfg, structure, new_margin)
+    _share_the_debt(property_cfg, new_mortgage)
     return property_cfg
 
 

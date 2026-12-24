@@ -128,11 +128,8 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
         deduct_later=overlay.deduct_later,
     )
     
-    # issue #257: invested lump sum = HELOC draw (pre-existing undrawn margin)
-    # + cash-out proceeds (the mortgage refinance increase). margin_available is
-    # NOT inflated by cash_out (see apply_overlay), so the cash-out is sourced
-    # explicitly from the overlay here. This keeps invested capital == total new
-    # debt (margin draw + cash_out), each counted once.
+    # issue #257/#726: the engine invests the refinance (config.cash_out, which
+    # apply_overlay adds to the mortgage) and what is drawn from the line here.
     #
     # issue #735: only overlay.draw_fraction of margin_available is actually
     # drawn and invested -- 0.0 by default (DP#32: an undrawn facility is
@@ -140,7 +137,7 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     # draw for). Sweep overlay.draw_fraction across several ScenarioOverlay
     # instances to see the trade-off; cash_out (a mortgage increase, #257) is
     # never scaled by it.
-    lump_sum = config.margin_available * overlay.draw_fraction + overlay.cash_out
+    line_draw = config.line_draw(overlay.draw_fraction)
     free_cash = cfg.get('property', {}).get('free_cash', 0.0)
     
     result = evaluate_strategy_with_simulation(
@@ -150,7 +147,7 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
         rate_path=rate_path,
         use_readvanceable=overlay.use_readvanceable,
         deduct_later=overlay.deduct_later,
-        lump_sum=lump_sum,
+        line_draw=line_draw,
         free_cash=free_cash,
         objective=objective,
     )
