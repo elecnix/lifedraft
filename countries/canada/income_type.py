@@ -6,7 +6,7 @@ Tax law treats five income types differently:
 1. Interest — fully taxable at marginal rate
 2. Canadian eligible dividends — 38% gross-up, federal + provincial DTC
 3. Canadian non-eligible dividends — 15% gross-up, lower credits
-4. Capital gains — tiered inclusion (50% below $250K, 66.67% above for 2024+)
+4. Capital gains — one-half inclusion (the 2024 two-thirds tier was never enacted)
 5. Foreign income — fully taxable + withholding tax varies by account type
 6. Return of capital — not taxed, reduces ACB
 

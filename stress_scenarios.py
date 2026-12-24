@@ -345,7 +345,7 @@ def forced_liquidation_impact(
         portfolio_cost_basis: ACB (Adjusted Cost Base) of the portfolio
         liquidation_pct: Percentage of portfolio to liquidate (0-1)
         marginal_rate: Tax rate for capital gains computation
-        capital_gains_inclusion: Inclusion rate (50% for 2024+, proposed 66.67% >$250k)
+        capital_gains_inclusion: Inclusion rate (one-half; the proposed 2024 tier was cancelled)
 
     Returns:
         Dict with liquidation amounts and tax impact

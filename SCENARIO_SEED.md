@@ -860,7 +860,7 @@ Test scenarios sourced from Canadian personal finance communities (RedFlagDeals,
 **Source**: CRA, BMO Tax Tips 2026
 
 **Key rules**:
-- 50% inclusion rate (was temporarily 66.67% for gains over $250K in 2024, but reversed)
+- 50% inclusion rate (a 66.67% rate on gains over $250K was proposed in 2024 and cancelled before enactment)
 - Capital losses can offset capital gains (carry back 3 years, forward indefinitely)
 - Superficial loss rule: cannot claim loss if repurchasing identical property within 30 days (self or spouse)
 - Capital gains deferral: unrealized gains are not taxed (unlike interest income)

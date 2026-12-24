@@ -4,7 +4,7 @@
 Tests verify:
 - Each income type has a distinct effective tax rate
 - Correct ordering at various MTR levels
-- Tiered capital gains inclusion rate (50% below $250K, 66.67% above, for 2024+)
+- Capital gains inclusion rate (one-half for every year; the tier mechanism is data-driven)
 - Year-versioned DTC rates (DP#20, DP#12)
 - Correct effective dividend rate formula: gross_up * (MTR - DTCs) not MTR - gross_up*DTCs
 - RRSP treaty eliminates US WHT
@@ -227,8 +227,8 @@ class TestTieredCapitalGainsInclusion(unittest.TestCase):
     """Test the capital gains inclusion rate (DP#27).
 
     Flat one-half inclusion for EVERY year, including 2024 onwards. The 2/3
-    upper tier above $250K was never enacted (issue #344); see the module-level
-    note in federal_tax_data.py. The tiered arithmetic is retained and still
+    upper tier above $250K was never enacted (issue #344); see the note on the
+    2024 row in federal_tax_data.py. The tiered arithmetic is retained and still
     exercised -- the tier mechanism is data-driven, so it is tested directly
     against injected tier data below rather than against a year that never had
     one.
@@ -295,7 +295,7 @@ class TestTieredCapitalGainsInclusion(unittest.TestCase):
         self.assertAlmostEqual(blended, expected, places=4)
 
     def test_effective_tax_rate_capital_gains_tiered(self):
-        """effective_tax_rate for capital gains uses tiered inclusion for 2024+."""
+        """effective_tax_rate for capital gains uses one-half inclusion for 2024+."""
         mtr = 0.4571
         # $300K gain in 2024+: blended inclusion
         rate = effective_tax_rate(IncomeType.CAPITAL_GAIN, mtr, gain_amount=300000, year=2024)
