@@ -27,6 +27,7 @@ References:
 """
 
 from tax_data import TaxYearData, TaxBracket
+from countries.canada.federal_tax_data import CPP_CONTRIBUTIONS_2027
 
 
 class OntarioTaxData:
@@ -71,7 +72,9 @@ class OntarioTaxData:
             # DP#20: Year-parameterized CPP/OAS data (federal amounts, same for all provinces)
             cpp_max_pensionable=74600,
             cpp_rate=0.0595,
-            cpp2_max_pensionable=81900,  # DP#20: CPP2 YAMPE 2026
+            # https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
+            cpp2_max_pensionable=85000,  # DP#20: CPP2 YAMPE 2026
+            cpp_published_ahead={2027: CPP_CONTRIBUTIONS_2027},
             cpp2_rate=0.04,
             cpp_max_benefit_65=18092,
             qpp_rate=0.0,  # Ontario doesn't use QPP (DP#52)
@@ -117,7 +120,8 @@ class OntarioTaxData:
             ],
             provincial_abatement=cls.ABATEMENT,
             basic_personal_amount=cls.BASIC_PERSONAL_AMOUNT_2025,
-            cpp_max_pensionable=68500,
+            # https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
+            cpp_max_pensionable=71300,   # YMPE 2025
             cpp_rate=0.0595,
             cpp2_max_pensionable=81200,  # DP#20: CPP2 YAMPE 2025
             cpp2_rate=0.04,

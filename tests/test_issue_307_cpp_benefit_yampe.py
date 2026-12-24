@@ -70,16 +70,11 @@ class TestBenefitSideCeiling:
         assert _published_range(2026) * 0.04 == pytest.approx(416, abs=0.005)
 
     def test_agrees_with_the_contribution_side(self):
-        """Both sides read the same statutory ceiling (issue #307).
-
-        2026 is the exception: the contribution-side row still carries 81,900
-        and is corrected in #315, which cannot be asserted here without
-        pinning a known-wrong number. It is pinned to the CRA figure above.
-        """
+        """Both sides read the same statutory ceiling (issue #307)."""
         from tax_data import default_tax_provider
 
         provider = default_tax_provider()
-        for year in (2024, 2025):
+        for year in CRA_AYMPE:
             assert (CPP_OAS_BY_YEAR[year]["cpp2_max_pensionable"]
                     == provider.get_cpp2_max_pensionable(year))
 

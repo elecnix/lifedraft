@@ -142,14 +142,18 @@ RRSP dollar limits, TFSA limits, YMPE, YAMPE (updated annually by CRA):
 - **CRA CPP enhancement page**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/cpp-contributions.html
 - **Second additional CPP (CPP2) rates and maximums**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
 - **CPP enhancement overview**: https://www.canada.ca/en/services/benefits/publicpensions/cpp/cpp-enhancement.html
-- **Key data**: YMPE2 (YAMPE) $81,900 for 2026, $81,200 for 2025; CPP2 rate 4% employee/employer, 8% self-employed
+- **Key data**: YMPE2 (YAMPE) $87,400 for 2027, $85,000 for 2026, $81,200 for 2025, $73,200 for 2024; CPP2 rate 4% employee/employer, 8% self-employed
 - **Used by**: cpp_sharing.py (compute_cpp2_contribution, compute_cpp2_benefit), tax_data.py (cpp_rate, YMPE), retirement.py (CPP_OAS_BY_YEAR)
 
 ## CPP/QPP Contribution Rates and Basic Exemption
 - **CRA CPP contribution rates**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/cpp-contributions.html
-- **Key data**: CPP rate 5.95% (employee), basic exemption $3,500, YMPE $74,600 (2026)
+- **CPP rates, maximums and exemptions by year**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
+- **CPP rate from 2027 (SI/2026-62)**: https://gazette.gc.ca/rp-pr/p2/2026/2026-11-18/html/si-tr62-eng.html
+- **Key data**: CPP rate 5.95% (employee, 2026), 5.75% (2027 and later); basic exemption $3,500; YMPE $74,600 (2026), $76,700 (2027)
 - **QPP contribution rates**: https://www.revenuquebec.ca/en/businesses/source-deductions-and-employer-contributions/quebec-pension-plan-qpp/contributions/
-- **Key data (QPP)**: QPP rate 6.40% (employee, 2026), QPP max benefit at 65 $17,334 (2026)
+- **QPP rates by year (Retraite Québec)**: https://www.retraitequebec.gouv.qc.ca/en/programmes/regime_rentes/travail_cotisations/Pages/revenus-de-travail-admissibles-et-cotisations.aspx
+- **QPP and QPP2 for 2027 (CRA T4127 tables 8.3 and 8.6)**: https://www.canada.ca/content/dam/cra-arc/formspubs/pub/t4127-jan/cpp-qpp-ttl-01-27e.csv and https://www.canada.ca/content/dam/cra-arc/formspubs/pub/t4127-jan/cpp-qpp-scnd-addntl-01-27e.csv
+- **Key data (QPP)**: QPP rate 6.40% (employee, 2023 to 2025), 6.30% (2026 and 2027), QPP max benefit at 65 $17,334 (2026)
 - **Used by**: tax_data.py (cpp_rate, qpp_rate, cpp_exemption), cpp_sharing.py (compute_cpp2_contribution, CPP_BASIC_EXEMPTION), countries/canada/provinces/quebec/tax_data.py
 
 ## CPP/QPP Survivor Benefits

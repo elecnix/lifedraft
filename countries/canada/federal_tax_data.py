@@ -21,6 +21,22 @@ it can derive from the single canonical source even mid-import.
 from tax_data import TaxBracket, TaxYearData
 
 
+# CPP contribution figures for 2027, published before the 2027 brackets (#589).
+# First ceiling, exemption and rate:
+# https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
+# Second ceiling and CPP2 rate:
+# https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
+# The 5.75% rate applies to 2027 "and each subsequent year" (SI/2026-62):
+# https://gazette.gc.ca/rp-pr/p2/2026/2026-11-18/html/si-tr62-eng.html
+CPP_CONTRIBUTIONS_2027 = {
+    "cpp_max_pensionable": 76700,
+    "cpp_exemption": 3500,
+    "cpp_rate": 0.0575,
+    "cpp2_max_pensionable": 87400,
+    "cpp2_rate": 0.04,
+}
+
+
 def federal_all_years():
     """Return federal TaxYearData for all known years.
 
@@ -57,7 +73,9 @@ def federal_all_years():
             capital_gains_upper_inclusion_rate=2/3,  # 66.67% for gains above $250K
             capital_gains_threshold=250000,
             # DP#20: CPP2 second earnings ceiling (YMPE2)
-            cpp2_max_pensionable=81900,    # CRA 2026: YMPE2 = $81,900
+            # https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
+            cpp2_max_pensionable=85000,    # CRA 2026: YMPE2 = $85,000
+            cpp_published_ahead={2027: CPP_CONTRIBUTIONS_2027},
             cpp2_rate=0.04,                  # CPP2 contribution rate 4% (2024+)
             # DP#52: QPP-specific parameters (zero for federal — only Quebec uses QPP)
             qpp_rate=0.0,
