@@ -851,11 +851,14 @@ class TestSweepCompositionDetails(unittest.TestCase):
     def test_a_cash_out_basis_is_swept_and_reported_with_sourcing(self):
         """The sweep is composed per refinance basis (issue #845): with a
         declared cash-out option, the tranche points partition the basis's
-        REGISTERED charge (720,000 -- the 50k cash-out is the separate
-        year-0 drawn lump the sourcing machinery prices, line-first per
-        #849, not part of the split), every cell carries the basis's
-        cash_out, and the printed optimal split states the advance-vs-line
-        sourcing."""
+        REGISTERED charge (720,000), and the printed optimal split states the
+        advance-vs-line sourcing.
+
+        The household owes 600,000 and borrows 50,000. Each cell says where that
+        money comes from (#726): ``cash_out`` is what the split adds to the
+        mortgage, ``refinance_line_draw`` what it takes from the line. A
+        mortgage of 620,000 adds 20,000 and leaves 30,000 to the line. One above
+        650,000 borrows more than the option asks."""
         doc = _doc()
         doc["decisions"]["mortgage"]["refinance_options"] = [{
             "id": "refi_50k", "label": "Refinance 50k", "cash_out": 50_000,
@@ -865,8 +868,11 @@ class TestSweepCompositionDetails(unittest.TestCase):
         self.assertGreaterEqual(len(cells), 50)
         self.assertTrue(all(c['cfg'] is not None for c in cells))
         for c in cells:
-            self.assertEqual(c['cfg']['property']['cash_out'], 50_000)
-            a = c['structure']['tranche_amounts']
+            prop, a = c['cfg']['property'], c['structure']['tranche_amounts']
+            mortgage = a['house'] + a['investment']
+            self.assertAlmostEqual(prop['cash_out'], max(0, mortgage - 600_000))
+            self.assertAlmostEqual(prop['refinance_line_draw'],
+                                   max(0, 650_000 - max(600_000, mortgage)))
             self.assertAlmostEqual(
                 a['house'] + a['investment'] + a['line'], CHARGE)
         results = optimize.explore('mortgage_structure', cfg)
