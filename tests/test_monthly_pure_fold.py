@@ -5,7 +5,7 @@ ensuring:
 1. ACB tracking works correctly in monthly mode
 2. HELOC tracing advances are recorded
 3. Quebec deduction carry-forward is propagated between years
-4. Monthly and yearly modes produce comparable results
+4. Monthly and yearly modes produce the same totals
 5. Spousal RRSP attribution is tracked in monthly mode
 6. RRSP per-contribution ledger (deduct-later) works in monthly mode
 
@@ -154,44 +154,17 @@ class TestMonthlyModeUsesSimState:
 
 
 class TestMonthlyYearlyConsistency:
-    """Verify monthly and yearly modes produce comparable results."""
+    """Verify that the modes agree for a household whose allocations do."""
 
-    def test_monthly_yearly_similar_total_assets(self):
-        """Monthly and yearly modes should produce similar total assets.
-
-        Not identical because monthly compounding differs from annual,
-        but within a reasonable tolerance (within 2x magnitude).
-        """
-        config_yearly = _make_config(time_step='yearly', projection_years=5)
-        config_monthly = _make_config(time_step='monthly', projection_years=5)
-
-        sim_yearly = _make_sim(config_yearly, use_readvanceable=True)
-        sim_monthly = _make_sim(config_monthly, use_readvanceable=True)
-
-        results_y = sim_yearly.run()
-        results_m = sim_monthly.run()
-
-        # Final year total assets should be within 2x of each other
-        final_y = results_y[-1].total_assets
-        final_m = results_m[-1].total_assets
-
-        assert final_y > 0, "Yearly mode should produce positive total assets"
-        assert final_m > 0, "Monthly mode should produce positive total assets"
-        assert 0.5 * final_y <= final_m <= 2 * final_y, \
-            f"Monthly ({final_m:.0f}) and yearly ({final_y:.0f}) total assets should be within 2x"
-
-    def test_monthly_yearly_similar_debt_trajectory(self):
-        """Monthly and yearly modes should produce similar debt trajectories."""
-        config_yearly = _make_config(time_step='yearly', projection_years=5)
-        config_monthly = _make_config(time_step='monthly', projection_years=5)
-
-        results_y = _make_sim(config_yearly, use_readvanceable=True).run()
-        results_m = _make_sim(config_monthly, use_readvanceable=True).run()
-
-        # Total debt should be comparable
-        for ry, rm in zip(results_y, results_m):
-            assert 0.5 * ry.total_debt <= rm.total_debt <= 2 * ry.total_debt, \
-                f"Year {ry.year}: Monthly debt ({rm.total_debt:.0f}) vs Yearly ({ry.total_debt:.0f}) too different"
+    def test_monthly_yearly_same_assets_and_debt(self):
+        """Issue #616: a declared return means the same in both modes, and this
+        household's twelve monthly allocations add up to its yearly one."""
+        yearly = _make_sim(_make_config(time_step='yearly')).run()
+        monthly = _make_sim(_make_config(time_step='monthly')).run()
+        for y, m in zip(yearly, monthly, strict=True):
+            assert m.contributions == pytest.approx(y.contributions), y.year
+            assert m.total_assets == pytest.approx(y.total_assets, abs=0.01), y.year
+            assert m.total_debt == pytest.approx(y.total_debt, abs=0.01), y.year
 
 
 class TestMonthlyModeSimStatePropagation:

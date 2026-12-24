@@ -362,8 +362,8 @@ class TestFHSAMonthlyYearlyParity(unittest.TestCase):
         d['family']['members'][0]['fhsa_room_accumulated'] = 8000
         return SimulationConfig.from_dict(d)
 
-    def test_yearly_vs_monthly_fhsa_balance_similar(self):
-        """Yearly and monthly simulations produce similar FHSA balance."""
+    def test_yearly_vs_monthly_fhsa_balance_equal(self):
+        """Yearly and monthly simulations produce the same FHSA balance (#616)."""
         from strategy import AllocationStrategy
         fhsa_strategy = AllocationStrategy(
             name="FHSA Parity",
@@ -390,12 +390,8 @@ class TestFHSAMonthlyYearlyParity(unittest.TestCase):
         sim_mo.run()
         mo_balance = adult_fhsa_slot(sim_mo._state.jurisdiction_state['canada'], 0)['balance']
 
-        # Both should be non-zero and within 20% of each other
         self.assertGreater(yr_balance, 0, "Yearly FHSA balance should be > 0")
-        self.assertGreater(mo_balance, 0, "Monthly FHSA balance should be > 0")
-        ratio = yr_balance / mo_balance if mo_balance > 0 else 0
-        self.assertGreater(ratio, 0.8, f"Yearly/monthly ratio {ratio:.2f} too low")
-        self.assertLess(ratio, 1.2, f"Yearly/monthly ratio {ratio:.2f} too high")
+        self.assertAlmostEqual(mo_balance, yr_balance, places=2)
 
     def test_adapter_fhsa_16000_room_split(self):
         """Adapter splits fhsa_room_accumulated=16000 into annual=8000 + carry=8000."""

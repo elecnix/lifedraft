@@ -366,7 +366,6 @@ _CAVEAT_PATTERN = re.compile(
 # one registry entry per comment occurrence).
 _COVERED_BY_REGISTRY = {
     'countries/canada/retirement_transition.py',  # gross_up_for_tax — #363, registered
-    'simulation.py',                               # monthly-compounding 'is approximated' prose (not a registered headline-biasing approx; covered by the blanket since the forced_excess vocabulary used to live here too)
     # epic #795 bite 1: the rrif_forced_excess_tax_rate 'documented
     # approximation' vocabulary moved with the code from simulation.py's
     # _retirement_transition_for into the registered retirement_income
