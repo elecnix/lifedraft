@@ -50,7 +50,7 @@ engine now produces.
 
 The optimize projection contract (``project_report``, PROJECTION_VERSION = 1)
 -----------------------------------------------------------------------------
-The full ``--json`` report is ~13 MB; it is not committable per example.
+The full ``--json`` report is ~37 MB; it is not committable per example.
 ``project_report`` reduces it to <= 200 KB, deterministically:
 
 * Every top-level key of the full report is classified explicitly, as either
@@ -74,7 +74,7 @@ The full ``--json`` report is ~13 MB; it is not committable per example.
 * ``projection``: the version, this function's name, and the byte length and
   typed digest (``full_report_digest`` = ``"sha256:<64 hex>"``) of the FULL
   report. Because the digest is committed, byte-identity of report.json also
-  pins every byte of the unprojected 13 MB output. The digest is TYPED, never
+  pins every byte of the unprojected 37 MB output. The digest is TYPED, never
   a bare hex string: CI's secret scan (detect-secrets HexHighEntropyString)
   flags any quoted string made only of hex digits, and the digest changes on
   every legitimate regen, so a bare hash would need a fresh .secrets.baseline
