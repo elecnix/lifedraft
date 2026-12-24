@@ -762,7 +762,7 @@ def compute_total_tax(taxable_income: float,
     qc_worker_deduction_amount = 0.0
     if province.lower() in ('quebec', 'qc'):
         qc_worker_deduction_amount = quebec_worker_deduction(
-            employment_income + self_employment_income, year, provider)
+            employment_income + max(0.0, self_employment_income), year, provider)
     qc_taxable_income = max(0.0, taxable_income - qc_worker_deduction_amount)
 
     gross_fed = federal_tax_before_abatement(taxable_income, year, province, provider)

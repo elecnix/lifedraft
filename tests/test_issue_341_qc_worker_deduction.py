@@ -205,3 +205,14 @@ class TestACachedRecordKeepsTheDeduction:
         })
         assert record.qc_worker_deduction_rate == 0.06
         assert record.qc_worker_deduction_max == 1450
+
+
+class TestABusinessLossDoesNotShrinkTheDeduction:
+    """Business losses net against business income only, never against salary."""
+
+    def test_salary_keeps_its_deduction_beside_a_business_loss(self):
+        result = compute_total_tax(
+            5_000.0, employment_income=20_000.0,
+            self_employment_income=-15_000.0, year=2026, province='quebec',
+            provider=default_tax_provider())
+        assert result['breakdown']['qc_worker_deduction'] == pytest.approx(1_200.0)
