@@ -11,9 +11,9 @@ landing it on a base --
     (``simulate.py``'s path);
   - ``apply_ltv_overlay``: the ``SimulationConfig``-object application (the
     optimizers' path);
-  - ``refinance_amortization_fallback`` and its placeholder constant: the ONE
-    exploratory-script fallback for an amortization the household never
-    declared.
+
+How a refinance is repaid and invested when no option declares its amount is
+``refinance_terms``' to decide.
 
 DP#18 is the invariant the whole module exists to keep: an overlay must modify a
 key the ENGINE reads, or it evaporates silently.
@@ -33,6 +33,7 @@ from charge_limits import (
     refuse_refinance_over_charge,
 )
 from config_access import _dict_to_json, resolve_return_rate, set_return_rate
+from refinance_terms import ADVANCE_KEYS
 from trajectory_invariants import InvariantBreachedError
 
 logger = logging.getLogger(__name__)
@@ -72,6 +73,11 @@ class ScenarioOverlay:
     # if that is also absent, apply_overlay refuses (DP#32) rather than
     # silently inheriting property.amortization_years.
     refinance_amortization_years: Optional[int] = None
+    # Issue #763: how this refinance's money is split and when it is invested, as
+    # the ``refinance_terms.ADVANCE_KEYS`` of ``property``. An empty dict is an
+    # option that declares neither. None means "no change from base": the values
+    # that every option shares.
+    refinance_advance: Optional[Dict] = None
     # Issue #688: the emergency-reserve target, in months of essential
     # outflows. THE sweep dimension the reserve question needs (0/3/6/12/24):
     # sweeping it shows the household the real trade -- expected terminal
@@ -127,7 +133,8 @@ class ScenarioOverlay:
                  draw_fraction: float = 0.0,
                  cpp_share: Optional[float] = None,
                  pension_split_pct: Optional[float] = None,
-                 deposit_product: Optional[Dict] = None):
+                 deposit_product: Optional[Dict] = None,
+                 refinance_advance: Optional[Dict] = None):
         """Create a ScenarioOverlay."""
         self.label = label
         self.cash_out = cash_out
@@ -148,6 +155,7 @@ class ScenarioOverlay:
         self.cpp_share = cpp_share
         self.pension_split_pct = pension_split_pct
         self.deposit_product = deposit_product
+        self.refinance_advance = refinance_advance
 
 
 
@@ -201,6 +209,10 @@ class ScenarioOverlay:
         if self.refinance_amortization_years is not None:
             result['refinance_amortization_years'] = self.refinance_amortization_years
 
+        # Issue #763: an empty dict declares neither a split nor a delay
+        if self.refinance_advance is not None:
+            result['refinance_advance'] = self.refinance_advance
+
         # Issue #688: emergency-reserve target sweep dimension
         if self.emergency_reserve_months is not None:
             result['emergency_reserve_months'] = self.emergency_reserve_months
@@ -250,6 +262,7 @@ class ScenarioOverlay:
             salary_growth=data.get('salary_growth'),
             retirement_age=data.get('retirement_age'),
             refinance_amortization_years=data.get('refinance_amortization_years'),
+            refinance_advance=data.get('refinance_advance'),
             emergency_reserve_months=data.get('emergency_reserve_months'),
             draw_fraction=data.get('draw_fraction', 0.0),
             cpp_share=data.get('cpp_share'),
@@ -381,35 +394,6 @@ class ScenarioOverlay:
         return cls(**kwargs)
 
 
-# DP#13/DP#9: the round-number placeholder amortization used by the
-# exploratory scripts (optimize.py's LTV/rate-anchor sweeps, output_plugins.py
-# cash-flow reports) that sweep hypothetical LTV levels the household has not
-# committed to -- as opposed to a *declared* refinance option, whose
-# amortization is real data and always wins (DP#13's own distinction: a
-# search/exploration parameter may default to a round, clearly-placeholder
-# value; a declared fact may not). 25 years matches
-# ``SimulationConfig.amortization_years``'s own DP#13 default for the
-# incumbent mortgage. ``apply_ltv_overlay``/``apply_overlay`` themselves take
-# NO such fallback (#655/DP#32): they require an explicit or config-declared
-# amortization and refuse otherwise. This placeholder exists for ONE layer
-# above them, so exploratory scripts keep working while still re-amortizing a
-# refinance over a realistic new-loan term instead of the incumbent's
-# remaining schedule.
-REFINANCE_AMORTIZATION_PLACEHOLDER_YEARS = 25
-
-
-def refinance_amortization_fallback(cfg: dict,
-                                     placeholder: int = REFINANCE_AMORTIZATION_PLACEHOLDER_YEARS) -> int:
-    """The refinance amortization an exploratory script should use: the
-    config's own declared ``property.refinance_amortization_years`` if
-    present, else the round DP#13 placeholder documented above. DP#9: the
-    ONE place this fallback is computed, so every exploratory call site
-    (optimize.py, output_plugins.py) agrees.
-    """
-    declared = cfg.get('property', {}).get('refinance_amortization_years')
-    return declared if declared is not None else placeholder
-
-
 def refinance_refusal(error: Exception) -> Optional[str]:
     """Why the household can't have this refinance, on one line. None when
     ``error`` is anything else: a bug, which must stop the command instead of
@@ -533,9 +517,9 @@ def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
         # its own declared term -- not the incumbent mortgage's remaining
         # amortization (which roughly doubles the implied payment on a
         # near-payoff mortgage). DP#32: the overlay's explicit value wins;
-        # falling back to the base config's declared
-        # property.refinance_amortization_years (sourced from
-        # decisions.mortgage.refinance_options[].amortization_years);
+        # falling back to the base config's
+        # property.refinance_amortization_years (the term that all the declared
+        # options share, #763);
         # absence of BOTH is refused rather than silently inheriting
         # property.amortization_years.
         amort = overlay.refinance_amortization_years
@@ -554,6 +538,12 @@ def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
                 f"or property.refinance_amortization_years on the base config."
             )
         cfg['property']['amortization_years'] = amort
+
+        # Issue #763: this refinance's own split and delay replace the shared ones.
+        if overlay.refinance_advance is not None:
+            for key in ADVANCE_KEYS:
+                cfg['property'].pop(key, None)
+            cfg['property'].update(overlay.refinance_advance)
 
         orig_margin = cfg['property'].get('margin_available')
         if orig_margin is not None:

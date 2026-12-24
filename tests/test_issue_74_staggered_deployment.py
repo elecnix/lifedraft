@@ -635,27 +635,27 @@ def _example_doc() -> dict:
 
 
 def _example_with_schedule(years: int, parking_rate: float = 0.0) -> dict:
-    """Declare a deployment schedule on a cash-out refinance option."""
+    """Declare a deployment schedule on every cash-out option, so that the
+    property carries it too (#763)."""
     doc = _example_doc()
     refi = copy.deepcopy(doc["decisions"]["mortgage"]["refinance_options"])
     for opt in refi:
         if opt.get("cash_out", 0) > 0:
             opt["deployment_schedule_years"] = years
             opt["parking_rate"] = parking_rate
-            break
     doc["decisions"]["mortgage"]["refinance_options"] = refi
     return doc
 
 
 def _example_with_lag(months: int, parking_rate: float = 0.0) -> dict:
-    """Declare a deployment lag on a cash-out refinance option."""
+    """Declare a deployment lag on every cash-out option, so that the property
+    carries it too (#763)."""
     doc = _example_doc()
     refi = copy.deepcopy(doc["decisions"]["mortgage"]["refinance_options"])
     for opt in refi:
         if opt.get("cash_out", 0) > 0:
             opt["deployment_lag_months"] = months
             opt["parking_rate"] = parking_rate
-            break
     doc["decisions"]["mortgage"]["refinance_options"] = refi
     return doc
 
@@ -739,60 +739,37 @@ class AmbiguityGuardTest(unittest.TestCase):
             legacy["property"]["deployment_schedule_parking_rate"], 0.02)
         self.assertNotIn("deployment_lag_parking_rate", legacy["property"])
 
-    # -- CROSS-OPTION GUARD (Finding 1): the single-scalar design carries
-    # lag and schedule independently from DIFFERENT options. When lag is on
-    # option A and schedule on option B, both costs fire on every sweep
-    # candidate -- double-counting the same opportunity cost. The contract-
-    # level guard refuses both carried from any options.
-    # --
-
-    def test_cross_option_both_dimensions_raises(self):
-        """Declaring deployment_lag_months on one option AND
-        deployment_schedule_years on a DIFFERENT option raises loudly at
-        the contract mapping boundary -- both scalars would land on prop_cfg
-        and both costs would fire on every sweep candidate, double-counting
-        the same opportunity cost of the same borrowed advance."""
+    def test_a_lag_and_a_schedule_on_two_options_stay_apart(self):
+        """Issue #763: each option is priced with its own timing, so a lag on one
+        and a schedule on another never count the same delay twice. The property
+        carries neither."""
         doc = _example_doc()
-        refi = copy.deepcopy(doc["decisions"]["mortgage"]["refinance_options"])
-        # refi has at least two cash_out>0 options after the minimal_example
-        # strip (the shipped example's refi_50k and refi_100k). Put lag on the
-        # first cash_out>0 option, schedule on the second.
-        cashout_opts = [o for o in refi if o.get("cash_out", 0) > 0]
-        self.assertGreaterEqual(
-            len(cashout_opts), 2,
-            "test needs two cash_out>0 refinance options")
-        cashout_opts[0]["deployment_lag_months"] = 3
-        cashout_opts[0]["parking_rate"] = 0.0
-        cashout_opts[1]["deployment_schedule_years"] = 4
-        cashout_opts[1]["parking_rate"] = 0.0
-        doc["decisions"]["mortgage"]["refinance_options"] = refi
-        with self.assertRaises(ContractAdaptationError):
-            ic.to_internal_config(doc)
-
-    def test_cross_option_single_dimension_passes(self):
-        """A contract that declares only ONE dimension across all options
-        (lag on one, no schedule anywhere) maps without error -- the
-        cross-option guard only fires when BOTH are carried."""
-        doc = _example_with_lag(months=3, parking_rate=0.0)
+        first, second = [o for o in doc["decisions"]["mortgage"]["refinance_options"]
+                         if o["cash_out"] > 0]
+        first["deployment_lag_months"] = 3
+        second["deployment_schedule_years"] = 4
         validate_contract(doc)
         legacy = ic.to_internal_config(doc)
-        self.assertEqual(legacy["property"]["deployment_lag_months"], 3)
+        self.assertNotIn("deployment_lag_months", legacy["property"])
         self.assertNotIn("deployment_schedule_years", legacy["property"])
+        self.assertEqual(
+            [o["advance"] for o in legacy["scenarios"]["refinance"]],
+            [{},
+             {"deployment_lag_months": 3, "deployment_lag_parking_rate": 0.0},
+             {"deployment_schedule_years": 4, "deployment_schedule_parking_rate": 0.0}])
 
     def test_shipped_example_maps_cleanly(self):
-        """The shipped example.json (after the Finding-1 rework) carries ONLY
-        a deployment schedule on a cash_out>0 option (refi_100k) and NO lag --
-        so the cross-option guard does NOT fire and the example maps cleanly.
-        This is the regression pin for the shipped example's document state."""
+        """The shipped example.json splits the money of refi_50k and staggers that
+        of refi_100k. Its lag of 0 months is no delay. Each stays on its option,
+        so the property has none of them (#763)."""
         doc = _two_generation_subset(_load_example())
         validate_contract(doc)
         legacy = ic.to_internal_config(doc)
-        # The lag is carried as 0 (inert -- the example illustrates the lag
-        # leaf with a no-op value so the schema-coverage guard sees it, but
-        # the cross-option guard does not fire because 0 is not active).
-        self.assertEqual(legacy["property"].get("deployment_lag_months", 0), 0)
         self.assertEqual(
-            legacy["property"].get("deployment_schedule_years"), 4)
+            [o["advance"] for o in legacy["scenarios"]["refinance"]],
+            [{}, {"refinance_advance_deductible_non_reg": 25_000},
+             {"deployment_schedule_years": 4, "deployment_schedule_parking_rate": 0.015}])
+        self.assertNotIn("deployment_schedule_years", legacy["property"])
         # The schedule is on a cash_out>0 option (not inert, Finding 6).
         refi = doc["decisions"]["mortgage"]["refinance_options"]
         schedule_opt = next(

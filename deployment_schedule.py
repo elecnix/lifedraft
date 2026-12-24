@@ -45,10 +45,10 @@ honest trade-off for reusing the existing one-time-year-0-cost seam rather
 than threading per-year tranche deployment through the fold's state.
 
 A deployment SCHEDULE (years) and a deployment LAG (months) are rival timings
-of the same borrowed money: declaring both on the same refinance option (or
-having both carried across options) is refused loudly at the contract mapping
-boundary (``contract_decisions.map_mortgage_decisions``), because both costs
-would fire and double-count the same opportunity cost (DP#32/DP#5).  Absence
+of the same borrowed money: declaring both on one refinance option is refused
+when the contract is loaded (``refinance_terms.option_scenario``), because both
+costs would fire and double-count the same opportunity cost (DP#32/DP#5). Two
+options can each have their own (#763).  Absence
 of either never conflicts.
 
 This module owns the pure arithmetic (DP#3: same inputs -> same output, no

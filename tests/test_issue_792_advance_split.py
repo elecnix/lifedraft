@@ -298,12 +298,10 @@ from _example_doc import minimal_example  # noqa: E402
 import input_contract as ic  # noqa: E402
 
 
-def _example_doc_with_first_refinance_declaring_split(amount: float) -> dict:
-    """Load a MINIMAL (illustrative-block-free) example and put
-    `advance_split.deductible_non_reg` on the FIRST refinance option (the one
-    input_contract reads -- it takes refinance_options[0]). The shipped
-    first option is `no_refi` (no split); this adds one. Fabricated amount,
-    DP#15.
+def _example_doc_with_one_refinance_declaring_split(amount: float) -> dict:
+    """Load a MINIMAL (illustrative-block-free) example whose only refinance
+    option borrows $150,000 and declares `advance_split.deductible_non_reg`, so
+    that the property carries it too (#763). Fabricated amounts, DP#15.
 
     The shared minimal_example() helper (tests/_example_doc.py) trims to the
     two-generation sub-family AND strips every optional illustrative block
@@ -318,7 +316,8 @@ def _example_doc_with_first_refinance_declaring_split(amount: float) -> dict:
     transaction_costs; the shared helper is the single place a new
     illustrative block gets stripped."""
     doc = minimal_example()
-    refi = copy.deepcopy(doc["decisions"]["mortgage"]["refinance_options"])
+    refi = copy.deepcopy(doc["decisions"]["mortgage"]["refinance_options"][:1])
+    refi[0].update(cash_out=150_000, amortization_years=25)
     refi[0]["advance_split"] = {"deductible_non_reg": amount}
     doc["decisions"]["mortgage"]["refinance_options"] = refi
     return doc
@@ -330,7 +329,7 @@ def test_input_contract_maps_a_declared_split_into_the_internal_property_key():
     refinance_advance_deductible_non_reg` (the key SimulationConfig.from_dict
     reads onto the config field). This is the schema-coverage-relevant hop:
     the leaf is consumed here, not merely parsed."""
-    doc = _example_doc_with_first_refinance_declaring_split(250_000.0)
+    doc = _example_doc_with_one_refinance_declaring_split(250_000.0)
     contract_schema.validate_contract(doc)  # the contract is schema-valid with advance_split
     legacy = ic.to_internal_config(doc)
     assert legacy["property"]["refinance_advance_deductible_non_reg"] == 250_000.0
@@ -343,9 +342,7 @@ def test_input_contract_omits_the_key_when_no_split_is_declared():
     """DP#32: absence is absence. When NO refinance option declares an
     advance_split, the internal key is simply not written -- a downstream
     `.get('refinance_advance_deductible_non_reg')` returns None (today's
-    behaviour), never a fabricated 0. (The split is read from whichever
-    option declares one, not just the first -- so removing it from every
-    option is what makes the key absent.)"""
+    behaviour), never a fabricated 0."""
     # minimal_example() already strips advance_split / deployment_lag /
     # parking_rate / transaction_costs from every refinance option in ONE
     # place (tests/_example_doc.py), so this is the true no-split / no-lag /
@@ -388,9 +385,7 @@ def test_contract_advance_split_provably_changes_the_invested_non_reg_lump():
     the issue's acceptance demands -- not a property-key shortcut."""
     # A contract with a cash-out refinance option declaring a 250k deductible
     # split (fabricated, DP#15).
-    doc = _example_doc_with_first_refinance_declaring_split(250_000.0)
-    doc["decisions"]["mortgage"]["refinance_options"][0]["cash_out"] = 150_000
-    doc["decisions"]["mortgage"]["refinance_options"][0]["amortization_years"] = 25
+    doc = _example_doc_with_one_refinance_declaring_split(250_000.0)
     contract_schema.validate_contract(doc)
     legacy = ic.to_internal_config(doc)
     # HOP 1: the leaf reached the internal config key the optimizer reads

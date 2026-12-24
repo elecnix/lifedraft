@@ -43,8 +43,10 @@ from scenario_discovery import discover_anchors
 # Importing simulation_deps configures the injection point at import time.
 import simulation_deps  # noqa: F401  (import side-effect: configures scenario_discovery)
 from config_access import declared_mean_return, has_readvanceable_facility
+from refinance_terms import (refinance_amortization_fallback, refinance_overlay,
+                             refinance_row)
 from scenario_overlay import (ScenarioOverlay, build_overlay_config,
-                              refinance_amortization_fallback, refinance_refusal)
+                              refinance_refusal)
 from simulation_config import SimulationConfig
 from year_result import YearResult
 from objective import MAX_NET_BENEFIT, ObjectiveFunction
@@ -167,6 +169,8 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     result['draw_fraction'] = overlay.draw_fraction
     result['retirement_age'] = overlay.retirement_age
     result['strategy_id'] = strategy_alloc.get('id')
+    # The label names the option already, so the sentence doesn't.
+    result.update(refinance_row(base_cfg, overlay, name_option=False))
     result['candidate'] = Candidate(overlay, strategy_alloc)
 
     return result
@@ -249,6 +253,8 @@ def print_results(ranking: Ranking, title: str = "SCENARIO RESULTS", top_n: int 
     print(f"  📊 {title}")
     print(f"{'=' * 140}")
     _print_ranking_basis(ranking)
+    for note in ranking.rows[0].result.get('refinance_notes', []) if ranking.rows else ():
+        print(f"  {note}")
     show_score = not _ranked_by_net_benefit(ranking)
     
     header = (f"  {'#':<3} {'Scenario':<55} {'Loan-to-Value':>15} "
@@ -305,7 +311,8 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
         'max_refi': 'Maximum Refinance (80%)',
     }
     refi_levels = [
-        (_refi_abbrevs.get(r['id'], r['label']), r['cash_out'])
+        (_refi_abbrevs.get(r['id'], r['label']), r['cash_out'],
+         refinance_overlay(base_cfg, r['cash_out'], r))
         for r in anchors['refinance']
     ]
     
@@ -347,7 +354,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
 
     overlays = []
 
-    for refi_label, cash_out in refi_levels:
+    for refi_label, cash_out, refinance in refi_levels:
         for inc_id, inc_label, n_income, a_income in income_scenarios:
             for mort_id, mort_label, mort_rate in mortgage_scenarios:
                 for use_readvanceable in sm_options:
@@ -367,10 +374,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
                                 use_readvanceable=use_readvanceable,
                                 deduct_later=deduct_later,
                                 ltv=(orig_mortgage + cash_out) / house_value if house_value > 0 else 0,
-                                # issue #655: refi_levels are exploratory sweep
-                                # points, not a specific declared refinance
-                                # option -- DP#13 placeholder fallback.
-                                refinance_amortization_years=refinance_amortization_fallback(base_cfg),
+                                **refinance,
                                 # issue #936: the taken product (None = leave it).
                                 deposit_product=deposit_product,
                             ))
@@ -394,7 +398,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
     for resp_label, resp_proceeds in resp_overlay_types:
         if resp_proceeds <= 0:
             continue
-        for refi_label, cash_out in refi_levels:
+        for refi_label, cash_out, refinance in refi_levels:
             for inc_id, inc_label, n_income, a_income in income_scenarios:
                 # Only do base mortgage rate for RESP scenarios
                 for mort_id, mort_label, mort_rate in mortgage_scenarios[:1]:
@@ -411,7 +415,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
                                 use_readvanceable=use_readvanceable,
                                 deduct_later=deduct_later,
                                 ltv=(orig_mortgage + cash_out) / house_value if house_value > 0 else 0,
-                                refinance_amortization_years=refinance_amortization_fallback(base_cfg),
+                                **refinance,
                             ))
     
     return overlays
@@ -507,7 +511,8 @@ def build_all_overlays(base_cfg: dict, anchors: dict) -> List[Dict]:
                                         (orig_mortgage + refi.get("cash_out", 0.0))
                                         / house_value
                                     ),
-                                    refinance_amortization_years=refinance_amortization_fallback(base_cfg),
+                                    **refinance_overlay(
+                                        base_cfg, refi.get("cash_out", 0.0), refi),
                                 )
 
                                 strategy_alloc = {
@@ -1061,7 +1066,8 @@ def export_csv(ranking: Ranking, path: str, refused: Sequence[Dict] = ()):
             "use_readvanceable", "deduct_later", "ltv", "net_benefit",
             "future_value", "total_debt", "RRSP", "Spousal_RRSP", "TFSA",
             "Non_Reg", "RESP", "objective", "objective_score", "exhausted",
-            "ruined", "refused",
+            "ruined", "refinance_amortization_years",
+            "refinance_amortization_source", "refused",
         ])
         for row in ranking.rows:
             r = row.result
@@ -1086,10 +1092,12 @@ def export_csv(ranking: Ranking, path: str, refused: Sequence[Dict] = ()):
                 row.score,
                 row.exhausted,
                 _solvency_verdict(r),
+                r.get("refinance_amortization_years"),
+                r.get("refinance_amortization_source"),
                 "",
             ])
         for search in refused:
-            line = [""] * 21
+            line = [""] * 23
             line[1], line[7], line[-1] = (
                 search["label"], f"{search['ltv']:.3f}", search["reason"])
             writer.writerow(line)
@@ -1193,8 +1201,9 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
             f"--optimize cannot search under {objective.name}: that objective ranks by "
             f"the spread of many random return paths, and the search scores only one. "
             f"Run compare-scenarios without --optimize to rank the grid under it.")
-    # A searched loan-to-value is exploratory, so it refinances over the same
-    # term as the grid's exploratory levels (issue #655).
+    # A searched loan-to-value is exploratory. The search moves over many amounts,
+    # so it uses one term for all of them, even when it ends on a declared one
+    # (issues #655 and #763).
     refinance_years = refinance_amortization_fallback(base_cfg)
 
     print(f"\n  🔍 ScipyOptimizer: searching continuous LTV ∈ [0, 80%]...")

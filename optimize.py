@@ -38,8 +38,8 @@ from config_access import (
     has_readvanceable_facility,
     resolve_heloc_rate,
 )
-from scenario_overlay import (ScenarioOverlay, build_overlay_config, max_refinance_ltv,
-                              refinance_amortization_fallback)
+from refinance_terms import refinance_overlay, refinance_row, same_terms
+from scenario_overlay import ScenarioOverlay, build_overlay_config, max_refinance_ltv
 from simulation_config import SimulationConfig
 from year_result import YearResult
 from member_config import find_member_by_role  # DP#25 (#998): data-layer helper
@@ -590,19 +590,18 @@ def _scenario_overlay(cfg: Dict, ltv: float, label: str) -> ScenarioOverlay:
     not inflated). ``mortgage_rate`` is taken from the base cfg so the
     overlay does not silently change the rate.
 
-    Issue #655: ``ltv`` here is an exploratory sweep level (the household has
-    not committed to it), not a specific declared refinance option, so the
-    amortization uses ``refinance_amortization_fallback`` (real declared
-    ``property.refinance_amortization_years`` if present, else the DP#13
-    round placeholder) rather than requiring one -- apply_overlay itself
-    stays strict for callers that DO have a specific declared option.
+    Issues #655/#763: ``ltv`` is an exploratory level, so
+    ``refinance_terms.refinance_overlay`` says how the loan is repaid and
+    invested: as the option that borrows this amount, or by the rule for an
+    amount that no option borrows.
     """
+    cash_out = _cashout_for_ltv(cfg, ltv)
     return ScenarioOverlay(
         label=label,
-        cash_out=_cashout_for_ltv(cfg, ltv),
+        cash_out=cash_out,
         mortgage_rate=cfg.get('property', {}).get('mortgage_rate', 0.05),
         ltv=ltv,
-        refinance_amortization_years=refinance_amortization_fallback(cfg),
+        **refinance_overlay(cfg, cash_out),
     )
 
 
@@ -639,6 +638,8 @@ def declared_refinance_candidates(cfg: Dict) -> List[Dict]:
         'cash_out': o['cash_out'],
         'ltv': o['ltv'],
         'source': 'declared',
+        # Issue #763: how this option is repaid and invested.
+        **{key: o[key] for key in ('amortization_years', 'advance') if key in o},
     } for o in discover_anchors(cfg)['refinance']]
 
 
@@ -662,8 +663,9 @@ def refinance_candidates(cfg: Dict, ltv_steps: List[float] = None) -> List[Dict]
     guesses ranked against each other and concluded the better guess was optimal.
     So now the household's declaration ANNOTATES the full sweep instead of
     truncating it: the whole ``DEFAULT_LTV_LADDER`` is explored, each declared
-    option MARKS the rung it coincides with (or is INSERTED in situ when it falls
-    between rungs), and every row is flagged so ``_print_refinance_basis`` can put
+    option MARKS the rung it coincides with (or is INSERTED in situ otherwise,
+    see ``_declared_over_ladder``), and every row is flagged so
+    ``_print_refinance_basis`` can put
     a ``★`` beside the household's own options. The declaration then shows both
     "how do my options compare to each other" AND "where do they sit on the whole
     curve" -- including whether a rung they did NOT declare beats both.
@@ -684,10 +686,9 @@ def refinance_candidates(cfg: Dict, ltv_steps: List[float] = None) -> List[Dict]
     if ltv_steps is None and declared:
         # DP#33 (#853): union the declared options OVER the full ladder rather
         # than replacing it.
-        from scenario_discovery import annotate_declared_over_sweep
-        swept = [_ladder_candidate(cfg, ltv) for ltv in DEFAULT_LTV_LADDER]
-        return annotate_declared_over_sweep(swept, declared_refinance_candidates(cfg),
-                                            key='ltv')
+        return _declared_over_ladder(
+            [_ladder_candidate(cfg, ltv) for ltv in DEFAULT_LTV_LADDER],
+            declared_refinance_candidates(cfg))
 
     if ltv_steps is None:
         ltv_steps = DEFAULT_LTV_LADDER
@@ -696,6 +697,35 @@ def refinance_candidates(cfg: Dict, ltv_steps: List[float] = None) -> List[Dict]
     # subscript them unconditionally -- here they are all the "not declared"
     # value, never absent.
     return [_ladder_candidate(cfg, ltv, annotated=False) for ltv in ltv_steps]
+
+
+def _declared_over_ladder(ladder: List[Dict], declared: List[Dict]) -> List[Dict]:
+    """The ladder with the declared options marked on it (#853), each priced as
+    declared (#763).
+
+    An option marks a rung when it borrows the same amount, to the dollar, and
+    the rung then takes the option's amount and values. Any other option gets its
+    own row: one between two rungs, one a few dollars off a rung, or a second one
+    for the same amount on other terms.
+    """
+    from scenario_discovery import _annotation_fields, annotate_declared_over_sweep
+    rungs = {round(rung['ltv'], 4): rung for rung in ladder}
+    marks, others = {}, []
+    for option in declared:
+        level = round(option['ltv'], 4)
+        if (level in rungs and abs(rungs[level]['cash_out'] - option['cash_out']) < 0.5
+                and (level not in marks or same_terms(marks[level], option))):
+            marks[level] = option
+        else:
+            others.append({**option, **_annotation_fields(True, option['id'],
+                                                          option['label'])})
+    rows = annotate_declared_over_sweep(ladder, list(marks.values()), key='ltv')
+    for row in rows:
+        if row['declared']:
+            option = marks[round(row['ltv'], 4)]
+            row.update({key: option[key] for key in
+                        ('cash_out', 'amortization_years', 'advance') if key in option})
+    return sorted(rows + others, key=lambda row: row['ltv'])
 
 
 def _ladder_candidate(cfg: Dict, ltv: float, annotated: bool = True) -> Dict:
@@ -732,7 +762,7 @@ def _candidate_overlay(cfg: Dict, candidate: Dict) -> ScenarioOverlay:
         cash_out=candidate['cash_out'],
         mortgage_rate=cfg.get('property', {}).get('mortgage_rate', 0.05),
         ltv=candidate['ltv'],
-        refinance_amortization_years=refinance_amortization_fallback(cfg),
+        **refinance_overlay(cfg, candidate['cash_out'], candidate),
     )
 
 
@@ -816,6 +846,7 @@ def _sweep_ltv(cfg: Dict, input_path: str = "input.json",
         ltv_results = outcome
         # Add LTV info to each result
         for r in ltv_results:
+            r.update(refinance_row(cfg, overlay))
             r['ltv'] = candidate['ltv']
             r['cashout'] = overlay.cash_out
             # issue #846: every row records WHICH candidate produced it and
@@ -1043,6 +1074,7 @@ def _sweep_income_scenario(cfg: Dict, input_path: str = "input.json",
             # and labelled the max-refinance winner "No Refinance".
             r['cash_out'] = overlay.cash_out
             r['ltv'] = ltv_max
+            r.update(refinance_row(cfg, overlay))
         all_results.extend(results)
 
     all_results.sort(key=lambda r: ranking_key(r, r.get('net_benefit', 0)), reverse=True)
@@ -3392,6 +3424,8 @@ def main():
         key=lambda r: ranking_key(r, r.get('objective_score', r.get('net_benefit', 0))),
         reverse=True)
     _print_headline_basis(cfg, ltv_max)
+    for note in results_sorted[0].get("refinance_notes", []) if results_sorted else ():
+        print(f"  {note}")
     if n_income_scenarios > 1:
         print(f"  ({n_income_scenarios} income scenarios from decisions.income[] — see "
               f"RECOMMENDATION BY INCOME SCENARIO below)")

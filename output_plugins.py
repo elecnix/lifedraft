@@ -30,6 +30,7 @@ from html import escape
 from typing import Dict, List, Optional, Any, Tuple
 
 import model_fidelity
+from refinance_terms import undeclared_levels_note
 from report_fields import Fields
 
 
@@ -105,6 +106,12 @@ def _md_escape(text: str) -> str:
 def md_text(value: Any) -> str:
     """``value`` on one line, as it was typed, for Markdown."""
     return _md_escape(_one_line(value).strip())
+
+
+def _refinance_notes(results: List[Dict]) -> List[str]:
+    """How the first-ranked plan's refinance is repaid and invested, in sentences
+    (#763). They can quote an option's label, so escape them."""
+    return results[0].get('refinance_notes', []) if results else []
 
 
 def _md_caveat(line: str) -> str:
@@ -1088,6 +1095,7 @@ class TextReport(OutputReport):
 
         # Top results
         lines.append(f"\n  📈 Top {min(15, len(results))} scenarios:")
+        lines.extend(f"     {note}" for note in _refinance_notes(results))
         hdr = f"  {'#':<3} {'Scenario':<45} {'Loan-to-Value':>14} {'Net Benefit':>13} {'Liquid NW':>12} {'Assets':>11} {'Debt':>11}"
         lines.append(hdr)
         lines.append(f"  {'-' * 110}")
@@ -1453,6 +1461,7 @@ class HtmlReport(OutputReport):
 
   <div class="card">
     <h2>📈 Top {min(15, len(results))} Scenarios</h2>
+    {''.join(f'<p>{html_text(note)}</p>' for note in _refinance_notes(results))}
     <table>
       <thead>
         <tr><th>#</th><th>Scenario</th><th>Loan-to-Value</th><th>Net Benefit</th><th>Liquid NW</th><th>Assets</th><th>Debt</th><th>Decumulation</th></tr>
@@ -1677,12 +1686,13 @@ class HtmlReport(OutputReport):
         )
 
         engine = StrategyEngine(strategy)
-        # Issue #792: honour a declared deductible-vs-registered advance
-        # split in the sources-&-uses display, the same way the simulation
-        # does (None = today's registered-first internal optimization). Read
-        # off the property dict input_contract mapped the contract lever into.
-        declared_non_reg = self.base_cfg.get('property', {}).get(
-            'refinance_advance_deductible_non_reg')
+        # Issues #792/#763: split the money as the ranked plan did. A plan that
+        # borrows nothing has no split of its own, so what it draws from the
+        # line follows the property's.
+        declared_non_reg = (
+            result.mapping('refinance_advance').raw() if result.has('refinance_advance')
+            else self.base_cfg.get('property', {})
+        ).get('refinance_advance_deductible_non_reg')
         initial_alloc = engine.fill_room(
             total_cash, state,
             deductible_non_reg_first=declared_non_reg,
@@ -1938,17 +1948,21 @@ class HtmlReport(OutputReport):
         from scenario_overlay import (
             build_overlay_config,
             ScenarioOverlay,
-            refinance_amortization_fallback,
         )
+        from refinance_terms import refinance_overlay
         from simulation_config import SimulationConfig
         from countries.canada.rate_model import build_rate_path
 
         # Build overlay from best result
         # DP#18: Only set income if explicitly provided; None means no change from base
-        # Issue #655: best_result['ltv'] is a swept exploration level, not a
-        # specific declared refinance option -- same DP#13 placeholder
-        # fallback as optimize.py's _scenario_overlay.
         result = Fields(best_result, report=report, where='#1 scenario')
+        # Issue #763: the loan as the row was priced. A row built without these
+        # fields is priced by its amount, as the optimizer does.
+        if result.has('refinance_advance'):
+            loan = {'refinance_amortization_years': result.num('refinance_amortization_years'),
+                    'refinance_advance': dict(result.mapping('refinance_advance').raw())}
+        else:
+            loan = refinance_overlay(self.base_cfg, result.num('cash_out'))
         overlay = ScenarioOverlay(
             label="Cash Flow Analysis",
             cash_out=result.num('cash_out'),
@@ -1969,7 +1983,7 @@ class HtmlReport(OutputReport):
                 'overlay itself uses (#655, DP#13)')),
             use_readvanceable=result.flag('readvanceable_mortgage'),
             deduct_later=result.flag('deduct_later'),
-            refinance_amortization_years=refinance_amortization_fallback(self.base_cfg),
+            **loan,
         )
 
         cfg = build_overlay_config(self.base_cfg, overlay)
@@ -2483,6 +2497,9 @@ class MarkdownReport(OutputReport):
         top = results[:15]
         parts.append(f"## Top {min(15, len(results))} Scenarios")
         parts.append("")
+        for note in _refinance_notes(results):
+            parts.append(md_text(note))
+            parts.append("")
         scenario_rows = []
         for i, r in enumerate(top):
             # Issue #483: every cell is read loudly -- a bare absent
@@ -2826,6 +2843,7 @@ def _print_refinance_basis(results: List[Dict]) -> None:
         print(f"      can still win, and you will see it. ★ = your declared option:")
         for label in marked:
             print(f"        ★ {label}")
+        _print_undeclared_levels(results)
         return
 
     if declared_count > 0:
@@ -2842,6 +2860,13 @@ def _print_refinance_basis(results: List[Dict]) -> None:
     print(f"\n  ℹ️  BASIS: a generic LTV ladder authored by this tool — you declared no")
     print(f"      decisions.mortgage.refinance_options, so there is nothing to rank against it.")
     print(f"      Declare them to have this table sweep YOUR options instead (#846).")
+    _print_undeclared_levels(results)
+
+
+def _print_undeclared_levels(results: List[Dict]) -> None:
+    note = undeclared_levels_note(results)
+    if note is not None:
+        print(f"      {note}")
 
 
 def structure_deductibility_caveat_lines() -> List[str]:
@@ -2927,9 +2952,11 @@ def _print_ltv_exploration(results: List[Dict]) -> None:
     report = 'LTV exploration report'
     viewed = [Fields(r, report=report, where=f'results[{i}]')
               for i, r in enumerate(results)]
-    ltvs = sorted({f.num('ltv') for f in viewed})
-    for ltv in ltvs:
-        ltv_pairs = [(r, f) for r, f in zip(results, viewed) if f.num('ltv') == ltv]
+    # One line per candidate: two options can borrow the same amount (#763).
+    levels = {}
+    for r, f in zip(results, viewed):
+        levels.setdefault((f.num('ltv'), r.get('refinance_id')), []).append((r, f))
+    for (ltv, _candidate), ltv_pairs in sorted(levels.items(), key=lambda level: level[0][0]):
         ltv_rows = [r for r, _f in ltv_pairs]
         best, bf = max(ltv_pairs, key=lambda t: t[1].num('net_benefit'))
         cash = bf.num('cashout')

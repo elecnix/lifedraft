@@ -345,13 +345,12 @@ from contract_schema import validate_contract  # noqa: E402
 
 def _example_doc_with_lag(months: int, parking_rate: float) -> dict:
     """Load the shipped example, trim to the two-generation sub-family the
-    adapter can map, and declare a deployment lag + parking_rate on a
-    refinance option with a cash_out (the refi_50k option -- the one whose
-    advance is actually lagged). Fabricated values, DP#15.
+    adapter can map, and declare a deployment lag + parking_rate on every
+    refinance option with a cash_out, so that the property carries them too
+    (#763). Fabricated values, DP#15.
 
     Strips any deployment_schedule_years the shipped example carries on
-    refi_100k (#74) so the cross-option ambiguity guard does not fire when
-    this helper adds a lag -- the #137 test suite exercises lag-only contracts."""
+    refi_100k (#74): one option can't declare both."""
     doc = _two_generation_subset(_load_example())
     refi = copy.deepcopy(doc["decisions"]["mortgage"]["refinance_options"])
     for opt in refi:
@@ -360,7 +359,6 @@ def _example_doc_with_lag(months: int, parking_rate: float) -> dict:
         if opt.get("cash_out", 0) > 0:
             opt["deployment_lag_months"] = months
             opt["parking_rate"] = parking_rate
-            break
     doc["decisions"]["mortgage"]["refinance_options"] = refi
     return doc
 
@@ -426,113 +424,24 @@ class DeploymentLagContractMappingTest(unittest.TestCase):
         self.assertNotIn("deployment_lag_parking_rate", no_lag_rt["property"])
 
 
-# ============================================================================
-# Finding #4: multi-option bleed -- the lag is a single scalar from the FIRST
-# option that declares one, applied across a continuous-cash_out sweep. Two
-# options with different lags pin the documented first-option-wins behaviour
-# and the model_fidelity disclosure that fires when the bleed is present.
-# ============================================================================
-
 import model_fidelity  # noqa: E402
 
 
-def _two_lag_options_doc(first_months: int, second_months: int) -> dict:
-    """A contract with TWO cash-out refinance options each declaring a
-    deployment lag, so the single-scalar carry cannot represent both. The
-    FIRST declaring option's lag is the one carried (first-option-wins, the
-    same shape refinance_amortization_years uses). Fabricated, DP#15.
+class DeploymentLagPerOptionTest(unittest.TestCase):
+    """Issue #763: each option keeps its own lag, and the property has none when
+    the options with a cash-out differ. The carry is linear for all of them."""
 
-    Strips any deployment_schedule_years the shipped example carries on
-    refi_100k (#74) so the cross-option ambiguity guard does not fire."""
-    doc = _two_generation_subset(_load_example())
-    refi = copy.deepcopy(doc["decisions"]["mortgage"]["refinance_options"])
-    for opt in refi:
-        opt.pop("deployment_schedule_years", None)
-    # Ensure at least two CASH-OUT options (the lag applies to cash-out advances
-    # only; the no_refi baseline with cash_out 0 carries no lag cost).
-    cash_out_opts = [o for o in refi if o.get("cash_out", 0) > 0]
-    if not cash_out_opts:
-        refi.append({"id": "refi_extra", "label": "extra cash-out",
-                     "cash_out": 50_000,
-                     "amortization_years": 25})
-    if len(cash_out_opts) < 2:
-        refi.append({"id": "refi_extra2", "label": "second cash-out",
-                     "cash_out": 100_000,
-                     "amortization_years": 25})
-    cash_out_opts = [o for o in refi if o.get("cash_out", 0) > 0]
-    cash_out_opts[0]["deployment_lag_months"] = first_months
-    cash_out_opts[0]["parking_rate"] = 0.0
-    cash_out_opts[1]["deployment_lag_months"] = second_months
-    cash_out_opts[1]["parking_rate"] = 0.0
-    doc["decisions"]["mortgage"]["refinance_options"] = refi
-    return doc
-
-
-class DeploymentLagMultiOptionBleedTest(unittest.TestCase):
-    """Finding #4: the lag is a single scalar from the first declaring option,
-    applied across the refinance sweep (a continuous cash_out). Two options
-    with different lags pin the documented first-option-wins behaviour."""
-
-    def test_first_declaring_option_wins(self):
-        """The carried lag is the FIRST option (in declaration order) that
-        declares a deployment_lag_months -- a later option's different lag is
-        not distinguishable through the single scalar and is dropped (the
-        same real, separate follow-up work refinance_amortization_years
-        already notes)."""
-        doc = _two_lag_options_doc(first_months=3, second_months=9)
+    def test_each_option_keeps_its_own_lag(self):
+        doc = _example_doc_with_lag(months=3, parking_rate=0.0)
+        later = [o for o in doc["decisions"]["mortgage"]["refinance_options"]
+                 if o["cash_out"] > 0][1]
+        later["deployment_lag_months"] = 9
         validate_contract(doc)
         legacy = ic.to_internal_config(doc)
-        self.assertEqual(legacy["property"]["deployment_lag_months"], 3)
-        self.assertIn("deployment_lag_declared_cash_out", legacy["property"])
-
-    def test_multi_option_bleed_caveat_is_active(self):
-        """model_fidelity discloses the bleed (Direction.UNKNOWN, issue #137):
-        with two refinance options the single lag scalar is applied across a
-        sweep that explores a cash_out the declaring option never stated it
-        for, so the carry is an approximation. The caveat fires for this run."""
-        doc = _two_lag_options_doc(first_months=3, second_months=9)
-        legacy = ic.to_internal_config(doc)
-        active = {a.id for a in model_fidelity.active_approximations(legacy)}
-        self.assertIn("deployment_lag_multi_option_bleed", active)
-
-    def test_single_option_no_bleed_caveat_when_booked_matches_declared(self):
-        """When there is only ONE cash-out refinance option and the booked
-        cash_out IS the declaring option's cash_out, the bleed does not bite
-        -- the lag is priced on exactly the lump the option stated it for."""
-        doc = _example_doc_with_lag(months=4, parking_rate=0.0)
-        # Ensure only ONE cash-out option (the shipped example now carries a
-        # second cash-out option, refi_100k, for the #74 schedule illustration;
-        # strip it so this test exercises a single-cash-out-option contract).
-        refi = doc["decisions"]["mortgage"]["refinance_options"]
-        cash_out_opts = [o for o in refi if o.get("cash_out", 0) > 0]
-        for opt in cash_out_opts[1:]:
-            opt["cash_out"] = 0
-        legacy = ic.to_internal_config(doc)
-        declared = legacy["property"]["deployment_lag_declared_cash_out"]
-        # Book exactly the declaring option's cash_out so the two match, and
-        # there is only one cash-out option (the example's no_refi has cash_out
-        # 0, which carries no lag cost and is not counted as a cash-out option).
-        legacy["property"]["cash_out"] = declared
-        legacy["property"]["deployment_lag_declared_cash_out"] = declared
-        refi = legacy.get("scenarios", {}).get("refinance", [])
-        cash_out_opts = [o for o in refi if o.get("cash_out", 0) > 0]
-        self.assertLess(len(cash_out_opts), 2)
-        active = {a.id for a in model_fidelity.active_approximations(legacy)}
-        self.assertNotIn("deployment_lag_multi_option_bleed", active)
-
-    def test_bleed_caveat_fires_when_booked_differs_from_declared(self):
-        """The declaring option's cash_out differs from the booked cash_out
-        (the base config books cash_out 0 while the option declares a lag on a
-        $50k advance) -- the lag is priced on a lump the option never stated
-        it for, so the bleed caveat fires even with a single cash-out option."""
-        doc = _example_doc_with_lag(months=4, parking_rate=0.0)
-        legacy = ic.to_internal_config(doc)
-        # Base config: cash_out 0 (no refinance booked) != declaring 50_000.
-        self.assertNotEqual(
-            legacy["property"].get("cash_out", 0),
-            legacy["property"]["deployment_lag_declared_cash_out"])
-        active = {a.id for a in model_fidelity.active_approximations(legacy)}
-        self.assertIn("deployment_lag_multi_option_bleed", active)
+        self.assertNotIn("deployment_lag_months", legacy["property"])
+        self.assertEqual(
+            [o["advance"].get("deployment_lag_months")
+             for o in legacy["scenarios"]["refinance"]], [None, 3, 9])
 
     def test_linear_carry_caveat_fires_when_lag_declared(self):
         """Finding #5: the linear (non-compounded) carry window is disclosed
@@ -545,7 +454,7 @@ class DeploymentLagMultiOptionBleedTest(unittest.TestCase):
         self.assertIn("deployment_lag_carry_is_linear", active)
 
     def test_no_caveats_when_no_lag_declared(self):
-        """A household that declares no lag carries neither caveat -- the
+        """A household that declares no lag carries no caveat -- the
         no-lag path is byte-identical and has no approximation to disclose."""
         doc = _two_generation_subset(_load_example())
         for opt in doc["decisions"]["mortgage"]["refinance_options"]:
@@ -553,43 +462,26 @@ class DeploymentLagMultiOptionBleedTest(unittest.TestCase):
             opt.pop("parking_rate", None)
         legacy = ic.to_internal_config(doc)
         active = {a.id for a in model_fidelity.active_approximations(legacy)}
-        self.assertNotIn("deployment_lag_multi_option_bleed", active)
         self.assertNotIn("deployment_lag_carry_is_linear", active)
 
 
 class DeploymentLagPredicateTest(unittest.TestCase):
-    """Unit tests of the model_fidelity predicate functions (DP#11: a unit test
-    of a pure predicate calling that predicate directly is correct). Covers
-    the defensive branches an end-to-end run through the contract path never
-    reaches (a non-dict cfg, a lag declared on an in-memory config with no
-    scenarios block, and a lag with no carried declared_cash_out)."""
+    """Unit tests of the model_fidelity predicate (DP#11: a unit test of a pure
+    predicate calling that predicate directly is correct). Covers the configs that
+    the contract path never produces."""
 
     def test_non_dict_cfg_carries_no_lag_caveat(self):
         ctx = model_fidelity.FidelityContext(cfg=None)
         self.assertFalse(model_fidelity._deployment_lag_declared(ctx))
-        self.assertFalse(model_fidelity._deployment_lag_multi_option_bleed(ctx))
 
     def test_non_dict_property_carries_no_lag_caveat(self):
         ctx = model_fidelity.FidelityContext(cfg={'property': 'not-a-dict'})
         self.assertFalse(model_fidelity._deployment_lag_declared(ctx))
 
-    def test_no_refinance_list_fires_when_booked_differs(self):
-        """An in-memory config with a declared lag + declared_cash_out but no
-        scenarios block: the booked cash_out (0) differs from the declaring
-        option's (50k), so the bleed bites (covers the empty-refinance-list
-        branch)."""
-        ctx = model_fidelity.FidelityContext(cfg={
-            'property': {'deployment_lag_months': 6,
-                         'deployment_lag_declared_cash_out': 50_000}})
-        self.assertTrue(model_fidelity._deployment_lag_multi_option_bleed(ctx))
-
-    def test_declared_cash_out_absent_discloses_fail_open(self):
-        """An in-memory config that set the lag directly on property without
-        the contract path carries no deployment_lag_declared_cash_out -- DP#32
-        fail open: disclose rather than silently exonerate."""
+    def test_a_lag_set_on_the_property_alone_is_declared(self):
         ctx = model_fidelity.FidelityContext(cfg={
             'property': {'deployment_lag_months': 6}})
-        self.assertTrue(model_fidelity._deployment_lag_multi_option_bleed(ctx))
+        self.assertTrue(model_fidelity._deployment_lag_declared(ctx))
 
 
 if __name__ == "__main__":

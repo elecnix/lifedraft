@@ -536,12 +536,6 @@ _CODE_ANCHORS = {
     # site that records the disclosure; delete it and the caveat can never fire.
     'mer_mixed_pot_zero_fee_unmodeled': (
         'contract_accounts.py', 'mer_mixed_pot.append('),
-    # Issue #137 (finding #4): the multi-option bleed -- the lag is a single
-    # scalar from the first declaring option, applied across a continuous
-    # cash_out sweep. Anchored to the scalar-carry site; delete it and the
-    # bleed (and the caveat) cannot arise.
-    'deployment_lag_multi_option_bleed': (
-        'contract_decisions.py', 'lag_option = next('),
     # Issue #137 (finding #5): the linear (non-compounded) carry window.
     # Anchored to the pure seam's linear formula; delete it and the linear
     # approximation (and the caveat) cannot arise.

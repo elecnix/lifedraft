@@ -616,6 +616,11 @@ much of the advance is routed into a deductible non-registered account first
 is deployed into income-producing non-reg; money put into RRSP/TFSA is
 non-deductible forever, s.18(11)).
 
+Each candidate is priced with its own term and split. The optimizer also tries
+amounts that no candidate borrows. Those are repaid over the term that all your
+candidates with a `cash_out` share, or over an assumed 25 years when the terms
+differ, and the report says which.
+
 This is the **complete** `ex4.json` — Example 3's contract with a second
 `refinance_options` candidate and a non-registered account (for the
 deductible split to land in) added, and every required field still present.

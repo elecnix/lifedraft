@@ -806,7 +806,10 @@ def _convert_refinance_scenarios(refinance_scenarios, cfg) -> List[dict]:
             'id': scenario.get('id', 'unknown'),
             'label': scenario.get('label', 'Refinance scenario'),
             'cash_out': cash_out,
-            'ltv': ltv
+            'ltv': ltv,
+            # Issue #763: the option's own values, for refinance_terms.
+            **{key: scenario[key] for key in ('amortization_years', 'advance')
+               if key in scenario},
         })
     return result
 

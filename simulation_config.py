@@ -255,14 +255,16 @@ class SimulationConfig:
     # (DP#32). A refinance is a new loan; apply_ltv_overlay/apply_overlay
     # refuse to book a cash-out when this is None (and no explicit override
     # is supplied) rather than silently inheriting the incumbent mortgage's
-    # remaining amortization_years. Sourced from
-    # decisions.mortgage.refinance_options[].amortization_years when a
-    # contract declares one.
+    # remaining amortization_years. A contract's options each keep their own
+    # term (#763): this is the one they all share, for an amount none of them
+    # borrows. The same holds for the split, lag and schedule below, which a
+    # scenario that takes an option replaces with that option's
+    # (refinance_terms.py).
     refinance_amortization_years: Optional[int] = None
 
     # Issue #792: the dollar amount of the refinance advance the household
     # DECLARES it will route into the DEDUCTIBLE non-reg account first, before
-    # filling registered room. Sourced from the first declared
+    # filling registered room. Sourced from
     # decisions.mortgage.refinance_options[].advance_split.deductible_non_reg.
     # None means "no declared split" -- the engine keeps today's internal
     # optimization (fill registered first, non-reg gets the remainder); this is
@@ -278,12 +280,8 @@ class SimulationConfig:
     # cost (the foregone investment return net of parking earnings over the lag
     # window -- NOT the debt's interest spread: the borrowed lump is already on
     # the mortgage and accrues interest there regardless of the lag). Sourced
-    # from the first declared
-    # decisions.mortgage.refinance_options[].deployment_lag_months (the
-    # household's stated deployment timing, applied across the refinance sweep
-    # -- the same single-scalar-from-the-declared-option shape
-    # refinance_amortization_years / refinance_advance_deductible_non_reg
-    # already use). 0 (the default, and the value when no option declares a
+    # from decisions.mortgage.refinance_options[].deployment_lag_months. 0 (the
+    # default, and the value when no option declares a
     # lag) means no lag -- year-0 deployment exactly as today, byte-identical
     # (DP#32: 0 is a value, not a fallback; the no-lag path is the pre-feature
     # behaviour, and a declared 0 round-trips to absent by design). The lag
@@ -317,20 +315,15 @@ class SimulationConfig:
     # of parking earnings (summed linearly over the window) is applied as a
     # year-0-equivalent reduction of the deployable principal (the SAME seam
     # deployment_lag_cost and transaction_cost_year0 use). Sourced from the
-    # first declared
-    # decisions.mortgage.refinance_options[].deployment_schedule_years (the
-    # household's stated deployment schedule, applied across the refinance
-    # sweep -- the same single-scalar-from-the-declared-option shape
-    # deployment_lag_months / refinance_amortization_years already use). 0
+    # decisions.mortgage.refinance_options[].deployment_schedule_years. 0
     # (the default, and the value when no option declares a schedule) or 1
     # means no staggering -- year-0 deployment exactly as today, byte-
     # identical (DP#32: 0/1 is a value, not a fallback; the no-schedule path
     # is the pre-feature behaviour, and a declared 0 or 1 round-trips to
     # absent by design). A deployment SCHEDULE (years) and a deployment LAG
-    # (months) are rival timings of the same money -- declaring both (on the
-    # same option OR across different options) is refused loudly at the
-    # contract mapping boundary (contract_decisions.map_mortgage_decisions,
-    # DP#32/DP#5). Consumed by FamilySimulation's
+    # (months) are rival timings of the same money -- declaring both on one
+    # option is refused loudly when the contract is loaded
+    # (refinance_terms.option_scenario, DP#32/DP#5). Consumed by FamilySimulation's
     # year-0 deployment (the cost reduces the deployable principal passed to
     # fill_room).
     deployment_schedule_years: int = 0

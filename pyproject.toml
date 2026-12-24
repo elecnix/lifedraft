@@ -94,7 +94,7 @@ py-modules = [
     "objective", "optimize",
     "optimizer", "output_paths", "output_plugins", "owned_accounts", "process_pool", "property_structure",
     "report_fields",
-    "provenance", "ranking",
+    "provenance", "ranking", "refinance_terms",
     "retirement_analysis", "return_model", "risk_allocation",
     "rrsp_ledger", "runway", "scenario_discovery",
     "scenario_overlay",

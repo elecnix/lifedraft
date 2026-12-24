@@ -91,7 +91,7 @@
         "cash_out": { "$ref": "#/$defs/money",
           "description": "Issue #497: the advance this option takes against the property. It is the ONLY quantity a refinance option declares: the option's loan-to-value is derived from it and the balance sheet, (secured mortgage balance + cash_out) / principal residence value, so it cannot disagree with the liabilities and properties the document declares. A per-option ltv field used to be accepted here and never read." },
         "amortization_years": { "type": "number", "exclusiveMinimum": 0,
-          "description": "Issue #655: a cash-out refinance is a NEW LOAN re-amortized over its own term -- not the incumbent mortgage's remaining amortization. Required so the engine never has to silently inherit the incumbent's schedule (DP#32)." },
+          "description": "Issue #655: a cash-out refinance is a NEW LOAN re-amortized over its own term -- not the incumbent mortgage's remaining amortization. Required so the engine never has to silently inherit the incumbent's schedule (DP#32). Issue #763: an amount that no option borrows is repaid over the term that all the options with a cash_out share, or over an assumed 25 years when they differ." },
         "advance_split": {
           "type": "object",
           "additionalProperties": false,
@@ -100,7 +100,7 @@
             "deductible_non_reg": { "$ref": "#/$defs/money",
               "description": "Issue #792: of THIS option's cash_out advance, the dollar amount the household declares it will route into the DEDUCTIBLE non-registered account first (ITA s.20(1)(c) interest tracing is established only when the borrowed money is deployed into income-producing non-reg at the refinance -- borrowed money put into RRSP/TFSA is non-deductible forever, s.18(11)). When present, the year-0 lump-sum waterfall fronts this amount into non-reg before filling registered room; registered is then backfilled from ongoing income. Absent means the engine keeps today's internal optimization (fill registered first, non-reg gets the remainder). A declared 0 is a real choice (route nothing to deductible non-reg), distinct from absence -- both are honoured." }
           },
-          "description": "Issue #792: a declared split of the refinance advance between the DEDUCTIBLE non-reg account and registered accounts. Optional; absent = the engine optimizes the split internally (today's behaviour)."
+          "description": "Issue #792: a declared split of the refinance advance between the DEDUCTIBLE non-reg account and registered accounts. Optional; absent = the engine optimizes the split internally (today's behaviour). Issue #763: a split, a lag or a schedule applies to its own option. It also applies to an amount that no option borrows when all the options with a cash_out declare the same one. An option with a cash_out of 0 that declares one is refused."
         },
         "deployment_lag_months": {
           "type": "integer",
