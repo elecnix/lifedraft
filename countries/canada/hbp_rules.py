@@ -63,7 +63,7 @@ def repayment_start_delay_for_year(withdrawal_year: int) -> int:
 
     DP#20: year-versioned data. Withdrawals in 2022-2025 receive the
     temporary 5-year relief (delay of 4); all other years use the
-    standard 3rd-year start (delay of 2).
+    standard 2nd-year start (delay of 1).
 
     Source: Budget 2024 temporary HBP repayment relief; ITA s.146.01.
     """
