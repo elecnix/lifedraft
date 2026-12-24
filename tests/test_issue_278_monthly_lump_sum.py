@@ -285,6 +285,7 @@ def test_only_the_non_registered_part_of_the_lump_is_deductible(declared, non_re
                   savings_rate=0.0, refinance_advance_deductible_non_reg=declared)
     monthly, yearly = _run('monthly', **kwargs), _run('yearly', **kwargs)
     whole = _run('monthly', **(kwargs | {'tfsa_room': 0.0}))
+    assert whole[0].margin_deductible_interest > 0, "non-vacuity"
     assert monthly[0].contributions['non_reg'] == pytest.approx(non_reg)
     assert monthly[0].margin_deductible_interest == pytest.approx(
         yearly[0].margin_deductible_interest)

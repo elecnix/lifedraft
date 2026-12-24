@@ -2524,9 +2524,10 @@ class FamilySimulation:
         # charging the borrowing rate would double-count the debt cost the
         # mortgage already pays. The investment_return is the portfolio's
         # year-0 return -- the same return model the deployed lump compounds at
-        # (monthly mode compounds that annual return monthly; a config with per-account return overrides still uses
-        # the global year-0 return here, the same single-scalar limitation the
-        # lag itself carries -- the lump splits across pots via fill_room). The
+        # (monthly mode compounds that annual return monthly; a config with
+        # per-account return overrides still uses the global year-0 return
+        # here, the same single-scalar limitation the lag itself carries --
+        # the lump splits across pots via fill_room). The
         # lag applies to the cash_out advance only (a margin draw is a separate
         # facility deployed same-day); a no-refinance scenario (cash_out 0)
         # carries no cost. The full borrowed lump stays on the debt side and the
