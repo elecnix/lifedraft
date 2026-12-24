@@ -2532,9 +2532,9 @@ class FamilySimulation:
         # (a config with per-account return overrides still uses the global
         # year-0 return here, the same single-scalar limitation the lag itself
         # carries -- the lump splits across pots via fill_room). The
-        # lag applies to the part lent by the mortgage only (a line's draw is
-        # deployed the same day, #726); a mortgage that lends nothing new
-        # carries no cost. The full borrowed lump stays on the debt side and the
+        # lag applies to the whole refinance, whether the mortgage or the line
+        # lends it (#726). A separate draw from the room left is deployed the
+        # same day, and a household with no refinance carries no cost. The full borrowed lump stays on the debt side and the
         # year-0 purpose tracing is untouched (borrowing_purpose still traces the
         # full borrowed lump). 0.0 when no lag is declared -- byte-for-byte the
         # pre-feature path (golden no-op, DP#32). A negative carry (parking >
@@ -2543,7 +2543,7 @@ class FamilySimulation:
         # cannot inflate invested principal above what was actually borrowed.
         from deployment_lag import deployment_lag_cost as _deployment_lag_cost
         self.deployment_lag_cost = _deployment_lag_cost(
-            lump=config.cash_out,
+            lump=config.cash_out + config.refinance_line_draw,
             months=config.deployment_lag_months,
             investment_return=self.return_model.return_for_year(0),
             parking_rate=config.deployment_lag_parking_rate,
@@ -2565,8 +2565,9 @@ class FamilySimulation:
         # already pays -- the same reasoning deployment_lag_cost uses. The
         # return_rate is the portfolio's year-0 return (the same return model
         # the deployed lump compounds at). The schedule applies to the cash_out
-        # part lent by the mortgage only (a line's draw is deployed the same day,
-        # #726); a mortgage that lends nothing new carries no cost. The full
+        # whole refinance, whether the mortgage or the line lends it (#726). A
+        # separate draw from the room left is deployed the same day, and a
+        # household with no refinance carries no cost. The full
         # borrowed lump stays on the debt side and the year-0 purpose tracing
         # is untouched. 0.0 when no schedule is declared -- byte-for-byte the
         # pre-feature path (golden no-op, DP#32). A negative cost (parking >
@@ -2578,7 +2579,7 @@ class FamilySimulation:
         # ever computed.
         from deployment_schedule import schedule_cost as _schedule_cost
         self.deployment_schedule_cost = _schedule_cost(
-            lump=config.cash_out,
+            lump=config.cash_out + config.refinance_line_draw,
             years=config.deployment_schedule_years,
             parking_rate=config.deployment_schedule_parking_rate,
             return_rate=self.return_model.return_for_year(0),
