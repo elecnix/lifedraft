@@ -316,7 +316,10 @@ class TestUnifiedConfigPath(unittest.TestCase):
         s = STRATEGY_RRSP_MAX
         alloc = dict(rrsp_pct=s.rrsp_pct, spousal_rrsp_pct=s.spousal_rrsp_pct,
                      tfsa_pct=s.tfsa_pct, fhsa_pct=getattr(s, 'fhsa_pct', 0.0),
-                     resp_pct=s.resp_pct, non_reg_pct=s.non_reg_pct)
+                     resp_pct=s.resp_pct, non_reg_pct=s.non_reg_pct,
+                     child_tfsa_pct=s.child_tfsa_pct, child_fhsa_pct=s.child_fhsa_pct,
+                     child_rrsp_pct=s.child_rrsp_pct,
+                     child_non_reg_pct=s.child_non_reg_pct)
         sim_overlay = ScenarioOverlay(
             label="LTV 80%", cash_out=_cashout_for_ltv(cfg, self.LTV),
             mortgage_rate=cfg['property']['mortgage_rate'], ltv=self.LTV,

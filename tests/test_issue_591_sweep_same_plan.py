@@ -35,11 +35,15 @@ DECLARED_RATE = 0.05
 FIRST_STRATEGY = {
     "id": "first", "label": "First", "rrsp_pct": 0.1, "spousal_rrsp_pct": 0.0,
     "tfsa_pct": 0.1, "fhsa_pct": 0.0, "resp_pct": 0.0, "non_reg_pct": 0.8,
+    "child_tfsa_pct": 0.0, "child_fhsa_pct": 0.0, "child_rrsp_pct": 0.0,
+    "child_non_reg_pct": 0.0,
     "prioritize_readvanceable": False, "deduct_later": False,
 }
 CHOSEN_STRATEGY = {
     "id": "chosen", "label": "Chosen", "rrsp_pct": 0.7, "spousal_rrsp_pct": 0.1,
     "tfsa_pct": 0.2, "fhsa_pct": 0.0, "resp_pct": 0.0, "non_reg_pct": 0.0,
+    "child_tfsa_pct": 0.0, "child_fhsa_pct": 0.0, "child_rrsp_pct": 0.0,
+    "child_non_reg_pct": 0.0,
     "prioritize_readvanceable": False, "deduct_later": False,
 }
 

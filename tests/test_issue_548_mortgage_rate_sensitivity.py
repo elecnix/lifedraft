@@ -32,6 +32,15 @@ from simulate import (
 from scenario_overlay import ScenarioOverlay
 
 
+# Every share is stated, because a plan with a missing one is refused (#607).
+_PLAN = {
+    "id": "balanced", "label": "Balanced", "rrsp_pct": 0.35, "spousal_rrsp_pct": 0.10,
+    "tfsa_pct": 0.30, "fhsa_pct": 0.0, "resp_pct": 0.07, "non_reg_pct": 0.18,
+    "child_tfsa_pct": 0.0, "child_fhsa_pct": 0.0, "child_rrsp_pct": 0.0,
+    "child_non_reg_pct": 0.0,
+}
+
+
 def _fixture_cfg():
     """Minimal leveraged config: Smith Manoeuvre is viable, so the mortgage
     rate matters to net benefit."""
@@ -127,7 +136,7 @@ def test_sweep_returns_one_row_per_rate_with_swept_rate_recorded():
     cfg = _fixture_cfg()
     rates = [0.03, 0.05, 0.07]
     rows = mortgage_rate_sweep(
-        cfg, anchor_overlay=_sm_overlay(0.05), strategy_alloc={}, rate_range=rates
+        cfg, anchor_overlay=_sm_overlay(0.05), strategy_alloc=_PLAN, rate_range=rates
     )
     assert [r["mortgage_rate"] for r in rows] == rates
     # Each row carries the swept rate as its average-rate-over-term label key.
@@ -141,7 +150,7 @@ def test_net_benefit_monotonically_non_increasing_in_mortgage_rate():
     rows = mortgage_rate_sweep(
         cfg,
         anchor_overlay=_sm_overlay(0.05),
-        strategy_alloc={},
+        strategy_alloc=_PLAN,
         rate_range=[0.03, 0.05, 0.07, 0.09],
     )
     nets = [r["net_benefit"] for r in rows]
@@ -159,12 +168,12 @@ def test_break_even_rate_equates_swept_scenario_to_fixed_reference():
     cfg = _fixture_cfg()
     # Fixed reference: the same leveraged strategy locked at 5.5%.
     reference = mortgage_rate_sweep(
-        cfg, anchor_overlay=_sm_overlay(0.055), strategy_alloc={}, rate_range=[0.055]
+        cfg, anchor_overlay=_sm_overlay(0.055), strategy_alloc=_PLAN, rate_range=[0.055]
     )[0]
     be = break_even_mortgage_rate(
         cfg,
         anchor_overlay=_sm_overlay(0.05),
-        strategy_alloc={},
+        strategy_alloc=_PLAN,
         reference_net_benefit=reference["net_benefit"],
     )
     # The break-even rate against an identical scenario is its own rate (5.5%).
@@ -179,12 +188,12 @@ def test_break_even_rate_within_search_bounds():
     # rates — i.e. genuinely reachable within the range. Use the anchor's own
     # net benefit at 0.10 as the reference, so the crossing is at ~0.10.
     reference = mortgage_rate_sweep(
-        cfg, anchor_overlay=_sm_overlay(0.10), strategy_alloc={}, rate_range=[0.10]
+        cfg, anchor_overlay=_sm_overlay(0.10), strategy_alloc=_PLAN, rate_range=[0.10]
     )[0]["net_benefit"]
     be = break_even_mortgage_rate(
         cfg,
         anchor_overlay=_sm_overlay(0.05),
-        strategy_alloc={},
+        strategy_alloc=_PLAN,
         reference_net_benefit=reference,
         lo=0.0,
         hi=0.20,
@@ -208,7 +217,7 @@ def test_unreachable_reference_returns_none_without_raising():
     be = break_even_mortgage_rate(
         cfg,
         anchor_overlay=_sm_overlay(0.05),
-        strategy_alloc={},
+        strategy_alloc=_PLAN,
         reference_net_benefit=1e12,
         lo=0.0,
         hi=0.20,
@@ -226,12 +235,12 @@ def test_bisection_floor_never_evaluates_zero_rate():
     # Reference equal to the net benefit at a very low rate → search drives lo
     # toward the floor but must stay non-zero and finite.
     low_rate_net = mortgage_rate_sweep(
-        cfg, anchor_overlay=_sm_overlay(0.0001), strategy_alloc={}, rate_range=[0.0001]
+        cfg, anchor_overlay=_sm_overlay(0.0001), strategy_alloc=_PLAN, rate_range=[0.0001]
     )[0]["net_benefit"]
     be = break_even_mortgage_rate(
         cfg,
         anchor_overlay=_sm_overlay(0.05),
-        strategy_alloc={},
+        strategy_alloc=_PLAN,
         reference_net_benefit=low_rate_net,
         lo=0.0,
         hi=0.20,
@@ -267,7 +276,7 @@ def _result_row(label, net_benefit, **over):
             label=label, mortgage_rate=row["mortgage_rate"],
             use_readvanceable=row["use_readvanceable"],
             investment_return=row["investment_return"], ltv=row["ltv"]),
-        {"id": "balanced", "label": "Balanced"})
+        _PLAN)
     return row
 
 

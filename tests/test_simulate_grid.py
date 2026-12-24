@@ -329,6 +329,10 @@ class TestEvaluateOverlay:
             'fhsa_pct': 0.0,
             'resp_pct': 0.0,
             'non_reg_pct': 0.25,
+            'child_tfsa_pct': 0.0,
+            'child_fhsa_pct': 0.0,
+            'child_rrsp_pct': 0.0,
+            'child_non_reg_pct': 0.0,
         }
         result_custom = evaluate_overlay(real_cfg, overlay, strategy_alloc=custom_alloc)
 
