@@ -132,3 +132,69 @@ class ReadvanceableWithoutPropertyError(ValueError):
     ValueError so the direct FamilySimulation path still fails loud for callers
     that hand-build an impossible config.
     """
+
+
+def refuse_refinance_over_charge(*, cash_out: float, house_value: float,
+                                 mortgage: float, drawn: float, room: float,
+                                 secured_credit_limit: float,
+                                 charge_ltv_limit: float) -> None:
+    """Refuse a refinance when the charge can't secure everything the household
+    could then owe against its home (#657).
+
+    Args:
+        cash_out: what the refinance borrows on top of the mortgage.
+        house_value: 0 means there is no home, so nothing can be secured.
+        mortgage: the balance after the refinance.
+        drawn: what is already owed on the home-equity line. A refinance does
+            not repay it.
+        room: what the line can still advance after the refinance used its share.
+        secured_credit_limit: the whole limit of a line of credit the home also
+            secures, as when the document is loaded; 0 without one.
+        charge_ltv_limit: the charge, as a fraction of ``house_value``.
+
+    Raises:
+        ChargeLimitExceededError: they add up to more than the charge.
+    """
+    limit = charge_limit(house_value, charge_ltv_limit)
+    secured = mortgage + drawn + room + secured_credit_limit
+    if secured <= limit + _CHARGE_TOLERANCE:
+        return
+    against = (f"the ${limit:,.0f} charge limit ({charge_ltv_limit:.0%} of the "
+               f"${house_value:,.0f} house value)" if house_value > 0
+               else "nothing: there is no home to secure it")
+    raise ChargeLimitExceededError(
+        f"A ${cash_out:,.0f} cash-out brings the mortgage to ${mortgage:,.0f}. With "
+        f"${drawn:,.0f} drawn on the home-equity line, ${room:,.0f} it can still "
+        f"advance and a ${secured_credit_limit:,.0f} secured line of credit, that "
+        f"is ${secured:,.0f} of secured debt against {against}.")
+
+
+def highest_refinance_ltv(*, ltv_max: float, house_value: float, drawn: float,
+                          secured_credit_limit: float, charge_ltv_limit: float) -> float:
+    """The largest loan-to-value a refinance can reach without breaking
+    ``refuse_refinance_over_charge`` (#657): ``ltv_max``, or what the charge has
+    left once the other debts have their share of it, when that is less.
+
+    The line's room has no part in it, because a refinance uses that room first.
+    Without a home there is nothing to borrow against: 0.
+    """
+    if house_value <= 0:
+        return 0.0
+    left = charge_limit(house_value, charge_ltv_limit) - drawn - secured_credit_limit
+    if left >= house_value * ltv_max - _CHARGE_TOLERANCE:
+        # Compared in dollars: dividing back can land just under ``ltv_max``.
+        return ltv_max
+    return max(0.0, left / house_value)
+
+
+def cash_out_to_reach(ltv: float, *, house_value: float, mortgage: float) -> float:
+    """What a refinance to ``ltv`` borrows on top of ``mortgage``, never
+    negative. Less than a cent is rounding, not a loan: a ratio multiplied back
+    into dollars rarely gives the mortgage exactly."""
+    cash_out = house_value * ltv - mortgage
+    return cash_out if cash_out > _CHARGE_TOLERANCE else 0.0
+
+
+def format_ltv(ltv: float) -> str:
+    """80% or 79.2%: a decimal only when there is one to show."""
+    return f"{ltv:.0%}" if abs(ltv - round(ltv, 2)) < 0.0005 else f"{ltv:.1%}"

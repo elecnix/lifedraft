@@ -25,13 +25,15 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Dict, Optional
 
 from charge_limits import (
-    _CHARGE_TOLERANCE,
     ChargeLimitExceededError,
     MissingRefinanceAmortizationError,
     OSFI_B20_CHARGE_LTV_MAX,
-    charge_limit,
+    cash_out_to_reach,
+    highest_refinance_ltv,
+    refuse_refinance_over_charge,
 )
 from config_access import _dict_to_json, resolve_return_rate, set_return_rate
+from trajectory_invariants import InvariantBreachedError
 
 logger = logging.getLogger(__name__)
 
@@ -408,6 +410,42 @@ def refinance_amortization_fallback(cfg: dict,
     return declared if declared is not None else placeholder
 
 
+def refinance_refusal(error: Exception) -> Optional[str]:
+    """Why the household can't have this refinance, on one line. None when
+    ``error`` is anything else: a bug, which must stop the command instead of
+    reading as a loan that is not allowed.
+    """
+    if isinstance(error, InvariantBreachedError):
+        # Every other invariant is the engine's own bookkeeping.
+        refused = error.invariant_name == 'total_secured_debt_within_charge_limit'
+    else:
+        refused = isinstance(
+            error, (ChargeLimitExceededError, MissingRefinanceAmortizationError))
+    return ' '.join(str(error).split()) if refused else None
+
+
+def _other_claims_on_the_charge(prop: dict) -> dict:
+    """What a refinance shares the charge with, and the charge itself. Each key
+    is written only for a facility that exists, so a missing one is nothing owed
+    and nothing to draw (DP#32)."""
+    return {
+        'drawn': prop.get('heloc_opening_balance', 0.0),
+        'secured_credit_limit': (prop['credit_facility_limit']
+                                 if prop.get('credit_facility_secured') else 0.0),
+        'charge_ltv_limit': prop.get('charge_ltv_limit', OSFI_B20_CHARGE_LTV_MAX),
+    }
+
+
+def max_refinance_ltv(cfg: dict) -> float:
+    """The loan-to-value of this household's largest refinance: its ``ltv_max``,
+    or less when other debts already use part of the charge."""
+    prop = cfg.get('property', {})
+    return highest_refinance_ltv(
+        ltv_max=prop.get('ltv_max', OSFI_B20_CHARGE_LTV_MAX),
+        house_value=prop.get('house_value', 0),
+        **_other_claims_on_the_charge(prop))
+
+
 def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
     """DP#18/DP#24: Apply a ScenarioOverlay to a base config dict, returning a derived config.
 
@@ -509,22 +547,13 @@ def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
         orig_margin = cfg['property'].get('margin_available')
         if orig_margin is not None:
             cfg['property']['margin_available'] = max(0.0, orig_margin - cash_out)
-        margin_for_charge_check = cfg['property'].get('margin_available', 0.0)
-
-        charge_ltv_limit = cfg['property'].get('charge_ltv_limit', OSFI_B20_CHARGE_LTV_MAX)
-        limit = charge_limit(house_value, charge_ltv_limit)
-        new_mortgage_balance = orig_mortgage + cash_out
-        total_secured = new_mortgage_balance + margin_for_charge_check
-        if total_secured > limit + _CHARGE_TOLERANCE:
-            raise ChargeLimitExceededError(
-                f"apply_overlay({overlay.label!r}) books ${new_mortgage_balance:,.0f} "
-                f"mortgage + ${margin_for_charge_check:,.0f} HELOC room = "
-                f"${total_secured:,.0f} secured debt "
-                f"({total_secured / house_value:.0%} LTV, if house_value > 0) "
-                f"against a ${limit:,.0f} charge limit ({charge_ltv_limit:.0%} "
-                f"of ${house_value:,.0f} house value). Refused rather than "
-                f"simulated (#664)."
-            )
+        refuse_refinance_over_charge(
+            cash_out=cash_out,
+            house_value=house_value,
+            mortgage=orig_mortgage + cash_out,
+            room=cfg['property'].get('margin_available', 0.0),
+            **_other_claims_on_the_charge(cfg['property']),
+        )
 
     cfg['property']['mortgage_balance'] = orig_mortgage + cash_out
     cfg['property']['cash_out'] = cash_out
@@ -661,7 +690,8 @@ def apply_ltv_overlay(config: 'SimulationConfig', ltv: float,
         room) shrinks dollar-for-dollar by the cash-out booked here (floored
         at 0), because that room is drawn from the exact same charge the
         mortgage advance just consumed. The resulting total secured debt
-        (new mortgage balance + remaining margin_available) is asserted to
+        (new mortgage balance + the balance already drawn on the line + the
+        remaining margin_available + a secured line of credit, #657) must
         fit inside ``charge_limit(house_value, charge_ltv_limit)``
         (OSFI B-20: 80% LTV is the legal maximum for an uninsured combined
         loan plan) -- a target LTV (or a pre-existing declared facility) that
@@ -706,8 +736,9 @@ def apply_ltv_overlay(config: 'SimulationConfig', ltv: float,
     """
     if ltv <= 0:
         return config
-    cash_out = max(0, ltv * config.house_value - config.mortgage_balance)
-    if cash_out <= 0:
+    cash_out = cash_out_to_reach(ltv, house_value=config.house_value,
+                                 mortgage=config.mortgage_balance)
+    if cash_out == 0:
         return config
 
     amort = refinance_amortization_years
@@ -737,16 +768,14 @@ def apply_ltv_overlay(config: 'SimulationConfig', ltv: float,
                         amortization_years=amort,
                         ltv_max=ltv)
 
-    total_secured = overlaid.mortgage_balance + overlaid.margin_available
-    limit = charge_limit(overlaid.house_value, overlaid.charge_ltv_limit)
-    if total_secured > limit + _CHARGE_TOLERANCE:
-        raise ChargeLimitExceededError(
-            f"apply_ltv_overlay(ltv={ltv:.2%}) books ${overlaid.mortgage_balance:,.0f} "
-            f"mortgage + ${overlaid.margin_available:,.0f} HELOC room = "
-            f"${total_secured:,.0f} secured debt "
-            f"({total_secured / overlaid.house_value:.0%} LTV) against a "
-            f"${limit:,.0f} charge limit ({overlaid.charge_ltv_limit:.0%} of "
-            f"${overlaid.house_value:,.0f} house value). Refused rather than "
-            f"simulated (#664)."
-        )
+    refuse_refinance_over_charge(
+        cash_out=cash_out,
+        house_value=overlaid.house_value,
+        mortgage=overlaid.mortgage_balance,
+        drawn=overlaid.heloc_opening_balance,
+        room=overlaid.margin_available,
+        secured_credit_limit=(overlaid.credit_facility_limit
+                              if overlaid.credit_facility_secured else 0.0),
+        charge_ltv_limit=overlaid.charge_ltv_limit,
+    )
     return overlaid
