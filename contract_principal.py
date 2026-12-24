@@ -44,6 +44,16 @@ def _declared_date(value: Optional[str], prop_id: str, field: str) -> Optional[d
         ) from None
 
 
+def _year_bounds(year: int, prop_id: str, field: str):
+    """The first and last day of a declared year; refused when it is not one."""
+    try:
+        return date(year, 1, 1), date(year, 12, 31)
+    except ValueError:
+        raise ContractAdaptationError(
+            f"Property {prop_id!r}: {field} {year!r} is not a calendar year."
+        ) from None
+
+
 def _holding_period_facts(prop: Dict, sale: Dict) -> Dict[str, str]:
     """What the flipping rule needs on a mapped sale entry (#378).
 
@@ -60,10 +70,14 @@ def _holding_period_facts(prop: Dict, sale: Dict) -> Dict[str, str]:
     sold = _declared_date(sale.get("date"), pid, "sale.date")
     acquired = _declared_date(prop.get("acquired_on"), pid, "acquired_on")
     bought = _declared_date(purchase.get("date"), pid, "purchase.date")
-    if acquired is not None and bought is not None and acquired != bought:
+    bought_year = purchase.get("year")
+    if acquired is not None and (
+            (bought is not None and acquired != bought)
+            or (bought_year is not None and acquired.year != bought_year)):
+        declared = f"date {bought}" if bought_year is None else f"year {bought_year}"
         raise ContractAdaptationError(
-            f"Property {pid!r}: acquired_on {acquired} and purchase.date "
-            f"{bought} disagree. Declare one acquisition date."
+            f"Property {pid!r}: acquired_on {acquired} and purchase.{declared} "
+            f"disagree. Declare one acquisition date."
         )
     acquired = bought if acquired is None else acquired
     event = sale.get("flipping_exemption_event")
@@ -76,14 +90,15 @@ def _holding_period_facts(prop: Dict, sale: Dict) -> Dict[str, str]:
     if event is not None:
         facts["flipping_exemption_event"] = event
 
-    bought_year = purchase.get("year")
     if acquired is None and bought_year is None:
         return facts
     sale_year = sale["year"] if sold is None else sold.year
-    first_bought = date(bought_year, 1, 1) if acquired is None else acquired
-    last_bought = date(bought_year, 12, 31) if acquired is None else acquired
-    first_sold = date(sale_year, 1, 1) if sold is None else sold
-    last_sold = date(sale_year, 12, 31) if sold is None else sold
+    first_bought, last_bought = (
+        _year_bounds(bought_year, pid, "purchase.year") if acquired is None
+        else (acquired, acquired))
+    first_sold, last_sold = (
+        _year_bounds(sale_year, pid, "sale.year") if sold is None
+        else (sold, sold))
     if first_bought > last_sold:
         raise ContractAdaptationError(
             f"Property {pid!r}: it is acquired after the sale. Correct the "

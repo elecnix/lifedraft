@@ -501,6 +501,23 @@ class TestAnUnusableHoldingPeriodIsRefused:
             input_contract.to_internal_config(
                 _document(kind, sale=dict(sale), **fields))
 
+    _BOUGHT_2026 = {'purchase': {'year': 2026, 'closing_costs': 0}}
+
+    @pytest.mark.parametrize('kind', ['principal', 'recreational'])
+    @pytest.mark.parametrize('sale, fields, message', [
+        ({'year': 0}, {'acquired_on': '2026-01-01'}, 'not a calendar year'),
+        ({'year': 2031}, {'purchase': {'year': 0, 'closing_costs': 0}},
+         'not a calendar year'),
+        ({'year': 2031}, {'acquired_on': '2024-01-01', **_BOUGHT_2026},
+         'disagree'),
+        ({'date': _SALE_DATE}, _BOUGHT_2026, 'sale.date and'),
+    ])
+    def test_a_year_that_cannot_be_used_is_refused_by_name(
+            self, kind, sale, fields, message):
+        with pytest.raises(ContractAdaptationError, match=message):
+            input_contract.to_internal_config(
+                _document(kind, sale=dict(sale), **copy.deepcopy(fields)))
+
     @pytest.mark.parametrize('sale, fields', [
         # Held a year or more whichever day of the sale year it was sold.
         ({'year': 2028}, {'acquired_on': '2026-06-01'}),
