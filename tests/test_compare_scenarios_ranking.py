@@ -578,6 +578,7 @@ def test_a_refused_search_is_reported_as_refused_everywhere(compare):
                   **_LEVERED)
     refused = run.json["refused"]
     _shows(refused, "a refused refinance")
+    _shows(any(search["strategy_note"] for search in refused), "a refused plan of its own")
     ranked = {r["label"]: r for r in run.json["results"]}
     in_csv = {r["label"]: r for r in run.csv}
     page = html.unescape(run.html)
@@ -587,6 +588,8 @@ def test_a_refused_search_is_reported_as_refused_everywhere(compare):
         assert "charge limit" in search["reason"]
         assert search["label"] not in ranked
         assert in_csv[search["label"]]["refused"] == search["reason"]
+        assert in_csv[search["label"]]["strategy_note"] == search["strategy_note"]
+        assert search["strategy_note"] in page
         assert in_csv[search["label"]]["rank"] == in_csv[search["label"]]["net_benefit"] == ""
         for text in (run.printed, page):
             assert search["label"] in text

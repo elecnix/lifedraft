@@ -196,7 +196,8 @@ def test_a_declared_refinance_over_the_charge_is_listed_and_the_rest_ranked(comp
         assert "$540,000 of secured debt" in plan["reason"]
     assert report["refused"][0]["label"] in printed
     assert printed.count(report["refused"][0]["reason"]) == 1
-    assert "more plans, for the same reason" in printed
+    hidden = len(report["refused"]) - printed.count("Refused, not ranked: ")
+    assert hidden > 0 and f"... and {hidden} more plans, for the same reason" in printed
 
 
 def test_the_default_grid_refuses_the_one_loan_a_small_balance_rules_out(compare):

@@ -270,3 +270,7 @@ def test_the_report_shows_the_winners_own_shares(tmp_path, monkeypatch):
     scenario, = (line for line in page.read_text().splitlines()
                  if "<strong>Scenario:</strong>" in line)
     assert "My own plan" in html.unescape(scenario)
+
+    del plan["label"]
+    with pytest.raises(KeyError, match="label"):  # never another plan's name and shares
+        simulate.export_html(rank_results([row], MAX_NET_BENEFIT), cfg, str(page))

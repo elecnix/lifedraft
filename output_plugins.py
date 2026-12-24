@@ -1568,31 +1568,32 @@ class HtmlReport(OutputReport):
                 'the contract declares no savings rate, so the fold funds '
                 'nothing and the plan states the same 0%/yr'))
 
-        # Try jurisdiction-aware strategy lookup
-        try:
-            # Canada strategies are registered via DP#16 auto-inclusion
-            from countries.canada.strategies import STRATEGIES
-            candidate = best_result.get('candidate')
-            if candidate is None:
-                strategy = STRATEGIES.get(strategy_id, STRATEGIES['balanced'])
-            else:
-                # The row's own plan: its id may be the household's, which no
-                # built-in list has (issue #702).
-                from strategy import AllocationStrategy
-                plan = candidate.strategy_alloc
-                strategy = AllocationStrategy(
-                    name=plan['label'], **AllocationStrategy.shares_of(plan),
-                    prioritize_readvanceable=candidate.overlay.use_readvanceable,
-                    deduct_later=candidate.overlay.deduct_later)
-        except (ImportError, KeyError):
-            # Fallback: create minimal strategy from result
-            from strategy import AllocationStrategy, StrategyType
+        candidate = best_result.get('candidate')
+        if candidate is not None:
+            # The row's own plan: its id may be the household's, which no
+            # built-in list has (issue #702). A plan with no label or a missing
+            # share stops the report: the fallback below would invent them.
+            from strategy import AllocationStrategy
+            plan = candidate.strategy_alloc
             strategy = AllocationStrategy(
-                name=strategy_id.replace('_', ' ').title(),
-                strategy_type=StrategyType.CUSTOM,
-                rrsp_pct=0.30, spousal_rrsp_pct=0.10, tfsa_pct=0.30,
-                resp_pct=0.07, non_reg_pct=0.23,
-            )
+                name=plan['label'], **AllocationStrategy.shares_of(plan),
+                prioritize_readvanceable=candidate.overlay.use_readvanceable,
+                deduct_later=candidate.overlay.deduct_later)
+        else:
+            # Try jurisdiction-aware strategy lookup
+            try:
+                # Canada strategies are registered via DP#16 auto-inclusion
+                from countries.canada.strategies import STRATEGIES
+                strategy = STRATEGIES.get(strategy_id, STRATEGIES['balanced'])
+            except (ImportError, KeyError):
+                # Fallback: create minimal strategy from result
+                from strategy import AllocationStrategy, StrategyType
+                strategy = AllocationStrategy(
+                    name=strategy_id.replace('_', ' ').title(),
+                    strategy_type=StrategyType.CUSTOM,
+                    rrsp_pct=0.30, spousal_rrsp_pct=0.10, tfsa_pct=0.30,
+                    resp_pct=0.07, non_reg_pct=0.23,
+                )
 
         # Compute actual year 1 allocation using fill_room. An undeclared grant
         # is no room to fill, stated once here (contract_people.py keeps a
