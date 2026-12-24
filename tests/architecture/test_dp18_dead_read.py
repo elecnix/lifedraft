@@ -245,8 +245,6 @@ def _grid_cfg() -> dict:
             "mortgage": [{"id": "m", "label": "M", "rate": 0.05,
                           "type": "variable", "term_years": 5}],
             "refinance": [{"id": "none", "label": "No refinance", "cash_out": 0}],
-            "strategy": [{"id": "s", "label": "S", "rrsp_pct": 0.4,
-                          "tfsa_pct": 0.4, "non_reg_pct": 0.2}],
             "resp_action": [{"id": "keep", "label": "keep"}],
         },
     }
@@ -286,16 +284,17 @@ def _probe_mortgage() -> tuple:
 
 
 def _probe_strategy() -> tuple:
-    """Declared ``scenarios.strategy`` -> the contribution allocation split
+    """Declared ``decisions.contribution_strategy`` -> the contribution allocation split
     (``build_all_overlays`` -> ``strategy_alloc`` -> ``AllocationStrategy``).
     With real annual savings (``_grid_cfg`` sets ``savings.rate``) the
     RRSP-vs-TFSA split changes tax and terminal balances, so two allocations
     must rank differently."""
     def cfg(rrsp_pct):
         c = _grid_cfg()
-        c["scenarios"]["strategy"] = [
-            {"id": "s", "label": "S", "rrsp_pct": rrsp_pct,
-             "tfsa_pct": round(0.8 - rrsp_pct, 4), "non_reg_pct": 0.2}]
+        c["strategies"] = {"s": {
+            "name": "S", "rrsp_pct": rrsp_pct, "spousal_rrsp_pct": 0.0,
+            "tfsa_pct": round(0.8 - rrsp_pct, 4), "fhsa_pct": 0.0, "resp_pct": 0.0,
+            "non_reg_pct": 0.2, "prioritize_readvanceable": False, "deduct_later": False}}
         return c
 
     return _grid_fingerprint(cfg(0.1)), _grid_fingerprint(cfg(0.7))
@@ -344,7 +343,7 @@ _PROBES = {
     "refinance": ("decisions.mortgage.refinance_options", _probe_refinance),
     "income": ("decisions.income", _probe_income),
     "mortgage": ("scenarios.mortgage (rate scenarios)", _probe_mortgage),
-    "strategy": ("scenarios.strategy (contribution allocation)", _probe_strategy),
+    "strategy": ("decisions.contribution_strategy", _probe_strategy),
     "resp_action": ("decisions.resp_action", _probe_resp_action),
 }
 

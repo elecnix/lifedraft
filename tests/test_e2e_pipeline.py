@@ -31,7 +31,7 @@ def _full_cfg():
     - resp_current_balance=50000
     - 2 children: one with FHSA room ($16k), one with no room
     - scenarios.income with 2 entries
-    - scenarios.strategy with 2 entries
+    - strategies with 2 entries
     - sensitivity_overlays.investment_return = [0.04, 0.07, 0.10]
     """
     return {
@@ -118,32 +118,20 @@ def _full_cfg():
                     ],
                 },
             ],
-            "strategy": [
-                {
-                    "id": "rrsp_heavy",
-                    "label": "RRSP Heavy",
-                    "rrsp_pct": 0.40,
-                    "spousal_rrsp_pct": 0.10,
-                    "tfsa_pct": 0.25,
-                    "fhsa_pct": 0.05,
-                    "resp_pct": 0.07,
-                    "non_reg_pct": 0.13,
-                    "use_smith": True,
-                    "deduct_later": True,
-                },
-                {
-                    "id": "tfsa_first",
-                    "label": "TFSA First",
-                    "rrsp_pct": 0.20,
-                    "spousal_rrsp_pct": 0.05,
-                    "tfsa_pct": 0.40,
-                    "fhsa_pct": 0.05,
-                    "resp_pct": 0.07,
-                    "non_reg_pct": 0.23,
-                    "use_smith": False,
-                    "deduct_later": False,
-                },
-            ],
+        },
+        "strategies": {
+            "rrsp_heavy": {
+                "name": "RRSP Heavy",
+                "rrsp_pct": 0.40, "spousal_rrsp_pct": 0.10, "tfsa_pct": 0.25,
+                "fhsa_pct": 0.05, "resp_pct": 0.07, "non_reg_pct": 0.13,
+                "prioritize_readvanceable": True, "deduct_later": True,
+            },
+            "tfsa_first": {
+                "name": "TFSA First",
+                "rrsp_pct": 0.20, "spousal_rrsp_pct": 0.05, "tfsa_pct": 0.40,
+                "fhsa_pct": 0.05, "resp_pct": 0.07, "non_reg_pct": 0.23,
+                "prioritize_readvanceable": False, "deduct_later": False,
+            },
         },
         "sensitivity_overlays": {
             "investment_return": [0.04, 0.07, 0.10],
@@ -379,7 +367,7 @@ def test_scenario_override_wins():
     strategy_ids = [s["id"] for s in strategy]
     assert "rrsp_heavy" in strategy_ids
     assert "tfsa_first" in strategy_ids
-    declared_ids = {s["declared_id"] for s in strategy if s.get("declared")}
+    declared_ids = {s["id"] for s in strategy if s["origin"] == "declared"}
     assert declared_ids == {"rrsp_heavy", "tfsa_first"}
 
 

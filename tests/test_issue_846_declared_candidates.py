@@ -96,7 +96,7 @@ class TestDiscoverNarrowings:
         assert row['narrowed'] is True
 
     def test_mortgage_strategy_resp_action_no_longer_narrow(self):
-        """#890/DP#33: mortgage, strategy and resp_action now ANNOTATE their
+        """#890/DP#33: mortgage and resp_action now ANNOTATE their
         auto-discovered sweep in ``discover_anchors`` (a declared candidate is
         UNIONED over it, never replacing it), so they can no longer narrow and
         are absent from ``discover_narrowings``. Their union is pinned in
@@ -108,10 +108,9 @@ class TestDiscoverNarrowings:
             {'name': 'Five-year fixed', 'rate': 0.045, 'type': 'fixed', 'term_years': 5},
         ]
         cfg['scenarios']['mortgage'] = [{'id': 'm', 'label': 'One mortgage', 'rate': 0.05}]
-        cfg['scenarios']['strategy'] = [{'id': 's', 'label': 'One strategy', 'tfsa_pct': 1.0}]
         cfg['scenarios']['resp_action'] = [{'id': 'keep'}]
         dims = {r['dimension'] for r in discover_narrowings(cfg)}
-        assert dims == set()  # none of the three appears; refinance undeclared here
+        assert dims == set()  # neither appears; refinance undeclared here
 
     def test_unknown_dimension_is_refused_by_name(self):
         """DP#32: a non-narrowable dimension has nothing to compare against, so

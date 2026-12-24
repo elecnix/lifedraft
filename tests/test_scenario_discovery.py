@@ -344,7 +344,7 @@ class TestRefinanceDiscovery:
 # ---------------------------------------------------------------------------
 
 class TestStrategyDiscovery:
-    """DP#6 auto vs scenarios.strategy override, fhsa_pct and child pcts present."""
+    """DP#6 auto beside the household's own plans, fhsa_pct and child pcts present."""
 
     def test_auto_includes_readvance_priority_when_conditions_hold(self):
         anchors = discover_anchors(_base_cfg())
@@ -378,24 +378,23 @@ class TestStrategyDiscovery:
         strategies (appended in situ) and marked."""
         cfg = _base_cfg()
         auto_ids = {s['id'] for s in discover_anchors(cfg)['strategy']}
-        cfg['scenarios']['strategy'] = [
-            {'id': 'custom', 'label': 'My Strategy', 'rrsp_pct': 0.4, 'tfsa_pct': 0.3,
-             'use_smith': True, 'deduct_later': False},
-        ]
+        cfg['strategies'] = {'custom': {
+            'name': 'My Strategy', 'rrsp_pct': 0.4, 'tfsa_pct': 0.3,
+            'prioritize_readvanceable': True, 'deduct_later': False}}
         anchors = discover_anchors(cfg)
         ids = {s['id'] for s in anchors['strategy']}
         assert auto_ids <= ids  # every discovered strategy survives
         custom = next(s for s in anchors['strategy'] if s['id'] == 'custom')
         assert custom['prioritize_readvanceable'] is True
         assert custom['deduct_later'] is False
-        assert custom['declared'] is True
+        assert custom['origin'] == 'declared'
 
     def test_override_strategy_has_fhsa_and_child_pcts(self):
         cfg = _base_cfg()
-        cfg['scenarios']['strategy'] = [
-            {'id': 'custom', 'label': 'Custom', 'fhsa_pct': 0.1,
-             'child_fhsa_pct': 0.05, 'child_tfsa_pct': 0.02, 'child_rrsp_pct': 0.01},
-        ]
+        cfg['strategies'] = {'custom': {
+            'name': 'Custom', 'fhsa_pct': 0.1, 'child_fhsa_pct': 0.05,
+            'child_tfsa_pct': 0.02, 'child_rrsp_pct': 0.01,
+            'prioritize_readvanceable': False, 'deduct_later': False}}
         anchors = discover_anchors(cfg)
         strat = next(s for s in anchors['strategy'] if s['id'] == 'custom')
         assert strat['fhsa_pct'] == 0.1

@@ -135,22 +135,22 @@ class TestStrategyAnnotatesTheSweep:
     def test_undeclared_household_gets_the_plain_auto_sweep(self):
         cands = discover_anchors(_cfg())['strategy']
         assert len(cands) > 1  # DP#6 discovery ranks several
-        assert not any('declared' in c for c in cands)
+        assert not any(c['declarations'] for c in cands)
 
     def test_declaration_is_unioned_over_the_auto_sweep_never_fewer(self):
         cfg = _cfg()
         auto_ids = {c['id'] for c in discover_anchors(cfg)['strategy']}
-        cfg['scenarios']['strategy'] = [
-            {'id': 'my_split', 'label': 'The split I am considering', 'tfsa_pct': 1.0},
-        ]
+        cfg['strategies'] = {'my_split': {
+            'name': 'The split I am considering', 'rrsp_pct': 0.0, 'spousal_rrsp_pct': 0.0,
+            'tfsa_pct': 1.0, 'fhsa_pct': 0.0, 'resp_pct': 0.0, 'non_reg_pct': 0.0,
+            'prioritize_readvanceable': False, 'deduct_later': False}}
         cands = discover_anchors(cfg)['strategy']
         ids = {c['id'] for c in cands}
         # the declaration ADDS to the sweep, never replaces it
         assert auto_ids <= ids
         assert 'my_split' in ids
         assert len(cands) >= len(auto_ids) + 1
-        declared = [c for c in cands if c.get('declared')]
-        assert [c['declared_id'] for c in declared] == ['my_split']
+        assert [c['id'] for c in cands if c['declarations']] == ['my_split']
 
 
 class TestRespActionAnnotatesTheSweep:

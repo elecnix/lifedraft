@@ -11,6 +11,7 @@ import pytest
 
 import scenario_discovery
 import simulate
+from countries.canada import strategies
 from objective import MAX_NET_BENEFIT
 from optimizer import Optimizer
 from scenario_overlay import ScenarioOverlay
@@ -75,9 +76,9 @@ def test_the_search_keeps_every_share(simulated, monkeypatch):
 def test_a_discovered_plan_keeps_every_share(monkeypatch, declared):
     household = _household()
     if declared:
-        household["scenarios"] = {"strategy": [_PLAN]}
+        household["strategies"] = {"mine": {"name": "My plan", **_PLAN}}
     else:
-        monkeypatch.setattr(scenario_discovery, "discover_strategies",
+        monkeypatch.setattr(strategies, "discover_strategies",
                             lambda *args, **kwargs: {"mine": AllocationStrategy(**_SHARES)})
     plan = next(plan for plan in scenario_discovery.discover_anchors(household)["strategy"]
                 if plan["id"] == "mine")
