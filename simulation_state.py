@@ -483,7 +483,7 @@ def _apply_first_home_to_account(acc: dict, buys_this_year: bool,
       conserved -- the HBP is an interest-free loan owed back to the RRSP).
     * Every year an OPEN HBP repays that year's scheduled amount (RRSP<-cash),
       whether it opened this year or a prior one -- a no-op until the repayment
-      window (the 3rd year after withdrawal).
+      window (the 2nd year after withdrawal, or the 5th for 2022-2025).
     """
     from countries.canada.fhsa import FHSAAccount
     from countries.canada.hbp_rules import HBPAccount, HBP_MAX_WITHDRAWAL
