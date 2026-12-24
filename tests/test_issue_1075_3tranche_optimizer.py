@@ -90,12 +90,16 @@ ALL_IN_ONE = {
 
 
 def _doc(structure_options=None, house_mortgage=HOUSE_MIN,
-         heloc_room=CHARGE - HOUSE_MIN, cash_back=None):
+         heloc_room=CHARGE - HOUSE_MIN, cash_back=None, until_age=95):
     """The shipped example trimmed to the couple+children, re-based to the
     #1075 household: house 900,000 (80% charge = 720,000), house mortgage
     ``house_mortgage`` (default 600,000 -- the cash-back threshold), HELOC
     room ``heloc_room`` (default 120,000 so the charge is exactly 720,000),
     ONE refinance basis (no cash-out) and ONE income scenario.
+
+    ``until_age`` ends the projection. A test that runs the optimizer passes a
+    lower one to rank faster. Every sweep point stays, but the withdrawal orders
+    are searched only when the projection reaches the retirement: at 65, not at 50.
 
     ``cash_back``, when given, is attached to the mortgage liability (a
     CONDITIONAL origination cash-back declaring ``min_house_amount`` -- the
@@ -130,6 +134,7 @@ def _doc(structure_options=None, house_mortgage=HOUSE_MIN,
             liab["limit"] = heloc_room
             liab["balance"]["amount"] = 0
             liab["rate"] = LINE_RATE
+    doc["decisions"]["horizon"]["until_age"] = until_age
     doc["decisions"]["income"] = [{"id": "stay", "label": "Stay at current jobs",
                                    "overrides": []}]
     doc["decisions"]["mortgage"]["refinance_options"] = [{
@@ -406,7 +411,8 @@ class TestOptimizerSweepGeneratesTrancheAmounts(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.cfg = ic.to_internal_config(_doc())
+        # 20 years: the whole 18-year mortgage, so the limits are checked on it all.
+        cls.cfg = ic.to_internal_config(_doc(until_age=65))
         cls.cells = optimize.structure_refinance_cells(cls.cfg)
         cls.results = optimize.explore('mortgage_structure', cls.cfg)
 
@@ -520,9 +526,9 @@ class TestCashBackConditionalOnHouseAmount(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.cfg = ic.to_internal_config(_doc(cash_back=CONDITIONAL_CASH_BACK))
+        cls.cfg = ic.to_internal_config(_doc(cash_back=CONDITIONAL_CASH_BACK,
+                                             until_age=50))
         cls.cells = optimize.structure_refinance_cells(cls.cfg)
-        cls.results = optimize.explore('mortgage_structure', cls.cfg)
 
     def test_below_the_threshold_the_cash_back_is_forgone(self):
         """The sweep EXPLORES below the threshold (the whole point: house
@@ -582,7 +588,10 @@ class TestCashBackConditionalOnHouseAmount(unittest.TestCase):
         """The report states the verdict beside the winning split (DP#9: the
         printed verdict is the condition the printed net benefit was scored
         under)."""
-        winners = output_plugins.winners_by_structure_scenario(self.results)
+        # Only this test ranks the sweep. In setUpClass, each CI worker that got
+        # one test of this class would run it again.
+        results = optimize.explore('mortgage_structure', self.cfg, cells=self.cells)
+        winners = output_plugins.winners_by_structure_scenario(results)
         tranche_winners = [w for w in winners if w.get('tranche_amounts')]
         self.assertTrue(tranche_winners)
         for w in tranche_winners:
@@ -591,7 +600,7 @@ class TestCashBackConditionalOnHouseAmount(unittest.TestCase):
             self.assertEqual(w['cash_back_threshold'], HOUSE_MIN)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            output_plugins._print_structure_report(self.results, cells=self.cells)
+            output_plugins._print_structure_report(results, cells=self.cells)
         out = buf.getvalue()
         self.assertIn('OPTIMAL 3-TRANCHE SPLIT', out)
         self.assertIn('cash-back $1,200', out)
@@ -848,7 +857,7 @@ class TestSweepCompositionDetails(unittest.TestCase):
         #849, not part of the split), every cell carries the basis's
         cash_out, and the printed optimal split states the advance-vs-line
         sourcing."""
-        doc = _doc()
+        doc = _doc(until_age=50)
         doc["decisions"]["mortgage"]["refinance_options"] = [{
             "id": "refi_50k", "label": "Refinance 50k", "cash_out": 50_000,
             "amortization_years": 25}]
@@ -861,7 +870,7 @@ class TestSweepCompositionDetails(unittest.TestCase):
             a = c['structure']['tranche_amounts']
             self.assertAlmostEqual(
                 a['house'] + a['investment'] + a['line'], CHARGE)
-        results = optimize.explore('mortgage_structure', cfg)
+        results = optimize.explore('mortgage_structure', cfg, cells=cells)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             output_plugins._print_structure_report(results, cells=cells)
@@ -1206,7 +1215,7 @@ class TestShareFormUnchanged(unittest.TestCase):
         none exist here."""
         cfg = ic.to_internal_config(_doc(
             [ALL_MORTGAGE, READVANCEABLE, SPLIT_WITH_LINE],
-            house_mortgage=450_000, heloc_room=110_000))
+            house_mortgage=450_000, heloc_room=110_000, until_age=50))
         results = optimize.explore('mortgage_structure', cfg)
         self.assertTrue(results)
         self.assertTrue(all(r.get('structure_tranche_amounts') is None

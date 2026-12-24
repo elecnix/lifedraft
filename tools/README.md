@@ -360,7 +360,7 @@ python -m pytest -q tests/test_examples_guard.py
 ```
 
 `regen` runs the real `optimize.py` in a subprocess (DP#11) with an empty
-`HOME`, projects the ~13 MB `--json` output to a <= 200 KB `report.json`
+`HOME`, projects the ~37 MB `--json` output to a <= 200 KB `report.json`
 (the contract, and the `PROJECTION_VERSION` bump rule, are in the module
 docstring), and copies the engine's `--md` output. The guard calls the same
 `regenerate()` and compares bytes, so a hand-edited report cannot pass. The

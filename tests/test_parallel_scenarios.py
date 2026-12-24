@@ -422,8 +422,12 @@ class TestCliJsonByteParity(unittest.TestCase):
     def test_workers2_json_byte_identical_to_serial(self):
         with tempfile.TemporaryDirectory() as d:
             contract = os.path.join(d, 'contract.json')
+            doc = _two_generation_subset(_load_example())
+            # Shorter than the shipped 95, but past the retirement at 60: before
+            # that, the optimizer doesn't search the withdrawal orders.
+            doc["decisions"]["horizon"]["until_age"] = 65
             with open(contract, 'w') as fh:
-                json.dump(_two_generation_subset(_load_example()), fh)
+                json.dump(doc, fh)
             serial = os.path.join(d, 'w1.json')
             parallel = os.path.join(d, 'w2.json')
             self._main(['optimize.py', '--input', contract, '--workers', '1',
@@ -435,6 +439,11 @@ class TestCliJsonByteParity(unittest.TestCase):
                             "the --workers 2 run must really dispatch through the pool")
             self.assertTrue(filecmp.cmp(serial, parallel, shallow=False),
                             "--workers 2 --json must be byte-identical to --workers 1")
+            with open(serial) as fh:
+                orders = {row['drawdown_order_id'] for row in json.load(fh)['scenarios']}
+            self.assertGreater(len(orders), 1,
+                               f"only {orders} was run: the withdrawal orders were not "
+                               f"searched, so the two runs did not compare them")
 
 
 if __name__ == '__main__':
