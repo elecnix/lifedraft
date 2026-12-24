@@ -561,6 +561,17 @@ _CODE_ANCHORS = {
     # the caveat no longer describes anything real.
     'lif_taxed_as_the_first_adults': (
         'rules_registered_plans.py', "_LIF_OWNER = 'primary'"),
+    # Issue #712: the interest always comes from the declared amount, because the document
+    # has no repayment date. Count repayments there and the caveat goes away.
+    'private_loan_principal_left_out': (
+        'rules_debt.py', "interest = loan['rate'] * loan['principal']"),
+    # Issue #712: only the couple's side of the interest is booked as cash.
+    'private_loan_interest_of_a_child': (
+        'rules_debt.py', 'if lent and not borrowed:'),
+    # Issue #715: the retirement withdrawal is sized without the interest received. Count it
+    # there and the caveat goes away.
+    'private_loan_interest_received_unused': (
+        'rules_retirement_income.py', 'covered_net = cpp + oas + pension + gis'),
     # unlabeled_dollar_basis is a config-shape gap, not a code path — it has
     # no anchor and is exempt below.
 }

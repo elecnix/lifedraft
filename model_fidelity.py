@@ -1885,3 +1885,104 @@ register(Approximation(
     issue='#602',
     applies=_couple_with_a_locked_in_account,
 ))
+
+
+def _private_loans(ctx: FidelityContext) -> List[Dict]:
+    family = ctx.cfg.get('family')
+    return family.get('private_loans', []) if isinstance(family, dict) else []
+
+
+def _describe_private_loans(ctx: FidelityContext) -> List[str]:
+    lines = []
+    for loan in _private_loans(ctx):
+        lender = loan['lender']['id'] if isinstance(loan['lender'], dict) else loan['lender']
+        lines.append(f"{loan['id']}: {loan['principal']:,.0f} borrowed by "
+                     f"{loan['borrower']} from {lender}")
+    return lines
+
+
+register(Approximation(
+    id='private_loan_principal_left_out',
+    summary=("The amount of a loan between individuals isn't counted as a debt of the "
+             "borrower or as savings of the lender. Only its interest is counted"),
+    biased_figure='net worth, and the cash needed in a year when a loan is repaid',
+    direction=Direction.UNKNOWN,
+    detail=("The interest is paid and received every year when the loan asks for it, and "
+            "it's always calculated on the amount declared, even on a loan declared as "
+            "`amortizing`. The document can't say when the loan is repaid. Repaying it "
+            "therefore takes no cash from the borrower, gives none to the lender and never "
+            "lowers the interest. Net worth is too high for a borrower and too low for a "
+            "lender."),
+    issue='#712',
+    applies=lambda ctx: bool(_private_loans(ctx)),
+    findings=_describe_private_loans,
+))
+
+
+def _describe_interest_of_a_child(ctx: FidelityContext) -> List[str]:
+    from countries.canada.private_loan_interest import interest_is_payable
+    couple = {member.get('id') for member in _adult_rrsp_members(ctx.cfg)}
+    lines = []
+    for loan in _private_loans(ctx):
+        interest = loan['rate'] * loan['principal']
+        if not interest_is_payable(loan) or interest <= 0:
+            continue
+        lender, borrower = loan['lender'], loan['borrower']
+        year = f"{loan['id']}: {interest:,.0f} a year"
+        lent_by_couple = isinstance(lender, str) and lender in couple
+        if borrower in couple:
+            if isinstance(lender, str) and not lent_by_couple:
+                lines.append(f"{year} goes to {lender} and leaves the family's total")
+        elif lent_by_couple:
+            lines.append(f"{year} comes from {borrower} and adds to the family's total")
+        else:
+            lines.append(f"{year} is owed by {borrower}, and nothing pays it")
+    return lines
+
+
+register(Approximation(
+    id='private_loan_interest_of_a_child',
+    summary=("Interest that a child pays or receives never changes the child's own "
+             "accounts. Interest paid to a child leaves the family's total, and interest "
+             "received from a child adds to it"),
+    biased_figure="the family's wealth, and the ranking by max_family_after_tax_networth",
+    direction=Direction.UNKNOWN,
+    detail=("Only the couple's cash changes. The family's wealth is too low when the couple "
+            "pays interest to a child, and too high when a child pays interest to the "
+            "couple or to someone outside the household. The same goes for any other "
+            "adult in the household who isn't one of the couple."),
+    issue='#712',
+    applies=lambda ctx: bool(_describe_interest_of_a_child(ctx)),
+    findings=_describe_interest_of_a_child,
+))
+
+
+def _describe_interest_received(ctx: FidelityContext) -> List[str]:
+    from countries.canada.private_loan_interest import interest_is_payable
+    couple = {member.get('id') for member in _adult_rrsp_members(ctx.cfg)}
+    lines = []
+    for loan in _private_loans(ctx):
+        interest = loan['rate'] * loan['principal']
+        lent_by_couple = isinstance(loan['lender'], str) and loan['lender'] in couple
+        if (lent_by_couple and loan['borrower'] not in couple
+                and interest_is_payable(loan) and interest > 0):
+            lines.append(f"{loan['id']}: {loan['lender']} receives {interest:,.0f} a year, "
+                         "before tax")
+    return lines
+
+
+register(Approximation(
+    id='private_loan_interest_received_unused',
+    summary=("Interest that the couple receives on a loan pays bills only in a year when the "
+             "yearly check finds that money is missing. It doesn't lower what they withdraw "
+             "in retirement, and what they don't need isn't saved"),
+    biased_figure='the savings left, for a couple that receives interest on a loan',
+    direction=Direction.UNDERSTATES,
+    detail=("In retirement, the withdrawal is calculated without this interest, so the couple "
+            "takes too much from their savings and can pay tax on money they didn't need "
+            "(#715). While they work, what is left of their income after the bills isn't "
+            "saved (#624). The ranking by max_after_tax_income still counts the interest."),
+    issue='#715',
+    applies=lambda ctx: bool(_describe_interest_received(ctx)),
+    findings=_describe_interest_received,
+))
