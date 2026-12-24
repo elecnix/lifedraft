@@ -3225,6 +3225,8 @@ def winners_by_structure_scenario(results: List[Dict]) -> List[Dict]:
             # issue #726: what that split really borrows, and from where.
             'structure_advance': best.get('structure_advance'),
             'structure_line_draw': best.get('structure_line_draw'),
+            'structure_debt_moved': best.get('structure_debt_moved'),
+            'structure_deductible': best.get('structure_deductible'),
             'cash_back_amount': best.get('structure_cash_back_amount'),
             'cash_back_threshold': best.get('structure_cash_back_threshold'),
             'cash_back_credited': best.get('structure_cash_back_credited'),
@@ -3386,8 +3388,12 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
         if basis_labels:
             print(f"      Refinance option: '{basis_labels[0]}' "
                   f"(decisions.mortgage.refinance_options).")
-        print(f"      These structures are ranked as SPLITS of the charge you already carry, so the")
-        print(f"      comparison isolates structure from leverage. If the LTV EXPLORATION above")
+        if has_tranche_rows:
+            print(f"      A split in tranches can borrow more than you owe today. The winning split's")
+            print(f"      borrowing is printed below. If the LTV EXPLORATION above")
+        else:
+            print(f"      These structures are ranked as SPLITS of the charge you already carry, so the")
+            print(f"      comparison isolates structure from leverage. If the LTV EXPLORATION above")
         print(f"      recommends a different LTV, these structures were NOT ranked at that leverage")
         print(f"      — do not read the two tables as one plan (#845).")
     elif basis_ltvs:
@@ -3433,11 +3439,9 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
     if has_tranche_rows:
         if basis_cash_out > 0:
             print(f"\n  ℹ️  HOW THE REVOLVING SEGMENT IS MODELLED at this cash-out (#1075):")
-            print(f"      Each tranche point's line is drawn by the cash-out sourcing: "
-                  f"min(${basis_cash_out:,.0f} cash-out, its line amount) comes off the line, ")
-            print(f"      the remainder of the surplus stays on the mortgage as the (deductible)"
-                  f" investment tranche, and any residual line room stays UNDRAWN standby")
-            print(f"      liquidity. The line is NOT also swept at #735 draw fractions.")
+            print(f"      You owe your old debt plus the ${basis_cash_out:,.0f} cash-out. The line lends what the")
+            print(f"      house and investment tranches don't cover, and the rest of its room stays UNDRAWN")
+            print(f"      standby liquidity. The line is NOT also swept at #735 draw fractions.")
         else:
             print(f"\n  ℹ️  HOW THE REVOLVING SEGMENT IS MODELLED (#1075):")
             print(f"      The line AMOUNT is the swept variable -- each sweep point carries its own")
@@ -3555,7 +3559,8 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
             total = a['house'] + a['investment'] + a['line']
             print(f"      • '{w['structure_label']}' under '{w['income_scenario_label']}':")
             print(f"          house ${a['house']:,.0f}  +  investment ${a['investment']:,.0f}"
-                  f" (deductible)  +  line ${a['line']:,.0f}  =  ${total:,.0f} charge")
+                  f"  +  line ${a['line']:,.0f}  =  ${total:,.0f} charge")
+            print(f"          interest is deductible on ${w['structure_deductible']:,.0f} of the investment tranche")
             print(f"          net benefit ${w['net_benefit']:,.0f}"
                   f" (strategy {w['strategy']})")
             # Issue #1075 (optimizer half): state the cash-back verdict the
@@ -3580,6 +3585,9 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
             if advance + line_draw > 0:
                 print(f"          cash-out sourcing (#849): ${advance:,.0f} as a mortgage advance,"
                       f" ${line_draw:,.0f} drawn from the line")
+            if w['structure_debt_moved'] >= 1:
+                print(f"          ${w['structure_debt_moved']:,.0f} of old debt moves from the mortgage to the line"
+                      f" (not deductible)")
             if abs(advance + line_draw - basis_cash_out) >= 1:
                 print(f"          this split really borrows ${advance + line_draw:,.0f}, and "
                       f"the refinance option ${basis_cash_out:,.0f} (#726)")

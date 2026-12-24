@@ -452,7 +452,7 @@ class DPOptimizer(Optimizer):
 
         for yr in range(from_year, min(from_year + remaining_lookahead, config.projection_years)):
             ctx = self._build_context(config, strategy, use_readvanceable, True,
-                                       0.0, current_state)
+                                       config.line_draw(0.0), current_state)
             result, current_state = simulate_year(current_state, yr, ctx)
             if result:
                 all_results = [result]

@@ -164,6 +164,7 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     result['use_readvanceable'] = overlay.use_readvanceable
     result['deduct_later'] = overlay.deduct_later
     result['ltv'] = overlay.ltv
+    result['draw_fraction'] = overlay.draw_fraction
     result['retirement_age'] = overlay.retirement_age
     result['strategy_id'] = strategy_alloc.get('id')
     result['candidate'] = Candidate(overlay, strategy_alloc)

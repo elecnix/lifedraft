@@ -9,6 +9,7 @@ The tests read the debts each engine starts its first year with, through the
 commands' own functions.
 """
 import copy
+import dataclasses
 import json
 import os
 
@@ -16,13 +17,14 @@ import pytest
 
 import input_contract
 import optimizer
+from charge_limits import ChargeLimitExceededError
 from countries.canada.adapter import CanadaAdapter
 from countries.canada.strategies import STRATEGY_BALANCED
 from optimize import run_optimization, simulated_deduct_timing
 from optimizer import GridOptimizer
 from output_plugins import HtmlReport, _print_structure_report_for_basis
 from property_structure import apply_sourcing_overlay, apply_structure_overlay
-from scenario_overlay import ScenarioOverlay, apply_overlay
+from scenario_overlay import ScenarioOverlay, apply_ltv_overlay, apply_overlay
 from scipy_optimizer import ScipyOptimizer
 from simulate import evaluate_overlay
 from simulation import FamilySimulation
@@ -105,6 +107,9 @@ def runs(monkeypatch):
         finally:
             depth.pop()
 
+    # Money taken out of the RESP for studies would be counted as invested too.
+    monkeypatch.setattr("rules_registered_plans._reinvest_study_withdrawals",
+                        lambda ws, ctx, amount: None)
     monkeypatch.setattr(FamilySimulation, "run", family_run)
     monkeypatch.setattr(optimizer, "simulate_year", optimizer_year)
     monkeypatch.setattr(StrategyEngine, "fill_room", fill_room)
@@ -112,7 +117,7 @@ def runs(monkeypatch):
 
 
 def _compare(cfg, cash_out, fraction):
-    """compare-scenarios, and its Monte Carlo step."""
+    """compare-scenarios."""
     evaluate_overlay(cfg, _refinance(cash_out, fraction), strategy_alloc=_BALANCED)
 
 
@@ -170,6 +175,8 @@ def test_the_continuous_search_draws_nothing_from_the_line(runs):
     ScipyOptimizer(SimulationConfig.from_dict(_household())).optimize(
         strategies=[STRATEGY_BALANCED], refinance_amortization_years=25)
     assert any(mortgage > _MORTGAGE + 1 for mortgage, _ in runs.debts)
+    for run in runs:
+        assert run["invested"] == pytest.approx(run["mortgage"] - _MORTGAGE, abs=0.01)
     assert {line for _, line in runs.debts} == {0.0}
 
 
@@ -191,6 +198,11 @@ def test_the_cash_flow_table_follows_the_ranked_plan(runs, fraction):
     assert runs.debts == [(_MORTGAGE + 83_000, _really_drawn(83_000, fraction))]
 
 
+def test_a_ranked_plan_says_what_it_draws_from_the_line():
+    row = evaluate_overlay(_household(), _refinance(83_000, 0.5), strategy_alloc=_BALANCED)
+    assert row["draw_fraction"] == 0.5
+
+
 @pytest.mark.parametrize("share, on_the_line", [(0.0, 0), (0.1, 49_000), (0.3, 83_000)])
 def test_a_structure_takes_its_part_of_the_refinance_from_the_line(runs, share, on_the_line):
     """Comparing structures moves the line's part off the mortgage first, so
@@ -206,13 +218,14 @@ def test_a_structure_takes_its_part_of_the_refinance_from_the_line(runs, share, 
         assert mortgage + line == pytest.approx(_MORTGAGE + 83_000, abs=0.01)
 
 
-def _in_tranches(line, cash_out):
+def _in_tranches(line, cash_out, house=None):
     """The home secures the old mortgage, the refinance and the room left on the
     line: $490,000. The line takes its part of it and the mortgage the rest."""
     cfg = _household()
     if cash_out:
         cfg = apply_overlay(cfg, _refinance(cash_out))
-    house = min(_MORTGAGE, _MORTGAGE + _LINE - line)
+    if house is None:
+        house = min(_MORTGAGE, _MORTGAGE + _LINE - line)
     cfg["property"] = apply_structure_overlay(cfg["property"], {
         "id": "tranches", "label": "Tranches",
         "tranches": [{"kind": "house"}, {"kind": "investment", "deductible": True},
@@ -264,6 +277,58 @@ def test_the_deductible_part_of_the_mortgage_is_counted_once():
     assert first.advance_deductible_balance == pytest.approx(83_000)
 
 
+@pytest.mark.parametrize("line, cash_out, borrowed", [
+    (156_800, 0, 0),         # house 294,000 and investment 39,200: less than the old loan
+    (0, 0, 150_000),         # investment 196,000, of which 46,000 is old debt
+    (67_000, 83_000, 83_000),
+])
+def test_interest_is_deductible_only_on_what_was_borrowed_to_invest(line, cash_out, borrowed):
+    """The investment tranche can also take over a part of the old home loan."""
+    config = SimulationConfig.from_dict(_in_tranches(line, cash_out, house=294_000))
+    first, *_ = _simulate(config, line_draw=config.line_draw(0.0)).run()
+    assert first.advance_deductible_balance == pytest.approx(borrowed, abs=0.01)
+    assert first.advance_deductible_interest == pytest.approx(
+        borrowed * config.mortgage_rate, abs=0.01)
+
+
+def test_a_split_that_puts_too_much_on_the_line_is_refused():
+    """The home allows $423,150 of revolving credit. $250,000 is already drawn,
+    and the line would take over $200,000 more."""
+    prop = {"house_value": _HOME, "mortgage_balance": 200_000, "margin_available": 50_000,
+            "heloc_opening_balance": 250_000, "heloc_opening_investment_portion": 0.0,
+            "mortgage_rate": 0.05}
+    split = {"id": "tranches", "label": "Tranches",
+             "tranches": [{"kind": "house", "min_house_floor": 0}, {"kind": "line"}],
+             "revolving_rate": 0.0545, "revolving_rate_type": "variable",
+             "tranche_amounts": {"house": 0, "investment": 0, "line": 250_000}}
+    with pytest.raises(ChargeLimitExceededError, match=r"\$500,000.*\$423,150"):
+        apply_structure_overlay(prop, split)
+
+
+@pytest.mark.parametrize("share, delayed", [(0.0, 83_000), (0.1, 34_000), (0.3, 0)])
+def test_only_the_part_on_the_mortgage_waits_to_be_invested(share, delayed):
+    """A draw is invested the day it is made, so only the mortgage's part costs
+    six months at 7%."""
+    cfg = apply_overlay(_household(), _refinance(83_000))
+    cfg["property"] = apply_sourcing_overlay(cfg["property"], {
+        "id": "split", "label": "Split", "revolving_share": share,
+        "revolving_rate": 0.0545, "revolving_rate_type": "variable"})
+    config = dataclasses.replace(
+        SimulationConfig.from_dict(cfg), deployment_lag_months=6,
+        deployment_lag_parking_rate=0.0)
+    plan = _simulate(config, line_draw=config.line_draw(0.0))
+    assert plan.deployment_lag_cost == pytest.approx(
+        delayed * plan.return_model.return_for_year(0) / 2, abs=0.01)
+
+
+def test_a_second_refinance_is_an_error():
+    """The first one's debt would stay, and its money would not be invested."""
+    with pytest.raises(ValueError, match="already borrows \\$83,000"):
+        apply_overlay(apply_overlay(_household(), _refinance(83_000)), _refinance(0))
+    with pytest.raises(ValueError, match="already borrows \\$83,000"):
+        apply_ltv_overlay(_refinanced(), 0.8, refinance_amortization_years=25)
+
+
 def _simulate(config, **draw):
     return FamilySimulation(config, adapter=CanadaAdapter(config),
                             use_readvanceable=False, **draw)
@@ -306,17 +371,38 @@ def test_the_deduction_timing_invests_only_what_it_owes(runs):
         assert run["invested"] == pytest.approx(run["mortgage"] - _MORTGAGE, abs=0.01)
 
 
-def test_the_report_says_what_a_split_really_borrows(capsys):
-    row = {"structure_basis_id": "refi", "structure_basis_label": "Borrow 83,000",
-           "structure_basis_cash_out": 83_000, "structure_basis_ltv": 423 / 651,
+def _printed(capsys, amounts, advance, line_draw, moved, cash_out=83_000):
+    row = {"structure_basis_id": "refi", "structure_basis_label": "Borrow",
+           "structure_basis_cash_out": cash_out,
+           "structure_basis_ltv": (_MORTGAGE + cash_out) / _HOME,
            "structure_id": "tranches", "structure_label": "Tranches",
-           "structure_revolving_share": 50 / 490, "structure_readvanceable": False,
-           "structure_tranche_amounts": {"house": 340_000, "investment": 100_000,
-                                         "line": 50_000},
-           "structure_advance": 100_000, "structure_line_draw": 0,
+           "structure_revolving_share": None, "structure_readvanceable": False,
+           "structure_tranche_amounts": dict(zip(("house", "investment", "line"), amounts)),
+           "structure_advance": advance, "structure_line_draw": line_draw,
+           "structure_debt_moved": moved, "structure_deductible": advance,
            "income_scenario_id": "stay", "income_scenario_label": "Stay",
            "strategy": "Balanced", "deduct_later": False, "draw_fraction": 0.0,
            "net_benefit": 1.0, "future_value": 1.0, "total_debt": 0.0}
     _print_structure_report_for_basis([row])
-    printed = capsys.readouterr().out
+    return capsys.readouterr().out
+
+
+def test_the_report_says_what_a_split_really_borrows(capsys):
+    printed = _printed(capsys, (340_000, 100_000, 50_000), 100_000, 0, 0)
+    assert "$100,000 as a mortgage advance, $0 drawn from the line" in printed
+    assert "deductible on $100,000 of the investment tranche" in printed
     assert "really borrows $100,000, and the refinance option $83,000" in printed
+    assert "old debt moves" not in printed
+
+
+def test_the_report_says_what_old_debt_moves_to_the_line(capsys):
+    printed = _printed(capsys, (300_000, 0, 190_000), 0, 83_000, 40_000)
+    assert "$83,000 drawn from the line" in printed
+    assert "$40,000 of old debt moves from the mortgage to the line" in printed
+    assert "really borrows" not in printed
+
+
+def test_the_report_does_not_say_that_a_split_leaves_the_debt_as_it_is(capsys):
+    printed = _printed(capsys, (340_000, 60_000, 90_000), 60_000, 0, 0, cash_out=0)
+    assert "isolates structure from leverage" not in printed
+    assert "really borrows $60,000, and the refinance option $0" in printed
