@@ -55,7 +55,7 @@ dev = ["pytest>=7.0", "pytest-cov>=5.0", "pytest-xdist", "pytest-timeout>=2.1", 
 # scipy is a declared DEV dependency (not a runtime one -- scipy_optimizer.py
 # imports it lazily and falls back to grid search when it is absent, issue #765)
 # so CI DETERMINISTICALLY installs it: the scipy_optimizer `minimize` path
-# (scipy_optimizer.py:142-145) is only coverable when scipy is importable, and
+# (ScipyOptimizer._refine) is only coverable when scipy is importable, and
 # the coverage baseline (tools/coverage_baseline.json) was measured with scipy
 # installed. Previously scipy rode on the self-hosted runner's GLOBAL Python
 # ("outside the declared dependency set", issue #765) -- a fragility that broke

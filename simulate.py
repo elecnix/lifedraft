@@ -43,6 +43,7 @@ from scenario_discovery import discover_anchors
 # Importing simulation_deps configures the injection point at import time.
 import simulation_deps  # noqa: F401  (import side-effect: configures scenario_discovery)
 from config_access import declared_mean_return, has_readvanceable_facility
+from charge_limits import format_ltv
 from scenario_overlay import (ScenarioOverlay, build_overlay_config,
                               refinance_amortization_fallback, refinance_refusal,
                               refinances_to_compare)
@@ -1165,11 +1166,11 @@ def export_html(ranking: Ranking, base_cfg: dict, path: str,
 
 def run_scipy_optimization(base_cfg: dict, anchors: dict,
                            objective: ObjectiveFunction) -> Tuple[List[Dict], List[Dict]]:
-    """Run scipy continuous optimization for LTV and allocations.
+    """Search the best refinance of each strategy.
 
     Returns the plans the engine evaluated and the searches it refused. The
     plans are the current mortgage under each strategy, then the refinance that
-    strategy's search ended on, each labelled as what it is. A refused search
+    strategy's search found best, each labelled as what it is. A refused search
     has a ``label``, an ``ltv`` and a ``reason``, and never any figures: the
     current mortgage beside it is another plan, not its result (DP#32).
 
@@ -1199,7 +1200,7 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
     # term as the grid's exploratory levels (issue #655).
     refinance_years = refinance_amortization_fallback(base_cfg)
 
-    print(f"\n  🔍 ScipyOptimizer: searching continuous LTV ∈ [0, 80%]...")
+    print(f"\n  🔍 ScipyOptimizer: searching every loan the household may have...")
 
     current, refinanced, refused = [], [], []
     for sd in anchors.get("strategy", []):
@@ -1246,13 +1247,20 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
                                   / config.house_value)
                     return row
 
-                current.append(evaluate_plan("Current mortgage"))
+                kept = evaluate_plan("Current mortgage")
+                kept['refinances_scored'] = found.refinances_scored
+                kept['highest_ltv'] = found.highest_ltv
+                current.append(kept)
+                kept['refinances_refused'] = len(found.refusals)
+                if found.refusals:
+                    # The smallest one tells where this plan's loans stop.
+                    ltv, reason = found.refusals[0]
+                    refused.append({'label': f"{label} | Refinance to {ltv:.1%}",
+                                    'ltv': ltv, 'reason': reason})
+                if not found.refinanced:
+                    continue
                 ltv = found.optimal_params['ltv']
                 cash_out = ltv * config.house_value - config.mortgage_balance
-                if cash_out <= 0:
-                    # Below the current loan-to-value nothing is refinanced, so
-                    # the search ended on the current mortgage itself.
-                    continue
                 name = f"Refinance to {ltv:.1%}"
                 try:
                     row = evaluate_plan(name, cash_out=cash_out, ltv=ltv,
@@ -1269,8 +1277,7 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
                 refinanced.append(row)
 
     # Equal scores keep this order, so a refinance has to beat the mortgage the
-    # household already has: a search starts at a refinance, and where the score
-    # does not move it ends there too.
+    # household already has.
     return current + refinanced, refused
 
 
@@ -1322,20 +1329,29 @@ def print_scipy_report(ranking: Ranking, refused: Sequence[Dict] = ()):
     _print_top_plan_warning(ranking)
     
     if refused:
-        print(f"\n     ⚠️  The engine refused the refinance {len(refused)} of the searches "
-              f"ended on.")
-        print(f"        A smaller one may be allowed and better: the search did not "
-              f"evaluate it. The table lists each refusal.")
-    if opt_cash <= 0:
+        print(f"\n     ⚠️  The engine refused a larger loan for {len(refused)} plan(s). "
+              f"The table lists the smallest one refused for each, and why.")
+    if opt_cash <= 0 and not best.result['refinances_scored']:
+        print(f"\n     ⚠️  NO REFINANCE WAS SCORED FOR THIS PLAN")
+        print(f"        The current mortgage at {opt_ltv:.1%} loan-to-value was not "
+              f"compared with a larger loan. "
+              + ("The engine refused every one it tried."
+                 if best.result['refinances_refused'] else
+                 f"With its other debts, this household can refinance to "
+                 f"{best.result['highest_ltv']:.1%} at most."))
+    elif opt_cash <= 0:
         print(f"\n     ⛔ OPTIMIZER SAYS: NO CASH-OUT")
         print(f"        Of the plans evaluated, the current mortgage at {opt_ltv:.1%} "
               f"loan-to-value ranks first.")
     elif opt_ltv >= 0.79:
-        print(f"\n     ✅ OPTIMIZER SAYS: REFINANCE TO 80% LOAN-TO-VALUE")
+        print(f"\n     ✅ OPTIMIZER SAYS: REFINANCE TO {format_ltv(opt_ltv)} LOAN-TO-VALUE")
         print(f"        Borrow ${opt_cash:,.0f} and invest the excess.")
     else:
         print(f"\n     ⚠️  OPTIMIZER SAYS: PARTIAL REFINANCE")
         print(f"        Refinance to {opt_ltv:.1%} loan-to-value, cash out ${opt_cash:,.0f}.")
+    print(f"\n     The search scores a loan every 5% of the home's value and refines around "
+          f"the best one.")
+    print(f"     It can miss a better loan that lies between two others.")
 
 
 # ──────────────────────────────────────────────────────
@@ -1401,7 +1417,7 @@ def main():
     )
     parser.add_argument(
         "--optimize", action="store_true",
-        help="Use scipy optimizer for continuous LTV/allocation search instead of grid enumeration",
+        help="Search the best loan-to-value of a refinance for each strategy, instead of ranking the grid",
     )
     parser.add_argument(
         "--sensitivity", action="store_true",

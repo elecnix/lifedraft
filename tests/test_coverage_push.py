@@ -21,48 +21,17 @@ from scenario_overlay import apply_ltv_overlay
 
 
 class TestScipyOptimizerSetup(unittest.TestCase):
-    """Test ScipyOptimizer._setup_variables and _apply_ltv_overlay."""
+    """Test what ScipyOptimizer searches, and apply_ltv_overlay."""
 
-    def test_setup_ltv_variable(self):
-        """LTV bounds: [0.0, 0.80], x0=0.30."""
+    def test_a_variable_it_cannot_search_is_refused(self):
+        """Only the loan-to-value reaches the score. The other variables used to
+        be accepted and handed back at their starting values."""
         from simulation import SimulationConfig
         cfg = SimulationConfig(projection_years=3)
-        opt = ScipyOptimizer(cfg, optimize_vars=['ltv'])
-        bounds, x0, names = opt._setup_variables()
-        self.assertEqual(bounds, [(0.0, 0.80)])
-        self.assertAlmostEqual(x0[0], 0.30)
-        self.assertEqual(names, ['ltv'])
-
-    def test_setup_rrsp_weight(self):
-        from simulation import SimulationConfig
-        cfg = SimulationConfig(projection_years=3)
-        opt = ScipyOptimizer(cfg, optimize_vars=['rrsp_weight'])
-        bounds, x0, names = opt._setup_variables()
-        self.assertEqual(bounds, [(0.0, 1.0)])
-        self.assertAlmostEqual(x0[0], 0.5)
-
-    def test_setup_tfsa_weight(self):
-        from simulation import SimulationConfig
-        cfg = SimulationConfig(projection_years=3)
-        opt = ScipyOptimizer(cfg, optimize_vars=['tfsa_weight'])
-        bounds, x0, names = opt._setup_variables()
-        self.assertEqual(bounds, [(0.0, 1.0)])
-        self.assertAlmostEqual(x0[0], 0.3)
-
-    def test_setup_pension_split_pct(self):
-        from simulation import SimulationConfig
-        cfg = SimulationConfig(projection_years=3)
-        opt = ScipyOptimizer(cfg, optimize_vars=['pension_split_pct'])
-        bounds, x0, names = opt._setup_variables()
-        self.assertEqual(bounds, [(0.0, 0.50)])
-        self.assertAlmostEqual(x0[0], 0.25)
-
-    def test_setup_unknown_variable(self):
-        from simulation import SimulationConfig
-        cfg = SimulationConfig(projection_years=3)
-        opt = ScipyOptimizer(cfg, optimize_vars=['unknown_var'])
-        with self.assertRaises(ValueError):
-            opt._setup_variables()
+        for asked in (['rrsp_weight'], ['tfsa_weight'], ['pension_split_pct'],
+                      ['ltv', 'rrsp_weight'], ['unknown_var'], []):
+            with self.assertRaisesRegex(ValueError, "cannot search"):
+                ScipyOptimizer(cfg, optimize_vars=asked)
 
     def test_apply_ltv_overlay_ltv80(self):
         """Applying LTV=0.80 overlay adds cash-out to mortgage_balance AND

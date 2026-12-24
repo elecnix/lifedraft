@@ -3,10 +3,10 @@
 
 Tests verify:
 - ScipyOptimizer returns results with optimal_params
-- Bounds are respected (LTV ∈ [0, 0.80])
+- No loan is above the largest one the household may have
 - Fallback works when scipy is not installed
-- _apply_params correctly modifies config
-- _setup_variables returns correct bounds
+- a plan that runs out of money never beats one that does not
+- the search covers every loan from the current one to the maximum
 """
 
 import sys
@@ -21,7 +21,9 @@ from scenario_overlay import apply_ltv_overlay, apply_overlay, ScenarioOverlay
 from return_model import FixedReturn
 from objective import MAX_NET_BENEFIT
 from countries.canada.strategies import STRATEGY_BALANCED
+from charge_limits import ChargeLimitExceededError, MissingRefinanceAmortizationError
 from dataclasses import replace
+from types import SimpleNamespace
 
 
 def _make_config():
@@ -57,12 +59,6 @@ class TestScipyOptimizer(unittest.TestCase):
         ltv = results[0].optimal_params['ltv']
         self.assertGreaterEqual(ltv, 0)
         self.assertLessEqual(ltv, 0.80)
-    
-    def test_setup_variables(self):
-        opt = ScipyOptimizer(_make_config(), optimize_vars=['ltv'])
-        bounds, x0, names = opt._setup_variables()
-        self.assertEqual(names, ['ltv'])
-        self.assertEqual(bounds, [(0.0, 0.80)])
     
     def test_apply_ltv_overlay_ltv_positive(self):
         """LTV overlay adds cash-out to mortgage_balance AND shrinks
@@ -109,11 +105,6 @@ class TestScipyOptimizer(unittest.TestCase):
         self.assertEqual(optimizer_cfg.margin_available, simulate_cfg.margin_available)
         self.assertEqual(optimizer_cfg.margin_available, cfg.margin_available - cash_out,
                          "margin_available must shrink by exactly the cash-out booked (#664)")
-    
-    def test_unknown_var_raises(self):
-        opt = ScipyOptimizer(_make_config(), optimize_vars=['nonexistent'])
-        with self.assertRaises(ValueError):
-            opt._setup_variables()
 
 
 class TestScipyFallback(unittest.TestCase):
@@ -153,46 +144,164 @@ class TestScipyFallbackForcedImportError(unittest.TestCase):
         self.assertGreater(len(results), 0)
 
 
-class TestScipyMinimizePathDeterministic(unittest.TestCase):
-    """The REAL ``scipy.optimize.minimize`` path wiring (result.x ->
-    optimal_x, result.success -> convergence) is exercised through a fast
-    stub: the real call runs ``neg_objective`` (a full simulation) ~50 times,
-    which is slow, and under CI contention sysmon has been observed to miss
-    the surrounding Python lines, making the coverage gate flake on a file
-    the PR did not touch (a regression the ratchet then flags).
+def _search(score, refuse=None, unmet=lambda ltv: 0.0, **config):
+    """Run the search over a score that is a function of the loan-to-value
+    alone, so each test states the shape it is about. Fabricated round numbers;
+    test_compare_scenarios_ranking.py drives the same search on the engine."""
+    base = replace(_make_config(), **config)
+    opt = ScipyOptimizer(base)
 
-    Issue #1074: the stub is injected by patching ``_load_minimize`` -- the
-    seam optimize() consults -- so this test no longer imports scipy at all
-    (the previous version patched ``scipy.optimize.minimize``, required a
-    real scipy import, and could be poisoned by another test's leftover
-    ``sys.modules['scipy.optimize'] = None``). It is a real structural
-    assertion (optimize() delegates to whatever _load_minimize supplies and
-    reads result.x / result.success), not a coverage-only hack.
-    """
+    def run(at, *args, **kwargs):
+        ltv = at.mortgage_balance / at.house_value
+        if refuse is not None:
+            refuse(ltv)
+        return [SimpleNamespace(ltv=ltv, year=1, drawdown_net_target=1.0,
+                                drawdown_shortfall=unmet(ltv))], None
 
-    def test_minimize_path_wiring_is_exercised(self):
-        from types import SimpleNamespace
-        opt = ScipyOptimizer(_make_config(), optimize_vars=['ltv'])
-        # A fast stub standing in for scipy.optimize.minimize: it ignores the
-        # objective (no 50-simulation search) and returns a result the
-        # minimize branch reads result.x / result.success from.
-        stub_result = SimpleNamespace(x=[0.5], success=True)
+    objective = SimpleNamespace(name="shape",
+                                evaluate=lambda years, cfg: score(years[0].ltv))
+    with patch.object(opt, '_run_simulation', side_effect=run):
+        result, = opt.optimize(objective=objective)
+    return result
 
-        def stub_minimize(*args, **kwargs):
-            return stub_result
 
-        with patch('scipy_optimizer._load_minimize', return_value=stub_minimize):
-            results = opt.optimize(strategies=[STRATEGY_BALANCED])
-        self.assertEqual(len(results), 1)
-        self.assertEqual(results[0].optimal_params['ltv'], 0.5,
-                         "the minimize path reads result.x into optimal_params")
-        self.assertTrue(results[0].convergence,
-                        "the minimize path reads result.success -> convergence")
+class TestSearchCoversEveryAllowedLoan(unittest.TestCase):
+    """The household owes 100,000 on a home worth 400,000: a ratio of 25%."""
 
-        # The score is a real ledger figure (finite, not NaN/inf) -- the
-        # fallback grid search evaluated at least one LTV candidate.
-        import math
-        self.assertTrue(math.isfinite(results[0].score))
+    def _loans(self, **config):
+        return ScipyOptimizer(replace(_make_config(), **config))._loans_to_score()
+
+    def test_grid_runs_from_the_current_loan_to_the_maximum(self):
+        current, larger = self._loans()
+        self.assertEqual(current, 0.25)
+        self.assertEqual([round(ltv, 9) for ltv in larger],
+                         [n / 100 for n in range(30, 81, 5)])
+
+    def test_a_current_loan_between_two_steps_starts_at_the_next_one(self):
+        current, larger = self._loans(mortgage_balance=209_000)
+        self.assertEqual(current, 0.5225)
+        self.assertAlmostEqual(larger[0], 0.55)
+
+    def test_the_households_own_maximum_is_scored(self):
+        _, larger = self._loans(ltv_max=0.72)
+        self.assertAlmostEqual(larger[-2], 0.70)
+        self.assertEqual(larger[-1], 0.72)
+
+    def test_other_debts_on_the_home_lower_the_maximum(self):
+        """80% of 400,000 is 320,000. The 60,000 drawn, or a secured line of
+        credit of that size, leaves 260,000 for the mortgage: 65%. An unsecured
+        one takes nothing."""
+        for debts, most in (
+                ({'heloc_opening_balance': 60_000}, 0.65),
+                ({'credit_facility_limit': 60_000, 'credit_facility_secured': True}, 0.65),
+                ({'credit_facility_limit': 60_000}, 0.80)):
+            _, larger = self._loans(**debts)
+            self.assertAlmostEqual(larger[-1], most)
+            self.assertEqual(len(larger), round((most - 0.25) / 0.05))
+
+    def test_less_than_a_cent_left_is_not_a_refinance(self):
+        """80% of 333,333.33 is 266,666.664, under half a cent above the mortgage."""
+        _, larger = self._loans(house_value=333_333.33, mortgage_balance=266_666.66)
+        self.assertEqual(larger, [])
+
+    def test_nothing_is_above_the_maximum(self):
+        for owed in (320_000, 360_000):
+            current, larger = self._loans(mortgage_balance=owed)
+            self.assertEqual((current, larger), (owed / 400_000, []))
+            result = _search(lambda ltv: ltv, mortgage_balance=owed)
+            self.assertFalse(result.refinanced)
+            self.assertEqual((result.refinances_scored, result.refusals), (0, []))
+            self.assertEqual(result.n_evaluations, 1)
+
+    def test_a_home_without_a_mortgage_starts_at_zero(self):
+        current, larger = self._loans(mortgage_balance=0)
+        self.assertEqual(current, 0)
+        self.assertAlmostEqual(larger[0], 0.05)
+
+    def test_no_home_leaves_nothing_to_borrow_against(self):
+        self.assertEqual(self._loans(mortgage_balance=0, house_value=0), (0.0, []))
+
+
+class TestSearchFindsTheBestLoan(unittest.TestCase):
+    def test_a_score_that_falls_before_it_rises(self):
+        result = _search(lambda ltv: (ltv - 0.40) ** 2)
+        self.assertEqual(result.optimal_params['ltv'], 0.80)
+
+    def test_a_peak_between_two_steps_is_refined(self):
+        result = _search(lambda ltv: -abs(ltv - 0.523))
+        self.assertAlmostEqual(result.optimal_params['ltv'], 0.523, delta=0.005)
+        self.assertTrue(result.convergence)
+
+    def test_equal_scores_keep_the_current_loan(self):
+        result = _search(lambda ltv: 7.0)
+        self.assertFalse(result.refinanced)
+        self.assertEqual(result.optimal_params['ltv'], 0.25)
+        self.assertGreater(result.refinances_scored, 0)
+
+    def test_the_result_is_the_best_point_scored(self):
+        seen = {}
+
+        def jagged(ltv):
+            seen[ltv] = (round(ltv * 1000) * 37) % 101
+            return float(seen[ltv])
+
+        result = _search(jagged)
+        self.assertEqual(result.score, max(seen.values()))
+        self.assertEqual(seen[result.optimal_params['ltv']], result.score)
+        self.assertEqual(result.n_evaluations, len(seen))
+
+
+class TestSearchAndPlansThatRunOut(unittest.TestCase):
+    """Spending is paid in full up to a loan of 62%, and falls short above it."""
+
+    @staticmethod
+    def _unmet(ltv):
+        return max(0.0, ltv - 0.62)
+
+    def test_a_higher_score_that_runs_out_does_not_win(self):
+        """The best plan is the largest loan that pays for everything. Returning
+        the 80% that scores most would leave it out of the ranking, and the
+        current loan would win."""
+        result = _search(lambda ltv: ltv, unmet=self._unmet)
+        self.assertAlmostEqual(result.optimal_params['ltv'], 0.62, delta=0.005)
+        self.assertLessEqual(result.optimal_params['ltv'], 0.62)
+        self.assertTrue(result.refinanced)
+
+    def test_a_loan_that_pays_for_everything_wins_with_the_lowest_score(self):
+        """Here it is the current loan, at 25%, that runs out."""
+        result = _search(lambda ltv: -ltv, unmet=lambda ltv: max(0.0, 0.42 - ltv))
+        self.assertAlmostEqual(result.optimal_params['ltv'], 0.42, delta=0.005)
+        self.assertGreaterEqual(result.optimal_params['ltv'], 0.42)
+
+
+class TestSearchAndRefusedLoans(unittest.TestCase):
+    @staticmethod
+    def _above(limit, error):
+        def refuse(ltv):
+            if ltv > limit:
+                raise error
+        return refuse
+
+    def test_refused_loans_are_skipped_and_reported(self):
+        result = _search(lambda ltv: ltv, refuse=self._above(
+            0.612, ChargeLimitExceededError("over the charge")))
+        self.assertAlmostEqual(result.optimal_params['ltv'], 0.612, delta=0.005)
+        self.assertLessEqual(result.optimal_params['ltv'], 0.612)
+        self.assertEqual({reason for _, reason in result.refusals}, {"over the charge"})
+        self.assertGreater(result.refinances_scored, 0)
+
+    def test_every_refinance_refused_leaves_the_current_loan_and_the_reasons(self):
+        result = _search(lambda ltv: ltv, refuse=self._above(
+            0.25, MissingRefinanceAmortizationError("no amortization")))
+        self.assertFalse(result.refinanced)
+        self.assertEqual(result.refinances_scored, 0)
+        self.assertEqual({reason for _, reason in result.refusals}, {"no amortization"})
+        self.assertTrue(all(ltv > 0.25 for ltv, _ in result.refusals))
+
+    def test_the_current_loan_is_never_refused_quietly(self):
+        with self.assertRaises(ChargeLimitExceededError):
+            _search(lambda ltv: ltv, refuse=self._above(
+                0.0, ChargeLimitExceededError("over the charge")))
 
 
 class TestScipyGridScoreConsistency(unittest.TestCase):
@@ -269,44 +378,24 @@ class TestScipyImportErrorFallback(unittest.TestCase):
     ``--dist worksteal``. The REAL import protocol is still verified narrowly
     by TestLoadMinimizeImportProtocol. Fabricated round numbers (DP#15)."""
 
-    _TRIAL_LTVS = [0.0, 0.2, 0.4, 0.6, 0.8]
+    _GRID = [0.25] + [n / 100 for n in range(30, 81, 5)]
 
     def _no_scipy(self):
         """Context-manager patch: _load_minimize() -> None, i.e. scipy absent."""
         return patch('scipy_optimizer._load_minimize', return_value=None)
 
-    def test_import_error_fallback_returns_a_trial_ltv_point(self):
-        """The grid-search fallback returns the best of the trial LTV points
-        (0.0, 0.2, 0.4, 0.6, 0.8), never a scipy-optimized continuous value."""
+    def test_import_error_fallback_returns_a_grid_point(self):
+        """Without scipy the grid alone decides: every point is scored, and the
+        result is one of them. The household owes 25% of its home."""
         with self._no_scipy():
-            opt = ScipyOptimizer(_make_config(), optimize_vars=['ltv'])
-            results = opt.optimize(strategies=[STRATEGY_BALANCED],
-                                   use_readvanceable=False, deduct_later=False)
-        self.assertEqual(len(results), 1)
-        self.assertIn(results[0].optimal_params['ltv'], self._TRIAL_LTVS,
-                      "the fallback must return one of the grid-search trial "
-                      "LTV points, not a scipy-optimized continuous value")
+            result = _search(lambda ltv: -abs(ltv - 0.523))
+        self.assertAlmostEqual(result.optimal_params['ltv'], 0.50)
+        self.assertEqual(result.n_evaluations, len(self._GRID))
 
     def test_import_error_fallback_reports_no_convergence(self):
         """The fallback cannot claim scipy convergence -- convergence is False."""
         with self._no_scipy():
-            opt = ScipyOptimizer(_make_config(), optimize_vars=['ltv'])
-            results = opt.optimize(strategies=[STRATEGY_BALANCED],
-                                   use_readvanceable=False, deduct_later=False)
-        self.assertFalse(results[0].convergence,
-                         "the grid-search fallback is not a scipy convergence")
-
-    def test_import_error_fallback_evaluates_every_trial_point(self):
-        """The fallback evaluates neg_objective at each of the 5 trial LTV
-        points, so n_evaluations is at least 5 (plus the final re-eval)."""
-        with self._no_scipy():
-            opt = ScipyOptimizer(_make_config(), optimize_vars=['ltv'])
-            results = opt.optimize(strategies=[STRATEGY_BALANCED],
-                                   use_readvanceable=False, deduct_later=False)
-        # 5 grid points + the final re-evaluation of the chosen optimum.
-        self.assertGreaterEqual(results[0].n_evaluations, len(self._TRIAL_LTVS),
-                                "the grid-search fallback must evaluate every "
-                                "trial LTV point")
+            self.assertFalse(_search(lambda ltv: ltv).convergence)
 
     def test_import_error_fallback_picks_the_highest_scoring_trial(self):
         """The fallback minimizes neg_objective = maximizes the objective. With
