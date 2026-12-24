@@ -11,7 +11,7 @@ not changing code.
 References:
     countries/canada/docs/GOVERNMENT_REFERENCES.md — Federal/Provincial Tax Brackets entries
     Federal brackets: https://www.canada.ca/en/revenue-agency/services/tax/individuals/frequently-asked-questions-individuals/canadian-income-tax-rates-individuals-tax-years.html
-    CPP contribution rates / YMPE: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/cpp-contributions.html
+    CPP contribution rates / YMPE: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
     MP/DB/RRSP/DPSP limits and YMPE by year:
         https://www.canada.ca/en/revenue-agency/services/tax/registered-plans-administrators/pspa/mp-rrsp-dpsp-tfsa-limits-ympe.html
     TFSA dollar limits by year:
@@ -543,7 +543,7 @@ class TaxDataProvider:
         not a hardcoded constant.
         
         CPP2 was introduced in 2024 with a second earnings ceiling (YMPE2)
-        above the regular YMPE. For 2023, CPP2 existed but YMPE2 = YMPE.
+        above the regular YMPE. For 2023 the second ceiling equals the first.
         
         Sources:
             https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
@@ -562,7 +562,7 @@ class TaxDataProvider:
         This replaces the module-level CPP_MAX_PENSIONABLE constant.
         
         Sources:
-            https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/cpp-contributions.html
+            https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
         """
         data = self._load_year(year, country, "federal")
         if data.cpp_max_pensionable > 0:
@@ -864,7 +864,7 @@ class TaxDataProvider:
             tfsa_limit=round(base.tfsa_limit * factor, 2) if base.tfsa_limit else 0,
             cpp_max_pensionable=round(cpp_base.cpp_max_pensionable * cpp_factor, 2) if cpp_base.cpp_max_pensionable else 0,
             cpp_rate=cpp_base.cpp_rate,
-            cpp_exemption=round(cpp_base.cpp_exemption * cpp_factor, 2) if cpp_base.cpp_exemption else 0,
+            cpp_exemption=cpp_base.cpp_exemption,  # a fixed amount, not indexed (#589)
             cpp2_max_pensionable=round(cpp_base.cpp2_max_pensionable * cpp_factor, 2) if cpp_base.cpp2_max_pensionable else 0,
             cpp2_rate=cpp_base.cpp2_rate,
             qpp_rate=cpp_base.qpp_rate,

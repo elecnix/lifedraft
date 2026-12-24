@@ -149,6 +149,15 @@ class TestContributionCeilings:
             assert row.cpp_max_pensionable == pytest.approx(76700 * factor, abs=0.01)
             assert row.cpp2_max_pensionable == pytest.approx(87400 * factor, abs=0.01)
 
+    @pytest.mark.parametrize("year", (2024, 2027, 2028, 2040))
+    @pytest.mark.parametrize("jurisdiction", JURISDICTIONS)
+    def test_the_basic_exemption_is_not_indexed(self, jurisdiction, year):
+        """The CRA table shows 3,500 every year while the ceilings rise."""
+        if jurisdiction == "ontario" and year == 2024:
+            pytest.skip("Ontario has no 2024 row; contributions use the federal one")
+        row = default_tax_provider().get_year_data(year, "canada", jurisdiction)
+        assert row.cpp_exemption == 3500
+
     @pytest.mark.parametrize("jurisdiction", JURISDICTIONS)
     def test_2027_moves_nothing_but_the_contribution_figures(self, jurisdiction):
         """Brackets and credits stay projected from 2026 (out of scope)."""
@@ -161,6 +170,12 @@ class TestContributionCeilings:
                  if getattr(published, f.name) != getattr(unpublished, f.name)}
         assert moved <= {*CPP_FIGURES, "qpp_rate"}
         assert {"cpp_max_pensionable", "cpp2_max_pensionable"} <= moved
+        growth = 1 + provider.indexation_rate
+        assert published.basic_personal_amount == pytest.approx(
+            base.basic_personal_amount * growth, abs=0.01)
+        brackets = "federal_brackets" if jurisdiction == "federal" else "provincial_brackets"
+        assert getattr(published, brackets)[1].min_income == pytest.approx(
+            getattr(base, brackets)[1].min_income * growth, abs=0.01)
 
 
 class TestRatesStayWithTheirPlan:

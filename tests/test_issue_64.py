@@ -55,9 +55,8 @@ class TestCPP2YearVersioned(unittest.TestCase):
     def test_federal_2023_cpp2_max_pensionable(self):
         """2023 federal data has CPP2 YAMPE = $66,600 (CRA 2023).
         
-        Note: 2023 was the first year of CPP2. The YAMPE equals the YMPE
-        because there was no second earnings ceiling yet (CPP2 was introduced
-        with YMPE2 = YMPE for 2023, with a separate rate).
+        Note: 2023 is the year before CPP2 began. The YAMPE equals the YMPE
+        because there was no second earnings ceiling yet.
         """
         provider = TaxDataProvider()
         data = provider.get_year_data(2023, "canada", "federal")

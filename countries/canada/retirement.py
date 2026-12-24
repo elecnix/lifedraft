@@ -15,7 +15,7 @@ References:
     CPP sharing: https://www.canada.ca/en/services/benefits/publicpensions/cpp/share-cpp.html
     RRIF minimum withdrawal factors: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/registering-your-plan/minimum-withdrawal-factors-rrifs.html
     RRIF: https://www.canada.ca/en/revenue-agency/services/forms-publications/publications/t4040/rrsps-other-registered-plans-retirement.html
-    CPP/QPP contribution rates: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/cpp-contributions.html
+    CPP/QPP contribution rates: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
     CPP2 (second additional): https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
     Pension splitting (T1032): https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/pension-income-splitting.html
 

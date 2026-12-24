@@ -195,7 +195,7 @@ def federal_all_years():
             capital_gains_inclusion_rate=0.50,  # Flat 50% before 2024
             capital_gains_upper_inclusion_rate=0.0,  # No tier before 2024
             capital_gains_threshold=0.0,
-            # DP#20: CPP2 existed in 2023 but YMPE2 = YMPE (no second ceiling yet)
+            # DP#20: CPP2 began in 2024, so 2023 has no second ceiling: YMPE2 = YMPE
             cpp2_max_pensionable=66600,    # CRA 2023: YMPE2 = YMPE = $66,600
             cpp2_rate=0.04,                  # CPP2 contribution rate 4%
             # DP#52: QPP-specific parameters

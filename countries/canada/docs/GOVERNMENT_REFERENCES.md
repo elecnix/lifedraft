@@ -54,7 +54,7 @@ RRSP dollar limits, TFSA limits, YMPE, YAMPE (updated annually by CRA):
 - **CPP program page**: https://www.canada.ca/en/services/benefits/publicpensions/cpp.html
 - **CPP sharing between spouses**: https://www.canada.ca/en/services/benefits/publicpensions/cpp/share-cpp.html
 - **QPP (Retraite Québec)**: https://www.retr.quebec.ca/en
-- **CPP contribution rates / YMPE**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/cpp-contributions.html
+- **CPP contribution rates / YMPE**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
 
 ## RRIF (Registered Retirement Income Fund)
 - **ITA Section**: s.146.3
@@ -139,15 +139,14 @@ RRSP dollar limits, TFSA limits, YMPE, YAMPE (updated annually by CRA):
 
 ## CPP Enhancement / CPP2 (Second Additional Contributions)
 - **Legislation**: CPP Act s.11.2, s.16, s.17.1, s.18.1; Schedule 2
-- **CRA CPP enhancement page**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/cpp-contributions.html
+- **CRA CPP enhancement page**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
 - **Second additional CPP (CPP2) rates and maximums**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
 - **CPP enhancement overview**: https://www.canada.ca/en/services/benefits/publicpensions/cpp/cpp-enhancement.html
 - **Key data**: YMPE2 (YAMPE) $87,400 for 2027, $85,000 for 2026, $81,200 for 2025, $73,200 for 2024; CPP2 rate 4% employee/employer, 8% self-employed
 - **Used by**: cpp_sharing.py (compute_cpp2_contribution, compute_cpp2_benefit), tax_data.py (cpp_rate, YMPE), retirement.py (CPP_OAS_BY_YEAR)
 
 ## CPP/QPP Contribution Rates and Basic Exemption
-- **CRA CPP contribution rates**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/cpp-contributions.html
-- **CPP rates, maximums and exemptions by year**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
+- **CRA CPP contribution rates**: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
 - **CPP base rate from 2027, 4.75% (SI/2026-62); the additional 1% makes 5.75%**: https://gazette.gc.ca/rp-pr/p2/2026/2026-11-18/html/si-tr62-eng.html
 - **Key data**: CPP rate 5.95% (employee, 2026), 5.75% (2027 and later); basic exemption $3,500; YMPE $74,600 (2026), $76,700 (2027)
 - **QPP contribution rates**: https://www.revenuquebec.ca/en/businesses/source-deductions-and-employer-contributions/quebec-pension-plan-qpp/contributions/
