@@ -437,7 +437,9 @@ def _one_scenario_ranking():
     strategy = {'id': 'test', 'label': 'Test',
                 'rrsp_pct': 0.35, 'spousal_rrsp_pct': 0.10,
                 'tfsa_pct': 0.30, 'fhsa_pct': 0.0,
-                'resp_pct': 0.07, 'non_reg_pct': 0.18}
+                'resp_pct': 0.07, 'non_reg_pct': 0.18,
+                'child_tfsa_pct': 0.0, 'child_fhsa_pct': 0.0,
+                'child_rrsp_pct': 0.0, 'child_non_reg_pct': 0.0}
     overlay = ScenarioOverlay(
         label='test', primary_income=100000, spouse_income=50000,
         mortgage_rate=0.05, ltv=0.5)

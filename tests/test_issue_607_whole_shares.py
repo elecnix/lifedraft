@@ -12,6 +12,7 @@ import pytest
 import scenario_discovery
 import simulate
 from objective import MAX_NET_BENEFIT
+from optimizer import Optimizer
 from scenario_overlay import ScenarioOverlay
 from simulation import FamilySimulation
 from strategy import AllocationStrategy
@@ -52,13 +53,22 @@ def test_the_ranked_plan_keeps_every_share(simulated):
     assert simulated == [_SHARES]
 
 
-def test_the_search_keeps_every_share(simulated):
-    """--optimize scores a plan many times, then evaluates what it found."""
+def test_the_search_keeps_every_share(simulated, monkeypatch):
+    """--optimize scores a plan many times in its own loop, then evaluates what
+    it found as the grid does. Both must run the same plan."""
+    searched = []
+    run = Optimizer._run_simulation
+
+    def spy(self, config, strategy, **options):
+        searched.append({name: getattr(strategy, name) for name in _SHARES})
+        return run(self, config, strategy, **options)
+
+    monkeypatch.setattr(Optimizer, "_run_simulation", spy)
     simulate.run_scipy_optimization(
         _household(), {"strategy": [_PLAN], "sm_options": [False],
                        "deduct_later_options": [False]}, MAX_NET_BENEFIT)
-    assert len(simulated) > 1
-    assert all(shares == _SHARES for shares in simulated)
+    assert searched and all(shares == _SHARES for shares in searched)
+    assert simulated and all(shares == _SHARES for shares in simulated)
 
 
 @pytest.mark.parametrize("declared", [True, False])
