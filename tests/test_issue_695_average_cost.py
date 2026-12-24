@@ -208,3 +208,15 @@ def test_a_negative_cost_stays_in_the_total_gain():
     assert [r.non_reg_balance for r in years] == pytest.approx([40_000, 0])
     assert [r.non_reg_acb for r in years] == pytest.approx([-4_000, 0])
     assert [r.realized_capital_gains for r in years] == pytest.approx([11_000, 44_000])
+
+
+def test_a_withdrawal_never_raises_a_negative_cost():
+    """The withdrawal's gain is capped at the proceeds, so 10,000 sold reports
+    10,000 and not 11,000. The other 1,000 must stay in the pot (#645, as above)."""
+    state = SimState(non_reg_balance=50_000, non_reg_acb=-5_000,
+                     jurisdiction_state={'canada': _default_canada_state()})
+    # Net of tax: half of the 10,000 is taxed at 30%.
+    result, _ = _withdraw(state, 0, target=8_500)
+    assert result.realized_capital_gains == pytest.approx(10_000)
+    assert result.non_reg_balance == pytest.approx(40_000)
+    assert result.non_reg_acb == pytest.approx(-5_000)
