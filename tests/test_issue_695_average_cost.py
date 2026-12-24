@@ -30,6 +30,11 @@ POT = 300_000
 TIME_STEPS = ['yearly', 'monthly']
 
 
+def _flat(rate):
+    """A tax table with one rate."""
+    return [{'min': 0, 'max': None, 'rate': rate}]
+
+
 def _run(*, cost, time_step, living_costs, born=1959, spending=60_000, years=12,
          rate=0.0, locked=None, mortgage=0.0):
     """A couple whose only savings are one pot of 300,000."""
@@ -164,7 +169,7 @@ def _withdraw(state, year, *, target, growth=0.0):
     return simulate_year_pure(state=state, year=year, inputs=_build_year_inputs(
         allocations={'non_reg': 0.0, '_annual_savings': 0.0}, config=config,
         investment_return=growth, primary_marginal_rate=0.30, any_retired=True,
-        retiree_marginal_rate=0.30, drawdown_net_target=target, retirement_spending_target=target,
+        retiree_marginal_rate=0.30, year_brackets=_flat(0.30), drawdown_net_target=target, retirement_spending_target=target,
         drawdown_order=['non_reg'], calendar_year=2026 + year))
 
 
@@ -185,11 +190,12 @@ def test_half_is_sold_and_the_rest_doubles(cost, gains):
 
 
 def test_a_negative_cost_stays_in_the_total_gain():
-    """50,000 at a cost of -5,000: the gain is 55,000, over two shortfall sales.
+    """50,000 at a cost of -5,000: the gain is 55,000. Two shortfall sales report 50,000,
+    because a sale's gain is capped at its proceeds, and 5,000 stays in the cost.
 
     Only issue #645 can make the cost negative: a property sold for less than its
     debt takes the difference off the pot and off its cost. Change this test when
-    #645 is fixed. A floor at 0 here would only hide it, and leave 4,000 untaxed.
+    #645 is fixed. A floor at 0 here would only hide it.
     """
     config = SimulationConfig(
         projection_years=5, start_year=2026, margin_available=0.0, house_value=0.0,
@@ -202,9 +208,21 @@ def test_a_negative_cost_stays_in_the_total_gain():
     for year, bills in enumerate([10_000, 40_000]):  # no income, and a tax rate of 0
         result, state = simulate_year_pure(state=state, year=year, inputs=_build_year_inputs(
             allocations={'non_reg': 0.0, '_annual_savings': 0.0}, config=config,
-            investment_return=0.0, primary_marginal_rate=0.0, after_tax_income=0.0,
+            investment_return=0.0, primary_marginal_rate=0.0, year_brackets=_flat(0.0), after_tax_income=0.0,
             living_costs=bills, calendar_year=2026 + year))
         years.append(result)
     assert [r.non_reg_balance for r in years] == pytest.approx([40_000, 0])
-    assert [r.non_reg_acb for r in years] == pytest.approx([-4_000, 0])
-    assert [r.realized_capital_gains for r in years] == pytest.approx([11_000, 44_000])
+    assert [r.non_reg_acb for r in years] == pytest.approx([-5_000, -5_000])
+    assert [r.realized_capital_gains for r in years] == pytest.approx([10_000, 40_000])
+
+
+def test_a_withdrawal_never_raises_a_negative_cost():
+    """The withdrawal's gain is capped at the proceeds, so 10,000 sold reports
+    10,000 and not 11,000. The other 1,000 must stay in the pot (#645, as above)."""
+    state = SimState(non_reg_balance=50_000, non_reg_acb=-5_000,
+                     jurisdiction_state={'canada': _default_canada_state()})
+    # Net of tax: half of the 10,000 is taxed at 30%.
+    result, _ = _withdraw(state, 0, target=8_500)
+    assert result.realized_capital_gains == pytest.approx(10_000)
+    assert result.non_reg_balance == pytest.approx(40_000)
+    assert result.non_reg_acb == pytest.approx(-5_000)
