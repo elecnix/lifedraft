@@ -17,6 +17,7 @@ import input_contract
 import model_fidelity
 import optimize
 import output_paths
+import refinance_terms
 import simulate
 from contract_errors import ContractAdaptationError
 from objective import MAX_NET_BENEFIT
@@ -175,7 +176,7 @@ def test_two_options_with_the_same_amount_are_both_priced(compare, optimized):
 ])
 def test_a_split_or_a_delay_stays_with_its_option(compare, first, second):
     options = [_option(50_000, 25, **first), _option(100_000, 25, **second)]
-    _, rows = compare(_STAY, *options)
+    _, rows = compare(_option(0, 25, "Keep the loan"), *options)
     for option in options:
         assert _compared(rows, option) == _compared(compare(option)[1], option)
         for row in rows:
@@ -186,21 +187,43 @@ def test_a_split_or_a_delay_stays_with_its_option(compare, first, second):
                     "deployment_schedule_years" in option)
 
 
+def test_the_structure_ranking_prices_each_option_with_its_own_values():
+    def ranked(*options):
+        doc = _document(*options)
+        doc["decisions"]["mortgage"]["structure_options"] = [
+            {"id": "all_mortgage", "label": "All mortgage", "revolving_share": 0.0}]
+        return explore("mortgage_structure", input_contract.to_internal_config(doc))
+
+    split = {**_SHORT, "advance_split": {"deductible_non_reg": 20_000}}
+    late = {**_LONG, "deployment_lag_months": 9}
+    together = ranked(split, late)
+    for option in (split, late):
+        found = {r["strategy"]: _figures(r) for r in together
+                 if r["structure_basis_id"] == option["id"]}
+        assert found == {r["strategy"]: _figures(r) for r in ranked(option)}
+
+
+def test_an_option_a_few_dollars_off_a_step_gets_its_own_row():
+    candidates = optimize.refinance_candidates(_household(_option(50_010, 15)))
+    assert [(round(c["cash_out"]), c["declared"]) for c in candidates
+            if 0 < c["cash_out"] < 60_000] == [(50_000, False), (50_010, True)]
+
+
 # ── Amounts that no option borrows ──────────────────────────────────────────
 
 def test_the_headline_uses_the_term_that_all_the_options_share(optimized):
     printed, rows, _ = optimized(_STAY, _option(50_000, 20), _option(100_000, 20))
-    assert _terms(rows) == {(20, "all_options")}
     shared = explore("income_scenario", _household(_option(50_000, 20)))
     assert _headline(rows) == _headline(shared)
+    assert _terms(rows) == {(20, "all_options")}
     assert ("None of your options borrows $180,000. It is repaid over 20 years, the "
             "term of all your refinance options.") in printed
 
 
 def test_the_headline_assumes_25_years_when_the_terms_differ(optimized):
     printed, rows, loans = optimized(_STAY, _SHORT, _LONG)
-    assert _terms(rows) == {(25, "assumed")}
     assert _headline(rows) == _headline(explore("income_scenario", _household()))
+    assert _terms(rows) == {(25, "assumed")}
     assert ("None of your options borrows $180,000, and their terms differ (15 and 30 "
             "years). The 25 years used here are an assumption. To use your own term, "
             "declare an option for this amount.") in printed
@@ -212,27 +235,63 @@ def test_the_headline_assumes_25_years_when_the_terms_differ(optimized):
 @pytest.mark.parametrize("options", [(), (_STAY,)])
 def test_a_household_that_borrows_nothing_gets_the_assumed_term(options):
     rows = explore("income_scenario", _household(*options))
+    assert _headline(rows) == _headline(explore(
+        "income_scenario", _household(_option(50_000, 25))))
     assert _terms(rows) == {(25, "assumed")}
     assert rows[0]["refinance_notes"] == [
         "You declared no refinance that borrows money. The 25 years used here are an "
         "assumption."]
 
 
-def test_an_amount_that_an_option_borrows_uses_that_option():
+def test_an_amount_that_an_option_borrows_uses_that_option(capsys):
     largest = _option(_LARGEST, 15, deployment_lag_months=9)
     rows = explore("income_scenario", _household(_STAY, _LONG, largest))
-    assert _terms(rows) == {(15, "option")}
     assert _headline(rows) == _headline(explore("income_scenario", _household(largest)))
+    assert _terms(rows) == {(15, "option")}
     assert rows[0]["refinance_notes"][0] == (
         'Repaid over 15 years, as your option "Borrow 180000" says.')
+    optimize._print_headline_basis(_household(largest), 0.80)
+    assert "DIFFERENT plans" not in capsys.readouterr().out
 
 
 def test_an_amount_that_two_options_borrow_differently_is_nobodys():
     rows = explore("income_scenario", _household(
         _option(_LARGEST, 15), _option(_LARGEST, 30, "Borrow slowly")))
+    assert _headline(rows) == _headline(explore("income_scenario", _household()))
     assert _terms(rows) == {(25, "assumed")}
-    assert rows[0]["refinance_notes"][0].startswith(
-        "Several of your options borrow $180,000 on different terms.")
+    assert rows[0]["refinance_notes"] == [
+        "Several of your options borrow $180,000, and they don't all use this plan's "
+        "term. The 25 years used here are an assumption."]
+
+
+@pytest.mark.parametrize("options, lead", [
+    pytest.param([_option(50_000, 25, advance_split={"deductible_non_reg": 20_000}),
+                  _option(100_000, 25)],
+                 "One of your options borrows $50,000, but this plan uses another split.",
+                 id="split"),
+    pytest.param([_option(50_000, 25, advance_split={"deductible_non_reg": 20_000},
+                          deployment_lag_months=9), _option(100_000, 25)],
+                 "One of your options borrows $50,000, but this plan uses another split "
+                 "and delay.", id="split and delay"),
+    pytest.param([_option(50_000, 25, deployment_lag_months=9),
+                  _option(50_000, 25, "Borrow at once")],
+                 "Several of your options borrow $50,000, and they don't all use this "
+                 "plan's delay.", id="two options"),
+])
+def test_the_sentence_names_the_value_that_differs(options, lead):
+    """The continuous search can end on a declared amount, with the values for an
+    undeclared one."""
+    row = refinance_terms.refinance_row(_household(*options), ScenarioOverlay(
+        "Refinance", cash_out=50_000, refinance_amortization_years=25))
+    assert row["refinance_amortization_source"] == "all_options"
+    assert row["refinance_notes"][0] == (
+        lead + " It is repaid over 25 years, the term of all your refinance options.")
+
+
+def test_the_sentence_about_the_split_stops_at_the_amount_borrowed():
+    cfg = _household(_option(150_000, 25, advance_split={"deductible_non_reg": 100_000}))
+    row = refinance_terms.refinance_row(cfg, ScenarioOverlay("Refinance", cash_out=40_000))
+    assert row["refinance_notes"][1].startswith("The first $40,000 goes to")
 
 
 def test_a_split_and_a_delay_apply_elsewhere_only_when_all_options_agree():
@@ -264,13 +323,17 @@ def test_a_split_and_a_delay_apply_elsewhere_only_when_all_options_agree():
 
 def test_the_continuous_search_uses_one_term_for_every_amount():
     """With $100,000 owed, the search starts on a refinance."""
-    cfg = _household(_SHORT, _LONG)
-    cfg["property"]["mortgage_balance"] = 100_000
-    anchors = {"strategy": discover_anchors(cfg)["strategy"][:1],
-               "sm_options": [False], "deduct_later_options": [False]}
-    rows, _ = simulate.run_scipy_optimization(cfg, anchors, MAX_NET_BENEFIT)
-    refinanced = [r for r in rows if r["cash_out"] > 0]
+    def search(*options):
+        cfg = _household(*options)
+        cfg["property"]["mortgage_balance"] = 100_000
+        anchors = {"strategy": discover_anchors(cfg)["strategy"][:1],
+                   "sm_options": [False], "deduct_later_options": [False]}
+        rows, _ = simulate.run_scipy_optimization(cfg, anchors, MAX_NET_BENEFIT)
+        return [r for r in rows if r["cash_out"] > 0]
+
+    refinanced = search(_SHORT, _LONG)
     assert refinanced
+    assert [_figures(r) for r in refinanced] == [_figures(r) for r in search()]
     assert _terms(refinanced) == {(25, "assumed")}
 
 
@@ -330,11 +393,9 @@ def test_the_csv_gives_the_term_and_where_it_comes_from(compare, tmp_path):
     assert row["refinance_amortization_source"] == "option"
 
 
-def test_the_execution_plan_follows_the_ranked_plan(monkeypatch):
-    """The page rebuilds the first plan. It used the household's values."""
-    split = _option(_LARGEST, 15, advance_split={"deductible_non_reg": 20_000})
-    cfg = _household(split, _LONG)
-    rows = explore("income_scenario", cfg)
+def _render_page(monkeypatch, rows, cfg):
+    """The page rebuilds its first plan: the overlays it builds, and the split it
+    asks for each time it places a lump sum."""
     rebuilt, asked = [], []
     build = ScenarioOverlay.__init__
     fill = StrategyEngine.fill_room
@@ -350,9 +411,27 @@ def test_the_execution_plan_follows_the_ranked_plan(monkeypatch):
     monkeypatch.setattr(ScenarioOverlay, "__init__", overlay)
     monkeypatch.setattr(StrategyEngine, "fill_room", fill_room)
     HtmlReport(rows, cfg).render()
+    return rebuilt, [split for split in asked if split is not None]
+
+
+def test_the_execution_plan_follows_the_ranked_plan(monkeypatch):
+    largest = _option(_LARGEST, 15, advance_split={"deductible_non_reg": 20_000},
+                      deployment_lag_months=9)
+    cfg = _household(_LONG, largest)
+    rebuilt, splits = _render_page(monkeypatch, explore("income_scenario", cfg), cfg)
     assert [o.refinance_amortization_years for o in rebuilt] == [15]
+    assert rebuilt[0].refinance_advance == {
+        "refinance_advance_deductible_non_reg": 20_000,
+        "deployment_lag_months": 9, "deployment_lag_parking_rate": 0.0}
     # Once for the plan's own table, once for the year it simulates again.
-    assert [split for split in asked if split is not None] == [20_000, 20_000]
+    assert splits == [20_000, 20_000]
+
+
+def test_a_draw_from_the_line_follows_the_split_that_all_options_share(monkeypatch):
+    cfg = _household(_option(50_000, 25, advance_split={"deductible_non_reg": 20_000}))
+    row = simulate.evaluate_overlay(cfg, ScenarioOverlay("Draw", draw_fraction=0.5, ltv=0.52))
+    _, splits = _render_page(monkeypatch, [row], cfg)
+    assert splits == [20_000, 20_000]
 
 
 def test_the_warning_about_a_lag_shows_when_one_option_has_one():
