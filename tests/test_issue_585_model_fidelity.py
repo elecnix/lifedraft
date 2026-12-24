@@ -473,6 +473,9 @@ _CODE_ANCHORS = {
     # disposition through terminal_registered_tax / _net_benefit_estate.
     'net_benefit_registered_tax_at_horizon': (
         'objective.py', 'def terminal_registered_tax('),
+    # Issue #731: what the retirement income score subtracts, and leaves out.
+    'retirement_income_leaves_out_some_debt_costs': (
+        'objective.py', 'def _debt_payments('),
     # Issue #672: the residual estate blindness of compute_net_benefit (the
     # non-reg pot, TFSA, residence and insurance levers).
     'net_benefit_omits_estate_elections': (

@@ -1073,8 +1073,20 @@ def family_balance_sheet(results: List[YearResult], cfg: Dict) -> Dict:
 # return-model path (monte_carlo_optimizer.py, which this effort wires but does
 # not duplicate). No new drawdown math, no new return model.
 
+def _debt_payments(r: YearResult) -> float:
+    """What the household paid on its debts this year (issue #731).
+
+    Interest that was added to a debt isn't in here, because nobody paid it this
+    year. Neither is a declared prepayment: like a purchase in cash, it moves
+    savings into the home."""
+    return (r.mortgage_payment + r.second_property_mortgage_payment
+            + r.consumer_loan_payment + r.installment_payment
+            + r.heloc_servicing_funded)
+
+
 def _after_tax_income(results: List[YearResult], cfg: Dict) -> float:
-    """Total AFTER-TAX retirement income delivered across the projection.
+    """Total AFTER-TAX retirement income delivered across the projection, less
+    what the household pays on its debts (issue #731).
 
     Issue #728 (DP#22): "rank strategies by after-tax retirement income /
     drawdown." This consumes the drawdown machinery's outputs read-only -- it
@@ -1090,7 +1102,11 @@ def _after_tax_income(results: List[YearResult], cfg: Dict) -> float:
         Equal to the target within tolerance unless every drawable account ran
         out, in which case it is short by ``drawdown_shortfall``.
 
-    Both are summed ONLY over retired years (``any_retired`` is True), so a
+    Neither has the debt payments taken off, whoever pays them, so they are
+    subtracted here once: money that repays a loan can't be spent. What a credit
+    line lends to make a payment is not income, and isn't added.
+
+    All of it is summed ONLY over retired years (``any_retired`` is True), so a
     pre-retirement horizon honestly returns 0.0 -- the plan produced no
     retirement income because nobody retired, not because the drawdown failed.
     This is the after-tax retirement income / drawdown the existing machinery
@@ -1107,7 +1123,8 @@ def _after_tax_income(results: List[YearResult], cfg: Dict) -> float:
     total = 0.0
     for r in results:
         if r.any_retired:
-            total += r.after_tax_income + r.drawdown_net_delivered
+            total += (r.after_tax_income + r.drawdown_net_delivered
+                      - _debt_payments(r))
     return total
 
 
@@ -1424,9 +1441,9 @@ MAX_AFTER_TAX_INCOME = ObjectiveFunction(
     fn=_after_tax_income,
     description=(
         "Maximize total AFTER-TAX retirement income delivered across the "
-        "projection (issue #728, DP#22). Sums ``after_tax_income + "
-        "drawdown_net_delivered`` over retired years only (``any_retired``), "
-        "consuming the retirement drawdown machinery's net (after-tax) outputs "
+        "projection, less the payments made on debts (issues #728/#731, DP#22). "
+        "Sums ``after_tax_income + drawdown_net_delivered`` less those payments "
+        "over retired years only (``any_retired``), consuming the retirement drawdown machinery's net (after-tax) outputs "
         "read-only -- it does NOT re-derive or re-tax the drawdown. A "
         "pre-retirement horizon returns 0.0 (nobody retired, not a drawdown "
         "failure). Distinct from max_net_benefit (terminal wealth) and "

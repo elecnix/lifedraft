@@ -534,6 +534,25 @@ register(Approximation(
 ))
 
 
+register(Approximation(
+    id='retirement_income_leaves_out_some_debt_costs',
+    summary=("The retirement income score adds up each retired year's after-tax income "
+             "and the savings withdrawn for spending, then subtracts what was paid on "
+             "debts. It leaves out money taken from savings to repay a loan early or to "
+             "buy a property, and the interest on a mortgage's re-borrowed part, which "
+             "the projection never charges"),
+    biased_figure='total after-tax retirement income (max_after_tax_income objective)',
+    direction=Direction.OVERSTATES,
+    detail=("objective.py:_debt_payments() counts the home's mortgage, a second "
+             "property's mortgage, consumer loans, instalment plans, and the interest on "
+             "a drawn home-equity line that the household paid. Interest added to a debt "
+             "is left out, because nobody paid it that year. apply_sm_interest deducts "
+             "the interest on the re-borrowed part from tax, but no rule pays it (#744)."),
+    issue='#744',
+    applies=lambda ctx: ctx.objective_name == 'max_after_tax_income',
+))
+
+
 def _net_benefit_objective_active(ctx: FidelityContext) -> bool:
     if ctx.objective_name is None:
         return True
