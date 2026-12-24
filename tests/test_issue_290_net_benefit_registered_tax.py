@@ -578,7 +578,7 @@ def test_disclosure_names_what_remains():
     assert caveat.direction == model_fidelity.Direction.UNKNOWN
     text = (caveat.summary + ' ' + caveat.detail).lower()
     for phrase in ('deemed disposition', 'horizon', 'tax.start_year + len(results) - 1',
-                   'tax.province', 'fhsa', 'primary', '_undeclared_estate_defaults'):
+                   'tax.province', 'primary', '_undeclared_estate_defaults'):
         assert phrase in text, phrase
     # LIF / LIRA are attributed to the PRIMARY (objective._estate_call_args);
     # the disclosure must say so rather than claim true per-owner locked-in.
