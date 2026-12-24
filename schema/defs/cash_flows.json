@@ -91,7 +91,7 @@
         "id": { "type": "string" },
         "owner": { "anyOf": [{ "$ref": "#/$defs/person_id" }, { "type": "null" }], "description": "null = household-level (not attributable to one person)." },
         "date": { "$ref": "#/$defs/date", "description": "Replaces the old `.year` integer (#594) — a date, per DP#1." },
-        "amount": { "$ref": "#/$defs/signed_money", "description": "Positive = inflow, negative = planned expense." },
+        "amount": { "$ref": "#/$defs/signed_money", "description": "Positive = inflow, negative = planned expense. Either one changes the year's savings and counts once in the yearly cash check (#625). An expense larger than the savings is still charged in full." },
         "tax_treatment": { "type": "string", "enum": ["taxable_ordinary", "capital_gain", "tax_free", "not_applicable"] },
         "description": { "type": "string" }
       }
@@ -104,7 +104,7 @@
       "properties": {
         "annual_living_costs": {
           "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }],
-          "description": "Issue #679: the household's own measured annual working-phase spend outside any account or debt payment (housing/utilities/food/transport/etc. -- NOT the mortgage payment, which is already on liabilities[kind=mortgage], and NOT the retirement assumptions.retirement.spending_target, which only applies post-retirement). null = not measured; the cash-flow solvency invariant does not run without it (DP#16). A household that declares this omits the input entirely rather than writing 0 -- no real household spends nothing to live.",
+          "description": "Issue #679: the household's own measured annual working-phase spend outside any account or debt payment (housing/utilities/food/transport/etc. -- NOT the mortgage payment, which is already on liabilities[kind=mortgage], and NOT the retirement assumptions.retirement.spending_target, which only applies post-retirement). Leave out what is declared on its own, because it is charged on top: dated `cash_flows`, insurance premiums, `transaction_costs` and `expense_segments`. null = not measured; the cash-flow solvency invariant does not run without it (DP#16). A household that declares this omits the input entirely rather than writing 0 -- no real household spends nothing to live.",
           "x-uncertainty": {
             "plausible_range": [30000, 200000],
             "resolved_by": "Your own budget: 12 months of bank/credit statements — total spend, minus debt payments and minus savings/investment contributions.",

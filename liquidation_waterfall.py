@@ -287,7 +287,7 @@ def summarize_solvency(results: Sequence) -> Dict:
     ``engaged`` is True when the solvency identity RAN in at least one year:
     the household supplied ``household_budget.annual_living_costs`` OR
     declared a real third-party obligation (#696 purchase, #1010 carrying
-    costs, #760 dated expense segments) that #195's narrowed gate charges
+    costs, #760 dated expense segments, #625 dated expenses) that #195's gate charges
     unconditionally. The fact is read from the engine's own per-year stamp
     (``YearResult.solvency_engaged``, set by apply_solvency's gate itself) --
     the fold never re-infers engagement from output scalars (DP#11). When it
@@ -305,7 +305,7 @@ def summarize_solvency(results: Sequence) -> Dict:
     ``solvency_shortfall - solvency_covered``. The shortfall is against EVERY
     must-pay outflow of the year -- the retirement spending target (or the
     working-phase budget), debt service, contributions, purchases, carrying
-    costs, dated expense segments, management fees -- not against retirement
+    costs, dated expense segments, dated expenses, management fees -- not against retirement
     spending alone.
 
     So these fields are NOT the drawdown summary's ``exhausted`` /

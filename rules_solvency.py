@@ -16,7 +16,7 @@ Split out of ``simulation_rules.py``; the rule body is unchanged.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from liquidation_waterfall import months_covered, reserve_target
 from rule_registry import RuleContext, YearWorkingState, rule
@@ -74,6 +74,26 @@ def _property_purchase_outflow_in_year(config, calendar_year: int) -> float:
         if purchase is not None and purchase['year'] == calendar_year:
             total += prop['net_equity'] + purchase['closing_costs']
     return total
+
+
+def dated_cash_in_year(config, calendar_year: int) -> Tuple[float, float]:
+    """Issue #625: ``(received, spent)``, the year's dated cash flows.
+
+    ``config.cash_flows`` holds the document's ``cash_flows[]``, the insurance
+    premiums and the transaction costs, each as a signed amount. Both totals are
+    positive and neither is netted against the other. This is the one place that
+    sums the list: the prologues add the difference to the year's savings, and
+    ``apply_solvency`` counts each side in the cash check."""
+    received = spent = 0.0
+    for flow in config.cash_flows:
+        if flow['year'] != calendar_year:
+            continue
+        if flow['amount'] >= 0:
+            received += flow['amount']
+        else:
+            spent -= flow['amount']
+    return received, spent
+
 
 # Issue #1010 (epic #956): the ANNUAL recurring carrying-cost outflow a
 # NON-principal property charges in ``calendar_year`` -- property tax,
@@ -498,6 +518,14 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # byte-for-byte today's behaviour (DP#32).
     carrying_cost_outflow = _total_carrying_cost_in_year(
         ctx.config, ctx.calendar_year, ctx.config.start_year)
+    # Issue #625: the prologue already moved the year's savings by these amounts,
+    # so `contributions` holds what a bonus added and lacks what an expense took.
+    # The cash itself is counted here, once: received in `available`, spent in
+    # `spending_outflow`. Contributions stop at zero, so the part of an expense
+    # that savings cannot pay falls on the rest of the income, then on the
+    # waterfall. An expense is a committed bill: an income shock does not cut it.
+    dated_cash_received, dated_cash_spent = dated_cash_in_year(
+        ctx.config, ctx.calendar_year)
     # Issue #195: the DP#16 no-op is NARROWED, not deleted. Two questions were
     # conflated under one gate and deserve opposite answers:
     #
@@ -529,7 +557,8 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if (ctx.living_costs <= 0
             and seg_charged <= 0.0
             and purchase_outflow <= 0.0
-            and carrying_cost_outflow <= 0.0):
+            and carrying_cost_outflow <= 0.0
+            and dated_cash_spent <= 0.0):
         return False
     # Issue #195: the gate just DECIDED the identity runs this year -- stamp
     # that fact here, once, so the reporting fold
@@ -587,6 +616,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # ended (`to` in an earlier year) contributes 0 here by construction.
         spending_outflow = (ws.retirement_spending_target + seg_charged
                             + purchase_outflow + carrying_cost_outflow
+                            + dated_cash_spent  # Issue #625
                             # Issue #142: the s.20(1)(e) management fees are
                             # a real annual cash outflow on the declared
                             # pots -- non-compressible (a must-pay contract
@@ -596,6 +626,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                             + ws.management_fee)
         available = (ctx.after_tax_income + ws.drawdown_net_delivered
                      + ws.cpp_income + ws.oas_income + ws.pension_income
+                     + dated_cash_received  # Issue #625
                      + ctx.borrowed_investment + ctx.free_cash_invested
                      # Issue #576: the EAP/PSE proceeds of a study-year RESP
                      # withdrawal, reinvested by the RESP rule. The destination
@@ -681,11 +712,13 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         spending_outflow = (
             (ctx.living_costs - discretionary_compressed) + seg_charged
             + purchase_outflow + carrying_cost_outflow
+            + dated_cash_spent  # Issue #625
             # Issue #142: the management fees' cash outflow (see the retired
             # branch) -- 0.0 when no fee is declared (DP#32).
             + ws.management_fee)
         discretionary_compressed += seg_discretionary_compressed
         available = (ctx.after_tax_income + ws.drawdown_net_delivered
+                     + dated_cash_received  # Issue #625
                      + ctx.borrowed_investment + ctx.free_cash_invested
                      # Issue #576: the study-year withdrawal's reinvested
                      # EAP/PSE is an inflow funding its own contribution (see

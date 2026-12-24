@@ -436,7 +436,7 @@ class YearResult:
     # Issue #195: True in exactly the years apply_solvency's narrowed gate
     # ran the cash-flow identity (a declared living-costs budget OR any real
     # third-party obligation: #696 purchase, #1010 carrying costs, #760
-    # segments). Stamped on YearWorkingState at the gate itself -- the
+    # segments, #625 dated expenses). Stamped on YearWorkingState at the gate itself -- the
     # engine's own "the identity ran" decision -- so the reporting fold reads
     # one fact instead of re-inferring it (DP#11). False in every no-op year
     # (no budget AND no obligation declared).

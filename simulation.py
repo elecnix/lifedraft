@@ -1576,6 +1576,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     from canada_state_accessors import (
         adult_rrsp_slot, adult_tfsa_slot,
     )
+    from rules_solvency import dated_cash_in_year
 
     cfg = ctx.config
     salary_growth = cfg.salary_growth
@@ -1649,17 +1650,9 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # income: total_income is also the CESG/QESI family-income test below.
     annual_savings = (total_income + primary_tax_free + spouse_tax_free) * cfg.savings_rate
 
-    # DP#18: apply CashFlow events
-    for cf in cfg.cash_flows:
-        if cf.get('year', 0) == sim_year:
-            cf_amount = cf.get('amount', 0)
-            cf_tax = cf.get('tax_treatment', 'post-tax')
-            if cf_tax == 'pre-tax':
-                annual_savings += cf_amount
-            elif cf_tax == 'non-taxable':
-                annual_savings += cf_amount
-            else:
-                annual_savings += cf_amount
+    # Issue #625: savings move by the net; the solvency rule counts each side.
+    cash_received, cash_spent = dated_cash_in_year(cfg, sim_year)
+    annual_savings += cash_received - cash_spent
 
     # ── Marginal rates (year-specific brackets per DP#20) ──
     year_brackets = _year_brackets_for(
@@ -2956,6 +2949,7 @@ class FamilySimulation:
             adult_rrsp_slot,
             adult_tfsa_slot,
         )
+        from rules_solvency import dated_cash_in_year
         from strategy import StrategyEngine
         
         cfg = self.config
@@ -3030,15 +3024,9 @@ class FamilySimulation:
             annual_savings = ((total_income + primary_tax_free + spouse_tax_free)
                               * cfg.savings_rate)
             
-            # DP#18: apply CashFlow events
-            for cf in cfg.cash_flows:
-                if cf.get('year', 0) == sim_year:
-                    cf_amount = cf.get('amount', 0)
-                    cf_tax = cf.get('tax_treatment', 'post-tax')
-                    if cf_tax in ('pre-tax', 'non-taxable'):
-                        annual_savings += cf_amount
-                    else:
-                        annual_savings += cf_amount
+            # Issue #625: savings move by the net; the solvency rule counts each side.
+            cash_received, cash_spent = dated_cash_in_year(cfg, sim_year)
+            annual_savings += cash_received - cash_spent
             
             # ── Marginal rates (year-specific brackets per DP#20) ──
             year_brackets = self._get_year_brackets(sim_year)
