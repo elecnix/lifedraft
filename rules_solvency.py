@@ -399,9 +399,11 @@ def _book_sale(ws: YearWorkingState, ctx: 'RuleContext', plan: DrawdownResult) -
         return max(0.0, balance - taken[key]) if key in taken else balance
 
     if 'non_reg_balance' in taken:
+        # A sale takes the cost of what was sold (#695). The gain is capped at the
+        # proceeds, so a negative cost (#645) stays as it is.
+        ws.new_nonreg_acb -= max(0.0, ws.new_nonreg_acb * (taken['non_reg_balance']
+                                                           / ws.new_nonreg_bal))
         ws.new_nonreg_bal = left(ws.new_nonreg_bal, 'non_reg_balance')
-        # The cost falls dollar for dollar, as in apply_retirement_drawdown (#695).
-        ws.new_nonreg_acb = left(ws.new_nonreg_acb, 'non_reg_balance')
     ws.new_tfsa_p_bal = left(ws.new_tfsa_p_bal, 'tfsa_primary_balance')
     ws.new_tfsa_sp_bal = left(ws.new_tfsa_sp_bal, 'tfsa_spouse_balance')
     ws.new_rrsp_bal = left(ws.new_rrsp_bal, 'rrsp_balance')
