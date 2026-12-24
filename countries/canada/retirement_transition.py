@@ -157,7 +157,7 @@ def retirement_spending_target(pre_retirement_net_income: float,
                                spending_target: Optional[float] = None) -> float:
     """Annual NET spending the retiree targets (issue #301).
 
-    Either an absolute ``spending_target`` (takes precedence when set > 0) or
+    Either an absolute ``spending_target`` (takes precedence, a declared 0 included) or
     ``net_replacement_rate`` × pre-retirement NET income. This replaces the old
     gross-income proxy, which sized drawdown to reproduce ~$450k gross working
     income in retirement (unrealistic — see #301).
@@ -166,12 +166,15 @@ def retirement_spending_target(pre_retirement_net_income: float,
         pre_retirement_net_income: combined household net (after-tax) income in
             the working years.
         net_replacement_rate: fraction of pre-retirement net income to target.
-        spending_target: absolute annual net spending; overrides the rate.
+        spending_target: absolute annual net spending; overrides the rate. None
+            means not declared.
 
     Returns:
         Target annual net spending (>= 0).
     """
-    if spending_target and spending_target > 0:
+    if spending_target is not None:
+        if spending_target < 0:
+            raise ValueError(f"retirement.spending_target can't be negative: {spending_target}")
         return float(spending_target)
     return max(0.0, pre_retirement_net_income) * max(0.0, net_replacement_rate)
 
