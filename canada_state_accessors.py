@@ -130,6 +130,10 @@ def _default_canada_state() -> dict:
         'resp_contributions': [],
         'resp_cesg': [],
         'resp_qesi': [],
+        # Issue #568: cumulative AIP transferred to RRSPs. The CRA T1172
+        # $50,000 allowance is lifetime, so it cannot live only in the
+        # per-year working state.
+        'resp_aip_rrsp_transferred': 0.0,
 
         # Smith Manoeuvre
         'readvance_heloc_balance': 0.0,
@@ -153,6 +157,15 @@ def _default_canada_state() -> dict:
         # -- e.g. the golden household (DP#32).
         'advance_tracing': _default_heloc_tracing(),
         'margin_tracing': _default_heloc_tracing(),
+
+        # Issue #570: dated FEDERAL non-capital losses created by deductible
+        # charges that exceeded the year's taxable income (ITA s.111(1)(a)).
+        # Each entry is {'year': vintage, 'amount': dollars}; the ledger is
+        # consumed oldest-first for twenty forward years. [] for a household
+        # whose deductions always fit inside its income (the golden household).
+        # Quebec's Schedule L carry-forward below is a SEPARATE provincial
+        # mechanism, not a substitute for this federal ledger.
+        'federal_non_capital_losses': [],
 
         # Quebec deduction carry-forward
         'qc_carry_forward': 0.0,
@@ -382,11 +395,11 @@ def rebuild_adult_tfsa(prior_adult_tfsa: dict, *, primary_balance: float,
 # Slot 0 is the account the still-single-slot compute drives (WorkingState
 # scalars), byte-for-byte the old singleton. A SECOND adult's FHSA (now
 # representable once input_contract's dual-owner refusal is relaxed) lives in
-# slot 1 and COMPOUNDS via rebuild_adult_fhsa's growth pass -- but receives no
-# per-adult contribution/room this step, and a second LIRA/LIF's conversion
-# mechanics are likewise out of scope (both DEFERRED, tracked as the Step 4
-# follow-up). For a household with <=1 owner of each kind (the golden path) the
-# store reduces to a single entry, so the golden invariant is byte-identical.
+# slot 1 and is contributed to and grown by the ``fhsa`` rule through
+# step_further_fhsa_owners. A second LIRA/LIF's conversion mechanics are out of
+# scope (DEFERRED, tracked as the Step 4 follow-up). For a household with <=1
+# owner of each kind (the golden path) the store reduces to a single entry, so
+# the golden invariant is byte-identical.
 
 
 def adult_fhsa_slot(canada: dict, index: int) -> dict:
@@ -413,22 +426,17 @@ def adult_fhsa_total(canada: dict) -> float:
     return sum(e.get('balance', 0.0) for e in canada.get('adult_fhsa', {}).values())
 
 
-def adult_fhsa_total_room(canada: dict) -> float:
-    """Household FHSA contribution room summed over every owner (issue #893).
-    The strategy sizes the year's household FHSA budget against this TOTAL so a
-    SECOND owner's room is actually funded; the per-owner fill (each capped to
-    its own room) happens in ``rebuild_adult_fhsa``. For a one-owner household
-    this IS slot 0's room, so it is byte-identical to the old slot-0 read."""
-    return sum(max(0.0, e.get('room', 0.0))
-               for e in canada.get('adult_fhsa', {}).values())
+def adult_fhsa_capacity(canada: dict) -> float:
+    """What the household can still put in its FHSAs this year (issue #588).
 
-
-def adult_fhsa_total_lifetime_remaining(canada: dict) -> float:
-    """Household FHSA lifetime headroom summed over every owner (issue #893) --
-    the lifetime analogue of ``adult_fhsa_total_room``. One owner => slot 0's
-    lifetime remaining, byte-identical to the old slot-0 read."""
+    Each owner can take the smaller of their own room and what is left of their
+    own lifetime limit, and those amounts are added. The order matters: the
+    smaller of the two household totals is too high when one owner has room but
+    no lifetime amount left. This is the only place that computes it. The
+    ``fhsa`` rule then fills the owners in order, each to the same figure."""
     _limit = _canada_fhsa_limits()[2]
-    return sum(max(0.0, e.get('lifetime_limit', _limit) - e.get('lifetime_used', 0.0))
+    return sum(min(max(0.0, e.get('room', 0.0)),
+                   max(0.0, e.get('lifetime_limit', _limit) - e.get('lifetime_used', 0.0)))
                for e in canada.get('adult_fhsa', {}).values())
 
 
@@ -441,7 +449,7 @@ def adult_fhsa_active(canada: dict) -> bool:
 
 def _fhsa_step_further_owner(entry: dict, *, contribution: float,
                              annual_limit, growth: float):
-    """One year's FHSA step for a FURTHER owner (slot >= 1), issue #893: fund up
+    """One year's FHSA step for ONE further owner (slot >= 1), issue #893: fund up
     to the owner's OWN room and lifetime remaining, grow, then re-accrue this
     year's annual room -- the per-owner analogue of slot 0's ``apply_fhsa``
     (simulation_rules.py). Returns ``(new_entry, leftover_contribution)`` so a
@@ -462,31 +470,38 @@ def _fhsa_step_further_owner(entry: dict, *, contribution: float,
     return new_entry, max(0.0, contribution - used)
 
 
+def step_further_fhsa_owners(further: dict, *, contribution: float,
+                             growth: float, annual_limit=None):
+    """One year's FHSA step for every owner after the first (issues #893, #586).
+
+    ``contribution`` is the part of the household's FHSA budget the first owner
+    could not absorb. It fills the owners in order, each capped to their own room
+    and lifetime limit. With none left, a further owner's balance only grows.
+    Returns ``(new_entries, booked)``: ``booked`` is what the accounts took, which
+    the cash check counts beside the first owner's contribution."""
+    left = max(0.0, contribution)
+    booked = 0.0
+    new_entries: dict = {}
+    for aid, entry in further.items():
+        new_entries[aid], unplaced = _fhsa_step_further_owner(
+            entry, contribution=left, annual_limit=annual_limit, growth=growth)
+        booked += left - unplaced
+        left = unplaced
+    return new_entries, booked
+
+
 def rebuild_adult_fhsa(prior_adult_fhsa: dict, *, balance: float, room: float,
                        lifetime_used: float, lifetime_limit: float,
-                       growth: float, overflow: float = 0.0,
-                       annual_limit=None) -> dict:
+                       further: dict) -> dict:
     """Return a FRESH per-adult FHSA store carrying ``prior_adult_fhsa``'s ids
-    and order. Slot 0 gets the post-fold compute scalars (byte-for-byte the old
-    singleton). Issue #893: the household FHSA budget slot 0 could not absorb
-    (``overflow`` = ``fhsa_contribution`` minus slot 0's actual contribution)
-    now spills into each FURTHER owner's OWN FHSA -- capped to that owner's own
-    room and lifetime, room re-accruing ``annual_limit`` -- filling owners in
-    order. With no overflow a further owner's balance simply COMPOUNDS at
-    ``growth`` (the Step 4 growth-only behaviour), so a single-owner household
-    (``overflow`` == 0, no slot 1) is byte-identical."""
+    and order. The first owner gets the post-fold compute scalars; ``further``
+    holds the other owners' entries, already stepped by the ``fhsa`` rule."""
     new_store: dict = {}
-    remaining_overflow = max(0.0, overflow)
     for i, aid in enumerate(prior_adult_fhsa):
-        if i == 0:
-            new_store[aid] = {
-                'balance': balance, 'room': room,
-                'lifetime_used': lifetime_used, 'lifetime_limit': lifetime_limit,
-            }
-        else:
-            new_store[aid], remaining_overflow = _fhsa_step_further_owner(
-                prior_adult_fhsa[aid], contribution=remaining_overflow,
-                annual_limit=annual_limit, growth=growth)
+        new_store[aid] = further[aid] if i else {
+            'balance': balance, 'room': room,
+            'lifetime_used': lifetime_used, 'lifetime_limit': lifetime_limit,
+        }
     return new_store
 
 

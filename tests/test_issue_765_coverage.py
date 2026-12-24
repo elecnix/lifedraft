@@ -127,6 +127,7 @@ class TestPrintDecumulationShortfallReport:
         per-scenario shortfall table."""
         summary = _engaged_exhausted_summary()
         rows = [{'label': 'Bankrupt plan', 'strategy': 'b',
+                 'net_benefit': 0.0,
                  'drawdown_shortfall': summary, 'exhausted': True}]
         cfg = {'assumptions': {'decumulation_shortfall': summary}}
         output_plugins._print_decumulation_shortfall_report(rows, cfg)

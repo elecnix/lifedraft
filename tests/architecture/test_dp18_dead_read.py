@@ -305,9 +305,10 @@ def _probe_resp_action() -> tuple:
     """Declared ``scenarios.resp_action`` -> the RESP EAP-vs-collapse proceeds.
     #914 (FIXED): the proceeds ARE computed (they differ -- e.g. 55,500 vs
     36,833 on a 60k RESP), booked as ``property.free_cash`` by ``apply_overlay``,
-    and NOW invested as a year-0 non-registered lump in ``simulation.py`` (the
-    engine reads ``self.free_cash`` instead of discarding it), so the two
-    actions rank DIFFERENTLY -- the READ is live.
+    and NOW reinvested at year 0 through the declared room-filling rule in
+    ``simulation.py`` (the engine reads ``self.free_cash`` instead of discarding
+    it, and issue #569 lets TFSA/RRSP room absorb it before non-registered), so
+    the two actions rank DIFFERENTLY -- the READ is live.
 
     #890 note: declaring a single resp_action no longer ISOLATES the grid -- a
     declaration now ANNOTATES the auto-discovered set (keep/eap/collapse) rather
@@ -355,7 +356,8 @@ _PROBES = {
 # non-silent discipline as DP#18/DP#32's allowlists, one seam sharper.
 #
 # Empty now: #914 wired ``resp_action``'s free-cash proceeds into the engine
-# (invested as a year-0 non-registered lump), so its probe is LIVE -- it runs
+# (reinvested at year 0 through the declared room-filling rule after #569), so
+# its probe is LIVE -- it runs
 # unmarked under ``test_declared_leaf_moves_the_ranked_output`` and asserts the
 # two actions rank differently. Kept as the mechanism: a newly-discovered dead
 # READ registers here with its tracking issue until the engine consumes it.

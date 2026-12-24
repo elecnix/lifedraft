@@ -20,6 +20,14 @@ References:
 """
 
 from tax_data import TaxYearData, TaxBracket
+from countries.canada.federal_tax_data import CPP_CONTRIBUTIONS_2027
+
+# QPP contribution figures for 2027 (#589). The two plans share the ceilings,
+# the exemption and the 4% second rate, but Quebec sets its own base rate.
+# CRA T4127, January 2027, tables 8.3 and 8.6, row "QPP (QC)":
+# https://www.canada.ca/content/dam/cra-arc/formspubs/pub/t4127-jan/cpp-qpp-ttl-01-27e.csv
+# https://www.canada.ca/content/dam/cra-arc/formspubs/pub/t4127-jan/cpp-qpp-scnd-addntl-01-27e.csv
+QPP_CONTRIBUTIONS_2027 = {**CPP_CONTRIBUTIONS_2027, "qpp_rate": 0.0630}
 
 
 class QuebecTaxData:
@@ -27,22 +35,15 @@ class QuebecTaxData:
 
     PROVINCE = "quebec"
     ABATEMENT = 0.165  # 16.5% Quebec abatement on federal tax
-    # Issue #351 (Cite round 1): the basic personal amount for these years is
-    # indexed annually, and three of the four rows carried the wrong value --
-    # 2025 and 2026 were BELOW 2024, which an indexed amount cannot be. Sourced
-    # from Finances Quebec "Parametres du regime d'imposition des particuliers",
-    # Tableau 3, for the years of imposition 2023 and 2026 (the two editions
-    # cover 2022/2023 and 2025/2026), and cross-checked against that publication's
-    # own indexation rates, which reproduce every step exactly:
-    #
-    #   2022 16 143  (published, for reference)
-    #   2023 17 183  = 16 143 x 1.0644  (the 2023 rate, 6.44%)
-    #   2024 18 056  = 17 183 x 1.0508  (the 2024 rate, 5.08%)
-    #   2025 18 571  = 18 056 x 1.0285  (the 2025 rate, 2.85%)
-    #   2026 18 952  = 18 571 x 1.0205  (the 2026 rate, 2.05%)
-    #
-    # Revenu Quebec's line 350 page states the 2025 figure in as many words:
-    # "Le montant personnel de base pour l'annee 2025 est de 18 571 $."
+    # Basic personal amount (montant personnel de base, TP-1 line 350) — Table 3
+    # of the Ministère des Finances du Québec parameter publication (issue #347).
+    # Each edition states the current and the preceding year, so a year is
+    # cross-read from two editions.
+    #   2026 = 18,952 / 2025 = 18,571 — AUTEN_IncomeTax2026.pdf (2.05%)
+    #   2025 = 18,571 / 2024 = 18,056 — AUTEN_IncomeTax2025.pdf (2.85%)
+    #   2024 = 18,056 / 2023 = 17,183 — AUTEN_IncomeTax2024.pdf (5.08%)
+    #   2023 = 17,183                 — AUTEN_IncomeTax2024.pdf (prior-year column)
+    # https://cdn-contenu.quebec.ca/cdn-contenu/adm/min/finances/publications-adm/parametres/
     BASIC_PERSONAL_AMOUNT_2026 = 18952
     BASIC_PERSONAL_AMOUNT_2025 = 18571
 
@@ -65,10 +66,13 @@ class QuebecTaxData:
             basic_personal_amount=cls.BASIC_PERSONAL_AMOUNT_2026,
             cpp_max_pensionable=74600,   # YMPE 2026
             cpp_rate=0.0595,
-            cpp2_max_pensionable=81900,  # DP#20: CPP2 YAMPE 2026
+            cpp2_max_pensionable=85000,  # DP#20: CPP2 YAMPE 2026 (Retraite Québec, below)
             cpp2_rate=0.04,
             cpp_max_benefit_65=18092,
-            qpp_rate=0.0640,            # DP#52: QPP rate 6.40% (higher than CPP 5.95%)
+            # Retraite Québec, 2026: $74,600 and $85,000 ceilings, 6.3% and 4%.
+            # https://www.retraitequebec.gouv.qc.ca/en/programmes/regime_rentes/travail_cotisations/Pages/revenus-de-travail-admissibles-et-cotisations.aspx
+            qpp_rate=0.0630,            # DP#52: QPP rate 6.30% (higher than CPP 5.95%)
+            cpp_published_ahead={2027: QPP_CONTRIBUTIONS_2027},
             qpp_max_benefit_65=17334,   # DP#52: QPP max benefit at 65 (2026)
             qpp_survivor_flat_rate=6498, # DP#52: QPP survivor flat-rate (annual, 2026)
             oas_annual_max=8908,
@@ -166,7 +170,8 @@ class QuebecTaxData:
             ],
             provincial_abatement=cls.ABATEMENT,
             basic_personal_amount=cls.BASIC_PERSONAL_AMOUNT_2025,
-            cpp_max_pensionable=68500,
+            # https://www.retraitequebec.gouv.qc.ca/en/programmes/regime_rentes/travail_cotisations/Pages/revenus-de-travail-admissibles-et-cotisations.aspx
+            cpp_max_pensionable=71300,   # YMPE 2025
             cpp_rate=0.0595,
             cpp2_max_pensionable=81200,  # DP#20: CPP2 YAMPE 2025
             cpp2_rate=0.04,
@@ -259,7 +264,9 @@ class QuebecTaxData:
                 TaxBracket(126000, 0, 0.2575, "25.75%"),
             ],
             provincial_abatement=cls.ABATEMENT,
-            basic_personal_amount=18056,  # 2023 x 1.0508 (the 2024 indexation rate)
+            # 18,056 (issue #347) — Table 3, AUTEN_IncomeTax2025.pdf
+            # https://cdn-contenu.quebec.ca/cdn-contenu/adm/min/finances/publications-adm/parametres/AUTEN_IncomeTax2025.pdf
+            basic_personal_amount=18056,
             cpp_max_pensionable=68500,
             cpp_rate=0.0595,
             cpp2_max_pensionable=73200,  # DP#20: CPP2 YAMPE 2024 (first year of second ceiling)
@@ -280,8 +287,37 @@ class QuebecTaxData:
             qc_solidarity_reduction_rate_low=0.03,
             qc_solidarity_reduction_rate_high=0.06,
             qc_solidarity_high_threshold=46595,
+            # ── Quebec senior assistance credit (soutien aux aînés, TP-1 line 463) ──
+            # Refundable, per person aged 70+ at year end. These were ABSENT for
+            # 2023 and 2024, so every field defaulted to 0.0 and the helper
+            # silently computed nothing for those years (issue #336).
+            # Source: Ministère des Finances du Québec, "Paramètres du régime
+            # d'imposition des particuliers pour l'année d'imposition 2024",
+            # tableau 3, "Montant pour le soutien des aînés" -- reduction
+            # threshold for a single person / for a couple, and the reduction
+            # rate. The table's footnote states the rate is "revalorisé chaque
+            # année", so it is NOT a plain indexation and must be stated per year.
+            qc_senior_assistance_max_per_person=2000,
+            qc_senior_assistance_threshold_single=27065,
+            qc_senior_assistance_threshold_couple=44015,
+            qc_senior_assistance_reduction_rate=0.0531,
             # ── Quebec health services fund (FSS) ──
             qc_fss_self_employed_rate=0.0165,  # 1.65% for 2024
+            # ── Quebec health services fund (FSS), INDIVIDUAL (Schedule F) ──
+            # A Quebec resident owes this on income OTHER THAN employment
+            # income. The engine charges it on self-employment income only; a
+            # retiree's pension and investment income is not yet charged.
+            # These were ABSENT for 2024, so every field
+            # defaulted to 0 and the function returned 0.0 for every base
+            # (issue #330) -- a loud absence that read as "nobody owes this".
+            # Source: Revenu Quebec, Schedule F 2024,
+            # TP-1.D.F-V(2024-12) -- exemption $17,630, first cap $150,
+            # second threshold $61,315, maximum $1,000, rate 1%.
+            qc_fss_individual_exemption=17630,
+            qc_fss_individual_first_cap=150,
+            qc_fss_individual_second_threshold=61315,
+            qc_fss_individual_max=1000,
+            qc_fss_individual_rate=0.01,
             # ── QPIP ──
             # Source: RQAP official rate page
             qpip_employee_rate=0.00494,         # 0.494% employee
@@ -302,33 +338,24 @@ class QuebecTaxData:
             clb_threshold_1_3_children=55867,
             clb_threshold_4_children=63036,
             clb_threshold_5plus_children=70234,
-            source="fallback",            # Issue #351: Finances Quebec, "Parameters of the personal income
+            source="fallback",
+            # Issue #351: Finances Quebec, "Parameters of the personal income
             # tax system for 2024", Table 3. These were UNSET for 2023/2024, so
             # every reader fell back to the TaxYearData default of 0.0 and the
             # credit came out $0 with no error -- the silent zero DP#32 exists
             # to prevent.
             qc_non_refundable_credit_rate=0.14,       # 14% conversion (unchanged by year)
             qc_age_credit_reduction_rate=0.1875,      # line-361 reduction (unchanged by year)
-            qc_senior_assistance_max_per_person=2000,
-            qc_fss_individual_first_cap=150,
-            qc_fss_individual_max=1000,
-            qc_fss_individual_rate=0.01,
             qc_work_premium_reduction_rate=0.10,
             qc_age_amount=3798,
             qc_living_alone_amount=2069,
             qc_retirement_income_amount=3374,
             qc_age_credit_reduction_threshold=40925,
-            qc_senior_assistance_threshold_single=27065,
-            qc_senior_assistance_threshold_couple=44015,
-            qc_senior_assistance_reduction_rate=0.0531,
-            qc_fss_individual_exemption=17630,
-            qc_fss_individual_second_threshold=61315,
             qc_work_premium_max_single=1152.34,
             qc_work_premium_max_couple=1797.07,
             qc_work_premium_reduction_threshold_single=12334,
             qc_work_premium_reduction_threshold_couple=19092,
             qc_drug_insurance_max_premium=737.5,
-
         )
 
     @classmethod
@@ -344,7 +371,9 @@ class QuebecTaxData:
                 TaxBracket(119910, 0, 0.2575, "25.75%"),
             ],
             provincial_abatement=cls.ABATEMENT,
-            basic_personal_amount=17183,  # Cite round 1: was 15980, which matches no published year
+            # 17,183 (issue #347) — Table 3, AUTEN_IncomeTax2024.pdf
+            # https://cdn-contenu.quebec.ca/cdn-contenu/adm/min/finances/publications-adm/parametres/AUTEN_IncomeTax2024.pdf
+            basic_personal_amount=17183,
             cpp_max_pensionable=66600,
             cpp_rate=0.0595,
             cpp2_max_pensionable=66600,  # DP#20: CPP2 YAMPE 2023 (= YMPE, no second ceiling yet)
@@ -365,6 +394,20 @@ class QuebecTaxData:
             qc_solidarity_reduction_rate_low=0.03,
             qc_solidarity_reduction_rate_high=0.06,
             qc_solidarity_high_threshold=42367,
+            # ── Quebec senior assistance credit (soutien aux aînés, TP-1 line 463) ──
+            # Refundable, per person aged 70+ at year end. These were ABSENT for
+            # 2023 and 2024, so every field defaulted to 0.0 and the helper
+            # silently computed nothing for those years (issue #336).
+            # Source: Ministère des Finances du Québec, "Paramètres du régime
+            # d'imposition des particuliers pour l'année d'imposition 2023",
+            # tableau 3, "Montant pour le soutien des aînés" -- reduction
+            # threshold for a single person / for a couple, and the reduction
+            # rate. The table's footnote states the rate is "revalorisé chaque
+            # année", so it is NOT a plain indexation and must be stated per year.
+            qc_senior_assistance_max_per_person=2000,
+            qc_senior_assistance_threshold_single=25755,
+            qc_senior_assistance_threshold_couple=41885,
+            qc_senior_assistance_reduction_rate=0.0516,
             # ── Quebec health services fund (FSS) ──
             qc_fss_self_employed_rate=0.0165,  # 1.65% for 2023
             # ── QPIP ──
@@ -379,14 +422,14 @@ class QuebecTaxData:
             qc_charitable_donation_rate_high=0.24,  # 24% on above-$200 not in top bracket
             qc_medical_expense_threshold_pct=0.03,
             qc_tuition_credit_rate=0.08,   # issue #783: TP-1 Schedule T line 45 (8% specific rate, not 14%)
-            source="fallback",            # Issue #351: Finances Quebec, "Parameters of the personal income
+            source="fallback",
+            # Issue #351: Finances Quebec, "Parameters of the personal income
             # tax system for 2024", Table 3. These were UNSET for 2023/2024, so
             # every reader fell back to the TaxYearData default of 0.0 and the
             # credit came out $0 with no error -- the silent zero DP#32 exists
             # to prevent.
             qc_non_refundable_credit_rate=0.14,       # 14% conversion (unchanged by year)
             qc_age_credit_reduction_rate=0.1875,      # line-361 reduction (unchanged by year)
-            qc_senior_assistance_max_per_person=2000,
             qc_fss_individual_first_cap=150,
             qc_fss_individual_max=1000,
             qc_fss_individual_rate=0.01,
@@ -395,9 +438,6 @@ class QuebecTaxData:
             qc_living_alone_amount=1969,
             qc_retirement_income_amount=3211,
             qc_age_credit_reduction_threshold=38945,
-            qc_senior_assistance_threshold_single=25755,
-            qc_senior_assistance_threshold_couple=41885,
-            qc_senior_assistance_reduction_rate=0.0516,
             qc_fss_individual_exemption=16780,
             qc_fss_individual_second_threshold=58350,
             qc_work_premium_max_single=1095.27,
@@ -405,5 +445,4 @@ class QuebecTaxData:
             qc_work_premium_reduction_threshold_single=11842,
             qc_work_premium_reduction_threshold_couple=18338,
             qc_drug_insurance_max_premium=731.0,
-
         )

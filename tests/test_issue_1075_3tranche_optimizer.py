@@ -120,6 +120,7 @@ def _doc(structure_options=None, house_mortgage=HOUSE_MIN,
             prop["value"]["amount"] = HOUSE_VALUE
     for liab in doc["liabilities"]:
         if liab["kind"] == "mortgage":
+            liab.pop("prepayment_privileges", None)
             liab["balance"]["amount"] = house_mortgage
             liab["rate"] = HOUSE_RATE
             liab["amortization"]["payment_monthly"] = 3300
@@ -133,7 +134,7 @@ def _doc(structure_options=None, house_mortgage=HOUSE_MIN,
                                    "overrides": []}]
     doc["decisions"]["mortgage"]["refinance_options"] = [{
         "id": "no_refi", "label": "No refinance", "cash_out": 0,
-        "ltv": 0.0, "amortization_years": 18}]
+        "amortization_years": 18}]
     doc["decisions"]["mortgage"]["structure_options"] = (
         structure_options if structure_options is not None else [ALL_IN_ONE])
     return doc
@@ -850,7 +851,7 @@ class TestSweepCompositionDetails(unittest.TestCase):
         doc = _doc()
         doc["decisions"]["mortgage"]["refinance_options"] = [{
             "id": "refi_50k", "label": "Refinance 50k", "cash_out": 50_000,
-            "ltv": 0.68, "amortization_years": 25}]
+            "amortization_years": 25}]
         cfg = ic.to_internal_config(doc)
         cells = optimize.structure_refinance_cells(cfg)
         self.assertGreaterEqual(len(cells), 50)
@@ -983,7 +984,7 @@ class TestSweepCompositionDetails(unittest.TestCase):
         doc = _doc()
         doc["decisions"]["mortgage"]["refinance_options"] = [{
             "id": "too_big", "label": "Too big", "cash_out": 200_000,
-            "ltv": 0.88, "amortization_years": 25}]
+            "amortization_years": 25}]
         cfg = ic.to_internal_config(doc)
         cells = optimize.structure_refinance_cells(cfg)
         self.assertEqual(len(cells), 1)

@@ -550,6 +550,27 @@ class TestSimulatedDeductTiming(unittest.TestCase):
         self.assertAlmostEqual(
             result['advantage_later'], scores[True] - scores[False], places=2)
 
+    def test_a_household_with_no_rrsp_room_is_timing_neutral(self):
+        """With no RRSP room now or ever there is nothing to deduct, so
+        deduct-now and deduct-later are the same run: the recommended
+        strategy is timing-neutral and the report says so with a $0 delta
+        (and falls through to the most timing-sensitive strategy, which is
+        neutral too) rather than inventing a figure. Before #306 the refund
+        reached no balance when no HELOC was drawn, so the default household
+        was timing-neutral too; it no longer is, so this household carries
+        the neutral case."""
+        cfg = _make_test_cfg(primary_rrsp_room=0, spouse_rrsp_room=0)
+        cfg['accounts']['rrsp_annual_percent'] = 0.0
+        cfg['accounts']['rrsp_annual_max'] = 0
+        path = _write_cfg_to_file(cfg)
+        try:
+            result = simulated_deduct_timing(cfg, path)
+        finally:
+            os.unlink(path)
+        self.assertIsNotNone(result)
+        self.assertEqual(result['advantage_later'], 0.0)
+        self.assertEqual(result['deduct_now'], result['deduct_later'])
+
     def test_returns_none_for_old_format(self):
         """Without the new family/members format, no simulated comparison."""
         self.assertIsNone(simulated_deduct_timing({}, "input.json"))

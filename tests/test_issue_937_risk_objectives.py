@@ -141,7 +141,7 @@ class TestAbsenceSafety(unittest.TestCase):
         # still has no tail to take -- the helper refuses it, distinctly from
         # the no-block case above.
         from optimize import _risk_ensemble_scores
-        config = _make_config(return_model_data={'type': 'fixed', 'mean': 0.07})
+        config = _make_config(return_model_data={'type': 'fixed', 'rate': 0.07})
         self.assertIsNone(_risk_ensemble_scores(
             config, None, _strategy(), _rate_path(), True, False, 0.0, 0.0,
             MAX_CVAR_TERMINAL, {}))
@@ -151,7 +151,8 @@ class TestStochasticEnsemble(unittest.TestCase):
     """With a declared stochastic return model the ensemble runs, is reproducible
     (DP#23), and the score is the CVaR of the collected terminal net worths."""
 
-    STOCH = {'type': 'stochastic', 'mean': 0.07, 'sigma': 0.15}
+    STOCH = {'type': 'stochastic', 'mean': 0.07, 'sigma': 0.15,
+             'seed': 42, 'n_years': 50}
 
     def _score(self, objective, paths):
         import optimize

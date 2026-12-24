@@ -19,7 +19,11 @@ These tests pin pure-function behavior with fabricated round-number data
 
 import pytest
 
+import simulate
+from objective import MAX_NET_BENEFIT
+from ranking import rank_results
 from simulate import (
+    Candidate,
     _mortgage_rate_range,
     break_even_mortgage_rate,
     mortgage_rate_sweep,
@@ -253,8 +257,17 @@ def _result_row(label, net_benefit, **over):
         "investment_return": 0.07,
         "ltv": 0.0,
         "strategy_id": "balanced",
+        "objective_name": MAX_NET_BENEFIT.name,
+        "objective_score": net_benefit,
+        "exhausted": False,
     }
     row.update(over)
+    row["candidate"] = Candidate(
+        ScenarioOverlay(
+            label=label, mortgage_rate=row["mortgage_rate"],
+            use_readvanceable=row["use_readvanceable"],
+            investment_return=row["investment_return"], ltv=row["ltv"]),
+        {"id": "balanced", "label": "Balanced"})
     return row
 
 
@@ -266,7 +279,6 @@ def test_run_mortgage_sensitivity_worse_top_anchor_does_not_raise(capsys):
     ZeroDivisionError inside the amortization annuity. It must complete and print
     a no-break-even message instead."""
     cfg = _fixture_cfg()
-    anchors = {"strategy": [{"id": "balanced", "label": "Balanced"}]}
     # Three real scenarios produced by the sweep at different rates, so each
     # anchor is genuinely evaluable, and they differ in net benefit so the
     # "best alternative" reference is unreachable for the worse ones.
@@ -275,8 +287,31 @@ def test_run_mortgage_sensitivity_worse_top_anchor_does_not_raise(capsys):
         _result_row("anchor-B", net_benefit=5000.0, mortgage_rate=0.05),
         _result_row("anchor-C", net_benefit=1000.0, mortgage_rate=0.07),
     ]
-    rows = run_mortgage_sensitivity(cfg, results, anchors)
+    rows = run_mortgage_sensitivity(
+        cfg, rank_results(results, MAX_NET_BENEFIT))
     assert rows  # sweep produced rows
     out = capsys.readouterr().out
     # At least one anchor cannot reach its best alternative → explicit message.
     assert "no break-even" in out.lower()
+
+
+def test_break_even_reference_is_the_best_ranked_alternative(monkeypatch, capsys):
+    """The largest net benefit may belong to a plan that runs short, which ranks
+    last and is not the alternative to beat. A plan that cashes the RESP out is
+    never an anchor. Fabricated rows: this is about which row is picked."""
+    references = []
+
+    def record(base_cfg, anchor_overlay, *, strategy_alloc, reference_net_benefit):
+        references.append(reference_net_benefit)
+
+    monkeypatch.setattr(simulate, "break_even_mortgage_rate", record)
+    ranking = rank_results([
+        _result_row("short", 90000.0, exhausted=True),
+        _result_row("cashes-resp", 50000.0, resp_cash_out=20000.0),
+        _result_row("first", 20000.0),
+        _result_row("second", 10000.0),
+    ], MAX_NET_BENEFIT)
+    run_mortgage_sensitivity(
+        _fixture_cfg(), ranking, rate_range=[0.05])
+    assert references == [10000.0, 20000.0, 20000.0]
+    assert "cashes-resp" not in capsys.readouterr().out

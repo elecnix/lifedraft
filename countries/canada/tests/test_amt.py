@@ -27,6 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirna
 import unittest
 from dataclasses import replace
 
+from tax_data import default_tax_provider
 from countries.canada.amt import (
     AMTParameters,
     compute_amt,
@@ -643,14 +644,34 @@ class TestQuebecIMR(unittest.TestCase):
     def test_rate_is_nineteen_percent(self):
         self.assertAlmostEqual(QuebecIMRParameters.for_year(2024).rate, 0.19)
 
-    def test_2026_exemption_is_indexed_from_data_not_invented(self):
+    def test_indexation_factor_matches_the_published_quebec_rate(self):
+        """The IMR indexation factor is read as BPA(year)/BPA(year-1), so it is
+        only as trustworthy as those two BPA rows (issue #347). Assert it against
+        the rate the Quebec Finance parameter publication states directly.
+
+        Source: Table 3, Paramètres du régime d'imposition des particuliers,
+        https://cdn-contenu.quebec.ca/cdn-contenu/adm/min/finances/publications-adm/parametres/AUTEN_IncomeTax2026.pdf
+        """
+        from countries.canada.amt import _quebec_indexation_factor
+        for year, rate in ((2025, 0.0285), (2026, 0.0205)):
+            with self.subTest(year=year):
+                self.assertAlmostEqual(
+                    _quebec_indexation_factor(year, default_tax_provider()),
+                    1 + rate, places=4)
+
+    def test_2026_exemption_is_the_published_figure(self):
+        """Table 3 of the 2026 parameter publication states the 2026 general
+        exemption, so it is read, not derived (179,990 x 1.0205 = 183,682.65)."""
+        self.assertEqual(QuebecIMRParameters.exemption_for(2026), 183680.0)
+
+    def test_2027_exemption_is_indexed_from_data_not_invented(self):
         from tax_data import default_tax_provider
         provider = default_tax_provider()
-        qc_2025 = provider._load_year(2025, 'canada', 'quebec').basic_personal_amount
         qc_2026 = provider._load_year(2026, 'canada', 'quebec').basic_personal_amount
-        expected = 179990.0 * (qc_2026 / qc_2025)
+        qc_2027 = provider._load_year(2027, 'canada', 'quebec').basic_personal_amount
+        expected = 183680.0 * (qc_2027 / qc_2026)
         self.assertAlmostEqual(
-            QuebecIMRParameters.exemption_for(2026, provider), expected)
+            QuebecIMRParameters.exemption_for(2027, provider), expected)
 
     def test_pre_reform_year_raises_rather_than_inventing(self):
         with self.assertRaises(ValueError):
@@ -660,11 +681,11 @@ class TestQuebecIMR(unittest.TestCase):
         """An indexed year with no provider passed builds the default provider
         on demand (DP#12) -- same figure as passing one explicitly."""
         from tax_data import default_tax_provider
-        explicit = QuebecIMRParameters.exemption_for(2026, default_tax_provider())
-        implicit = QuebecIMRParameters.exemption_for(2026)  # provider omitted
+        explicit = QuebecIMRParameters.exemption_for(2027, default_tax_provider())
+        implicit = QuebecIMRParameters.exemption_for(2027)  # provider omitted
         self.assertAlmostEqual(implicit, explicit)
         # and via the public constructor path too
-        self.assertAlmostEqual(QuebecIMRParameters.for_year(2026).exemption, explicit)
+        self.assertAlmostEqual(QuebecIMRParameters.for_year(2027).exemption, explicit)
 
     def test_indexation_factor_raises_when_a_qc_bpa_is_missing(self):
         """DP#32: a missing Quebec basic personal amount raises rather than

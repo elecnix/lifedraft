@@ -68,7 +68,7 @@ class TestCPP2ContributionCalculation(unittest.TestCase):
         """Earnings between YMPE and YAMPE: CPP2 on the excess above YMPE.
 
         Example: $80,000 income in 2026.
-        YMPE = $74,600, YAMPE = $81,900 (from code data)
+        YMPE = $74,600, YAMPE = $85,000 (from code data)
         CPP2 earnings = $80,000 - $74,600 = $5,400
         CPP2 employee contribution = $5,400 × 4% = $216
         """
@@ -87,7 +87,7 @@ class TestCPP2ContributionCalculation(unittest.TestCase):
         """Earnings above YAMPE: CPP2 capped at max contribution.
 
         CPP2 max contribution = (YAMPE - YMPE) × 4%
-        For 2026: ($81,900 - $74,600) × 4% = $292
+        For 2026: ($85,000 - $74,600) × 4% = $416
         """
         from countries.canada.cpp_sharing import compute_cpp2_contribution
         result = compute_cpp2_contribution(
@@ -169,13 +169,13 @@ class TestQPPContributionRates(unittest.TestCase):
 
     QPP has a different contribution rate than CPP:
     - CPP 2026: 5.95% employee
-    - QPP 2026: 6.40% employee
+    - QPP 2026: 6.30% employee
 
     Both share the same YMPE, YAMPE, and basic exemption.
     """
 
     def test_qpp_higher_rate_than_cpp(self):
-        """QPP employee rate is higher than CPP rate (6.40% vs 5.95%)."""
+        """QPP employee rate is higher than CPP rate (6.30% vs 5.95%)."""
         from countries.canada.cpp_sharing import compute_cpp2_contribution
         cpp_result = compute_cpp2_contribution(
             employment_income=80000,
@@ -485,7 +485,7 @@ class TestCPP2YearVersionedData(unittest.TestCase):
 
     CPP2 was introduced in 2024 with YMPE2 = $73,200.
     2025: YMPE2 = $81,200.
-    2026: YMPE2 = $81,900.
+    2026: YMPE2 = $85,000.
     """
 
     def test_cpp2_yampe_increases_over_years(self):
@@ -889,7 +889,7 @@ class TestCPP1ContributionCalculation(unittest.TestCase):
     """Test CPP1/QPP1 contribution calculations (existing tier).
 
     CPP1: (min(income, YMPE) - basic_exemption) × rate
-    QPP1: Same formula but with QPP rate (6.40% in 2026 vs CPP 5.95%)
+    QPP1: Same formula but with QPP rate (6.30% in 2026 vs CPP 5.95%)
     """
 
     def test_cpp1_max_contribution(self):
@@ -909,7 +909,7 @@ class TestCPP1ContributionCalculation(unittest.TestCase):
     def test_qpp1_max_contribution(self):
         """Maximum QPP1 employee contribution uses QPP rate.
 
-        2026: (74,600 - 3,500) × 6.40% = 4,554.40
+        2026: (74,600 - 3,500) × 6.30% = 4,479.30
         """
         from countries.canada.cpp_sharing import compute_cpp2_contribution
         result = compute_cpp2_contribution(
@@ -917,7 +917,7 @@ class TestCPP1ContributionCalculation(unittest.TestCase):
             year=2026,
             province="quebec",
         )
-        expected = (CPP_MAX_PENSIONABLE_2026 - CPP_BASIC_EXEMPTION) * 0.0640
+        expected = (CPP_MAX_PENSIONABLE_2026 - CPP_BASIC_EXEMPTION) * 0.0630
         self.assertAlmostEqual(result["cpp1_employee"], expected, places=2)
 
     def test_cpp1_below_basic_exemption(self):
@@ -948,7 +948,7 @@ class TestQPPSpecificParameters(unittest.TestCase):
     """Test QPP-specific parameters stored in tax data.
 
     QPP differs from CPP in:
-    - Contribution rate (6.40% vs 5.95% for 2026)
+    - Contribution rate (6.30% vs 5.95% for 2026)
     - Max benefit at 65 (different formula)
     - Survivor benefit formula
     """

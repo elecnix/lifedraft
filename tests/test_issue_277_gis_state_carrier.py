@@ -152,11 +152,13 @@ def test_grid_fold_matches_run_on_gis_household():
             f"(gis {b.gis_income!r} vs {a.gis_income!r})")
     assert grid_results[-1].total_assets == run_results[-1].total_assets
     # Pinned exactly, so run() itself cannot drift unnoticed: these are the
-    # values run() produced before #277 (measured on origin/main 594b6f8).
+    # values run() produced before #277 (measured on origin/main 594b6f8);
+    # the terminal total_assets was repinned by #306, which books the RRSP
+    # refund as TFSA and non-registered cash (it was 216492.56702473873 before).
     assert _gis_sum(run_results) == 702.1875
     assert _gis_sum(grid_results) == 702.1875
-    assert run_results[-1].total_assets == 216492.56702473873
-    assert grid_results[-1].total_assets == 216492.56702473873
+    assert run_results[-1].total_assets == 220163.12041765044
+    assert grid_results[-1].total_assets == 220163.12041765044
 
 
 def test_grid_fold_pays_gis_per_the_rule():
@@ -225,11 +227,10 @@ def test_year0_has_no_prior_year_on_every_fold(time_step, kw):
     assert results[1].gis_income > 0, "non-vacuity: GIS must start in year 1"
 
 
-def test_monthly_lump_sum_prestep_does_not_seed_year0_gis():
-    """_run_monthly runs a year-0 lump-sum PRE-step before the real year-0
-    step. That pre-step writes a countable income into the state it returns;
-    the real year-0 step must still see "no prior year", not the pre-step's
-    value (which would pay GIS in year 0)."""
+def test_monthly_lump_sum_does_not_seed_year0_gis():
+    """A monthly run that deploys a lump sum in year 0 still sees "no prior
+    year" there. It once ran an extra year-0 step whose countable income could
+    have paid GIS in year 0 (issue #278)."""
     cfg = SimulationConfig.from_dict(_retired_at_start_dict(time_step='monthly'))
     results = _sim(cfg, lump_sum=10_000.0).run()
     assert results[0].gis_income == 0.0
