@@ -741,8 +741,8 @@ def _sweep_ltv(cfg: Dict, input_path: str = "input.json",
                objective: ObjectiveFunction = None) -> List[Dict]:
     """Run strategies at each refinance candidate.
 
-    At each candidate, the cash-out increases margin_available and the
-    mortgage_balance grows. This lets us compare strategies across
+    At each candidate, the cash-out is added to the mortgage and uses the room
+    left on the home-equity line. This lets us compare strategies across
     all refinance levels.
 
     Issue #846: the candidates come from ``refinance_candidates`` -- the
@@ -1663,6 +1663,11 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
             # Issue #726: what this structure really borrows, and from where.
             r['structure_advance'] = cfg_structure['property'].get('cash_out', 0.0)
             r['structure_line_draw'] = cfg_structure['property'].get('refinance_line_draw', 0.0)
+            r['structure_debt_moved'] = (
+                cfg_structure['property'].get('heloc_opening_balance', 0.0)
+                - cfg['property'].get('heloc_opening_balance', 0.0))
+            r['structure_deductible'] = cfg_structure['property'].get(
+                'deductible_mortgage_balance', 0.0)
         all_results.extend(results)
 
     all_results.sort(key=lambda r: ranking_key(r, r.get('net_benefit', 0)), reverse=True)
@@ -1798,7 +1803,7 @@ def _sweep_borrow_to_invest(cfg: Dict, input_path: str = "input.json",
     The draw reuses the year-0 margin-draw machinery already built for the
     ``draw_fraction`` axis: each declared amount becomes a
     ``draw_fraction = amount / margin_available`` rung, and ``run_optimization``
-    books ``lump_sum = margin_available * draw_fraction`` via
+    books ``config.line_draw(draw_fraction)`` via
     ``initial_state_for_run`` -> ``heloc_balance``, invests it in non-reg, and
     the existing ``apply_margin_heloc_interest`` + ``sm_interest`` Leg 3 price
     the interest and deduct it under ITA s.20(1)(c) (traced 100% investment --

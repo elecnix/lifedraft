@@ -2532,8 +2532,8 @@ class FamilySimulation:
         # (a config with per-account return overrides still uses the global
         # year-0 return here, the same single-scalar limitation the lag itself
         # carries -- the lump splits across pots via fill_room). The
-        # lag applies to the cash_out advance only (a margin draw is a separate
-        # facility deployed same-day); a no-refinance scenario (cash_out 0)
+        # lag applies to the part lent by the mortgage only (a line's draw is
+        # deployed the same day, #726); a mortgage that lends nothing new
         # carries no cost. The full borrowed lump stays on the debt side and the
         # year-0 purpose tracing is untouched (borrowing_purpose still traces the
         # full borrowed lump). 0.0 when no lag is declared -- byte-for-byte the
@@ -2565,8 +2565,8 @@ class FamilySimulation:
         # already pays -- the same reasoning deployment_lag_cost uses. The
         # return_rate is the portfolio's year-0 return (the same return model
         # the deployed lump compounds at). The schedule applies to the cash_out
-        # advance only (a margin draw is a separate facility deployed same-day);
-        # a no-refinance scenario (cash_out 0) carries no cost. The full
+        # part lent by the mortgage only (a line's draw is deployed the same day,
+        # #726); a mortgage that lends nothing new carries no cost. The full
         # borrowed lump stays on the debt side and the year-0 purpose tracing
         # is untouched. 0.0 when no schedule is declared -- byte-for-byte the
         # pre-feature path (golden no-op, DP#32). A negative cost (parking >

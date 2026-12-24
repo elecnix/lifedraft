@@ -319,20 +319,27 @@ def _apply_tranched_structure(property_cfg: dict, structure: Dict) -> dict:
         charge_ltv_limit, heloc_ltv_limit)
 
     property_cfg['mortgage_rate'] = blended_rate
-    if investment > 0 and investment_tranche is not None and investment_tranche.get('deductible'):
-        property_cfg['deductible_mortgage_balance'] = investment
-        property_cfg['deductible_mortgage_interest'] = investment * investment_rate
+    facility = dict(structure)
+    facility['revolving_rate'] = line_rate
+    facility['revolving_rate_type'] = line_rate_type
+    already_deductible = property_cfg.get('deductible_mortgage_balance', 0.0)
+    _write_structure_facility(property_cfg, facility, new_margin)
+    _share_the_debt(property_cfg, new_mortgage)
+    if structure.get('tranche_amounts') is not None:
+        _refuse_line_over_its_limit(property_cfg, label)
+
+    # Issue #726: interest is deductible on what was borrowed to invest. The
+    # part of the investment tranche that only replaces the old home loan isn't.
+    borrowed_to_invest = min(investment, property_cfg['cash_out'] + already_deductible)
+    if (borrowed_to_invest > _CHARGE_TOLERANCE and investment_tranche is not None
+            and investment_tranche.get('deductible')):
+        property_cfg['deductible_mortgage_balance'] = borrowed_to_invest
+        property_cfg['deductible_mortgage_interest'] = borrowed_to_invest * investment_rate
     else:
         # DP#32: a split with no deductible tranche carries no deductible
         # keys -- never a fabricated zero.
         property_cfg.pop('deductible_mortgage_balance', None)
         property_cfg.pop('deductible_mortgage_interest', None)
-
-    facility = dict(structure)
-    facility['revolving_rate'] = line_rate
-    facility['revolving_rate_type'] = line_rate_type
-    _write_structure_facility(property_cfg, facility, new_margin)
-    _share_the_debt(property_cfg, new_mortgage)
     return property_cfg
 
 
@@ -542,6 +549,21 @@ def _share_the_debt(property_cfg: dict, new_mortgage: float) -> None:
         property_cfg['margin_available'] -= replaced
 
 
+def _refuse_line_over_its_limit(property_cfg: dict, label: str) -> None:
+    """Refuse a split whose line, with what is already drawn on it, exceeds the
+    limit for revolving credit (issue #726). The room alone doesn't show it."""
+    drawn = property_cfg.get('heloc_opening_balance', 0.0)
+    line = drawn + property_cfg.get('margin_available', 0.0)
+    limit = heloc_revolving_limit(
+        property_cfg.get('house_value', 0.0),
+        property_cfg.get('heloc_ltv_limit', OSFI_B20_REVOLVING_LTV_MAX))
+    if line > limit + _CHARGE_TOLERANCE:
+        raise ChargeLimitExceededError(
+            f"structure {label!r}: the line would be ${line:,.0f}, of which "
+            f"${drawn:,.0f} is old debt, and the home allows ${limit:,.0f} of "
+            f"revolving credit.")
+
+
 def _write_structure_facility(property_cfg: dict, structure: Dict,
                               new_margin: float) -> None:
     """Write (or clear) the revolving-facility fields this structure implies.
@@ -669,6 +691,7 @@ def apply_sourcing_overlay(property_cfg: dict, structure: Dict) -> dict:
 
     _write_structure_facility(property_cfg, structure, new_margin)
     _share_the_debt(property_cfg, new_mortgage)
+    _refuse_line_over_its_limit(property_cfg, _structure_label(structure))
     return property_cfg
 
 
