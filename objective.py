@@ -171,6 +171,7 @@ def objective_cfg(config: SimulationConfig) -> Dict:
         ``property.principal_sale`` and ``properties``: what the home is worth at
         the end, whether it was sold before, and the depreciation claimed on each
         rental (#765).
+      - ``zev_purchases``: the electric cars, for their rebates (#766).
       - ``property.house_value`` and ``tax.province``/``tax.start_year``: the
         estate path's house FMV and year-versioned terminal brackets (DP#20).
         ``start_year`` (not the terminal calendar year -- ``YearResult.year``
@@ -192,6 +193,7 @@ def objective_cfg(config: SimulationConfig) -> Dict:
                      'appreciation_rate': config.appreciation_rate,
                      'principal_sale': config.principal_sale},
         'properties': config.properties,
+        'zev_purchases': config.zev_purchases,
         'tax': {'province': config.province, 'start_year': config.start_year},
         'estate': config.estate_data,
     }
