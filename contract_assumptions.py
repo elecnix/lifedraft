@@ -473,11 +473,10 @@ def map_emergency_reserve(doc: Dict, spouse_id: Optional[str]) -> Dict[str, Any]
                     f"for money outside every declared account. Declared "
                     f"accounts: {declared}. (#502, DP#32)"
                 )
-            # #643: the engine holds ONE pot per kind, and the primary's TFSA
-            # and the spouse's are separate pots. Attribute a TFSA reserve to
-            # whichever spouse's pot actually owns the account.
-            if held_in_kind == "tfsa" and hosts[0].get("owner") == spouse_id:
-                held_in_kind = "tfsa_spouse"
+            # Each adult has their own TFSA, RRSP and FHSA (#643, #602). The
+            # reserve comes out of the one that belongs to the account's owner.
+            if held_in_kind != "non_reg" and hosts[0].get("owner") == spouse_id:
+                held_in_kind += "_spouse"
             if spouse_id is not None:
                 primary_share = 1.0 - _owner_shares(hosts[0]["owner"]).get(spouse_id, 0.0)
         reserve_out = {
