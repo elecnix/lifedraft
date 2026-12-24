@@ -366,15 +366,10 @@ class QuebecTaxData:
             # to prevent.
             qc_non_refundable_credit_rate=0.14,       # 14% conversion (unchanged by year)
             qc_age_credit_reduction_rate=0.1875,      # line-361 reduction (unchanged by year)
-            qc_work_premium_reduction_rate=0.10,
             qc_age_amount=3798,
             qc_living_alone_amount=2069,
             qc_retirement_income_amount=3374,
             qc_age_credit_reduction_threshold=40925,
-            qc_work_premium_max_single=1152.34,
-            qc_work_premium_max_couple=1797.07,
-            qc_work_premium_reduction_threshold_single=12334,
-            qc_work_premium_reduction_threshold_couple=19092,
             qc_drug_insurance_max_premium=737.5,
         )
 
@@ -465,16 +460,11 @@ class QuebecTaxData:
             qc_fss_individual_first_cap=150,
             qc_fss_individual_max=1000,
             qc_fss_individual_rate=0.01,
-            qc_work_premium_reduction_rate=0.10,
             qc_age_amount=3614,
             qc_living_alone_amount=1969,
             qc_retirement_income_amount=3211,
             qc_age_credit_reduction_threshold=38945,
             qc_fss_individual_exemption=16780,
             qc_fss_individual_second_threshold=58350,
-            qc_work_premium_max_single=1095.27,
-            qc_work_premium_max_couple=1709.61,
-            qc_work_premium_reduction_threshold_single=11842,
-            qc_work_premium_reduction_threshold_couple=18338,
             qc_drug_insurance_max_premium=720.5,  # $710 to June 2023, $731 from July
         )

@@ -1095,6 +1095,8 @@ class TaxDataProvider:
             qc_tuition_credit_rate=data.get("qc_tuition_credit_rate", 0),
             qc_work_premium_max_single=data.get("qc_work_premium_max_single", 0),
             qc_work_premium_max_couple=data.get("qc_work_premium_max_couple", 0),
+            qc_work_premium_max_single_parent=data.get("qc_work_premium_max_single_parent", 0),
+            qc_work_premium_max_couple_children=data.get("qc_work_premium_max_couple_children", 0),
             qc_work_premium_excluded_single=data.get("qc_work_premium_excluded_single", 0),
             qc_work_premium_excluded_couple=data.get("qc_work_premium_excluded_couple", 0),
             qc_work_premium_growth_rate=data.get("qc_work_premium_growth_rate", 0),

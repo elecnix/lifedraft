@@ -34,6 +34,7 @@ import pytest
 
 from countries.canada.provinces.quebec import quebec_work_premium
 from countries.canada.provinces.quebec.quebec_credits import _get_quebec_data
+from tax_data import TaxDataProvider
 
 
 # Statutory maxima, per household type, from the sources named above.
@@ -131,3 +132,28 @@ class TestTheCreditActuallyComputesForThoseYears:
             assert quebec_work_premium(0, 0, year=year) == 0.0
             assert quebec_work_premium(2_400, 5_000, year=year) == 0.0, (
                 "work income at the 2,400 exclusion earns nothing")
+
+
+class TestTheGrowthRateIsPinned:
+    """The 25,000 case sits at the cap, so it cannot see the growth rate."""
+
+    def test_a_phase_in_income_grows_at_11_6_percent(self):
+        got = quebec_work_premium(5_000, 5_000, year=2024)
+        assert got == pytest.approx(0.116 * (5_000 - 2_400), abs=0.01)
+
+
+class TestTheFamilyMaximaSurviveEveryLoader:
+
+    def test_a_cached_record_keeps_them(self):
+        record = TaxDataProvider()._parse_cached({
+            'year': 2024, 'country': 'canada', 'province': 'quebec',
+            'qc_work_premium_max_single_parent': 2980.20,
+            'qc_work_premium_max_couple_children': 3873.00,
+        })
+        assert record.qc_work_premium_max_single_parent == 2980.20
+        assert record.qc_work_premium_max_couple_children == 3873.00
+
+    def test_a_projected_year_indexes_them(self):
+        d = _get_quebec_data(2028)
+        assert d.qc_work_premium_max_single_parent > MAXIMA[2026]['single_parent']
+        assert d.qc_work_premium_max_couple_children > MAXIMA[2026]['couple_children']
