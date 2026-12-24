@@ -26,6 +26,7 @@ import logging
 from datetime import date as _date
 from typing import Any, Dict, List, Optional
 
+from config_access import owns_home
 from contract_errors import ContractAdaptationError
 from contract_people import _people_by_id
 
@@ -566,8 +567,11 @@ def map_mortgage_decisions(doc: Dict, prop_cfg: Dict[str, Any]) -> List[Dict[str
             # the SPEC (overlapping kinds, a house floor above the charge,
             # an unpriced line) and applies the binding minimum point; its
             # ValueError refusals surface as ContractAdaptationError here.
+            # Issue #595: without a home there is no charge to test it against.
+            # The option is kept, so that a command can say it isn't offered.
             try:
-                apply_structure_overlay(prop_cfg, structure_entry)
+                if owns_home({"property": prop_cfg}):
+                    apply_structure_overlay(prop_cfg, structure_entry)
             except ChargeLimitExceededError:
                 # A charge/cap breach propagates unchanged -- the #687 tests
                 # and callers depend on the specific type.

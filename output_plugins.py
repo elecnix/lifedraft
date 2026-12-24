@@ -1048,11 +1048,12 @@ class TextReport(OutputReport):
             lines.append(f"     {c['label']:<35s}: ${c['net_benefit']:>12,.0f}")
 
         # Optimal refi level
-        levels = _optimal_refi_level(results, report=report)
-        lines.append(f"\n  🎯 Optimal refinance level:")
-        for l in levels:
-            best = l['best_level']
-            lines.append(f"     {l['sm_label']} {l['dl_label']}: No Refinance ${l['no_refi']:>10,.0f} | Fill Room ${l['min_refi']:>10,.0f} | Max (${l['max_refi']:>10,.0f}) → {best}")
+        if owns_home(self.base_cfg):
+            levels = _optimal_refi_level(results, report=report)
+            lines.append(f"\n  🎯 Optimal refinance level:")
+            for l in levels:
+                best = l['best_level']
+                lines.append(f"     {l['sm_label']} {l['dl_label']}: No Refinance ${l['no_refi']:>10,.0f} | Fill Room ${l['min_refi']:>10,.0f} | Max (${l['max_refi']:>10,.0f}) → {best}")
 
         # Top results
         lines.append(f"\n  📈 Top {min(15, len(results))} scenarios:")
@@ -1240,7 +1241,8 @@ class JsonReport(OutputReport):
                 self.base_cfg, _objective_name(results, report=report)),
             'category_bests': _category_bests(results, report=report,
                                               has_home=owns_home(self.base_cfg)),
-            'optimal_refi_level': _optimal_refi_level(results, report=report),
+            'optimal_refi_level': (_optimal_refi_level(results, report=report)
+                                   if owns_home(self.base_cfg) else []),
             'resp_cashout': _resp_cashout_comparison(results, self.base_cfg,
                                                      report=report),
             # Issue #768: equity grants -- recorded, valued $0 for solvency,
@@ -2448,17 +2450,18 @@ class MarkdownReport(OutputReport):
         parts.append("")
 
         # Optimal refinance level
-        levels = _optimal_refi_level(results, report=report)
-        parts.append("## Optimal Refinance Level")
-        parts.append("")
-        parts.append(_md_table(
-            ["Readvanceable Mortgage", "Staggered Deduction", "No Refinance",
-             "Fill Registered Room", "Maximum Refinance (80%)", "Best"],
-            [[l['sm_label'], l['dl_label'], f"${l['no_refi']:,.0f}",
-              f"${l['min_refi']:,.0f}", f"${l['max_refi']:,.0f}", l['best_level']]
-             for l in levels],
-        ))
-        parts.append("")
+        if has_home:
+            levels = _optimal_refi_level(results, report=report)
+            parts.append("## Optimal Refinance Level")
+            parts.append("")
+            parts.append(_md_table(
+                ["Readvanceable Mortgage", "Staggered Deduction", "No Refinance",
+                 "Fill Registered Room", "Maximum Refinance (80%)", "Best"],
+                [[l['sm_label'], l['dl_label'], f"${l['no_refi']:,.0f}",
+                  f"${l['min_refi']:,.0f}", f"${l['max_refi']:,.0f}", l['best_level']]
+                 for l in levels],
+            ))
+            parts.append("")
 
         # Top N scenarios
         top = results[:15]

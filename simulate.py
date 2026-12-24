@@ -1117,7 +1117,7 @@ def export_csv(ranking: Ranking, path: str, refused: Sequence[Dict] = ()):
                 r.get("resp_cash_out", 0),
                 r.get("use_readvanceable", False),
                 r.get("deduct_later", False),
-                f"{r.get('ltv', 0):.3f}" if r.get("ltv") else "",
+                "" if r.get("ltv") is None else f"{r['ltv']:.3f}",
                 r.get("net_benefit", 0),
                 r.get("future_value", 0),
                 r.get("total_debt", 0),
@@ -1432,7 +1432,10 @@ def _print_plans_not_offered(cfg: dict) -> None:
     declared = [("Refinance", "there is no home to refinance",
                  [o["label"] for o in cfg.get("scenarios", {}).get("refinance", [])]),
                 ("Mortgage structure", "there is no home to secure it",
-                 [o["label"] for o in prop.get("structure_options", [])])]
+                 [o["label"] for o in prop.get("structure_options", [])]),
+                ("Smith Manoeuvre", "there is no home to borrow against",
+                 [s["name"] for s in cfg.get("strategies", {}).values()
+                  if s["prioritize_readvanceable"]])]
     if mortgage_owed(cfg) == 0:
         declared.append(("Renewal", "there is no mortgage to renew",
                          [o["name"] for o in prop.get("renewal_options", [])]))
@@ -1516,10 +1519,6 @@ def main():
 
     has_home = owns_home(base_cfg)
     owed = mortgage_owed(base_cfg)
-    if not has_home and owed > 0 and not base_cfg.get("properties"):
-        raise SystemExit(
-            f"The document declares a ${owed:,.0f} mortgage, but the household owns no "
-            f"property that could secure it. Add the property, or remove the mortgage.")
     if has_home:
         print_discovery(anchors, base_cfg)
     else:
@@ -1532,11 +1531,9 @@ def main():
     brackets = default_tax_provider().get_combined_brackets()
     members = base_cfg["family"]["members"]
     primary = next(m for m in members if m["role"] == "primary")
-    spouse = next(m for m in members if m["role"] == "spouse")
+    spouse = next((m for m in members if m["role"] == "spouse"), None)
     n_income = primary["gross_income"]
-    a_income = spouse["gross_income"]
     n_mtr = marginal_rate(n_income, brackets)
-    a_mtr = marginal_rate(a_income, brackets)
 
     house = base_cfg["property"]
     # issue #663/DP#32: "no HELOC" is a first-class state, not a missing key.
@@ -1549,21 +1546,25 @@ def main():
     has_heloc = has_readvanceable_facility(base_cfg)
     orig_margin = house["margin_available"] if has_heloc else 0.0
 
-    total_registered = (
-        primary.get("rrsp_room_accumulated", 0)
-        + spouse.get("rrsp_room_accumulated", 0)
-        + primary.get("tfsa_room_accumulated", 0)
-        + spouse.get("tfsa_room_accumulated", 0)
-    )
+    adults = [primary] if spouse is None else [primary, spouse]
+    total_registered = sum(
+        adult.get("rrsp_room_accumulated", 0) + adult.get("tfsa_room_accumulated", 0)
+        for adult in adults)
     min_cashout = max(0, total_registered - orig_margin)
 
     print(f"  📋 SITUATION")
     print(f"     Primary:  ${n_income:,.0f} → {n_mtr:.1%} MTR")
-    print(f"     Spouse:   ${a_income:,.0f} → {a_mtr:.1%} MTR")
-    print(f"     Gap:      {(n_mtr - a_mtr) * 100:.1f}pp")
+    if spouse is not None:
+        a_income = spouse["gross_income"]
+        a_mtr = marginal_rate(a_income, brackets)
+        print(f"     Spouse:   ${a_income:,.0f} → {a_mtr:.1%} MTR")
+        print(f"     Gap:      {(n_mtr - a_mtr) * 100:.1f}pp")
     if has_home:
         print(f"     House:    ${house['house_value']:,.0f} | Mortgage: ${owed:,.0f} | LTV: {_loan_to_value(base_cfg, 0):.1%}")
-        if "mortgage_rate" not in house and (args.optimize or "renewal_options" not in house):
+        borrows = args.optimize or any(plan["cash_out"] > 0 for plan in anchors["refinance"])
+        declares_rate = "mortgage_rate" in house or (
+            "renewal_options" in house and not args.optimize)
+        if borrows and not declares_rate:
             print(f"     New loan: priced at {SimulationConfig.mortgage_rate:.2%}, a placeholder, "
                   f"because the document declares no rate for one.")
     else:
