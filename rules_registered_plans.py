@@ -89,9 +89,12 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
     LIF are locked-in RETIREMENT accounts, so their foreign holdings carry the
     RRSP US-treaty exemption (leak like an RRSP's). Absent a declared lira/lif
     composition (and override/fee) the blended rate IS the flat
-    ``ctx.investment_return`` (golden no-op, DP#32). The conversion year itself
-    does not grow the balance (``convert_to_lif`` is a transfer, not a return),
-    so no drag applies there.
+    ``ctx.investment_return`` (golden no-op, DP#32).
+
+    Issue #671: both are one locked-in pot, so what the household declared on
+    the account keeps applying after the conversion, under the same ``lira`` key.
+    The money stays invested in the conversion year, so it earns that year's
+    return once, like any other year.
     """
     from canada_state_accessors import _get_lif_conversion_provider
 
@@ -143,7 +146,9 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
             lif_fund, depleted_account = account.convert_to_lif(
                 ctx.calendar_year, reference_rate=ws.opening_lira_reference_rate)
             new_lira_balance = 0.0
-            new_lif_balance = lif_fund.balance
+            lif_rate = _blended_pot_rate(ctx, 'lira', lif_fund.balance)
+            _record_foreign_withholding_tax(ws, ctx, 'lira', lif_fund.balance)
+            new_lif_balance = lif_fund.balance * (1 + lif_rate)
             new_lif_birth_year = lif_fund.owner_birth_year
             new_lif_jurisdiction = lif_fund.jurisdiction
             new_lif_reference_rate = lif_fund.reference_rate
@@ -175,8 +180,8 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # discretionary drawdown caps the residual at ``max - lif_withdrawal``.
         lif_maximum_withdrawal = max_withdrawal
         actual_withdrawal, updated_fund = fund.withdraw(lif_withdrawal, ctx.calendar_year)
-        lif_rate = _blended_pot_rate(ctx, 'lif', updated_fund.balance)
-        _record_foreign_withholding_tax(ws, ctx, 'lif', updated_fund.balance)
+        lif_rate = _blended_pot_rate(ctx, 'lira', updated_fund.balance)
+        _record_foreign_withholding_tax(ws, ctx, 'lira', updated_fund.balance)
         _, grown_fund = updated_fund.grow(lif_rate)
         new_lif_balance = grown_fund.balance
         new_lif_birth_year = grown_fund.owner_birth_year
@@ -185,9 +190,9 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
         fired = True
     elif ws.opening_lif_balance > 0 and ws.opening_lira_balance > 0:
         # Defensive: LIF exists but LIRA hasn't converted yet.
-        lif_rate = _blended_pot_rate(ctx, 'lif', ws.opening_lif_balance)
+        lif_rate = _blended_pot_rate(ctx, 'lira', ws.opening_lif_balance)
         _record_foreign_withholding_tax(
-            ws, ctx, 'lif', ws.opening_lif_balance)
+            ws, ctx, 'lira', ws.opening_lif_balance)
         new_lif_balance = ws.opening_lif_balance * (1 + lif_rate)
         fired = True
 

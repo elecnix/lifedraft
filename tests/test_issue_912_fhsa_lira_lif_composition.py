@@ -18,8 +18,8 @@ The WHT regime reuses the existing rrsp/tfsa physics (DP#9 -- no new
   US-treaty exemption, so its foreign holdings leak exactly like an RRSP's.
 
 These tests assert:
-- ``registered_wht_drag`` now derives a per-kind drag for fhsa/lira/lif with the
-  correct regime (fhsa == tfsa; lira == lif == rrsp; the rrsp-like < tfsa-like
+- ``registered_wht_drag`` now derives a per-kind drag for fhsa/lira with the
+  correct regime (fhsa == tfsa; lira == rrsp, and a LIF is in the lira pot; the rrsp-like < tfsa-like
   differential is the US-treaty advantage);
 - the pure fold honours the drag on each of the three growth paths (a balance
   grows below the flat gross rate when it holds foreign assets -- DP#18: the
@@ -60,14 +60,13 @@ class TestPortfolioWhtDrag:
     each in the regime its holdings actually face (reusing the rrsp/tfsa
     physics)."""
 
-    def test_all_three_pots_get_a_drag(self):
+    def test_both_pots_get_a_drag(self):
         pf = PortfolioConfig.from_dict({'accounts': {
-            'fhsa': _foreign_reg(), 'lira': _foreign_reg(), 'lif': _foreign_reg(),
+            'fhsa': _foreign_reg(), 'lira': _foreign_reg(),
         }})
         drag = pf.registered_wht_drag()
         assert drag['fhsa'] > 0
         assert drag['lira'] > 0
-        assert drag['lif'] > 0
 
     def test_fhsa_leaks_like_a_tfsa(self):
         """An FHSA has no US-treaty exemption -- its foreign holding leaks the
@@ -78,17 +77,16 @@ class TestPortfolioWhtDrag:
         drag = pf.registered_wht_drag()
         assert drag['fhsa'] == pytest.approx(drag['tfsa'])
 
-    def test_lira_and_lif_leak_like_an_rrsp(self):
+    def test_locked_in_money_leaks_like_an_rrsp(self):
         """LIRA/LIF are locked-in retirement accounts that carry the RRSP
         US-treaty exemption -- their foreign holdings leak the same as an
         RRSP's, strictly less than a TFSA's."""
         pf = PortfolioConfig.from_dict({'accounts': {
             'rrsp': _foreign_reg(), 'lira': _foreign_reg(),
-            'lif': _foreign_reg(), 'tfsa': _foreign_reg(),
+            'tfsa': _foreign_reg(),
         }})
         drag = pf.registered_wht_drag()
         assert drag['lira'] == pytest.approx(drag['rrsp'])
-        assert drag['lif'] == pytest.approx(drag['rrsp'])
         assert drag['lira'] < drag['tfsa']
 
     def test_no_foreign_holding_no_drag(self):
@@ -178,7 +176,7 @@ class TestPureFoldHonoursWhtDrag:
                  'jurisdiction': 'federal', 'reference_rate': 0.06})
 
         flat = self._run_year(None, seed=seed)
-        dragged = self._run_year({'lif': 0.003}, seed=seed)
+        dragged = self._run_year({'lira': 0.003}, seed=seed)
         assert flat.lif_balance > 0
         assert dragged.lif_balance < flat.lif_balance
 
@@ -199,7 +197,7 @@ class TestPureFoldHonoursWhtDrag:
                  'jurisdiction': 'federal', 'reference_rate': 0.06})
 
         flat = self._run_year(None, seed=seed)
-        dragged = self._run_year({'lif': 0.003}, seed=seed)
+        dragged = self._run_year({'lira': 0.003}, seed=seed)
         assert flat.lif_balance == pytest.approx(50000 * 1.07, abs=1)
         assert dragged.lif_balance == pytest.approx(50000 * 1.067, abs=1)
         assert dragged.lif_balance < flat.lif_balance

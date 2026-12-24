@@ -568,7 +568,8 @@ class PortfolioConfig:
         only tax term that reaches a sheltered account's compounding.
 
         Returns ``{kind: drag_rate}`` (a decimal rate, e.g. 0.003 = 30 bps) for
-        every rrsp/tfsa/fhsa/lira/lif account that declares foreign holdings.
+        the rrsp, tfsa, fhsa and lira pots that declare foreign holdings. A LIF is
+        in the lira pot (#671).
         ``non_reg`` is excluded: its WHT is recoverable via the foreign tax
         credit and its composition already reaches the engine through
         ``non_reg_after_tax_return`` -- counting it here would double-apply it.
@@ -579,7 +580,7 @@ class PortfolioConfig:
         model), which maps fhsa->tfsa and lira/lif->rrsp regimes.
         """
         drag: Dict[str, float] = {}
-        for kind in ('rrsp', 'tfsa', 'fhsa', 'lira', 'lif'):
+        for kind in ('rrsp', 'tfsa', 'fhsa', 'lira'):
             acct = self.accounts.get(kind)
             if acct is None:
                 continue

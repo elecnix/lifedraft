@@ -63,8 +63,8 @@ class TestLongHorizonConversionFires(unittest.TestCase):
         self.assertGreater(prior.lira_balance, 0)
         self.assertEqual(conv.lira_balance, 0)
         self.assertGreater(conv.lif_balance, 0)
-        # The converted LIF balance equals the pre-conversion LIRA balance.
-        self.assertAlmostEqual(conv.lif_balance, prior.lira_balance, delta=1.0)
+        # The money stays invested, so it earns the year's 7% (#671).
+        self.assertAlmostEqual(conv.lif_balance, prior.lira_balance * 1.07, delta=1.0)
 
     def test_lira_stays_zero_after_conversion(self):
         """Once converted, LIRA does not reappear."""
