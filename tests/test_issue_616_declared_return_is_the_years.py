@@ -79,8 +79,7 @@ def test_a_third_adults_accounts_grow_the_same_in_both_modes():
         cfg.projection_years = 5
         sim = FamilySimulation(cfg, adapter=CanadaAdapter(cfg))
         sim.run()
-        canada = sim._state.jurisdiction_state['canada']
-        accounts[time_step] = [canada['adult_rrsp']['ac']['own'],
-                               canada['adult_tfsa']['ac']['balance']]
+        entry = sim._state.jurisdiction_state['canada']['extra_adult_accounts']['ac']
+        accounts[time_step] = [entry['rrsp_balance'], entry['tfsa_balance']]
     assert min(accounts['yearly']) > 0
     assert accounts['monthly'] == pytest.approx(accounts['yearly'], abs=0.01)

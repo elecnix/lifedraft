@@ -8,6 +8,9 @@ adult's money must grow as their own, and never as a spouse's.
 import copy
 import dataclasses
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -18,6 +21,8 @@ from simulation_config import SimulationConfig
 from simulation_state import SimState, step_extra_adult_accounts
 from test_issue_899_nadult_accumulators import (
     _add_accumulator_adult, _load_example, _two_generation_subset)
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 
 
 def _with_second_extra_adult(doc):
@@ -92,7 +97,8 @@ def test_an_extra_adult_saves_the_same_with_and_without_a_spouse_in_the_house(ex
         assert mine.extra_adult_accounts == theirs.extra_adult_accounts
     last = {e['id']: e['rrsp_balance'] + e['tfsa_balance'] for e in alone[-1].extra_adult_accounts}
     assert list(last) == ['ac', 'ad'][:extras]
-    assert all(balance > 23_000 for balance in last.values()), 'more than the opening 15,000 + 8,000'
+    opened = {'ac': 15_000 + 8_000, 'ad': 30_000 + 16_000}
+    assert all(balance > opened[person] for person, balance in last.items())
 
 
 @pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
@@ -189,3 +195,55 @@ def test_an_extra_adult_without_accounts_in_the_state_raises():
     spec = {'id': 'ac', 'earned_income': 60_000.0, 'savings': 5_000.0}
     with pytest.raises(ValueError, match="no entry for 'ac'"):
         step_extra_adult_accounts({}, [spec], 0.05, 30_000, 7_000)
+
+
+# ── The optimizer's report ───────────────────────────────────────────────────
+
+# The extra adult's figures, which nobody else in the document has. They earn more
+# than the parent, so the plan changes if their pay is taken for a spouse's.
+THEIRS = {'pay': 161_237, 'RRSP room': 23_419, 'TFSA room': 11_873, 'RRSP': 15_391, 'TFSA': 8_647}
+
+
+def _optimize(tmp_path, extras):
+    """optimize.py, as a person runs it, for one income choice and one mortgage plan."""
+    doc = _document(extras, spouse=False)
+    decisions = doc['decisions']
+    decisions['contribution_strategy'] = decisions['contribution_strategy'][:1]
+    decisions['income'] = decisions['income'][:1]
+    decisions['mortgage']['refinance_options'] = decisions['mortgage']['refinance_options'][:1]
+    if extras:
+        person = next(p for p in doc['people'] if p['id'] == 'ac')
+        person['incomes'][0]['amount'] = THEIRS['pay']
+        person['room']['rrsp']['contribution_room'] = THEIRS['RRSP room']
+        person['room']['tfsa']['contribution_room'] = THEIRS['TFSA room']
+        for account in doc['accounts']:
+            if account['owner'] == 'ac':
+                account['balance']['amount'] = THEIRS[account['kind'].upper()]
+    folder = tmp_path / f'extras_{extras}'
+    folder.mkdir()
+    (folder / 'input.json').write_text(json.dumps(doc))
+    reports = {name: folder / f'report.{name}' for name in ('html', 'json', 'txt', 'md')}
+    command = [sys.executable, os.path.join(ROOT, 'optimize.py'), '--workers', '1',
+               '--input', str(folder / 'input.json')]
+    for name, path in reports.items():
+        command += [f'--{name}', str(path)]
+    done = subprocess.run(command, cwd=folder, env={**os.environ, 'HOME': str(folder)},
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
+    assert done.returncode == 0, done.stderr[-2000:]
+    return {name: path.read_text() for name, path in reports.items()}
+
+
+def test_the_execution_plan_never_shows_an_extra_adult_as_the_spouse(tmp_path):
+    """The plan took the second member as the spouse. A "Spouse" row with zeros
+    may remain until #226; another person's figures may not."""
+    def plan(reports):
+        _, found, rest = reports['html'].partition('Execution Plan')
+        assert found
+        return rest.partition('<div class="card">')[0]
+    with_extra, alone = _optimize(tmp_path, 1), _optimize(tmp_path, 0)
+    assert all(with_extra.values()), 'every format is written'
+    shown = [name for name, amount in THEIRS.items() if f'{amount:,}' in plan(with_extra)]
+    assert shown == []
+    # Nor does it change because of them: the plan splits RRSP money with a spouse
+    # who earns less.
+    assert plan(with_extra) == plan(alone)

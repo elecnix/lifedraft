@@ -306,8 +306,8 @@ def to_internal_config(doc: Dict) -> Dict:
                        {c["id"] for c in children}),
                    # Issues #704/#931: a first-time home purchase -> FHSA
                    # tax-free withdrawal + HBP, for a declared child (own
-                   # accounts) OR adult (household FHSA / own RRSP). Buyer must be
-                   # a declared member (DP#32 loud refusal on a typo).
+                   # accounts), the primary or the spouse (household FHSA / own
+                   # RRSP). Anyone else is refused, an extra adult too (#664).
                    "first_home_purchases": _map_first_home_purchases(
                        doc, {c["id"] for c in children},
                        {m["id"] for m in couple_members(members)},
