@@ -211,10 +211,10 @@ def _is_pure_accumulator(doc: Dict, person_id: str, person: Dict,
     two-slot compute to N adults is defined ONLY for adults who never
     decumulate; a retired / benefit-drawing / soon-to-retire non-primary adult
     needs a spending-target + mortality model that is deliberately OUT OF SCOPE
-    here and tracked in **#901**. So an extra adult is admitted only when ALL of:
+    here and tracked in **#72**. So an extra adult is admitted only when ALL of:
 
     - they draw NO CPP / OAS / employer pension (any declared benefit means they
-      are decumulating, or about to -- refuse to #901);
+      are decumulating, or about to -- refuse to #72);
     - they own NO decumulation account (rrif / lif / lira / dcpp / dbpp), which
       the accumulation-only store has no slot for;
     - they do NOT reach retirement age within the horizon -- their retirement
@@ -230,7 +230,7 @@ def _is_pure_accumulator(doc: Dict, person_id: str, person: Dict,
         return False
     # Issue #650: a pre-claim entitlement means this adult WILL decumulate
     # (draw CPP/OAS) once they claim -- out of scope for the accumulation-only
-    # compute (#901), same as an in-pay benefit above.
+    # compute (#72), same as an in-pay benefit above.
     entitlements = person.get("entitlements", {})
     if any(entitlements.get(k) for k in ("cpp", "oas")):
         return False
@@ -1181,7 +1181,7 @@ def admit_people(doc: Dict, people: Dict[str, Dict], couple: set,
     # whole horizon (_is_pure_accumulator). The compute uncap is defined only
     # for adults who never decumulate; a retired / benefit-drawing / soon-to-
     # retire extra adult needs the spending-target + mortality model tracked in
-    # #901, so they stay refused (below) rather than admitted-and-mishandled
+    # #72, so they stay refused (below) rather than admitted-and-mishandled
     # (DP#32). Requires a horizon that dates against the primary; without one an
     # accumulator cannot be proven and every extra adult is refused.
     admissible_adults = sorted(
@@ -1205,7 +1205,7 @@ def admit_people(doc: Dict, people: Dict[str, Dict], couple: set,
                f"the N-adult compute uncap (#899, accumulators only) deliberately "
                f"does NOT model. A non-primary adult's spending target and a "
                f"mid-horizon mortality/estate lifecycle are the genuine modeling "
-               f"gaps tracked by **#901**; until it lands, admitting them would "
+               f"gaps tracked by **#72**; until it lands, admitting them would "
                f"either freeze their accounts or invent a drawdown target (DP#32). "
                if needs_adult else "")
             + (f"People {not_dependents} are neither the selected couple nor a "

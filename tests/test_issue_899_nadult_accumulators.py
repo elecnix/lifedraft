@@ -9,7 +9,7 @@ ACCUMULATORS across the whole horizon -- an extra adult is admitted to the
 compute only when they never decumulate (never retired, never drawing
 CPP/OAS/RRIF, never reaching retirement age within the horizon). A retired /
 benefit-drawing extra adult still needs the spending-target + mortality model
-tracked in #901, so it is LOUDLY REFUSED (message citing #901).
+tracked in #72, so it is LOUDLY REFUSED (message citing #72).
 
 The two-adult primary-couple path stays byte-identical (golden invariant
 9709753.139463063, guarded by test_golden_trajectory_581) -- these tests cover
@@ -53,7 +53,7 @@ def _add_accumulator_adult(doc, *, benefits=None, retirement_ages=(80,)):
     income, an own RRSP + TFSA with opening balances and room, and (by default)
     a retirement age BEYOND the 2075 horizon so they never decumulate -- a pure
     accumulator. Pass `benefits` (cpp/oas) to make them a RETIRED extra adult
-    the compute must refuse to #901."""
+    the compute must refuse to #72."""
     doc = copy.deepcopy(doc)
     p1 = next(p for p in doc["people"] if p["id"] == "p1")
     p1["relationships"].append({"type": "parent_of", "person": "ac"})
@@ -158,9 +158,9 @@ class AccumulatorAdultAdmittedTest(unittest.TestCase):
 
 class RetiredExtraAdultRefusedTest(unittest.TestCase):
     """A retired / benefit-drawing extra adult is LOUDLY REFUSED -- the compute
-    uncap models accumulators only; their decumulation needs #901."""
+    uncap models accumulators only; their decumulation needs #72."""
 
-    def test_extra_adult_drawing_benefits_is_refused_citing_901(self):
+    def test_extra_adult_drawing_benefits_is_refused_citing_72(self):
         base = _two_generation_subset(_load_example())
         doc = _add_accumulator_adult(base, benefits={
             "cpp": {"start_date": "2020-02-01", "monthly_amount": 1000,
@@ -173,9 +173,9 @@ class RetiredExtraAdultRefusedTest(unittest.TestCase):
         msg = str(ctx.exception)
         self.assertIn("ac", msg)
         self.assertIn("ADULT", msg)
-        self.assertIn("#901", msg)
+        self.assertIn("#72", msg)
 
-    def test_extra_adult_retiring_within_horizon_is_refused_citing_901(self):
+    def test_extra_adult_retiring_within_horizon_is_refused_citing_72(self):
         base = _two_generation_subset(_load_example())
         # Retirement age 60 -> 1996+60 = 2056, well inside the 2075 horizon:
         # they DECUMULATE mid-horizon, which #899-part-a does not model.
@@ -183,7 +183,7 @@ class RetiredExtraAdultRefusedTest(unittest.TestCase):
         contract_schema.validate_contract(doc)
         with self.assertRaises(contract_errors.ContractAdaptationError) as ctx:
             ic.to_internal_config(doc)
-        self.assertIn("#901", str(ctx.exception))
+        self.assertIn("#72", str(ctx.exception))
 
 
 class StepExtraAdultAccountsTest(unittest.TestCase):
