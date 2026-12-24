@@ -154,11 +154,15 @@ def test_grid_fold_matches_run_on_gis_household():
     # Pinned exactly, so run() itself cannot drift unnoticed: these are the
     # values run() produced before #277 (measured on origin/main 594b6f8);
     # the terminal total_assets was repinned by #306, which books the RRSP
-    # refund as TFSA and non-registered cash (it was 216492.56702473873 before).
+    # refund as TFSA and non-registered cash (it was 216492.56702473873 before),
+    # and by #710: without a spouse, the spousal share goes to the person's own
+    # RRSP, which brings a larger refund (it was 220163.12041765044 before). The
+    # GIS total stays the same because the payments end before the forced
+    # withdrawals count, and #327 may move this again.
     assert _gis_sum(run_results) == 702.1875
     assert _gis_sum(grid_results) == 702.1875
-    assert run_results[-1].total_assets == 220163.12041765044
-    assert grid_results[-1].total_assets == 220163.12041765044
+    assert run_results[-1].total_assets == 220918.49581076996
+    assert grid_results[-1].total_assets == 220918.49581076996
 
 
 def test_grid_fold_pays_gis_per_the_rule():
