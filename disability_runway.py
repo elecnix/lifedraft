@@ -16,8 +16,9 @@ disability's start date:
 Both runs use the declared configuration (the contract's own strategy), not an
 optimizer winner: the question is about the household's money, not about a
 ranking. ``runway_months`` None with ``engaged`` True means the household never
-ruins within the horizon; ``engaged`` False means the solvency identity never
-ran (no living-cost budget), and no figure may be read (DP#32).
+ruins within the horizon; ``engaged`` False means that a year went unchecked or
+its living costs are unknown, and no figure may be read (DP#32). Each run has its
+own flag, because a ruin counts even without a budget and only one may have it (#625).
 """
 from __future__ import annotations
 
@@ -68,7 +69,6 @@ def disability_runway(doc: Dict) -> Dict:
     with_coverage = _runway(doc, start)
     self_funded = _runway(bare, start)
     return {
-        "engaged": with_coverage["engaged"] and self_funded["engaged"],
         "start": start.isoformat(),
         "waiting_period_days": _waiting_period_days(person, start),
         "with_coverage": with_coverage,
@@ -85,8 +85,12 @@ def sweep_row_fields(doc: Dict) -> Dict:
     return {
         "disability_start": rw["start"],
         "disability_waiting_period_days": rw["waiting_period_days"],
-        "disability_runway_engaged": rw["engaged"],
+        "disability_runway_engaged": rw["with_coverage"]["engaged"],
+        "disability_runway_unengaged_reason": rw["with_coverage"]["unengaged_reason"],
         "disability_runway_months": rw["with_coverage"]["runway_months"],
+        "disability_self_funded_runway_engaged": rw["self_funded"]["engaged"],
+        "disability_self_funded_runway_unengaged_reason":
+            rw["self_funded"]["unengaged_reason"],
         "disability_self_funded_runway_months": rw["self_funded"]["runway_months"],
         "disability_self_funded_stress_begins_months":
             rw["self_funded"]["stress_begins_months"],

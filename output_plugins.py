@@ -160,6 +160,69 @@ def _runway_by_scenario(results: List[Dict], *,
     return list(seen.values())
 
 
+def _measured_runways(results: List[Dict], *, report: str) -> List[Dict]:
+    """The runway table's rows, or [] when no scenario could be measured: the
+    caller then prints the NOT CHECKED notice (issue #625)."""
+    rows = _runway_by_scenario(results, report=report)
+    if any(row['runway'].get('engaged') for row in rows):
+        return rows
+    return []
+
+
+def _unchecked_by_scenario(rows: List[Dict], verdict: str, key: str
+                           ) -> List[Tuple[str, bool, str]]:
+    """``(label, engaged, reason)`` of each scenario whose checks left something
+    out (issue #625), from its first row: the rows of one scenario differ by plan."""
+    found: List[Tuple[str, bool, str]] = []
+    seen = set()
+    for row in rows:
+        label = row.get('income_scenario_label', row.get('label', 'this plan'))
+        scenario = row.get('income_scenario_id', label)
+        facts = row.get(verdict)
+        if scenario in seen or facts is None:
+            continue
+        seen.add(scenario)
+        if facts.get(key):
+            found.append((label, bool(facts.get('engaged')), facts[key]))
+    return found
+
+
+def _unchecked_reasons(rows: List[Dict], verdict: str, key: str) -> str:
+    """Why nothing was checked, for the notice that replaces a table. Scenarios
+    that share a reason share one sentence; otherwise each one is named."""
+    found = _unchecked_by_scenario(rows, verdict, key)
+    if not found:
+        return absent_runway()['unengaged_reason']
+    if len({reason for _, _, reason in found}) == 1:
+        return found[0][2]
+    return " ".join(f"{label}: {reason}" for label, _, reason in found)
+
+
+def _unchecked_notes(rows: List[Dict], verdict: str, key: str) -> List[str]:
+    """One line per scenario whose checks left something out, to print under a
+    table that shows at least one ruin."""
+    return [f"{label}: "
+            + ("the costs left out would make the money run out sooner" if engaged
+               else "NOT CHECKED")
+            + f" -- {reason}"
+            for label, engaged, reason in _unchecked_by_scenario(rows, verdict, key)]
+
+
+def _rigid_spend_caveat(rows: List[Dict], notes: List[str]) -> Optional[str]:
+    """How the caveat on rigid spending starts, or None when every runway in the
+    table leaves costs out: that is the opposite bias, and its note says so."""
+    if any(row['runway'].get('engaged') and not row['runway'].get('unengaged_reason')
+           for row in rows):
+        return "Runway UNDERSTATES reality" + (
+            " where no cost was left out" if notes else "")
+    return None
+
+
+def _html_code(text: str) -> str:
+    """Text as it was typed, with the field names it quotes in backticks as code."""
+    return re.sub(r"`([^`]*)`", r"<code>\1</code>", html_text(text))
+
+
 # Issue #758: the runway rendering is ONE spelling (DP#9), in runway.py;
 # import it rather than inventing a second. (output_plugins deliberately
 # does not import optimize -- circular at module load -- so the shared home
@@ -1107,7 +1170,7 @@ class TextReport(OutputReport):
         # Issue #758: runway (months-to-ruin after an income shock), per
         # income scenario. The number a household wants before signing a
         # mortgage; surfaced beside the ranking, not buried in it.
-        runway_rows = _runway_by_scenario(results, report=report)
+        runway_rows = _measured_runways(results, report=report)
         if runway_rows:
             lines.append(f"\n  🛟 Runway — months to insolvency after the income shock (issue #758):")
             lines.append(f"     Headline is a LABELLED interpolation inside an honest bracket")
@@ -1124,12 +1187,16 @@ class TextReport(OutputReport):
                           if verdict.has('stress_begins_months') else None)
                 stress_txt = f"~{stress:.0f} mo" if stress is not None else "-"
                 lines.append(f"     {row['label'][:31]:<32} {runway_txt:<26} {stress_txt:>14}")
-            lines.append(f"     Runway UNDERSTATES reality: all spend treated as rigid (no")
-            lines.append(f"     discretionary split in the contract yet) and contributions counted")
-            lines.append(f"     as committed -- see the model-fidelity section.")
+            notes = _unchecked_notes(results, 'runway', 'unengaged_reason')
+            lines += [f"     {note}" for note in notes]
+            caveat = _rigid_spend_caveat(runway_rows, notes)
+            if caveat:
+                lines.append(f"     {caveat}: all spend treated as rigid (no")
+                lines.append(f"     discretionary split in the contract yet) and contributions counted")
+                lines.append(f"     as committed -- see the model-fidelity section.")
         elif any('runway' in r for r in results):
-            lines.append(f"\n  🛟 Runway (issue #758): NOT CHECKED -- no scenario engaged the")
-            lines.append(f"     cash-flow identity (declare household_budget.annual_living_costs).")
+            lines.append(f"\n  🛟 Runway (issue #758): NOT CHECKED -- "
+                         f"{_unchecked_reasons(results, 'runway', 'unengaged_reason')}")
 
         # Per-member savings plan (epic #841 bite 5): each family member's OWN
         # accounts, balances, room, and -- for a child savings subject -- the
@@ -1424,7 +1491,7 @@ class HtmlReport(OutputReport):
         if active:
             rows = "".join(
                 f'<tr><td style="text-align:left">{html_text(a.summary)}'
-                + "".join(f'<br><small>&bull; {html_text(f)}</small>' for f in a.findings_for(ctx))
+                + "".join(f'<br><small>&bull; {_html_code(f)}</small>' for f in a.findings_for(ctx))
                 + f'</td>'
                 f'<td style="text-align:left">{html_text(a.biased_figure)}</td>'
                 f'<td><span class="tag tag-{"no" if a.direction.value != "unknown" else "refi"}">'
@@ -2237,14 +2304,13 @@ class HtmlReport(OutputReport):
         as a first-class card beside the ranking. The headline is a labelled
         interpolation inside an honest bracket; both travel to the reader."""
         rows_html = []
-        runway_rows = _runway_by_scenario(results, report=report)
+        runway_rows = _measured_runways(results, report=report)
         if not runway_rows:
             if any('runway' in r for r in results):
-                return """
+                return f"""
   <div class="card">
     <h2>🛟 Runway (issue #758)</h2>
-    <p style="color:#a00;">NOT CHECKED — no scenario engaged the cash-flow identity
-    (declare <code>household_budget.annual_living_costs</code>). This is NOT a
+    <p style="color:#a00;">NOT CHECKED — {_html_code(_unchecked_reasons(results, 'runway', 'unengaged_reason'))} This is NOT a
     finding of safety: the household has not been checked, not cleared.</p>
   </div>"""
             return ""
@@ -2265,6 +2331,15 @@ class HtmlReport(OutputReport):
             rows_html.append(
                 f"<tr><td>{html_text(row['label'])}</td><td><strong>{runway_txt}</strong></td>"
                 f"<td>{stress_txt}</td><td>{caveat_txt}</td></tr>")
+        notes = _unchecked_notes(results, 'runway', 'unengaged_reason')
+        bias = [_html_code(note) for note in notes]
+        caveat = _rigid_spend_caveat(runway_rows, notes)
+        if caveat:
+            bias.append(
+                f"{caveat}: all spend is treated as rigid (no "
+                "discretionary/non-discretionary split exists in the contract yet) and "
+                "contributions are counted as committed — a household in real distress "
+                "stops both, so the true runway is longer. See the model-fidelity section.")
         return f"""
   <div class="card">
     <h2>🛟 Runway — months to insolvency after the income shock (issue #758)</h2>
@@ -2275,10 +2350,7 @@ class HtmlReport(OutputReport):
       <thead><tr><th>Scenario</th><th>Runway</th><th>Stress begins</th><th>Caveats</th></tr></thead>
       <tbody>{"".join(rows_html)}</tbody>
     </table>
-    <p style="color:#666;font-size:0.9em;">Runway UNDERSTATES reality: all spend is treated as rigid
-    (no discretionary/non-discretionary split exists in the contract yet) and contributions are
-    counted as committed — a household in real distress stops both, so the true runway is longer.
-    See the model-fidelity section.</p>
+    <p style="color:#666;font-size:0.9em;">{"<br>".join(bias)}</p>
   </div>"""
 
 
@@ -2513,7 +2585,7 @@ class MarkdownReport(OutputReport):
             parts.append("")
 
         # Runway (issue #758): months-to-insolvency after the income shock.
-        runway_rows = _runway_by_scenario(results, report=report)
+        runway_rows = _measured_runways(results, report=report)
         if runway_rows:
             parts.append("## Runway — Months to Insolvency After the Income Shock")
             parts.append("")
@@ -2542,18 +2614,22 @@ class MarkdownReport(OutputReport):
             parts.append(_md_table(
                 ["Scenario", "Runway", "Stress begins", "Caveats"], rw_rows))
             parts.append("")
-            parts.append(
-                "Runway UNDERSTATES reality: all spend is treated as rigid and "
-                "contributions are counted as committed — a household in real "
-                "distress stops both, so the true runway is longer. See the "
-                "model-fidelity section.")
+            notes = _unchecked_notes(results, 'runway', 'unengaged_reason')
+            parts += [f"- {_md_caveat(note)}" for note in notes]
+            caveat = _rigid_spend_caveat(runway_rows, notes)
+            if caveat:
+                parts += [""] * bool(notes) + [
+                    f"{caveat}: all spend is treated as rigid and "
+                    "contributions are counted as committed — a household in real "
+                    "distress stops both, so the true runway is longer. See the "
+                    "model-fidelity section."]
             parts.append("")
         elif any('runway' in r for r in results):
             parts.append("## Runway")
             parts.append("")
+            reasons = _md_caveat(_unchecked_reasons(results, 'runway', 'unengaged_reason'))
             parts.append(
-                "NOT CHECKED — no scenario engaged the cash-flow identity "
-                "(declare `household_budget.annual_living_costs`). This is NOT a "
+                f"NOT CHECKED — {reasons} This is NOT a "
                 "finding of safety: the household has not been checked, not cleared.")
             parts.append("")
 
@@ -3394,6 +3470,17 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
                 print(f"  {i+1:<3} {w['structure_label']:<48} {strategy_name:<20} {verdict:>20} {runway_txt:>22}")
             else:
                 print(f"  {i+1:<3} {w['structure_label']:<48} {strategy_name:<20} ${w['net_benefit']:>13,.0f} {runway_txt:>22}")
+        # Issue #625: why a row is UNCHECKED, or why its ruin is only a limit.
+        # A reason can quote its own structure's shortfall, so it names it.
+        reasons: Dict[str, List[str]] = {}
+        for w in rows:
+            reason = w['solvency'].get('unchecked_reason')
+            if reason:
+                labels = reasons.setdefault(reason, [])
+                if w['structure_label'] not in labels:
+                    labels.append(w['structure_label'])
+        for reason, labels in reasons.items():
+            print(f"    Some costs were not checked for {', '.join(labels)} -- {reason}")
 
         winning_structure = rows[0]['structure_id']
         if iid != base_income_id and winning_structure != base_winning_structure:
@@ -3718,19 +3805,16 @@ def _print_solvency_report(winners: List[Dict]) -> None:
     question. The terminal net-benefit figure is not; it is the number the
     household reads when nobody tells it the truth.
 
-    Skipped entirely (with a loud DP#32 notice) when the solvency module was
-    never engaged, because a household that never declared
-    ``household_budget.annual_living_costs`` has not been found SAFE -- it
-    has not been CHECKED, and printing "0 shortfalls" for it would be the
+    Skipped entirely (with a loud DP#32 notice) when no scenario has a verdict,
+    because a household whose living costs are unknown and that is not ruined by
+    its other bills has not been found SAFE (issue #625) -- it has not been
+    CHECKED, and printing "0 shortfalls" for it would be the
     single most dangerous thing this report could say.
     """
     engaged = [w for w in winners if w['solvency'].get('engaged')]
     if not engaged:
-        print(f"  ℹ️  SOLVENCY NOT CHECKED -- the contract declares no "
-              f"`household_budget.annual_living_costs`, so the cash-flow identity "
-              f"(issue #679)")
-        print(f"      could not be evaluated. This is NOT a finding of solvency: the "
-              f"household has not been checked, not cleared.")
+        print(f"  ℹ️  SOLVENCY NOT CHECKED -- {_unchecked_reasons(winners, 'solvency', 'unchecked_reason')}")
+        print(f"      This is NOT a finding of solvency.")
         print()
         return
 
@@ -3754,6 +3838,8 @@ def _print_solvency_report(winners: List[Dict]) -> None:
         loss = verdict.num('forced_liquidation_realized_loss')
         print(f"  {w['label']:<28} {runway:>10} {first_txt:>15} {ruin_txt:>10} "
               f"${tax:>16,.0f} ${loss:>14,.0f}")
+    for note in _unchecked_notes(winners, 'solvency', 'unchecked_reason'):
+        print(f"  {note}")
 
     for w in engaged:
         s = w['solvency']
@@ -3811,9 +3897,8 @@ def _print_runway_report(winners: List[Dict]) -> None:
     # an un-engaged one -- guard with `in`, never truthiness (DP#32).
     with_runway = [w for w in winners if 'runway' in w and w['runway'].get('engaged')]
     if not with_runway:
-        print(f"  ℹ️  RUNWAY NOT CHECKED (issue #758) -- no scenario engaged the "
-              f"cash-flow identity (declare `household_budget.annual_living_costs` "
-              f"and a dated `decisions.income[]` shock).")
+        print(f"  ℹ️  RUNWAY NOT CHECKED (issue #758) -- "
+              f"{_unchecked_reasons(winners, 'runway', 'unengaged_reason')}")
         print(f"      This is NOT a finding of safety: the household has not been "
               f"checked, not cleared.")
         print()
@@ -3841,8 +3926,13 @@ def _print_runway_report(winners: List[Dict]) -> None:
         print(f"  {w['label']:<28} {runway_txt:>22} {stress_txt:>16}   {caveat_txt:<40}")
     print(f"\n  Interpolation method: linear within the ruin year (uniform monthly")
     print(f"  burn); the fraction is the #679 waterfall's own covered/shortfall.")
-    print(f"  Runway UNDERSTATES reality: all spend treated as rigid (no")
-    print(f"  discretionary/non-discretionary split exists in the contract yet) and")
-    print(f"  contributions are counted as committed -- a household in real distress")
-    print(f"  stops both, so the true runway is longer. See the model-fidelity section.")
+    notes = _unchecked_notes(winners, 'runway', 'unengaged_reason')
+    for note in notes:
+        print(f"  {note}")
+    caveat = _rigid_spend_caveat(with_runway, notes)
+    if caveat:
+        print(f"  {caveat}: all spend treated as rigid (no")
+        print(f"  discretionary/non-discretionary split exists in the contract yet) and")
+        print(f"  contributions are counted as committed -- a household in real distress")
+        print(f"  stops both, so the true runway is longer. See the model-fidelity section.")
     print()

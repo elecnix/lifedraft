@@ -1132,8 +1132,8 @@ def _probability_success(results: List[YearResult], cfg: Dict) -> float:
       - ``solvency_shortfall`` (> 0): the cash-flow identity
         ``after_tax_income + drawdown_net_delivered >= debt_service +
         living_costs + contributions`` was breached (issue #679). A year the
-        solvency rule did not run (no ``household_budget.annual_living_costs``
-        declared -- DP#16) has ``solvency_shortfall`` ≈ 0 and is NOT a failure.
+        solvency rule did not run (no living costs and no other bill to check
+        -- DP#16) has ``solvency_shortfall`` ≈ 0 and is NOT a failure.
 
     The plan SUCCEEDS iff NO year failed. This is a per-path binary -- the
     deterministic GridOptimizer scores a scenario 1.0 or 0.0, and

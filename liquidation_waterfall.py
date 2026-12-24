@@ -261,6 +261,44 @@ def solvency_of(r):
     return solvency if solvency is not None else None
 
 
+def unchecked_reason(results: Sequence) -> Optional[str]:
+    """Issue #625: what the checks of a trajectory left out, or None.
+
+    A clean verdict needs every year checked with its living costs known. Without
+    them, only a bad result means something, because the costs left out could only
+    make it worse. So the reason also travels beside a ruin, and a shortfall found
+    on the way is part of it. Nothing after the first ruin can move it, so the years
+    after it are not looked at. An empty projection was not checked either."""
+    if not results:
+        return "there is no projection to check."
+    years = f"{len(results)} projection years"
+    ruin = next((i for i, r in enumerate(results)
+                 if getattr(r, 'ruined', False)), None)
+    if ruin is not None:
+        results = results[:ruin + 1]
+        years = f"the {len(results)} projection years up to the ruin"
+    ran = [r for r in results if getattr(r, 'solvency_engaged', False)]
+    if any(r.living_costs_known is False for r in ran):
+        reason = ("living costs are not declared "
+                  "(`household_budget.annual_living_costs`), so only the dated "
+                  "expenses, purchases and property costs were checked.")
+    elif len(ran) < len(results):
+        missing = ("no declared working-life costs above zero "
+                   "(`household_budget.annual_living_costs`) and no dated expense, purchase or property cost.")
+        reason = f"there was nothing to check: the projection years have {missing}"
+        if ran:
+            reason = (f"{len(results) - len(ran)} of {years} "
+                      f"were not checked: they have {missing}")
+    else:
+        return None
+    short = next((r for r in ran if r.solvency_shortfall > 0 and not r.ruined), None)
+    if short is not None:
+        reason += (f" In projection year {short.year}, the bills that were checked "
+                   f"exceeded the income by ${short.solvency_shortfall:,.0f}, and savings or "
+                   f"credit covered it.")
+    return reason
+
+
 def summarize_solvency(results: Sequence) -> Dict:
     """Fold a whole trajectory's ``YearResult`` list into the facts a
     household actually asked for when it declared a job-loss scenario.
@@ -284,14 +322,17 @@ def summarize_solvency(results: Sequence) -> Dict:
     ``simulation_config`` (DP#25: dependencies point inward -- the waterfall
     is the inner layer here, and it must not reach back out to the config).
 
-    ``engaged`` is True when the solvency identity RAN in at least one year:
+    ``engaged`` is True when the verdict can be read: every year was checked with
+    its living costs known, or a year is ruined (issue #625). Otherwise
+    ``unchecked_reason`` says what is missing; beside a ruin, it means that the
+    costs left out would make the money run out sooner. The identity RUNS in a year when
     the household supplied ``household_budget.annual_living_costs`` OR
     declared a real third-party obligation (#696 purchase, #1010 carrying
-    costs, #760 dated expense segments) that #195's narrowed gate charges
+    costs, #760 dated expense segments, #625 dated expenses) that #195's gate charges
     unconditionally. The fact is read from the engine's own per-year stamp
     (``YearResult.solvency_engaged``, set by apply_solvency's gate itself) --
     the fold never re-infers engagement from output scalars (DP#11). When it
-    is False the solvency module never ran, and every zero below is an
+    is False, every zero below is an
     ABSENCE, not a measurement of safety. A caller
     that prints "0 shortfall years" for an un-engaged run would be reporting
     the most dangerous falsehood this codebase exists to prevent (DP#32), so
@@ -305,7 +346,7 @@ def summarize_solvency(results: Sequence) -> Dict:
     ``solvency_shortfall - solvency_covered``. The shortfall is against EVERY
     must-pay outflow of the year -- the retirement spending target (or the
     working-phase budget), debt service, contributions, purchases, carrying
-    costs, dated expense segments, management fees -- not against retirement
+    costs, dated expense segments, dated expenses, management fees -- not against retirement
     spending alone.
 
     So these fields are NOT the drawdown summary's ``exhausted`` /
@@ -325,11 +366,13 @@ def summarize_solvency(results: Sequence) -> Dict:
             'forced_liquidation_gross_by_source': {}, 'forced_liquidation_tax': 0.0,
             'forced_liquidation_realized_loss': 0.0, 'uncovered_shortfall': 0.0,
             'credit_facility_unrepresentable': False,
+            'unchecked_reason': unchecked_reason(results),
         }
 
-    engaged = any(getattr(r, 'solvency_engaged', False) for r in results)
+    reason = unchecked_reason(results)
     shortfall_rows = [r for r in results if getattr(r, 'solvency_shortfall', 0.0) > 0]
     ruined_rows = [r for r in results if getattr(r, 'ruined', False)]
+    engaged = reason is None or bool(ruined_rows)
 
     by_source: Dict[str, float] = {}
     for r in shortfall_rows:
@@ -345,6 +388,7 @@ def summarize_solvency(results: Sequence) -> Dict:
 
     return {
         'engaged': engaged,
+        'unchecked_reason': reason,
         'ruined': bool(ruined_rows),
         # `year` is the 1-indexed relative offset the engine stamps on each
         # YearResult, not a calendar year -- the caller labels it as such.

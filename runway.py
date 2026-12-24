@@ -94,6 +94,11 @@ spending under a shock), and both are documented as caveats via
   cancel it — a lender can do exactly that when the borrower most needs it.
   See ``runway_relies_on_uncollateralized_credit``.
 
+**Without a declared budget the bias turns around (#625).** A ruin caused by
+dated bills alone is still reported, but living costs were never counted, so the
+true runway is shorter. ``unengaged_reason`` then travels with the number, and the
+reports say so (``runway_leaves_costs_out``) in place of the first point.
+
 A runway that ERRS SHORT is the safe direction. The issue warns the other
 way — a number that flatters — and reusing the engine's own (pessimistic)
 solvency verdict is what keeps this on the safe side.
@@ -120,9 +125,9 @@ chosen one. That is reported as a POSITIVE finding, not a defect.
 
 DP#3 (pure function, no state), DP#9 (composes #679's solvency fold and
 #674's dated income segments — one spelling of each rule), DP#25 (this is
-a reporting-layer fold; it imports the INNER ``liquidation_waterfall`` /
-``summarize_solvency``, never the simulation engine), DP#32 (absence of
-``annual_living_costs`` fails loudly via ``engaged=False``; the months
+a reporting-layer fold; it imports the INNER ``liquidation_waterfall``,
+never the simulation engine), DP#32 (absence of ``annual_living_costs``
+fails loudly via ``engaged=False`` unless a ruin was found; the months
 estimate is labelled as an interpolation, never presented as exact).
 """
 
@@ -132,7 +137,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from liquidation_waterfall import summarize_solvency
+from liquidation_waterfall import unchecked_reason
 
 # A solar-year average month length, used ONLY to convert a day count into a
 # months figure for the bracket and the interpolation. This is a unit
@@ -176,8 +181,8 @@ class RunwayResult:
     least this long." Neither is a finding of safety beyond the horizon; the
     engine simply did not simulate further.
 
-    ``engaged`` mirrors ``summarize_solvency``'s flag: False when
-    ``household_budget.annual_living_costs`` was never supplied, in which
+    ``engaged`` is False when a year went unchecked or its living costs are
+    unknown, and no working-life ruin was found (issue #625), in which
     case every other field is the honest absence and the caller MUST refuse
     to print a number (DP#32 — printing "0 months" for an un-engaged run is
     the most dangerous thing this metric could say).
@@ -212,7 +217,8 @@ class RunwayResult:
     relies_on_credit_facility: bool = False
     drew_registered: bool = False
     # The missing input, named, when ``engaged`` is False — never a bare
-    # False the caller has to guess the reason for.
+    # False the caller has to guess the reason for. With ``engaged`` True it says
+    # what a ruin was found without: ``runway_months`` is then an upper limit (#625).
     unengaged_reason: Optional[str] = None
 
     def to_dict(self) -> Dict:
@@ -248,7 +254,7 @@ def compute_runway(results: Sequence,
     Pure (DP#3): a function of the ``YearResult`` list (duck-typed — this
     module does not import ``simulation_config``, DP#25) plus the shock's
     calendar date and the projection's start calendar year. It composes
-    ``liquidation_waterfall.summarize_solvency`` for the engaged/ruin
+    ``liquidation_waterfall.unchecked_reason`` for the engaged
     verdict and reads the per-year ``solvency_shortfall`` /
     ``solvency_covered`` / ``forced_liquidation_events`` the ``'solvency'``
     rule already stamped — it does not recompute the identity (DP#9).
@@ -275,19 +281,7 @@ def compute_runway(results: Sequence,
     un-engaged, not as "0 months of runway").
     """
     if not results:
-        return RunwayResult(engaged=False, unengaged_reason="empty trajectory")
-
-    solvency = summarize_solvency(results)
-    if not solvency['engaged']:
-        return RunwayResult(
-            engaged=False,
-            unengaged_reason=(
-                "household_budget.annual_living_costs is absent -- the #679 "
-                "cash-flow identity never ran, so runway cannot be measured. "
-                "Declare the household's measured annual working-phase spend "
-                "to engage the check (DP#16/DP#32)."
-            ),
-        )
+        return RunwayResult(engaged=False, unengaged_reason=unchecked_reason(results))
 
     # Resolve the calendar frame. YearResult.year is the 1-based projection
     # offset the engine stamps (year 1 == start_year, the first projection
@@ -319,8 +313,6 @@ def compute_runway(results: Sequence,
     # fix removes. ``any_retired`` (YearResult, stamped by simulate_year_pure)
     # is the precise retirement signal.
     working = [r for r in results if not getattr(r, 'any_retired', False)]
-    # `engaged` from summarize_solvency is across all years; for runway we
-    # only care that the solvency rule ran at all (living_costs declared).
     ruin_year_idx: Optional[int] = None
     shortfall_year_idx: Optional[int] = None
     for r in working:
@@ -331,6 +323,11 @@ def compute_runway(results: Sequence,
             ruin_year_idx = getattr(r, 'year', None)
         if ruin_year_idx is not None and shortfall_year_idx is not None:
             break
+
+    # Issue #625: without every year's living costs, only a ruin can be read.
+    reason = unchecked_reason(results)
+    if reason is not None and ruin_year_idx is None:
+        return RunwayResult(engaged=False, unengaged_reason=reason)
 
     # ── Caveats carried from the WORKING-LIFE forced-liquidation events ─
     # (Retirement-year forced sales are the drawdown / mortgage-gap, not a
@@ -347,7 +344,7 @@ def compute_runway(results: Sequence,
     # Runway measures time FROM a shock. A scenario with no dated income
     # shock (the auto-discovered baseline / "stay at current job") has
     # nothing to measure -- reporting a number would be a false precision.
-    # Distinct from "engaged=False" (no living-cost budget) and from
+    # Distinct from "engaged=False" (living costs unknown) and from
     # "survives" (a shock the household weathered): here there is no shock.
     if shock_date is None:
         return RunwayResult(
@@ -363,6 +360,7 @@ def compute_runway(results: Sequence,
             first_shortfall_year=shortfall_year_idx,
             relies_on_credit_facility=relies_on_credit,
             drew_registered=drew_registered,
+            unengaged_reason=reason,
         )
 
     # ── Stress-begins: months to first WORKING-LIFE shortfall ───────────
@@ -443,6 +441,7 @@ def compute_runway(results: Sequence,
         first_shortfall_year=shortfall_year_idx,
         relies_on_credit_facility=relies_on_credit,
         drew_registered=drew_registered,
+        unengaged_reason=reason,
     )
 
 
@@ -581,7 +580,7 @@ def worst_runway_summary(results: Sequence[Dict]) -> Dict:
         return {
             'engaged': False, 'runway_months': None,
             'relies_on_credit_facility': False, 'drew_registered': False,
-            'scenario_label': None,
+            'scenario_label': None, 'unengaged_reason': None,
         }
     return {
         'engaged': True,
@@ -589,6 +588,7 @@ def worst_runway_summary(results: Sequence[Dict]) -> Dict:
         'relies_on_credit_facility': worst.get('relies_on_credit_facility', False),
         'drew_registered': worst.get('drew_registered', False),
         'scenario_label': worst_label,
+        'unengaged_reason': worst.get('unengaged_reason'),
     }
 
 
@@ -648,7 +648,13 @@ def format_runway(rw: Dict) -> str:
     bracket_txt = ""
     if lower is not None and upper is not None and (upper - lower) > 1e-6:
         bracket_txt = f" [{lower:.0f}-{upper:.0f}]"
-    return f"~{runway:.0f} mo{bracket_txt} (interp)"
+    return f"~{runway:.0f} mo{bracket_txt} {_interpolated(rw.get('unengaged_reason'))}"
+
+
+def _interpolated(reason: Optional[str]) -> str:
+    """The label of an interpolated figure. A runway found while some costs were
+    unknown says so in its own cell (issue #625): the table may stand alone."""
+    return "(interp)" if reason is None else "(interp, costs missing)"
 
 
 def format_curve_point(p: 'RunwayCurvePoint') -> Tuple[str, str]:
@@ -667,7 +673,7 @@ def format_curve_point(p: 'RunwayCurvePoint') -> Tuple[str, str]:
     lo, hi = p.runway_months_bracket
     bracket_txt = (f"[{lo:.0f}-{hi:.0f}]"
                    if lo is not None and hi is not None else "-")
-    return f"~{p.runway_months:.0f} mo (interp)", bracket_txt
+    return f"~{p.runway_months:.0f} mo {_interpolated(p.unengaged_reason)}", bracket_txt
 
 
 def runway_curve(results_by_shock_date: Sequence[Tuple[date, Sequence]],

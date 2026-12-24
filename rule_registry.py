@@ -879,6 +879,7 @@ class YearWorkingState:
     # re-inferring engagement from output scalars (DP#11). False in every
     # no-op year: a fresh from_state() resets it each year.
     solvency_engaged: bool = False
+    living_costs_known: Optional[bool] = None  # Issue #625: see YearResult
     solvency_debt_service: float = 0.0
     solvency_contributions: float = 0.0
     # Issue #761: the spending figure actually charged in the identity's

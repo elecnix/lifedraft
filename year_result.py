@@ -428,19 +428,22 @@ class YearResult:
     # The cash-flow identity checked every year by simulation_rules
     # .apply_solvency: after_tax_income + drawdown_net_delivered >=
     # debt_service + living_costs + contributions. All zero/empty/False in
-    # every year the household's own living-cost budget was never supplied
-    # (household_budget.annual_living_costs absent -- DP#16, the module
-    # does not run without its trigger data).
+    # every year without a living cost or another bill to check (DP#16, the
+    # module does not run without its trigger data).
     after_tax_income: float = 0.0       # Employment income net of tax this year
     living_costs: float = 0.0           # This year's declared working-phase budget
     # Issue #195: True in exactly the years apply_solvency's narrowed gate
     # ran the cash-flow identity (a declared living-costs budget OR any real
     # third-party obligation: #696 purchase, #1010 carrying costs, #760
-    # segments). Stamped on YearWorkingState at the gate itself -- the
+    # segments, #625 dated expenses). Stamped on YearWorkingState at the gate itself -- the
     # engine's own "the identity ran" decision -- so the reporting fold reads
     # one fact instead of re-inferring it (DP#11). False in every no-op year
     # (no budget AND no obligation declared).
     solvency_engaged: bool = False
+    # Issue #625: in a year the check ran, True when it charged a declared living
+    # cost (0 included) or the retirement spending target, False when it only had
+    # dated bills. None in a year with nothing to check.
+    living_costs_known: Optional[bool] = None
     # Issue #761: the spending figure actually CHARGED in the cash-flow
     # identity's `required` term this year. Equals `living_costs` in every
     # year except a working-life income-shock year where the household

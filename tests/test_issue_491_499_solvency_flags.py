@@ -313,6 +313,7 @@ def _ranked(strategy, order_id, score, *, exhausted, ruined, first_ruin_year,
         },
         "exhausted": exhausted,
         "solvency": {**summarize_solvency([]), "engaged": solvency_engaged,
+                     "unchecked_reason": None if solvency_engaged else "not checked",
                      "ruined": ruined, "first_ruin_year": first_ruin_year},
         "ruined": ruined,
     }

@@ -192,8 +192,8 @@ def _print_ranking_basis(ranking: Ranking) -> None:
 
 
 def _solvency_verdict(result: Dict) -> str:
-    """Whether the plan leaves an obligation unpaid. The check does not run for
-    every household, and a check that did not run is not a pass (DP#32)."""
+    """Whether the plan leaves an obligation unpaid. Without living costs, the check
+    can only find a bad result, so a clean one is not a pass (DP#32, issue #625)."""
     if not result['solvency']['engaged']:
         return "not checked"
     return "yes" if result['ruined'] else "no"
@@ -222,9 +222,10 @@ def _print_top_plan_warning(ranking: Ranking) -> None:
     if _solvency_verdict(top.result) == "yes":
         print(f"  ⚠ The plan ranked first leaves obligations unpaid from year "
               f"{solvency['first_ruin_year']} of the projection, ${solvency['uncovered_shortfall']:,.0f} in all.")
-    if _solvency_verdict(top.result) == "not checked":
-        print("  Unpaid obligations were not checked. The check needs living costs, a "
-              "property purchase, a carrying cost or a dated expense in the document.")
+    if solvency['unchecked_reason'] is not None:
+        said = ("Unpaid obligations were not checked" if not solvency['engaged']
+                else "Some costs were left out")
+        print(f"  {said}: {solvency['unchecked_reason']}")
 
 
 def _top_baseline_rows(ranking: Ranking) -> List[RankedRow]:

@@ -267,17 +267,17 @@ class TestPurchaseOutflowChargedWithoutLivingCosts(unittest.TestCase):
 
 
 class TestEngagedStampFollowsTheNarrowedGate(unittest.TestCase):
-    """#195 (reporting side): ``summarize_solvency()['engaged']`` must say
-    True for an obligation-only household.
+    """#195 (reporting side): the check RUNS for an obligation-only household,
+    and each year it ran says so. #625: without a declared budget that gives no
+    clean verdict, because living costs were never counted, so the summary stays
+    unchecked and names what is missing.
 
     The narrowed gate charges a declared carrying cost / signed purchase
     even when no living-costs budget is declared, so the solvency identity
     demonstrably ran -- liquidations may have fired, the year may even have
-    ruined. The reporting fold used to re-infer engagement from the OLD
-    predicate (``living_costs > 0``) and printed UNCHECKED for exactly that
-    run. Engagement is now the engine's own per-year stamp
-    (``YearResult.solvency_engaged``, set by apply_solvency's gate) and the
-    fold reads it -- never re-inferred (DP#11).
+    ruined, and a ruin is always reported. Whether a year was checked is the
+    engine's own stamp (``YearResult.solvency_engaged``, set by apply_solvency's
+    gate), and the fold reads it -- never re-inferred (DP#11).
 
     Purchase-bound pin caveat: the bought-property run's terminal balance
     sheet is not asserted here -- the pin only asserts the engagement flag,
@@ -285,20 +285,22 @@ class TestEngagedStampFollowsTheNarrowedGate(unittest.TestCase):
     outpacing portfolio return plus liquidation drag.
     """
 
-    def test_carrying_cost_household_is_engaged(self):
-        results = _run(_household([_cottage(CARRYING_ANNUAL)]))
-        self.assertTrue(
-            summarize_solvency(results)['engaged'],
-            "an obligation-only household (carrying cost declared, no "
-            "budget) ran the solvency identity every year -- the summary "
-            "must not report UNCHECKED (#195)")
+    def _assert_living_costs_missing(self, results):
+        summary = summarize_solvency(results)
+        self.assertFalse(summary['ruined'])
+        self.assertFalse(summary['engaged'])
+        self.assertIn("living costs are not declared", summary['unchecked_reason'])
 
-    def test_purchase_household_is_engaged(self):
+    def test_carrying_cost_household_is_checked_every_year(self):
+        results = _run(_household([_cottage(CARRYING_ANNUAL)]))
+        self.assertTrue(all(r.solvency_engaged for r in results))
+        self._assert_living_costs_missing(results)
+
+    def test_purchase_household_is_checked_in_the_purchase_year(self):
         results = _run(_household([_bought_property()]))
-        self.assertTrue(
-            summarize_solvency(results)['engaged'],
-            "a signed mid-horizon purchase ran the solvency identity in its "
-            "purchase year -- the summary must not report UNCHECKED (#195)")
+        self.assertEqual([i for i, r in enumerate(results) if r.solvency_engaged],
+                         [PURCHASE_INDEX])
+        self._assert_living_costs_missing(results)
 
     def test_pure_household_still_reports_unengaged(self):
         results = _run(_household())

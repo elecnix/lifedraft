@@ -508,8 +508,8 @@ def _candidate_fields(prefix: str, result: Optional[Dict], identity=None) -> Dic
 # (``decumulation.summarize_drawdown_shortfall``) and the solvency summary
 # (``liquidation_waterfall.summarize_solvency``) both name their engagement flag
 # ``engaged``, so the solvency one is published as ``solvency_engaged``.
-# ``<prefix>_solvency_engaged`` False means the identity never ran (no budget,
-# no declared obligation): ``<prefix>_ruined`` False is then "not checked", not
+# ``<prefix>_solvency_engaged`` False means that a year went unchecked or its
+# living costs are unknown (#625): ``<prefix>_ruined`` False is then "not checked", not
 # "solvent" (DP#32), and the table prints it as such (#499).
 _DRAWDOWN_FIELDS = (
     ("engaged", "engaged", False),
@@ -521,6 +521,7 @@ _SOLVENCY_FIELDS = (
     ("solvency_engaged", "engaged", False),
     ("ruined", "ruined", False),
     ("first_ruin_year", "first_ruin_year", None),
+    ("solvency_unchecked_reason", "unchecked_reason", None),
 )
 
 
@@ -798,12 +799,15 @@ def _value_cell(row: Dict[str, Any]) -> str:
 
 def _ruined_cell(row: Dict[str, Any], prefix: str) -> str:
     """Issue #499: the solvency verdict cell. A ruined candidate names its first
-    ruin year; an identity that never ran reads as unchecked, never as "no"."""
+    ruin year; an identity that never ran reads as unchecked, never as "no". A ruin
+    found while some costs were unknown says so (#625): it would come sooner."""
     if not row.get(f"{prefix}_solvency_engaged"):
         return "n/a (unchecked)"
     if row.get(f"{prefix}_ruined"):
         year = row.get(f"{prefix}_first_ruin_year")
-        return f"YES (yr {year})" if year is not None else "YES"
+        missing = ("" if row.get(f"{prefix}_solvency_unchecked_reason") is None
+                   else ", costs missing")
+        return f"YES (yr {year}{missing})" if year is not None else "YES"
     return "no"
 
 

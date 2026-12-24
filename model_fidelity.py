@@ -1108,12 +1108,17 @@ def runway_summary(cfg: dict) -> Dict:
     return _run_recorded_summary(cfg, 'runway', {
         'engaged': False, 'runway_months': None,
         'relies_on_credit_facility': False, 'drew_registered': False,
-        'scenario_label': None,
+        'scenario_label': None, 'unengaged_reason': None,
     })
 
 
 def _has_engaged_runway(ctx: FidelityContext) -> bool:
     return bool(runway_summary(ctx.cfg).get('engaged'))
+
+
+def _runway_leaves_costs_out(ctx: FidelityContext) -> bool:
+    """Issue #625: a ruin was found, but some costs were unknown or unchecked."""
+    return _has_engaged_runway(ctx) and runway_summary(ctx.cfg).get('unengaged_reason') is not None
 
 
 def _runway_discretionary_split_declared(ctx: FidelityContext) -> bool:
@@ -1149,7 +1154,30 @@ register(Approximation(
             "suppressed once a split is declared, so the output always states which "
             "assumption it is making (DP#32)."),
     issue='#758',
-    applies=lambda ctx: _has_engaged_runway(ctx) and not _runway_discretionary_split_declared(ctx),
+    applies=lambda ctx: (_has_engaged_runway(ctx) and not _runway_leaves_costs_out(ctx)
+                         and not _runway_discretionary_split_declared(ctx)),
+))
+
+
+# Issue #625: the opposite bias. A dated bill can ruin a household that declares
+# no budget; that ruin is real, but nothing was charged for its living costs.
+register(Approximation(
+    id='runway_leaves_costs_out',
+    summary=("Runway was measured without all of the household's costs, so the "
+             "costs left out would make the money run out sooner. This OVERSTATES "
+             "runway (the true runway is shorter)"),
+    biased_figure='runway (months to insolvency after an income shock)',
+    direction=Direction.OVERSTATES,
+    detail=("simulation_rules.apply_solvency charges only what is declared: "
+            "without household_budget.annual_living_costs, a working year is "
+            "checked against its dated expenses, purchases and property costs "
+            "alone, and a year without any of them is not checked at all. "
+            "runway.compute_runway still reports a ruin found that way, because "
+            "it is real. Declare household_budget.annual_living_costs to measure "
+            "the runway."),
+    issue='#625',
+    applies=_runway_leaves_costs_out,
+    findings=lambda ctx: [runway_summary(ctx.cfg)['unengaged_reason']],
 ))
 
 

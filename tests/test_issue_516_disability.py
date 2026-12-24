@@ -383,6 +383,23 @@ class TestSweepRows(unittest.TestCase):
             self.assertIn("disability_self_funded_runway_months", row)
             self.assertIn("disability_runway_months", row)
             self.assertTrue(row["disability_runway_engaged"])
+            self.assertTrue(row["disability_self_funded_runway_engaged"])
+
+    def test_a_ruin_of_one_run_is_read_beside_an_unchecked_one(self):
+        """#625: without a budget only a ruin is a result, and each run has its own."""
+        import sweep
+        doc = _doc(coverage=_coverage(), event=_event(duration_months=114))
+        doc["household_budget"] = {"annual_living_costs": None}
+        doc["cash_flows"] = [{
+            "id": "bill", "owner": None, "date": "2033-03-01", "amount": -1_100_000,
+            "tax_treatment": "tax_free", "description": "round test amount"}]
+        row, = sweep.run_axis_sweep(doc, "assumptions.salary_growth", [0.02])
+        self.assertTrue(row["disability_self_funded_runway_engaged"])
+        self.assertIsNotNone(row["disability_self_funded_runway_months"])
+        self.assertIn("living costs are not declared",
+                      row["disability_self_funded_runway_unengaged_reason"])
+        self.assertFalse(row["disability_runway_engaged"])
+        self.assertIsNone(row["disability_runway_months"])
 
     def test_a_doc_without_an_event_has_no_disability_fields(self):
         import sweep
@@ -404,7 +421,7 @@ class TestSelfFundedRunway(unittest.TestCase):
         with unittest.mock.patch(
                 'rules_registered_plans._reinvest_study_withdrawals'):
             rw = disability_runway(doc)
-        assert rw["engaged"]
+        assert rw["self_funded"]["engaged"] and rw["with_coverage"]["engaged"]
         return rw["self_funded"]["runway_months"], rw["with_coverage"]["runway_months"]
 
     def test_the_benefit_is_what_keeps_the_household_solvent(self):

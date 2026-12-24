@@ -53,13 +53,14 @@ _SHORT_WINNER = {"until_age": 88, "spending": 180_000, "objective": _INCOME}
 _SHORT_AMONG_FUNDED = {"until_age": 85, "spending": 190_000, "heloc": True}
 # No plan funds this: every one leaves obligations unpaid, and only some also
 # run short of retirement spending.
-_ALL_RUINED = {"until_age": 88, "spending": 230_000}
+_ALL_RUINED = {"until_age": 88, "spending": 240_000}
 # With a home-equity line, the best net benefit borrows to invest.
 _LEVERED = {"until_age": 56, "heloc": True}
 
 
 def _doc(*, until_age=62, spending=90_000, objective=None, heloc=False, mortgage=None,
-         obligations=True, returns=None, heloc_drawn=None, refinance=True):
+         obligations=True, returns=None, heloc_drawn=None, refinance=True,
+         bill=None):
     with open(_EXAMPLE) as f:
         doc = copy.deepcopy(json.load(f))
     adults = {"p1", "p2"}
@@ -96,6 +97,10 @@ def _doc(*, until_age=62, spending=90_000, objective=None, heloc=False, mortgage
         del doc["household_budget"]
     if objective is not None:
         decisions["objective"] = objective
+    if bill is not None:
+        doc["cash_flows"] = [{
+            "id": "bill_a", "owner": None, "date": "2030-03-01", "amount": -bill,
+            "tax_treatment": "tax_free", "description": "round test amount"}]
     return doc
 
 
@@ -293,7 +298,20 @@ def test_an_unchecked_solvency_never_reads_as_a_pass(compare):
     run = compare(obligations=False)
     assert not run.json["results"][0]["solvency"]["engaged"]
     assert {r["ruined"] for r in run.csv} == {"not checked"}
-    assert "Unpaid obligations were not checked" in run.printed
+    reason = run.json["results"][0]["solvency"]["unchecked_reason"]
+    assert f"Unpaid obligations were not checked: {reason}" in run.printed
+
+
+@pytest.mark.parametrize("amount, ruined", [(9_000_000, "yes"), (1_000, "not checked")])
+def test_a_dated_bill_alone_never_reads_as_a_pass(compare, amount, ruined):
+    """Issue #625: without living costs, the check can only find a bad result."""
+    run = compare(obligations=False, bill=amount)
+    assert run.csv[0]["ruined"] == ruined
+    reason = run.json["results"][0]["solvency"]["unchecked_reason"]
+    assert "living costs are not declared" in reason
+    said = ("Some costs were left out" if ruined == "yes"
+            else "Unpaid obligations were not checked")
+    assert f"{said}: {reason}" in run.printed
 
 
 def test_follow_up_analyses_start_from_the_ranked_top_three(compare):
