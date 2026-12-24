@@ -26,7 +26,7 @@ def money(amount):
     return {'amount': amount, 'as_of': '2026-06-30'}
 
 
-def household(loans=()):
+def household(*properties, loans=()):
     doc = json.loads(EXAMPLE.read_text(encoding='utf-8'))
     doc['assumptions'].update(
         return_model={'type': 'fixed', 'rate': 0.0}, savings_rate=0.0,
@@ -46,6 +46,7 @@ def household(loans=()):
     doc['household_budget'] = {'annual_living_costs': LIVING_COSTS}
     for choice in doc['decisions']['retirement_age']:
         choice['candidate_ages'] = [70]
+    doc['properties'] += properties
     doc['liabilities'] = list(loans)
     return doc
 
