@@ -2530,10 +2530,9 @@ class FamilySimulation:
         # charging the borrowing rate would double-count the debt cost the
         # mortgage already pays. The investment_return is the portfolio's
         # year-0 return -- the same return model the deployed lump compounds at
-        # (monthly mode compounds that annual return monthly; a config with
-        # per-account return overrides still uses the global year-0 return
-        # here, the same single-scalar limitation the lag itself carries --
-        # the lump splits across pots via fill_room). The
+        # (a config with per-account return overrides still uses the global
+        # year-0 return here, the same single-scalar limitation the lag itself
+        # carries -- the lump splits across pots via fill_room). The
         # lag applies to the cash_out advance only (a margin draw is a separate
         # facility deployed same-day); a no-refinance scenario (cash_out 0)
         # carries no cost. The full borrowed lump stays on the debt side and the
@@ -2940,8 +2939,8 @@ class FamilySimulation:
         threading SimState through each year. Monthly allocation decisions are made
         12 times per year (strategy engine with monthly_savings = annual_savings / 12),
         accumulated into annual totals, then applied via a single simulate_year_pure
-        call per year. Monthly compounding effect is approximated using effective
-        annual return: (1 + r/12)^12 - 1.
+        call per year. The year grows at the declared return, as in the yearly
+        path: a declared yearly return is what a full year earns (issue #616).
         
         This ensures ACB tracking, HELOC tracing, Quebec deduction carry-forward,
         and RRSP per-contribution deduction tracking all work correctly in monthly mode.
@@ -3157,11 +3156,9 @@ class FamilySimulation:
                 if adult['role'] in ('primary', 'spouse'))
 
             # ── Monthly allocation: compute 12 monthly allocations, accumulate into annual totals ──
-            # Monthly compounding is approximated by using effective annual return:
-            # (1 + r/12)^12 - 1. This preserves the pure-function fold (DP#26)
-            # while capturing the compounding effect.
-            ret_annual = self.return_model.return_for_year(year)
-            ret_effective = (1 + ret_annual / 12) ** 12 - 1  # Effective annual with monthly compounding
+            # Issue #616: a declared return is what the full year earns, in both
+            # time steps, so the year's single growth step uses it as it is.
+            inv_return = self.return_model.return_for_year(year)
 
             # Epic #841 bite 2 / issue #812: carve each child's OWN savings out
             # of the household allocation base (a child's OWN income funds the
@@ -3392,17 +3389,15 @@ class FamilySimulation:
             
             # DP#27: Compute income-type-specific after-tax return for non-reg
             non_reg_atr = self._get_non_reg_after_tax_return(
-                year, primary_rate, ret_effective)
+                year, primary_rate, inv_return)
 
             # Issue #899 (part a): grow each additional accumulating adult's OWN
-            # RRSP/TFSA (empty for a two-adult household). Uses the monthly
-            # effective annual return, the same rate this path grows every other
-            # account by.
+            # RRSP/TFSA (empty for a two-adult household), at the household's return.
             from simulation_state import step_extra_adult_accounts as _step_extra_adults
             _opening_canada = state.jurisdiction_state.get('canada', {})
             extra_adult_accounts = _step_extra_adults(
                 _opening_canada.get('adult_rrsp', {}), _opening_canada.get('adult_tfsa', {}),
-                _extra_specs, ret_effective, rrsp_limit, tfsa_limit)
+                _extra_specs, inv_return, rrsp_limit, tfsa_limit)
 
             result, state = simulate_year_pure(
                 state=state,
@@ -3412,7 +3407,7 @@ class FamilySimulation:
                     allocations=allocations,
                     config=cfg,
                     strategy=self.strategy,
-                    investment_return=ret_effective,
+                    investment_return=inv_return,
                     mortgage_rate=mortgage_rate,
                     heloc_rate=heloc_rate,
                     mortgage_data=mort,

@@ -1424,7 +1424,7 @@ class TestForecastPresets(unittest.TestCase):
 
 
 class TestMonthlyTimeStepping(unittest.TestCase):
-    """Verify monthly time stepping produces similar results to yearly."""
+    """Verify that monthly time stepping gives the yearly results."""
     
     def _make_config(self, time_step='yearly'):
         return SimulationConfig(
@@ -1453,8 +1453,8 @@ class TestMonthlyTimeStepping(unittest.TestCase):
         results = sim.run()
         self.assertEqual(len(results), 3)
     
-    def test_monthly_vs_yearly_similar_total_assets(self):
-        """Monthly and yearly produce similar total assets (within 5%)."""
+    def test_monthly_vs_yearly_same_total_assets(self):
+        """The same allocations give the same totals in both modes (#616)."""
         from countries.canada.strategies import STRATEGY_READVANCE_PRIORITY
         from countries.canada.rate_model import build_rate_path
         
@@ -1472,12 +1472,8 @@ class TestMonthlyTimeStepping(unittest.TestCase):
         results_m = sim_m.run()
         final_m = results_m[-1].total_assets
         
-        # Monthly compounding should be slightly higher than yearly
-        # but within 5% (due to compounding frequency)
-        if final_y > 0 and final_m > 0:
-            ratio = final_m / final_y
-            self.assertGreater(ratio, 0.95)
-            self.assertLess(ratio, 1.05)
+        self.assertGreater(final_y, 0)
+        self.assertAlmostEqual(final_m, final_y, places=2)
     
     def test_monthly_config_round_trip(self):
         """time_step serializes in to_dict/from_dict."""

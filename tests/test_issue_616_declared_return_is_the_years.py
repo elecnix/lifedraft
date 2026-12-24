@@ -17,6 +17,9 @@ import input_contract
 from countries.canada.adapter import CanadaAdapter
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
+from test_issue_899_nadult_accumulators import (
+    _add_accumulator_adult, _load_example, _two_generation_subset,
+)
 
 EXAMPLE = (Path(__file__).resolve().parent.parent
            / 'examples/lifedraft/single-run-two-adult/input.json')
@@ -54,7 +57,8 @@ def test_both_modes_give_the_same_totals_every_year(tmp_path, return_model):
 
 @pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
 def test_a_crash_of_40_percent_is_a_year_at_minus_40(tmp_path, time_step):
-    """The LIRA takes no contribution, withdrawal or fee, so it shows the rate."""
+    """The LIRA takes no contribution, withdrawal, fee or withholding tax here,
+    so it shows the rate."""
     lira = [r.lira_balance for r in _run(tmp_path, time_step, return_model=CRASH)]
     assert lira[0] / 38_000 - 1 == pytest.approx(RATE)
     assert lira[2] / lira[1] - 1 == pytest.approx(-0.40)
@@ -63,3 +67,20 @@ def test_a_crash_of_40_percent_is_a_year_at_minus_40(tmp_path, time_step):
 def test_declaring_the_households_own_return_changes_nothing_in_monthly_mode(tmp_path):
     _assert_same_totals(_run(tmp_path, 'monthly'),
                         _run(tmp_path, 'monthly', rrsp_return=RATE))
+
+
+def test_a_third_adults_accounts_grow_the_same_in_both_modes():
+    """A further adult's accounts are grown by their own call, outside the year step."""
+    accounts = {}
+    for time_step in ('yearly', 'monthly'):
+        doc = _add_accumulator_adult(_two_generation_subset(_load_example()))
+        doc['assumptions']['time_step'] = time_step
+        cfg = SimulationConfig.from_dict(input_contract.to_internal_config(doc))
+        cfg.projection_years = 5
+        sim = FamilySimulation(cfg, adapter=CanadaAdapter(cfg))
+        sim.run()
+        canada = sim._state.jurisdiction_state['canada']
+        accounts[time_step] = [canada['adult_rrsp']['ac']['own'],
+                               canada['adult_tfsa']['ac']['balance']]
+    assert min(accounts['yearly']) > 0
+    assert accounts['monthly'] == pytest.approx(accounts['yearly'], abs=0.01)

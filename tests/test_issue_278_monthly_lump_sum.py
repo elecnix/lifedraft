@@ -9,13 +9,10 @@ on an input the extra step never passed.
 Every test drives ``FamilySimulation.run()`` (DP#11). Figures are fabricated
 round numbers (DP#4/DP#15).
 
-**The tolerance.** The two time steps place the same dollars and differ only in
-the gross annual return they apply: ``r`` yearly, ``e = (1 + r/12)**12 - 1``
-monthly. A pot grows by ``1 + r - d`` or ``1 + e - d``, where ``d`` is the tax on
-its declared yield, the same in both. While ``d <= r`` the ratio of the two is at
-most ``g = 1 + e - r``, so after ``n`` years
-``yearly <= monthly <= yearly * g**n``. At 6% ``g`` is 1.0017; a run that is one
-year ahead is out by about 1.05, some thirty times the band.
+The two time steps apply the same yearly return (issue #616), and for the
+households in this file they place the same dollars in the same accounts, so
+their totals are equal every year. A run that is one year ahead is out by
+about 5% at the 6% return used here.
 """
 import json
 import os
@@ -89,14 +86,9 @@ def _example_config(time_step):
     return SimulationConfig.from_dict(input_contract.to_internal_config(doc))
 
 
-def _assert_within_monthly_compounding(monthly, yearly):
-    growth = 1 + ((1 + RETURN / 12) ** 12 - 1) - RETURN
-    for n, (m, y) in enumerate(zip(monthly, yearly, strict=True), start=1):
-        low, high = y.total_assets - CENT, y.total_assets * growth ** n + CENT
-        assert low <= m.total_assets <= high, (
-            f"year index {n - 1}: monthly total_assets {m.total_assets:,.2f} is "
-            f"outside [{low:,.2f}, {high:,.2f}], the band monthly compounding "
-            f"allows around the yearly {y.total_assets:,.2f}")
+def _assert_same_totals(monthly, yearly):
+    for m, y in zip(monthly, yearly, strict=True):
+        assert m.total_assets == pytest.approx(y.total_assets, abs=CENT), y.year
 
 
 CASH_KINDS = [pytest.param({'lump_sum': CASH}, id='lump_sum'),
@@ -129,8 +121,8 @@ def test_the_example_household_runs_with_a_lump_sum(time_step):
 
 
 @pytest.mark.parametrize('cash', CASH_KINDS)
-def test_monthly_matches_yearly_within_monthly_compounding(cash):
-    _assert_within_monthly_compounding(_run('monthly', **cash), _run('yearly', **cash))
+def test_monthly_matches_yearly_every_year(cash):
+    _assert_same_totals(_run('monthly', **cash), _run('yearly', **cash))
 
 
 @pytest.mark.parametrize('cash', CASH_KINDS)
@@ -174,7 +166,7 @@ def test_the_lump_reaches_the_resp_and_earns_its_grant():
     monthly, yearly = _child_run('monthly'), _child_run('yearly')
     assert yearly[0].contributions['resp'] > 0, "non-vacuity"
     assert monthly[0].contributions == pytest.approx(yearly[0].contributions)
-    _assert_within_monthly_compounding(monthly, yearly)
+    _assert_same_totals(monthly, yearly)
 
 
 @pytest.mark.parametrize('cash', CASH_KINDS)
@@ -262,7 +254,7 @@ def test_a_couple_splits_the_cash_between_rrsps_as_in_the_yearly_path(cash):
         assert monthly[0].contributions[name] == pytest.approx(
             yearly[0].contributions[name])
         assert monthly[0].contributions[name] > alone
-    _assert_within_monthly_compounding(monthly, yearly)
+    _assert_same_totals(monthly, yearly)
 
 
 @pytest.mark.parametrize('cash', CASH_KINDS)

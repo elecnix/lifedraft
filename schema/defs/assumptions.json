@@ -41,7 +41,7 @@
         { "if": { "properties": { "type": { "const": "mean_reverting" } } }, "then": { "required": ["long_term_mean", "reversion_speed", "volatility", "initial", "seed"] } },
         { "if": { "properties": { "type": { "const": "stressed" } } }, "then": { "required": ["baseline_rate", "crash_year", "crash_pct", "recovery_years"] } }
       ],
-      "description": "The single source of truth for the investment return (#595A). No parallel `assumptions.investment_return` scalar exists anywhere in this schema — deleted, not documented (DP#9)."
+      "description": "The single source of truth for the investment return (#595A). The return this model gives for a year is what that full year earns, before fees and tax, whether time_step is yearly or monthly: a fixed 0.06 means a year at 6%, never 6% compounded monthly (issue #616). No parallel `assumptions.investment_return` scalar exists anywhere in this schema — deleted, not documented (DP#9)."
     },
 
     "rate_path": {
