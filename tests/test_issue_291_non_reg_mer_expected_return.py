@@ -44,6 +44,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pytest
 
 import contract_schema
+from example_people import drop_entries_of_absent_people
 import input_contract as ic
 import simulation
 import simulation_rules  # noqa: F401 -- populates RULES via rules_* imports
@@ -83,7 +84,7 @@ def _example_doc():
     for p in doc["people"]:
         p["relationships"] = [r for r in p["relationships"] if r["person"] in _KEEP]
     doc["accounts"] = [a for a in doc["accounts"] if _owners(a) <= _KEEP]
-    return doc
+    return drop_entries_of_absent_people(doc)
 
 
 def _non_reg_accounts(doc):

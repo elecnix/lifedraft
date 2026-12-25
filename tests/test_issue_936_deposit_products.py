@@ -47,6 +47,7 @@ from rules_growth import (
 from scenario_discovery import discover_anchors
 from simulate import enumerate_overlays
 import contract_schema
+from example_people import drop_entries_of_absent_people
 
 
 def _load_example_doc():
@@ -70,7 +71,7 @@ def _load_example_doc():
         return None
 
     doc["accounts"] = [a for a in doc["accounts"] if _owner_id(a) in keep]
-    return doc
+    return drop_entries_of_absent_people(doc)
 
 
 def _product(**overrides):
