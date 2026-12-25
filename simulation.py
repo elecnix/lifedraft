@@ -3195,8 +3195,8 @@ class FamilySimulation:
                 if self.resp_children else None)
 
             # What the year's allocations may use: every room at the opening of
-            # the year. The year-0 cash, the FHSA pass and the twelve months
-            # below all draw on this one budget.
+            # the year. The year-0 cash and the twelve months below all draw on this
+            # one budget.
             _canada = state.jurisdiction_state.get('canada', {})
             _fhsa_capacity = (OwnedAccounts.from_state(state, cfg).capacity(Group.COUPLE, Kind.FHSA)
                               if self.has_fhsa else 0)
@@ -3244,14 +3244,6 @@ class FamilySimulation:
                 borrowed_investment = lump_alloc.total_allocated
                 lump_non_reg = lump_alloc.non_reg
 
-            # FHSA is an annual contribution — allocate it first from annual savings
-            fhsa_contrib = 0.0
-            if self.has_fhsa:
-                # RESP capacity None: this pass has always sized the FHSA against
-                # the base-match ceiling, and only its FHSA amount is kept.
-                fhsa_contrib = StrategyEngine(self.strategy).allocate(
-                    replace(room_state, resp_contribution_capacity=None)).fhsa
-
             # Issue #534: the RESP ceiling is an ANNUAL figure, so each
             # month may consume one twelfth of it. Applied whole (as the old
             # base-match cap was) a monthly run could allocate twelve times
@@ -3260,40 +3252,25 @@ class FamilySimulation:
                 room_state.resp_contribution_capacity / 12.0
                 if self.resp_children else None)
 
-            # Monthly savings after deducting annual FHSA contribution
-            monthly_savings = (adult_annual_savings - fhsa_contrib) / 12
-            
-            # Accumulate 12 monthly allocations into annual totals
-            # (Each month gets the same allocation; the strategy allocates
-            # 1/12 of remaining savings after FHSA)
+            # Issue #654: the plan's percentages apply to all of the year's savings, so
+            # each month allocates a twelfth of them, FHSA included, as a yearly run
+            # does at once. What a month pays in leaves less room for the next.
             accum = {'primary_rrsp': 0, 'spousal_rrsp': 0, 'spouse_rrsp': 0,
                      'primary_tfsa': 0, 'spouse_tfsa': 0, 'fhsa': 0,
                      'resp': 0, 'non_reg': 0}
-            
+            month_engine = StrategyEngine(self.strategy)
+            room_left = room_state
             for month in range(12):
-                month_state = replace(
-                    room_state,
-                    primary_rrsp_room=room_state.primary_rrsp_room - accum['primary_rrsp'] - accum['spousal_rrsp'],
-                    spouse_rrsp_room=room_state.spouse_rrsp_room - accum['spouse_rrsp'],
-                    primary_tfsa_room=room_state.primary_tfsa_room - accum['primary_tfsa'],
-                    spouse_tfsa_room=room_state.spouse_tfsa_room - accum['spouse_tfsa'],
-                    fhsa_room=0,  # FHSA already allocated annually
-                    fhsa_lifetime_remaining=0,
+                month_alloc = month_engine.allocate(replace(
+                    room_left,
                     # Issue #534: one twelfth of each beneficiary's annual
                     # capacity, so twelve months cannot exceed the year.
                     resp_contribution_capacity=_month_resp_ceiling,
-                    annual_savings=monthly_savings,
-                )
-                month_engine = StrategyEngine(self.strategy)
-                month_alloc = month_engine.allocate(month_state)
-                accum['primary_rrsp'] += month_alloc.primary_rrsp
-                accum['spousal_rrsp'] += month_alloc.spousal_rrsp
-                accum['spouse_rrsp'] += month_alloc.spouse_rrsp
-                accum['primary_tfsa'] += month_alloc.primary_tfsa
-                accum['spouse_tfsa'] += month_alloc.spouse_tfsa
-                accum['resp'] += month_alloc.resp
-                accum['non_reg'] += month_alloc.non_reg
-            accum['fhsa'] = fhsa_contrib
+                    annual_savings=adult_annual_savings / 12,
+                ))
+                for name in accum:
+                    accum[name] += getattr(month_alloc, name)
+                room_left = _state_after_allocation(room_left, month_alloc)
 
             # Issue #278: the year-0 cash joins the year's own contributions, so
             # the single step below books, grants and grows both once.
