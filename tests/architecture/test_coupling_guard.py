@@ -181,8 +181,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  301: #556 added solvency_taxable, written by solvency for the minimum tax.
     #  302: #812 added quebec_tuition_credit_by_owner (tuition_credit), read by amt.
     #  303: #823 added property_gain_by_owner (property_disposition), read by amt.
-    assert total_fields == 303, (
-        f"expected 303 ws fields, got {total_fields} -- the scanner missed "
+    #  305: #808 added ontario_amt_surcharge and ontario_amt_credit_recovered, written by
+    #      amt for the reports.
+    assert total_fields == 305, (
+        f"expected 305 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )

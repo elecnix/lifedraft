@@ -40,9 +40,10 @@ def _run(time_step, *, rental=None, home=None, savings=0.0, cost=0.0, years=1, *
     config.setdefault('family_members', [
         {'role': 'primary', 'id': 'primary', 'gross_income': 100_000, 'birth_year': 1980,
          'retirement_age': 65, 'cpp_monthly_estimated': 0}])
+    config.setdefault('province', 'quebec')
     cfg = SimulationConfig(
         projection_years=years, start_year=2026, investment_return=0.0, inflation=0.0,
-        salary_growth=0.0, non_reg_yield_rate=0.0, province='quebec', children=[],
+        salary_growth=0.0, non_reg_yield_rate=0.0, children=[],
         house_value=home['value_share'] if home else 0.0, mortgage_balance=0.0,
         margin_available=0, savings_rate=0.0, time_step=time_step,
         portfolio_data={'accounts': {'non_reg': {'balance': savings, 'cost_basis': cost}}},

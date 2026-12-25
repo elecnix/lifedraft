@@ -456,6 +456,9 @@ _CODE_ANCHORS = {
         'rules_amt.py', 'def _quebec_credits('),
     'minimum_tax_on_a_shared_account': (
         'rules_amt.py', 'def _gains('),
+    # Issue #808: when #795 adds the surtax, this share is no longer the whole amount.
+    'ontario_minimum_tax_without_surtax': (
+        'rules_amt.py', 'ontario_share=ONTARIO_SHARE_OF_FEDERAL'),
     'ontario_bracket_limit_stops': (
         'tax_data.py', 'base.provincial_fixed_limits'),
     'terminal_wealth_is_pretax': (

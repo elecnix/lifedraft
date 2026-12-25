@@ -97,6 +97,7 @@ class _Assessment:
     federal_room: float
     quebec: float
     quebec_room: float
+    ontario_share: float
 
 
 def _quebec_credits(ws: YearWorkingState, ctx: RuleContext, tax_year: int, role: str,
@@ -125,6 +126,7 @@ def _assess(ws: YearWorkingState, ctx: RuleContext, role: str,
             before_deductions: Dict[str, float], gains: _Gains) -> _Assessment:
     """Compare the regular and the minimum taxes of one adult (issue #610)."""
     from countries.canada.amt import (
+        ONTARIO_SHARE_OF_FEDERAL,
         AMTParameters,
         QuebecIMRParameters,
         compute_quebec_imr,
@@ -200,11 +202,15 @@ def _assess(ws: YearWorkingState, ctx: RuleContext, role: str,
         )
         quebec = imr['imr_surcharge']
         quebec_room = max(0.0, regular - imr['imr_minimum'])
+    # Issue #808: Ontario adds its own share of the federal extra tax, before its surtax,
+    # and gives back the same share of the federal credit.
+    in_ontario = province in ('ontario', 'on')
     return _Assessment(
         income=taxable_income,
         federal=share_paid * tax['amt_surcharge'],
         federal_room=share_paid * max(0.0, basic_federal_tax - tax['minimum_amount']),
-        quebec=quebec, quebec_room=quebec_room)
+        quebec=quebec, quebec_room=quebec_room,
+        ontario_share=ONTARIO_SHARE_OF_FEDERAL if in_ontario else 0.0)
 
 
 @rule('amt')
@@ -309,24 +315,32 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # A credit comes back only against the tax of the adult who paid it, for 7 years
     # (ITA s.120.2). This year's own charge becomes a credit further down, once it is
     # known how much of it was paid (#609).
-    def recovered(opening, room: str) -> float:
-        return sum(carry_forward_amt_credit(
+    def recovered(opening, room: str) -> Dict[str, float]:
+        return {role: carry_forward_amt_credit(
             opening.get(role, ()), year, 0.0, getattr(adult, room))[0]
-            for role, adult in adults.items())
+            for role, adult in adults.items()}
 
     ws.amt_taxable_income = sum(a.income for a in adults.values())
     ws.amt_surcharge = sum(a.federal for a in adults.values())
     ws.qc_imr_surcharge = sum(a.quebec for a in adults.values())
-    ws.amt_credit_recovered = recovered(ctx.amt_credit_opening, 'federal_room')
-    ws.qc_imr_credit_recovered = recovered(ctx.qc_imr_credit_opening, 'quebec_room')
+    ws.ontario_amt_surcharge = sum(a.ontario_share * a.federal for a in adults.values())
+    federal_back = recovered(ctx.amt_credit_opening, 'federal_room')
+    ws.amt_credit_recovered = sum(federal_back.values())
+    ws.qc_imr_credit_recovered = sum(
+        recovered(ctx.qc_imr_credit_opening, 'quebec_room').values())
+    # The form stops this at Ontario's own tax. With the credits counted here, that tax is
+    # always the higher of the two, so the limit isn't written.
+    ws.ontario_amt_credit_recovered = sum(
+        adult.ontario_share * federal_back[role] for role, adult in adults.items())
 
     # ── Net cash effect on the non-registered pot ──
     # New minimum-tax surcharges (federal + QC) are charged to the non-reg pot
     # whose disposition triggered them; recovered credits are a genuine tax
     # refund credited BACK to it. Net them so a year that only recovers (a later
     # low-minimum year) restores cash, and a year that only pays draws it.
-    new_charge = ws.amt_surcharge + ws.qc_imr_surcharge
-    came_back = ws.amt_credit_recovered + ws.qc_imr_credit_recovered
+    new_charge = ws.amt_surcharge + ws.qc_imr_surcharge + ws.ontario_amt_surcharge
+    came_back = (ws.amt_credit_recovered + ws.qc_imr_credit_recovered
+                 + ws.ontario_amt_credit_recovered)
     net_charge = new_charge - came_back
     # Issue #1082: surface the assessed net charge and whatever slice of it the
     # non-reg pot cannot fund. A household realizing a large gain while its

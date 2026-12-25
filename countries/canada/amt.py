@@ -549,6 +549,15 @@ class AMTCredit:
     amount: float
 
 
+# Ontario's additional minimum tax, as a share of the federal extra tax: Worksheet ON428,
+# line 72, on the 2024 and 2025 forms. It is the lowest Ontario rate over the federal
+# minimum tax rate (5.05 / 20.5). The same share of the federal credit comes back later
+# (form ON428, line 61540, 2025).
+# https://www.canada.ca/content/dam/cra-arc/formspubs/pbg/5006-d/5006-d-25e.pdf
+# https://www.canada.ca/content/dam/cra-arc/formspubs/pbg/5006-c/5006-c-25e.pdf
+ONTARIO_SHARE_OF_FEDERAL = 0.2463
+
+
 def carry_forward_amt_credit(
     opening,
     current_year: int,

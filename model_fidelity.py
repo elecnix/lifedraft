@@ -1938,6 +1938,27 @@ register(Approximation(
 ))
 
 
+def _lives_in_ontario(ctx: FidelityContext) -> bool:
+    from simulation_config import SimulationConfig
+    return SimulationConfig.from_dict(ctx.cfg).province.lower() in ('ontario', 'on')
+
+
+register(Approximation(
+    id='ontario_minimum_tax_without_surtax',
+    summary=("Ontario's part of the minimum tax leaves out the surtax that it adds, so it "
+             "is too low in a year when it applies"),
+    biased_figure="Ontario's part of the minimum tax of a year with a large capital gain",
+    direction=Direction.UNDERSTATES,
+    detail=("Worksheet ON428, line 72, adds 24.63% of the federal extra tax, and then the "
+            "surtax on that amount: 20% or 56% of it for someone whose Ontario tax is "
+            "already above the surtax limits. The program charges no Ontario surtax "
+            "anywhere yet, so only the 24.63% is counted. What comes back in a later year "
+            "leaves out the surtax too (rules_amt._assess)."),
+    issue='#795',
+    applies=_lives_in_ontario,
+))
+
+
 def _year_ontario_limit_stops(ctx: FidelityContext) -> Optional[int]:
     """First projected year in which Ontario's indexed bracket limit reaches 150,000."""
     from simulation_config import SimulationConfig

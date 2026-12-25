@@ -316,6 +316,9 @@ class YearResult:
     qc_imr_surcharge: float = 0.0
     amt_credit_recovered: float = 0.0
     qc_imr_credit_recovered: float = 0.0
+    # Issue #808: Ontario's share of the federal extra tax, and of the credit recovered.
+    ontario_amt_surcharge: float = 0.0
+    ontario_amt_credit_recovered: float = 0.0
     amt_credit_balance: float = 0.0
     # Issue #1082: the net minimum-tax charge assessed this year (new
     # surcharges minus recovered credits, floored at 0) and the slice of it the

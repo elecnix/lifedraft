@@ -2940,6 +2940,8 @@ def simulate_year_pure(
         qc_imr_surcharge=ws.qc_imr_surcharge,
         amt_credit_recovered=ws.amt_credit_recovered,
         qc_imr_credit_recovered=ws.qc_imr_credit_recovered,
+        ontario_amt_surcharge=ws.ontario_amt_surcharge,
+        ontario_amt_credit_recovered=ws.ontario_amt_credit_recovered,
         amt_credit_balance=sum(
             c.amount for held in ws.amt_credit_closing.values() for c in held),
         # Issue #1082: the assessed net minimum-tax charge and the slice of it
