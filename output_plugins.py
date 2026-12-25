@@ -3129,7 +3129,8 @@ def _print_income_scenario_report(results: List[Dict]) -> None:
     (nothing to compare).
 
     Issue #679: a RUINED scenario's terminal figure is NOT printed as a
-    dollar amount here. It is replaced by ``RUIN (year N)``, because the
+    dollar amount here, and neither is its score, which can be that amount
+    (#822). It is replaced by ``RUIN (year N)``, because the
     entire defect this fixes is that the tool answered "what happens if I
     lose my job?" with a large, reassuring number that is only reachable on
     the assumption the job loss did not destroy the household. A household
@@ -3150,6 +3151,7 @@ def _print_income_scenario_report(results: List[Dict]) -> None:
     if basis is not None:
         print(f"  {basis}")
     score_header = '' if basis is None else f" {'Score':>16}"
+    no_score = '' if basis is None else f" {'—':>16}"
     print(f"\n  {'Scenario':<28} {'Winning strategy':<40} {'Net Benefit':>14}{score_header}")
     print(f"  {'-' * 90}")
 
@@ -3161,7 +3163,7 @@ def _print_income_scenario_report(results: List[Dict]) -> None:
         if w['ruined']:
             ruin_year = w['solvency'].get('first_ruin_year')
             verdict = f"RUIN (yr {ruin_year})" if ruin_year else "RUIN"
-            print(f"  {w['label']:<28} {strategy_name:<40} {verdict:>14}{score}")
+            print(f"  {w['label']:<28} {strategy_name:<40} {verdict:>14}{no_score}")
             print(f"    ⛔ INSOLVENT: this household cannot fund its own obligations under "
                   f"'{w['label']}'.")
             print(f"       The ledger figure (${w['net_benefit']:,.0f}) is NOT ACHIEVABLE -- it "
