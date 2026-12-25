@@ -124,7 +124,6 @@ def _oas_for_year(cfg_dict, sim_year):
         rrif_min_rate_primary=0.0,
         rrif_min_rate_spouse=0.0,
         drawdown_net_target=0.0,
-        retiree_marginal_rate=0.0,
         drawdown_bracket_target=None,
         drawdown_other_taxable_income=0.0,
         primary_income_pre=0.0,

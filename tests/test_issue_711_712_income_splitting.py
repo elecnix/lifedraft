@@ -159,7 +159,7 @@ def _run_year(retirement, members=(_PRIMARY, _SPOUSE)):
         cpp_income=0.0, oas_income=0.0, pension_income=0.0, drawdown_order=None,
         rrif_min_rate_primary=0.0, rrif_min_rate_spouse=0.0,
         drawdown_net_target=0.0,
-        retiree_marginal_rate=0.0, drawdown_bracket_target=None,
+        drawdown_bracket_target=None,
         drawdown_other_taxable_income=0.0, primary_income_pre=0.0,
         spouse_income_pre=0.0, primary_retired=True, spouse_retired=True,
         base_primary_income=sim._primary_income,

@@ -65,7 +65,7 @@ def test_no_money_appears_across_two_engine_years():
         allocations={'_primary_income': 0, '_annual_savings': 0},
         config=_retired_config(), investment_return=0.0, calendar_year=2026,
         year_brackets=default_tax_provider().get_combined_brackets(2026, 'quebec'),
-        primary_marginal_rate=0.53, retiree_marginal_rate=0.53,
+        primary_marginal_rate=0.53,
         drawdown_net_target=2_000_000.0, drawdown_order=['non_reg'],
         any_retired=True, retirement_spending_target=2_000_000.0))
     assert first.amt_unfunded > 0.0, "the scenario leaves tax unpaid"

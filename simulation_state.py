@@ -2066,7 +2066,6 @@ class YearInputs:
     # only the taxable portion of each source. Default 0.0 preserves
     # pre-retirement / unit-test behavior exactly (no drawdown fires).
     drawdown_net_target: float = 0.0
-    retiree_marginal_rate: float = 0.0
     # Issue #618: bracket-filling drawdown order. When drawdown_order contains
     # the 'rrsp_bracket_fill' token, the RRSP/RRIF draw against it is capped
     # at max(0, drawdown_bracket_target - drawdown_other_taxable_income)
@@ -2373,7 +2372,6 @@ def simulate_year_pure(
     rrif_min_rate_primary = inputs.rrif_min_rate_primary
     rrif_min_rate_spouse = inputs.rrif_min_rate_spouse
     drawdown_net_target = inputs.drawdown_net_target
-    retiree_marginal_rate = inputs.retiree_marginal_rate
     drawdown_bracket_target = inputs.drawdown_bracket_target
     drawdown_other_taxable_income = inputs.drawdown_other_taxable_income
     deployment_lag_cost = inputs.deployment_lag_cost
@@ -2458,7 +2456,6 @@ def simulate_year_pure(
     ws.rrif_min_rate_primary = rrif_min_rate_primary
     ws.rrif_min_rate_spouse = rrif_min_rate_spouse
     ws.drawdown_net_target = drawdown_net_target
-    ws.retiree_marginal_rate = retiree_marginal_rate
     ws.drawdown_bracket_target = drawdown_bracket_target
     ws.drawdown_other_taxable_income = drawdown_other_taxable_income
     # The drawdown reads each adult's own income. ``retirement_income`` replaces both seeds as

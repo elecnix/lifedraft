@@ -767,7 +767,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
                 year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'_primary_income': 0, '_annual_savings': 0},
                 config=amt_config, investment_return=0.05,
-                primary_marginal_rate=0.53, retiree_marginal_rate=0.53,
+                primary_marginal_rate=0.53,
                 calendar_year=2026,
                 drawdown_net_target=1_200_000, drawdown_order=['non_reg'],
                 any_retired=True, retirement_spending_target=1_200_000,
@@ -1304,7 +1304,7 @@ def test_retirement_income_rule_defensive_no_birth_year_branch():
         cpp_income=0.0, oas_income=0.0, pension_income=0.0, drawdown_order=None,
         rrif_min_rate_primary=0.0, rrif_min_rate_spouse=0.0,
         drawdown_net_target=0.0,
-        retiree_marginal_rate=0.0, drawdown_bracket_target=None,
+        drawdown_bracket_target=None,
         drawdown_other_taxable_income=0.0,
         # Contradictory input: member marked retired but carrying no
         # birth_year. The rule must defend (rrif rate 0) rather than crash.

@@ -205,7 +205,7 @@ def _run_spouse_only_retired_fold():
         fhsa_annual_limit=None, non_reg_after_tax_return=None,
         cpp_income=0.0, oas_income=0.0, pension_income=0.0, drawdown_order=None,
         rrif_min_rate_primary=0.0, rrif_min_rate_spouse=0.0,
-        drawdown_net_target=0.0, retiree_marginal_rate=0.0,
+        drawdown_net_target=0.0,
         drawdown_bracket_target=None, drawdown_other_taxable_income=0.0,
         primary_income_pre=0.0, spouse_income_pre=0.0,
         primary_retired=False, spouse_retired=True,

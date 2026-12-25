@@ -83,7 +83,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     DP#25: ``countries.canada`` is imported lazily inside the body (this
     module keeps no jurisdiction import at top level); ``tax_calculator``
-    primitives (``marginal_rate`` / ``tax_on_income`` / ``bracket_ceiling``)
+    primitives (``tax_on_income`` / ``bracket_ceiling``)
     are jurisdiction-agnostic and imported lazily too. The body is the
     verbatim computation ``simulation._retirement_transition_for`` performed
     -- moved, not changed -- so every number is preserved byte-for-byte.
@@ -99,7 +99,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     from countries.canada.retirement import (
         get_oas_annual_max, get_oas_clawback_threshold, _get_rrif_rates,
     )
-    from tax_calculator import marginal_rate, tax_on_income, bracket_ceiling
+    from tax_calculator import tax_on_income, bracket_ceiling
 
     config = ctx.config
     members = config.family_members
@@ -176,7 +176,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Issues #711/#712: CPP/QPP sharing + pension income splitting, as ELECTIONS
     # the optimizer sweeps (DP#22/#30), applied here as PURE income transfers
     # between the two retired spouses BEFORE the per-spouse bases below are
-    # built. Both conserve the household total, so covered_net / net_shortfall /
+    # built. Both conserve the household total, so covered_net and
     # the drawdown net target are byte-unchanged (money conservation) — only the
     # per-spouse SPLIT moves, so each spouse's own progressive-drawdown stack and
     # OAS-clawback base shift, and the household's retirement tax with them. The
@@ -246,8 +246,6 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # after other retirement income; simulation_state.plan_drawdown_net then
     # fills that net target account-by-account, tax-exact per source (#579).
     # CPP/OAS/pension are netted off the target first.
-    net_shortfall = 0.0
-    draw_rate = 0.0
     # Issue #758: the EFFECTIVE retirement spending target (spending_target
     # or net_replacement_rate x pre-net), 0.0 in every pre-retirement year.
     # Passed to the #679 solvency rule so that in retirement it charges the
@@ -275,9 +273,6 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
         tax_on_income(new_primary, year_brackets)
         + tax_on_income(new_spouse, year_brackets)
     )
-    net_shortfall = max(0.0, target_net - covered_net)
-    # DEPRECATED flat rate (#579). No sale is priced with it any more (#787).
-    draw_rate = marginal_rate(cpp + pension + net_shortfall, year_brackets)
 
     # `other_taxable_income` is the taxable income the progressive draw stacks
     # on and the non-OAS part of the OAS-clawback base (#363). OAS is kept OUT
@@ -371,7 +366,6 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if (any_retired and target_net > 0 and 'net_replacement_rate' not in ret
             and (spending_target is None or spending_target <= 0)):
         ws.assumed_replacement_rate = DEFAULT_NET_REPLACEMENT_RATE
-    ws.retiree_marginal_rate = draw_rate
     ws.drawdown_bracket_target = bracket_fill_target
     # Issue #1033 round-2 NEW-1: record whether the target was an EXPLICIT
     # retirement.bracket_fill_target election (DP#13) so the s.20(1)(c) routing
@@ -383,8 +377,8 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Issue #363 PR 2: hand the gross OAS + recovery-tax threshold to the
     # drawdown rule so it folds the OAS clawback the taxable draw triggers into
     # the draw. covered_net above nets FULL OAS (the base clawback on CPP alone
-    # is structurally zero — max CPP << the ~$95k threshold), so net_shortfall
-    # is the full-OAS shortfall and the drawdown grosses up to REPLACE whatever
+    # is structurally zero — max CPP << the ~$95k threshold), so the net
+    # target is the full-OAS shortfall and the drawdown grosses up to REPLACE whatever
     # OAS the draw claws back. Booking the reduced OAS lives in the drawdown rule
     # (where the draw — and thus the clawback base — is known), not here (this
     # runs before the draw is sized): part (i), "feed the taxable draw into the

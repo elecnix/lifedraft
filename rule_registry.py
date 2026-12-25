@@ -83,7 +83,6 @@ class RuleContext:
     rrif_min_rate_primary: float
     rrif_min_rate_spouse: float
     drawdown_net_target: float
-    retiree_marginal_rate: float
     drawdown_bracket_target: Optional[float]
     drawdown_other_taxable_income: float
     # Issue #758: the retirement-phase flag and the EFFECTIVE retirement
@@ -746,7 +745,6 @@ class YearWorkingState:
     rrif_min_rate_primary: float = 0.0
     rrif_min_rate_spouse: float = 0.0
     drawdown_net_target: float = 0.0
-    retiree_marginal_rate: float = 0.0
     drawdown_bracket_target: Optional[float] = None
     # Issue #1033 round-2 NEW-1: True when ``drawdown_bracket_target`` came
     # from an EXPLICIT ``retirement.bracket_fill_target`` election (DP#13),

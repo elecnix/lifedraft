@@ -4,16 +4,10 @@ Issues #363 / #618 / #579.
 
 WHY THIS FILE EXISTS
 --------------------
-The retirement drawdown prices *every* taxable dollar at ONE flat marginal
-rate. The rate is computed once, in ``apply_retirement_income``
-(``simulation_rules.py`` ~line 855):
-
-    draw_rate = marginal_rate(cpp + pension + net_shortfall, year_brackets)
-
-and then handed to ``plan_drawdown_net``
-(``countries/canada/retirement_transition.py``), which grosses up a fully
-taxable RRSP/RRIF withdrawal at ``net_per = 1 - rate`` — a single flat rate
-for the whole draw. That flat rate:
+The retirement drawdown used to price *every* taxable dollar at ONE flat
+marginal rate, the one of the year's pensions plus the net need, and grossed up
+a fully taxable RRSP/RRIF withdrawal at ``1 - rate``. That rate is gone from the
+engine. It:
 
   (a) does NOT re-bracket the incremental draw as it climbs through the tax
       table (a $60k draw that crosses two bracket boundaries is priced at the
@@ -73,13 +67,10 @@ BIG_RRSP = 1_000_000.0
 
 
 def _flat_engine_rate(other_taxable_income, net_shortfall):
-    """Reproduce the engine's ONE-LINE flat-rate formula verbatim.
+    """The flat rate that priced a whole withdrawal before #363.
 
-    ``apply_retirement_income`` computes exactly this (simulation_rules.py
-    ~855): ``marginal_rate(cpp + pension + net_shortfall, year_brackets)``,
-    and used to price the whole draw with it, before #363. These tests keep it to
-    show what one flat rate gets wrong. ``other_taxable_income`` here is
-    ``cpp + pension``.
+    The engine no longer computes it. These tests keep it to show what one flat
+    rate gets wrong. ``other_taxable_income`` is ``cpp + pension``.
     """
     return marginal_rate(other_taxable_income + net_shortfall, BRACKETS)
 

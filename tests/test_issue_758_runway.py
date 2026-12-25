@@ -1045,7 +1045,7 @@ class TestSolvencyRetirementBranch(unittest.TestCase):
                 primary_marginal_rate=0.30, year_brackets=BRACKETS, mortgage_data=mort,
                 living_costs=80_000, after_tax_income=0.0,
                 cpp_income=15_000, oas_income=10_000, pension_income=5_000,
-                drawdown_net_target=60_000, retiree_marginal_rate=0.20,
+                drawdown_net_target=60_000,
                 any_retired=True, retirement_spending_target=90_000,
             ),
         )
@@ -1137,7 +1137,7 @@ class TestRetirementDrawdownFromLiraAndFhsa(unittest.TestCase):
                 calendar_year=2025,
                 allocations={'_primary_income': 0, '_annual_savings': 0},
                 config=cfg, investment_return=0.06,
-                primary_marginal_rate=0.30, year_brackets=BRACKETS, retiree_marginal_rate=0.30,
+                primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 # LIRA first (fully taxable, exhausts), then FHSA (tax-free) --
                 # so a target above the LIRA's after-tax capacity spills into the
                 # FHSA branch.

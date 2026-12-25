@@ -162,7 +162,7 @@ def _ctx(config, *, year=0, primary_marginal_rate=0.40,
         non_reg_after_tax_return=non_reg_after_tax_return, cpp_income=0.0,
         oas_income=0.0, pension_income=0.0, drawdown_order=None,
         rrif_min_rate_primary=0.0, rrif_min_rate_spouse=0.0,
-        drawdown_net_target=0.0, retiree_marginal_rate=0.0,
+        drawdown_net_target=0.0,
         drawdown_bracket_target=None, drawdown_other_taxable_income=0.0,
         living_costs=0.0, after_tax_income=0.0,
     )
