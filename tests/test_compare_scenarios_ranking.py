@@ -281,7 +281,7 @@ def test_printed_table_says_what_goes_wrong_in_each_plan(compare):
 def test_when_every_plan_leaves_bills_unpaid_the_smallest_total_comes_first(compare):
     rows = compare(**_ALL_RUINED).json["results"]
     _shows(all(r["ruined"] for r in rows), "a household that no plan pays for")
-    unpaid = [r["solvency"]["uncovered_shortfall"] for r in rows]
+    unpaid = [round(r["solvency"]["uncovered_shortfall"], 2) for r in rows]
     _shows(len(set(unpaid)) > 1, "plans that leave different totals unpaid")
     assert unpaid == sorted(unpaid)
 

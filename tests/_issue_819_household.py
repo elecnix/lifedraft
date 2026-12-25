@@ -108,9 +108,10 @@ def couple_saving_in_a_tfsa_or_an_fhsa(payment=24_000):
     """A working couple without a home, for one year, with two ways to save 8,000.
 
     They earn 100,000 and spend 60,000. They have 10,000 in a TFSA and owe a loan
-    ``payment``. The TFSA can pay it. On ``main`` at eb76a51a, an emergency never sells
-    an FHSA, so with 24,000 due the FHSA plan leaves 3,026.07 unpaid. optimize.py's
-    main ranking still puts it first, 8,000.00 against 4,973.93 for the TFSA plan.
+    ``payment``. The TFSA can pay it. An emergency never sells an FHSA, so with 24,000
+    due the FHSA plan leaves 3,026.07 unpaid. At eb76a51a, optimize.py's main ranking
+    put it first, 8,000.00 against 4,973.93 for the TFSA plan. Its score is 5,944.80
+    from issue #774 on, which taxes an FHSA at death. Issue #822 ranks it last.
 
     Once an emergency can sell an FHSA (issue #720), that plan pays and ranks last."""
     doc = minimal_example()
