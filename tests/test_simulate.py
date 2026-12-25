@@ -102,7 +102,8 @@ def _ranked(results):
         [{**r, "objective_name": MAX_NET_BENEFIT.name,
           "objective_score": r["net_benefit"], "exhausted": False,
           "ruined": False, "solvency": {"engaged": True, "unchecked_reason": None,
-                                        "assumed_spending": None, "first_home": None}} for r in results],
+                                        "assumed_spending": None, "first_home": None,
+                                        "minimum_tax": None}} for r in results],
         MAX_NET_BENEFIT)
 
 
@@ -134,7 +135,8 @@ def test_search_report_warns_of_both_failures_of_its_winner(capsys):
         "solvency": {"engaged": True, "unchecked_reason": None, "first_ruin_year": 32,
                      "uncovered_shortfall": 9000.0,
                      "assumed_spending": "Retirement spending is an assumption.",
-                     "first_home": "The FHSA paid for a first home."}})
+                     "first_home": "The FHSA paid for a first home.",
+                     "minimum_tax": "Some minimum tax is missing."}})
     print_scipy_report(replace(ranking, rows=(failing,)))
     printed = capsys.readouterr().out
     assert ("runs short of retirement spending from year 30 of the projection, "
@@ -143,6 +145,7 @@ def test_search_report_warns_of_both_failures_of_its_winner(capsys):
             "$9,000 in all.") in printed
     assert "Retirement spending is an assumption." in printed
     assert "The FHSA paid for a first home." in printed
+    assert "Some minimum tax is missing." in printed
 
 
 # ---------------------------------------------------------------------------

@@ -219,9 +219,11 @@ def _assumed_spending_notes(rows: List[Dict]) -> List[str]:
 
 
 def _verdict_notes(rows: List[Dict]) -> List[str]:
-    """What a reader needs beside the yearly check's verdicts: where the money for a
-    first home came from (#711), then the assumed retirement spending."""
-    return _shared_notes(rows, 'first_home') + _assumed_spending_notes(rows)
+    """What a reader needs beside the yearly check's verdicts: the minimum tax they leave
+    out (#713), where the money for a first home came from (#711), then the assumed
+    retirement spending."""
+    return (_shared_notes(rows, 'minimum_tax') + _shared_notes(rows, 'first_home')
+            + _assumed_spending_notes(rows))
 
 
 def _shared_notes(rows: List[Dict], key: str) -> List[str]:

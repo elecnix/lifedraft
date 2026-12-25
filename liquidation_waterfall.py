@@ -200,6 +200,10 @@ def ordinary_income_cost(marginal_rate: float) -> CostFn:
     return _cost
 
 
+# An amount still unpaid above this is more than rounding: the year is ruined.
+RUIN_TOLERANCE = 1e-6
+
+
 def run_waterfall(shortfall: float, sources: Sequence[LiquidationSource]) -> WaterfallResult:
     """Draw against ``sources`` IN ORDER until ``shortfall`` (a NET dollar
     amount the household needs in hand this year) is covered, or every
@@ -249,7 +253,7 @@ def run_waterfall(shortfall: float, sources: Sequence[LiquidationSource]) -> Wat
     remaining = max(0.0, remaining)
     covered = shortfall - remaining
     return WaterfallResult(shortfall=shortfall, steps=tuple(steps), covered=covered,
-                            remaining_shortfall=remaining, ruined=remaining > 1e-6)
+                            remaining_shortfall=remaining, ruined=remaining > RUIN_TOLERANCE)
 
 
 # ── Trajectory-level solvency summary (issue #679, reporting layer) ──────────

@@ -12,7 +12,10 @@ Split out of ``simulation_rules.py``; the rule body is unchanged.
 
 from __future__ import annotations
 
+from typing import Optional, Sequence
+
 from rule_registry import RuleContext, YearWorkingState, rule
+from rules_solvency import pay_unpaid_bills
 from tax_data import default_tax_provider
 
 
@@ -279,9 +282,10 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
             ws.new_nonreg_acb = ws.new_nonreg_bal
     elif net_charge < 0:
         # Net refund: the recovered credit reduced regular tax below what was
-        # charged. Reinvest it in the non-reg pot at book value (bal and acb
-        # rise together, so acb <= fmv is preserved).
-        refund = -net_charge
+        # charged. It first pays what the cash check left unpaid this year (#713).
+        # Reinvest the rest in the non-reg pot at book value (bal and acb rise
+        # together, so acb <= fmv is preserved).
+        refund = pay_unpaid_bills(ws, -net_charge)
         ws.new_nonreg_bal += refund
         ws.new_nonreg_acb += refund
 
@@ -300,3 +304,22 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         if province in ('quebec', 'qc') else tuple(ctx.qc_imr_credit_opening))
 
     return surcharge > 0 or qc_surcharge > 0 or recovered > 0
+
+
+def minimum_tax_note(results: Sequence, start_year: int) -> Optional[str]:
+    """What the yearly verdict on unpaid bills leaves out about the minimum tax (#713)."""
+    notes = []
+    missing = [f"${r.amt_unfunded:,.0f} is missing in {start_year + r.year - 1}"
+               for r in results if r.amt_unfunded >= 1]
+    if missing:
+        notes.append("The non-registered account couldn't pay all of the minimum tax: "
+                     f"{', '.join(missing)}. The verdict on unpaid bills leaves this tax out.")
+    refunded = [str(start_year + r.year - 1) for r in results
+                if r.forced_liquidation_events
+                and r.amt_credit_recovered + r.qc_imr_credit_recovered
+                > r.amt_surcharge + r.qc_imr_surcharge]
+    if refunded:
+        notes.append("A refund of minimum tax came in after savings or credit had paid the "
+                     f"year's bills, in {', '.join(refunded)}. Those sales and loans stay as "
+                     "they are.")
+    return " ".join(notes) or None

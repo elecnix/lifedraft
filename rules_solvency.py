@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple
 
-from liquidation_waterfall import months_covered, reserve_target
+from liquidation_waterfall import RUIN_TOLERANCE, months_covered, reserve_target
 from owned_accounts import (
     Account, Group, Kind, accounts_in_progress, lif_room_left, store_in_progress)
 from rule_registry import RuleContext, YearWorkingState, rule
@@ -341,6 +341,17 @@ def drawable_liquidation_sources(ws: YearWorkingState,
         LiquidationSource('fhsa', _last_resort_available(ws, ctx, Kind.FHSA),
                           ordinary_income_cost(ctx.primary_marginal_rate)),
     ]
+
+
+def pay_unpaid_bills(ws: YearWorkingState, cash: float) -> float:
+    """Pay what the check left unpaid this year with ``cash`` that came in after it, and
+    return what is left (#713). Sales that the check already made stay as they are."""
+    paid = min(cash, ws.solvency_shortfall - ws.solvency_covered)
+    if paid <= 0:
+        return cash
+    ws.solvency_covered += paid
+    ws.solvency_ruined = ws.solvency_shortfall - ws.solvency_covered > RUIN_TOLERANCE
+    return cash - paid
 
 
 @rule('solvency')
