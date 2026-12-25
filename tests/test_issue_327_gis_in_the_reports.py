@@ -18,10 +18,10 @@ LINE = ("counts on $3,000 of Guaranteed Income Supplement, starting in 2028, whe
 KNOWN = "The income of the year before isn't in the file, so 2026 uses what is known in January."
 
 
-def _plan(label, benefit, paid):
+def _plan(label, benefit, paid, due=(0, 0, 0, 0, 0)):
     years = _fake_year_by_year(5)
-    for year, gis in zip(years, paid):
-        year.update(gis_income=gis, savings_balance=700_000.0)
+    for year, gis, settled_later in zip(years, paid, due):
+        year.update(gis_income=gis, savings_balance=700_000.0, gis_correction_due=settled_later)
     return {"label": label, "strategy": label, "cash_out": 0, "resp_cash_out": 0,
             "readvanceable_mortgage": False, "deduct_later": False, "ltv": 0.1,
             "net_benefit": benefit, "future_value": 750_000, "total_debt": 0,
@@ -49,6 +49,19 @@ class TestTheLine:
 
     def test_the_first_year_is_named_as_an_estimate(self, kind):
         assert KNOWN in _text(kind, _plan("best", 2_000, [1_000, 0, 0, 0, 0]))
+
+    def test_what_has_to_be_paid_back_is_a_second_amount(self, kind):
+        """Issue #824."""
+        text = _text(kind, _plan("best", 2_000, [0, 0, 1_000, 2_000, 0], [0, 0, -400, 0, 0]))
+        assert LINE in text
+        assert ("In 2029, once the income of 2028 is known, $400 of it has to be paid back."
+                in text)
+
+    def test_what_the_government_still_pays_is_a_second_amount(self, kind):
+        text = _text(kind, _plan("best", 2_000, [0, 0, 1_000, 2_000, 0], [0, 0, 250, 0, 0]))
+        assert LINE in text
+        assert "In 2029, once the income of 2028 is known, the government pays $250 more." in text
+        assert "paid back" not in text
 
 
 def test_the_savings_leave_out_the_equity_in_properties():

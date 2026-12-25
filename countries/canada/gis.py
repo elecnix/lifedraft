@@ -89,15 +89,31 @@ def income_after_a_retirement(actual: float, last: dict, this_year: dict) -> flo
     last year's pay. The rest of last year's income stays. "Whichever is to your
     advantage", form ISP-3041:
     https://catalogue.servicecanada.gc.ca/apps/EForms/pdf/en/ISP-3041.pdf
-    The government corrects the estimate at year end, which isn't modelled, so the
-    supplement of that year can be too high.
+    ``correction`` then settles the difference with the year's actual income.
 
-    ``last`` comes from ``income_by_adult``. ``this_year`` holds the pensions and forced payments of each adult who is retired.
+    ``last`` comes from ``income_by_adult``. ``this_year`` holds the pensions and forced
+    payments of each adult who is retired.
     """
     stopped = [role for role in this_year if last[role] is not None]
     # An RRSP deduction was taken on the pay, so it can't lower the pensions.
     kept = max(0.0, last['net_income'] - sum(last[role] for role in stopped))
     return min(actual, kept + sum(this_year[role] for role in stopped))
+
+
+def correction(estimated: Optional[dict], this_year: float) -> float:
+    """What the government still pays, or takes back when negative, the year after an estimate.
+
+    "At the end of the year, we will recalculate your benefit based on the actual income you
+    received", form ISP-3041, page 3 (#824). Last year's income stays the most that counts,
+    because the form also says "whichever is to your advantage".
+
+    ``estimated`` holds what was ``paid``, last year's ``income``, the number of
+    ``pensioners`` and the ``terms`` of ``gis_benefit``. None when nothing was estimated.
+    """
+    if estimated is None:
+        return 0.0
+    due = gis_benefit(min(estimated['income'], this_year), **estimated['terms'])
+    return estimated['pensioners'] * due - estimated['paid']
 
 
 def income_known_in_january(allocations: dict, pensions: float, distributions: float) -> float:

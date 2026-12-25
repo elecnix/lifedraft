@@ -364,6 +364,11 @@ class YearResult:
     gis_income: float = 0.0           # GIS paid this year (prior-year income test)
     # Issue #327: the income of this year that next year's GIS is based on.
     gis_countable_income: float = 0.0
+    # Issue #824: what is settled this year of last year's estimated GIS, and what next year
+    # will settle of this one. Received, or paid back when negative. A GIS to pay back is in
+    # ``total_debt`` until then.
+    gis_correction: float = 0.0
+    gis_correction_due: float = 0.0
     # Issue #327: ``total_assets`` without the equity in properties.
     savings_balance: float = 0.0
     drawdown_income: float = 0.0      # Registered/non-reg drawdown this year (gross)

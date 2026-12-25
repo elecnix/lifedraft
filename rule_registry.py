@@ -510,6 +510,10 @@ class YearWorkingState:
     # January 1, and last year's income by adult (``gis.income_by_adult``).
     forced_minimums: dict = field(default_factory=lambda: {'primary': 0.0, 'spouse': 0.0})
     opening_gis_income_by_adult: Optional[dict] = None
+    # Issue #824: how a GIS was estimated (``gis.correction``), or None, and what this year
+    # settles of last year's: received, or paid back when negative.
+    gis_estimated: Optional[dict] = None
+    gis_correction: float = 0.0
     # Issue #327: the year's income that a tax return counts and that no other field
     # holds: what savings and deposits pay, the taxable part of a sold property and an
     # RESP's earnings paid to its owner. Read for the next year's GIS.
@@ -1193,6 +1197,7 @@ class YearWorkingState:
         # mid-year disposition). See the field's docstring above.
         ws.opening_rental_ucc = canada.get('rental_ucc', {})
         ws.opening_gis_income_by_adult = canada.get('gis_income_by_adult')
+        ws.gis_correction = canada.get('gis_correction', 0.0)
         ws.opening_readvance_heloc_balance = canada.get('readvance_heloc_balance', 0)
         ws.opening_sm_investment_balance = canada.get('sm_investment_balance', 0)
         ws.opening_sm_investment_cost_basis = canada.get('sm_investment_cost_basis', 0)

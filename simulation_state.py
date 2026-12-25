@@ -48,6 +48,7 @@ from canada_state_accessors import (
     rebuild_adult_lif, rebuild_adult_lira, rebuild_adult_rrsp, rebuild_adult_tfsa,
     _default_canada_state, _canada_fhsa_limits, _default_heloc_tracing,
     GIS_COUNTABLE_INCOME_KEY,
+    GIS_CORRECTION_KEY,
     GIS_INCOME_BY_ADULT_KEY,
 )
 
@@ -1595,7 +1596,9 @@ class SimState:
             # issue #763: closed-end consumer loans are real household debt --
             # unsecured, but still a liability against the estate. Folded in
             # so net_assets and the balance sheet see the whole picture.
-            sum(self.consumer_loan_balances)
+            sum(self.consumer_loan_balances) +
+            # Issue #824: the part of an estimated GIS that next year takes back.
+            max(0.0, -canada.get(GIS_CORRECTION_KEY, 0.0))
         )
 
     def net_assets(self) -> float:
@@ -2748,20 +2751,23 @@ def simulate_year_pure(
     # Issue #302: LIF mandatory withdrawal is taxable retirement income, separate
     # from drawdown. The drawdown draws from accounts AFTER the mandatory LIF
     # withdrawal has already been taken, so there's no double-counting.
-    retirement_income = ws.cpp_income + ws.oas_income + ws.pension_income + ws.gis_income + ws.drawdown_total + ws.lif_withdrawal
+    gis_cash = ws.gis_income + ws.gis_correction  # Issue #824
+    retirement_income = ws.cpp_income + ws.oas_income + ws.pension_income + gis_cash + ws.drawdown_total + ws.lif_withdrawal
     # total_family_income spans employment (pre-retirement) plus government
     # benefits and drawdown (retirement). For pure pre-retirement horizons all
     # retirement components are 0, so this equals the historical employment sum.
-    total_family_income = employment_income + ws.cpp_income + ws.oas_income + ws.pension_income + ws.gis_income + ws.drawdown_total + ws.lif_withdrawal
+    total_family_income = employment_income + ws.cpp_income + ws.oas_income + ws.pension_income + gis_cash + ws.drawdown_total + ws.lif_withdrawal
 
     # ── Issue #277: carry this year's GIS-countable income into next year ──
     # The GIS income test is PRIOR-YEAR. Written UNCONDITIONALLY on every
     # step: new_canada is a shallow copy of last year's dict, so a skipped
     # write would silently carry a stale value forward rather than none.
-    from countries.canada.gis import income_by_adult
+    from countries.canada.gis import correction, income_by_adult
     by_adult = income_by_adult(ws, allocations)
     new_canada[GIS_INCOME_BY_ADULT_KEY] = by_adult
     new_canada[GIS_COUNTABLE_INCOME_KEY] = max(0.0, by_adult['net_income'])
+    new_canada[GIS_CORRECTION_KEY] = correction(
+        ws.gis_estimated, new_canada[GIS_COUNTABLE_INCOME_KEY])
 
     # ── Build new state ──
     # Issue #679: emergency_reserve_balance and heloc_balance are read from
@@ -2841,7 +2847,9 @@ def simulate_year_pure(
     # amortizing unsecured one is). All-zero for a household with no financed
     # property (the golden path) -> total_debt unchanged (DP#32).
     second_property_mortgage_balance = sum(ws.new_second_property_mortgage_balances)
+    # Issue #824: the part of an estimated GIS that next year takes back is owed too.
     total_debt = (ws.new_mortgage_balance + total_heloc_all
+                  + max(0.0, -new_canada[GIS_CORRECTION_KEY])
                   + ws.new_credit_facility_balance + consumer_loan_balance
                   + second_property_mortgage_balance)
     # Issue #759: installment plans are deliberately NOT in total_debt -- an
@@ -2974,6 +2982,8 @@ def simulate_year_pure(
         # rule). Surfaced so a test/optimizer can observe it directly.
         gis_income=ws.gis_income,
         gis_countable_income=new_canada[GIS_COUNTABLE_INCOME_KEY],
+        gis_correction=ws.gis_correction,
+        gis_correction_due=new_canada[GIS_CORRECTION_KEY],
         drawdown_income=ws.drawdown_total,
         drawdown_taxable=ws.drawdown_taxable,
         drawdown_net_target=ws.drawdown_net_target,

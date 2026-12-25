@@ -99,6 +99,8 @@ def _get_lif_conversion_provider():
 GIS_COUNTABLE_INCOME_KEY = 'gis_countable_income'
 # Issue #327: the same income by adult, for the year one of them stops working.
 GIS_INCOME_BY_ADULT_KEY = 'gis_income_by_adult'
+# What next year settles of a GIS paid on an estimate (#824): negative when it is owed.
+GIS_CORRECTION_KEY = 'gis_correction'
 
 
 def _default_canada_state() -> dict:
@@ -193,6 +195,7 @@ def _default_canada_state() -> dict:
         # absence is never coerced to $0 of income, which would pay FULL GIS).
         GIS_COUNTABLE_INCOME_KEY: None,
         GIS_INCOME_BY_ADULT_KEY: None,
+        GIS_CORRECTION_KEY: 0.0,
 
         # Issue #784: per-member unused tuition-tax-credit carry-forward. The
         # federal + Quebec tuition credits (#764/#783) are NON-REFUNDABLE;

@@ -518,6 +518,14 @@ def _gis_note(results: List[Dict], base_cfg: Dict, *, report: str) -> List[str]:
             f"${paid[0].num('savings_balance'):,.0f} of savings. The supplement depends on "
             f"income, not on savings, so it can change with the rules or with the order in "
             f"which you draw your accounts."]
+        for year in years:  # Issue #824
+            due = year.num('gis_correction_due')
+            if round(due):
+                earned = first + int(year.num('year')) - 1
+                note.append(
+                    f"In {earned + 1}, once the income of {earned} is known, "
+                    + (f"${-due:,.0f} of it has to be paid back." if due < 0 else
+                       f"the government pays ${due:,.0f} more."))
         if started == first:
             note.append(f"The income of the year before isn't in the file, so {first} uses "
                         f"what is known in January.")

@@ -229,18 +229,21 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
         from rules_growth import distributions_due
         prior_countable = income_known_in_january(
             ctx.allocations, sum(pensions.values()), distributions_due(ws, ctx))
-    elif on_oas and prior_countable is not None and ws.opening_gis_income_by_adult is not None:
-        from countries.canada.gis import income_after_a_retirement
-        prior_countable = income_after_a_retirement(
-            prior_countable, ws.opening_gis_income_by_adult,
-            {role: pensions[role] for role, retired in (('primary', p_retired),
-                                                        ('spouse', s_retired)) if retired})
     if prior_countable is not None and on_oas:
-        from countries.canada.gis import GIS_MAXIMUMS, gis_benefit
-        gis = on_oas * gis_benefit(prior_countable, year=sim_year,
-                                   spouse_on_oas=on_oas == 2 if spouse else None,
-                                   full_oas=oas_max,
-                                   oas_growth=oas_max / full_oas(min(sim_year, max(GIS_MAXIMUMS))))
+        from countries.canada.gis import GIS_MAXIMUMS, gis_benefit, income_after_a_retirement
+        terms = dict(year=sim_year, spouse_on_oas=on_oas == 2 if spouse else None,
+                     full_oas=oas_max,
+                     oas_growth=oas_max / full_oas(min(sim_year, max(GIS_MAXIMUMS))))
+        retired_pensions = {role: pensions[role] for role, retired in (
+            ('primary', p_retired), ('spouse', s_retired)) if retired}
+        last = ws.opening_gis_income_by_adult
+        stopped = last is not None and any(last[role] is not None for role in retired_pensions)
+        counted = (income_after_a_retirement(prior_countable, last, retired_pensions)
+                   if stopped else prior_countable)
+        gis = on_oas * gis_benefit(counted, **terms)
+        if stopped:  # Issue #824
+            ws.gis_estimated = dict(paid=gis, income=prior_countable, pensioners=on_oas,
+                                    terms=terms)
     ws.gis_income = gis
 
     year_brackets = ctx.year_brackets if ctx.year_brackets is not None else []
@@ -273,7 +276,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # dollar-for-dollar and reduces the discretionary drawdown shortfall --
     # the whole point of the preservation maneuver (GIS replaces registered
     # drawdown that would have been taxed + clawed back GIS).
-    covered_net = cpp + oas + pension + gis
+    covered_net = cpp + oas + pension + gis + ws.gis_correction
     covered_net += (new_primary + new_spouse) - (
         tax_on_income(new_primary, year_brackets)
         + tax_on_income(new_spouse, year_brackets)
