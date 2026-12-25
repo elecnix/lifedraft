@@ -469,7 +469,7 @@ def map_property_config(principal: Optional[Dict], mortgage: Optional[Dict],
         # issue #689: makes the facility reachable by the engine at all --
         # SimulationConfig.credit_facility_limit/_rate/_rate_type/_secured,
         # consumed by simulation_rules.apply_solvency (issue #679's
-        # liquidation waterfall's second rung) and by
+        # liquidation waterfall's credit rung) and by
         # trajectory_invariants.check_total_secured_debt_within_charge (only
         # when secured). The opening drawn balance is deliberately NOT
         # mapped -- same reasoning as heloc.balance above (#577): whether

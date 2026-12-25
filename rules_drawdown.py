@@ -493,7 +493,7 @@ def _settle_rrif_spending_slice(ws: YearWorkingState, ctx: RuleContext) -> None:
     remainder is what gets booked. When nothing is left to sell, that
     remainder is the whole gap.
 
-    The emergency reserve and the credit facility are deliberately NOT among
+    The emergency reserve, the deposit and the credit facility are deliberately NOT among
     those pools: this field says what the withdrawals left. The cash check counts
     them, so a gap they cover isn't ``exhausted`` (issue #805, see
     ``decumulation.summarize_drawdown_shortfall``)."""

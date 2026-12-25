@@ -217,7 +217,7 @@ class SimulationConfig:
     # would poison that tracing and model a different product than the one
     # asked about (see simulation_rules.apply_solvency's docstring). This
     # facility exists for exactly one purpose today: it is the #679
-    # liquidation waterfall's second rung (emergency reserve -> THIS ->
+    # liquidation waterfall's credit rung (reserve -> deposit -> THIS ->
     # non-registered -> TFSA -> registered) -- available capital in a
     # shortfall year that costs nothing while undrawn (DP#32: 0.0 is the
     # correct default, not a fallback masking a missing input; nothing has

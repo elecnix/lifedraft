@@ -63,7 +63,7 @@ def summarize_drawdown_shortfall(results: Sequence) -> Dict:
     counts when its ``spending_unpaid`` is positive: the planned withdrawals didn't
     cover the retirement spending target, and nothing else had by the time of the
     yearly cash check. That check counts all the money of the year, such as a
-    property sale, a gift, the emergency reserve or a line of credit. The planned
+    property sale, a gift, the emergency reserve, a deposit or a line of credit. The planned
     withdrawals run before some of it exists, so what they leave
     (``drawdown_shortfall``) is a figure, never a verdict. ``paid_otherwise`` lists
     the years when other money paid for it.

@@ -17,11 +17,12 @@ was only reachable on the assumption that the shortfall never happened.
 `RULE_ORDER`) computes the year's cash-flow identity
 (`after_tax_income + drawdowns >= debt_service + living_costs +
 contributions`) and, when it fails, calls `run_waterfall` here to fund the
-difference from the emergency reserve and the credit facility. What is still
+difference from the emergency reserve, the deposit and the credit facility. What is still
 missing comes from the couple's savings, which `rules_solvency.sell_for_cash`
 sells with the planned withdrawal's own calculation (issue #691). The whole
 order, each with its real cost:
-emergency reserve -> revolving credit facility -> non-registered
+emergency reserve -> deposit, unless its term is running (issue #721) ->
+revolving credit facility -> non-registered
 (capital-gains tax, realised honestly) -> TFSA -> registered (fully
 taxable) -> LIF, up to its yearly legal maximum, and FHSA (both fully taxable,
 issue #720). The order and the cost are the answer the household needs -- this
@@ -32,8 +33,8 @@ DP#25/DP#3: this module is jurisdiction-agnostic and holds no state. It
 knows nothing about RRSPs, TFSAs, or Canadian tax law -- it folds over an
 ordered list of `LiquidationSource` objects the caller supplies, each
 carrying its own available balance and a pure `cost_fn` that prices a gross
-draw. `rules_solvency.apply_solvency` hands it the reserve and the credit
-facility as data (DP#8).
+draw. `rules_solvency.apply_solvency` hands it the reserve, the deposit and the
+credit facility as data (DP#8).
 
 ## What this does NOT model
 
@@ -48,7 +49,7 @@ or double-counted as a tax benefit that isn't modeled elsewhere.
 **A revolving credit facility cannot be declared in the contract at all**
 (issue #689): `personal_loan` forbids a `limit` and requires an
 `amortization`; `heloc` requires collateral. There is no way to write down an
-unsecured, interest-only, revolving line of credit. The waterfall's second
+unsecured, interest-only, revolving line of credit. The waterfall's credit
 step therefore exists, is drawn in the right place, and can only ever find
 $0 there. It is NOT faked, and it is NOT quietly dropped: every ruin the
 waterfall reports while that step is unrepresentable carries

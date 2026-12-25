@@ -1062,7 +1062,7 @@ def _describe_decumulation_shortfall(ctx: FidelityContext) -> List[str]:
     unmet = s.get('total_unmet', 0.0)
     return [
         (f"first shortfall in year {year}: ${gap:,.0f} of the net spending target "
-         f"stayed unpaid, after the reserve, the declared line of credit and the "
+         f"stayed unpaid, after the reserve, a deposit that could be cashed, the declared line of credit and the "
          f"accounts it could sell that year"),
         (f"{yrs} shortfall year(s) across the trajectory; ${unmet:,.0f} of net "
          f"spending went unfunded in total"),
@@ -1261,7 +1261,7 @@ register(Approximation(
              "on a credit line that may not be there"),
     biased_figure='runway (months to insolvency after an income shock)',
     direction=Direction.OVERSTATES,
-    detail=("The #679 waterfall's second rung draws liabilities[kind=line_of_credit] "
+    detail=("The yearly cash check draws liabilities[kind=line_of_credit] "
             "(issue #689). The draw is real debt at the declared rate, but the "
             "modelling assumes the facility stays available at its declared limit "
             "through the shock -- no lender-behaviour model exists. Direction is "

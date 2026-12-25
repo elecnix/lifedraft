@@ -102,7 +102,7 @@ def test_a_closed_deposit_is_skipped_and_the_others_pay(mode):
 
 @MODES
 @pytest.mark.parametrize('months, amount, would_pay', [
-    (0.24, 5_000.0, GAP - 1_000), (0.24, 1_500.0, 1_500), (2.4, 5_000.0, 0)])
+    (0.24, 5_000.0, GAP - 1_000), (0.24, 1_500.0, 1_500), (0.24, 0.50, 0.50), (2.4, 5_000.0, 0)])
 def test_a_closed_deposit_would_pay_only_what_the_reserve_leaves(mode, months, amount, would_pay):
     """The reserve holds 1,000, or 10,000, which pays the whole gap."""
     year = run(mode, deposit([{'rate': 0.0, 'duration_days': 730}], amount=amount), savings=20_000.0,
@@ -135,7 +135,14 @@ def test_a_retired_household_isnt_out_of_money_with_a_full_deposit(mode):
     ([{'rate': 0.05, 'duration_years': 5}, {'rate': 0.01}], {}, 2031),
     ([{'rate': 0.05, 'duration_years': 1.5}, {'rate': 0.01}], {}, 2028),
     ([{'rate': 0.05, 'duration_years': 1}, {'rate': 0.04, 'duration_days': 365}, {'rate': 0.01}], {}, 2028),
-    ([{'rate': 0.05, 'duration_days': 365}, {'rate': 0.01}, {'rate': 0.02, 'duration_days': 365}], {}, 2027),
+    # Parts of a year add up before they are rounded.
+    ([{'rate': 0.05, 'duration_years': 0.5}, {'rate': 0.04, 'duration_years': 0.5}], {}, 2027),
+    ([{'rate': 0.05, 'duration_years': 1 / 12}] * 12, {}, 2027),
+    ([{'rate': 0.05, 'duration_years': 1.5}, {'rate': 0.04, 'duration_years': 1.5}], {}, 2029),
+    ([{'rate': 0.05, 'duration_days': 182.5}, {'rate': 0.04, 'duration_days': 182.5}], {}, 2027),
+    ([{'rate': 0.05, 'duration_years': 0.5}, {'rate': 0.04, 'duration_days': 183}], {}, 2028),
+    # 789 days end on 29 February 2028.
+    ([{'rate': 0.05, 'duration_days': 789}, {'rate': 0.04, 'duration_years': 1}], {}, 2030),
     (TERM, {'cashable_during_term': False}, 2028),
     (TERM, {'cashable_during_term': True}, 2026),
 ])
@@ -156,6 +163,36 @@ def document(product):
 def test_a_deposit_closed_without_a_term_is_refused():
     with pytest.raises(ValueError, match=re.escape(REFUSAL)):
         input_contract.to_internal_config(document(deposit(OPEN, cashable_during_term=False)))
+
+
+@pytest.mark.parametrize('declared', [{}, {'cashable_during_term': False}, {'cashable_during_term': True}])
+def test_a_step_that_can_never_start_is_refused(declared):
+    product = deposit([{'rate': 0.03}, {'rate': 0.05, 'duration_days': 730}], **declared)
+    with pytest.raises(ValueError, match=re.escape(
+            "deposit product 'savings': step 1 of its rate_schedule has no duration, so it never ends and the "
+            "steps after it never start. Give it a duration, or make it the last step (issue #721).")):
+        input_contract.to_internal_config(document(product))
+
+
+def test_a_term_in_years_can_be_declared_closed():
+    product = deposit([{'rate': 0.05, 'duration_years': 5}], cashable_during_term=False)
+    assert input_contract.to_internal_config(document(product))['deposit_products'] == [product]
+
+
+@pytest.mark.parametrize('duration, said', [
+    ({'duration_years': 101}, '101 years'), ({'duration_days': 36_501}, '36501 days')])
+def test_a_step_longer_than_a_century_is_refused(duration, said):
+    product = deposit([{'rate': 0.05, **duration}])
+    with pytest.raises(ValueError, match=re.escape(
+            f"deposit product 'savings': step 1 of its rate_schedule lasts {said}, and a step can't last more than "
+            f"100 years (36,500 days). Check its duration (issue #721).")):
+        input_contract.to_internal_config(document(product))
+
+
+@pytest.mark.parametrize('duration', [{'duration_years': 100}, {'duration_days': 36_500}])
+def test_a_step_of_a_century_is_accepted(duration):
+    product = deposit([{'rate': 0.05, **duration}])
+    assert input_contract.to_internal_config(document(product))['deposit_products'] == [product]
 
 
 @pytest.mark.parametrize('cashable', [True, False])

@@ -390,7 +390,7 @@ class YearResult:
     drawdown_shortfall: float = 0.0
     # Issue #805: the part of ``drawdown_shortfall`` that was still unpaid after the
     # yearly cash check, which counts all the money of the year (a property sale, a
-    # gift, the reserve, a line of credit). This one says whether the household ran
+    # gift, the reserve, a deposit, a line of credit). This one says whether the household ran
     # short. ``drawdown_shortfall`` only says what the planned withdrawals didn't cover,
     # and is 0 when savings outside the withdrawal order could cover it.
     spending_unpaid: float = 0.0

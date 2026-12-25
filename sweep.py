@@ -393,7 +393,7 @@ def _row(doc: Dict, axis: str, path_group: List[str], value: Any,
       ``<prefix>_solvency_engaged`` True; False means it was not checked.
 
     A year ruined by a non-spending outflow while spending was met is
-    ``ruined`` and not ``exhausted``. A gap that the emergency reserve, a credit
+    ``ruined`` and not ``exhausted``. A gap that the emergency reserve, a deposit, a credit
     facility or a sale paid is neither. Both folds count the final projected year like every other. To bracket a sustainable level on
     any axis, read ``ruined``. The full semantics sit on
     ``decumulation.summarize_drawdown_shortfall`` and
