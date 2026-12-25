@@ -15,10 +15,8 @@ from countries.canada.adapter import CanadaAdapter
 from countries.canada.self_employed_contributions import self_employed_contribution_stack
 from member_income import member_year_income
 from optimize import _apply_income_scenario
-from optimizer import GridOptimizer
 from runway import shock_date_from_members
 from scenario_discovery import discover_anchors
-from scenario_overlay import ScenarioOverlay, apply_overlay
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 
@@ -168,26 +166,9 @@ def test_a_scenario_that_lowers_a_business_is_a_shock_and_a_raise_is_not():
             "income_id": "business", "kind": "self_employment", "amount": amount,
             "expenses_annual": None, "from": "2028-01-01", "to": "2029-01-01"}])
         member = cfg["family"]["members"][0]
-        return [member_year_income(member["gross_income"], member, year, 0.02,
-                                   year - 2026).shock for year in (2027, 2028, 2029)]
+        return [member_year_income(member, year, 0.02, year - 2026).shock for year in (2027, 2028, 2029)]
     assert shocks(40_000) == [False, True, False]
     assert shocks(120_000) == [False, False, False]
-
-
-def test_a_flat_scenario_amount_is_not_added_to_the_business():
-    cfg = load(business())
-    assert cfg["family"]["members"][0]["gross_income"] == AMOUNT
-    config = SimulationConfig.from_dict(cfg)
-    same, less = (apply_overlay(cfg, ScenarioOverlay(
-        label="pay", primary_income=amount, spouse_income=None,
-        mortgage_rate=config.mortgage_rate, investment_return=0.05, inflation=0.02))
-        for amount in (AMOUNT, 28_000))
-    assert same["family"]["members"][0] == cfg["family"]["members"][0]
-    assert pay(less, 2026) == pytest.approx([28_000])
-    swept = GridOptimizer(config)._apply_income_override(config, {"primary": 28_000})
-    member = swept.family_members[0]
-    assert member_year_income(member["gross_income"], member, 2026, 0.02, 0)[:3] == (
-        pytest.approx((28_000, 28_000, 0)))
 
 
 def test_a_disability_with_a_business_is_refused():

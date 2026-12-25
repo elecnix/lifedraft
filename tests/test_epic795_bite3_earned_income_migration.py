@@ -2,7 +2,7 @@
 of the generic fold (`simulation.py`) into the Canada jurisdiction module.
 
 Bite 3's verdict: the dated income-segment / income-shock *evaluation*
-(`_income_components_for_year`, `_income_shock_active_for_year`) is generic
+(`member_income.member_year_income`) is generic
 income arithmetic — it derives a year's income from stored `[from, to)` windows
 by day count, exactly the way `age_in(year)` is derived from a birth date
 (DP#1). It stays in the fold as an intentionally-core primitive.
@@ -79,14 +79,11 @@ class TestMigratedNotDuplicated(unittest.TestCase):
     def test_fold_routes_segment_kind_through_migrated_classifier(self):
         # The fold's income-segment blending still classifies a segment's kind:
         # an unclassified kind must raise via the migrated ITA s.146(1) rule.
-        from member_income import _income_components_for_year
+        from one_persons_pay import job, pay_of
 
-        with self.assertRaises(ValueError):
-            _income_components_for_year(
-                base_amount=0.0,
-                segments=[{"kind": "salary", "amount": 50_000,
-                           "from": "2030-01-01", "to": None}],
-                calendar_year=2030, salary_growth=0.0, year_index=0)
+        with self.assertRaisesRegex(ValueError, "'salary' is not classified"):
+            pay_of(job(0), overrides=[{"kind": "salary", "amount": 50_000,
+                                       "from": "2030-01-01", "to": None}], year=2030)
 
 
 if __name__ == "__main__":

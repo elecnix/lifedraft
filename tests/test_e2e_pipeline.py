@@ -239,8 +239,6 @@ def test_evaluate_overlay_runs():
     overlay = ScenarioOverlay(
         label="e2e test",
         cash_out=0,
-        primary_income=150000,
-        spouse_income=70000,
         mortgage_rate=0.05,
         use_readvanceable=False,
         deduct_later=False,

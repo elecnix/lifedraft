@@ -202,16 +202,12 @@ class TestSelfEmployedContributionStack(unittest.TestCase):
     def test_self_employment_segment_outside_the_year_contributes_zero(self):
         """DP#1 / coverage: a self-employment segment whose [from, to) window does
         NOT overlap the simulated year contributes $0 to that year's self-
-        employment income (the day-blend's non-overlap branch), so no stack is
-        charged. Exercises the ``continue`` branch in
-        ``_self_employment_income_for_year`` that a full-year segment never
-        reaches -- the same dated-window discipline ``_income_components_for_year``
-        already enforces (#674)."""
-        from member_income import _self_employment_income_for_year
+        employment income, so no stack is charged (#674)."""
+        from one_persons_pay import job, pay_of
         # A segment that ended the year BEFORE the simulated year starts.
         seg = [{"kind": "self_employment", "amount": 100_000,
                 "from": "2025-01-01", "to": "2025-12-31"}]
-        se = _self_employment_income_for_year(0, seg, YEAR, 0.03, 0)
+        se = pay_of(job(0), overrides=seg, year=YEAR, growth=0.03).self_employment
         self.assertEqual(se, 0.0,
                         "a self-employment segment outside the simulated year "
                         "must contribute $0 (day-blend non-overlap, DP#1).")

@@ -23,7 +23,8 @@ import math
 from typing import Any, Dict, List
 
 from contract_errors import ContractAdaptationError
-from contract_people import _income_streams, _owner_shares, _people_by_id, _snapshot_pay
+from contract_people import _income_streams, _owner_shares, _people_by_id
+from member_config import snapshot_pay
 
 
 # Issue #823: account kinds whose balances the engine grows as one aggregate
@@ -822,7 +823,7 @@ def map_account_pots(doc: Dict, as_of: str) -> tuple:
             "purchase_year": int(acc["lsif"]["purchase_date"][:4]),
             "is_quebec_resident": acc["lsif"]["purchase_province"] == "quebec",
             "prior_redemption": acc["lsif"]["prior_redemption"],
-            "employment_income": _snapshot_pay(_income_streams(owner, as_of)),
+            "employment_income": snapshot_pay(_income_streams(owner, as_of)),
             "reference_year_taxable_income": acc["lsif"].get("reference_year_taxable_income"),
             "quebec_carryforward": acc["lsif"]["quebec_carryforward"],
             "is_hbp_replacement": acc["lsif"]["is_hbp_replacement"],

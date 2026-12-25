@@ -1042,7 +1042,7 @@ def _extra_adult_specs(cfg, sim_year: int, salary_growth: float, year: int, *,
 
     Empty for a two-adult household, so every caller's downstream loop is a
     strict no-op there -- the byte-identical guarantee for the golden invariant.
-    Uses the SAME dated-income mechanism (`_income_components_for_year`) and the
+    Uses the SAME dated-income mechanism (`member_year_income`) and the
     SAME income tax the primary couple's :func:`_income_tax_by_adult` charges
     (``_projected_income_tax``, issue #530; DP#9 -- one income/tax spelling for
     every member, so an extra adult is never priced with the other, cruder
@@ -1052,8 +1052,7 @@ def _extra_adult_specs(cfg, sim_year: int, salary_growth: float, year: int, *,
     """
     specs = []
     for adult in cfg.adults()[2:]:
-        adult_year = member_year_income(
-            adult.get('gross_income', 0.0), adult, sim_year, salary_growth, year)
+        adult_year = member_year_income(adult, sim_year, salary_growth, year)
         income, earned = adult_year.income, adult_year.earned
         self_employment = adult_year.self_employment
         employment = max(0.0, income - self_employment)
@@ -1092,9 +1091,9 @@ def _adult_maps(primary_income, spouse_income, p_loans, s_loans,
     * ``employment`` / ``self_employment`` -- issue #530: the slices of that
       SAME income the engine's tax calculator needs so the Canada Employment
       Amount and the Quebec payroll bases are computed on the real figures. The
-      self-employment slice is what ``_self_employment_income_for_year``
-      already extracts (a ``kind == 'self_employment'`` segment's net business
-      income, day-blended); the base salary-grown income is EMPLOYMENT income,
+      self-employment slice is ``MemberYearIncome.self_employment`` (each
+      business net of its expenses, paid by day count); the other pay is
+      EMPLOYMENT income,
       so the employment slice is the remainder. Both are hard-zero for a member
       with neither (#899's extra adults never retire, so their slice needs no
       retirement zeroing here).
@@ -1166,10 +1165,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # below ($0 without a self_employment segment, DP#32 absence-safe).
     # Issue #761: ``shock`` compresses the discretionary portion of
     # living_costs in apply_solvency when a split is declared.
-    p_year = member_year_income(ctx.primary_income, primary_member,
-                                 sim_year, salary_growth, year)
-    s_year = member_year_income(ctx.spouse_income, spouse_member,
-                                 sim_year, salary_growth, year)
+    p_year = member_year_income(primary_member, sim_year, salary_growth, year)
+    s_year = member_year_income(spouse_member, sim_year, salary_growth, year)
     primary_income, primary_earned_income = p_year.income, p_year.earned
     spouse_income, spouse_earned_income = s_year.income, s_year.earned
     primary_self_emp = p_year.self_employment
@@ -2544,10 +2541,8 @@ class FamilySimulation:
             # incomes, not just the base salary-grown flat amount) ──
             # The same per-member figures as the yearly fold (#978
             # self-employment stack base, #761 shock flag), from one helper.
-            p_year = member_year_income(self._primary_income, primary_member,
-                                         sim_year, salary_growth, year)
-            s_year = member_year_income(self._spouse_income, spouse_member,
-                                         sim_year, salary_growth, year)
+            p_year = member_year_income(primary_member, sim_year, salary_growth, year)
+            s_year = member_year_income(spouse_member, sim_year, salary_growth, year)
             primary_income, primary_earned_income = p_year.income, p_year.earned
             spouse_income, spouse_earned_income = s_year.income, s_year.earned
             primary_self_emp = p_year.self_employment

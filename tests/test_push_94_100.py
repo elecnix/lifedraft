@@ -41,6 +41,10 @@ def _minimal_cfg():
     }
 
 
+from member_income import member_year_income
+from one_persons_pay import paid_instead
+
+
 class TestOptimizerOverlays(unittest.TestCase):
     """Test apply_ltv_overlay and Optimizer._apply_income_override."""
 
@@ -86,30 +90,22 @@ class TestOptimizerOverlays(unittest.TestCase):
         self.assertEqual(result.mortgage_balance, config.mortgage_balance)
         self.assertEqual(result.margin_available, config.margin_available)
 
+    def _paid(self, **override):
+        result = self.opt._apply_income_override(self.config, {'label': 'new', **override})
+        return [member_year_income(m, 2026, 0.0, 0).income for m in result.family_members]
+
     def test_income_override_primary(self):
-        result = self.opt._apply_income_override(self.config, {'primary': 220000})
-        p = next(m for m in result.family_members if m['role'] == 'primary')
-        self.assertEqual(p['gross_income'], 220000)
+        self.assertEqual(self._paid(primary=[paid_instead(220000)]), [220000, 50000])
 
     def test_income_override_spouse(self):
-        result = self.opt._apply_income_override(self.config, {'spouse': 70000, 'label': 'new'})
-        s = next(m for m in result.family_members if m['role'] == 'spouse')
-        self.assertEqual(s['gross_income'], 70000)
+        self.assertEqual(self._paid(spouse=[paid_instead(70000)]), [120000, 70000])
 
     def test_income_override_both(self):
-        result = self.opt._apply_income_override(self.config, {'primary': 170000, 'spouse': 60000})
-        p = next(m for m in result.family_members if m['role'] == 'primary')
-        s = next(m for m in result.family_members if m['role'] == 'spouse')
-        self.assertEqual(p['gross_income'], 170000)
-        self.assertEqual(s['gross_income'], 60000)
+        self.assertEqual(self._paid(primary=[paid_instead(170000)],
+                                    spouse=[paid_instead(60000)]), [170000, 60000])
 
-    def test_income_override_no_match(self):
-        """Override with no matching role leaves config unchanged."""
-        result = self.opt._apply_income_override(self.config, {'primary': 200000})
-        p = next(m for m in result.family_members if m['role'] == 'primary')
-        s = next(m for m in result.family_members if m['role'] == 'spouse')
-        self.assertEqual(p['gross_income'], 200000)
-        self.assertEqual(s['gross_income'], 50000)  # unchanged
+    def test_a_scenario_without_overrides_changes_nothing(self):
+        self.assertEqual(self._paid(), [120000, 50000])
 
 
 # ═══════════════════════════════════════════════════════════════

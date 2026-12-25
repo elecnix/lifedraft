@@ -8,6 +8,7 @@ Tests verify:
 - evaluate_overlay calls simulation correctly
 - Sensitivity overlays work correctly
 """
+from one_persons_pay import paid_instead
 from tax_data import default_tax_provider
 import json
 import pytest
@@ -61,8 +62,7 @@ class TestScenarioOverlay:
         assert overlay.cash_out == 0.0
         assert overlay.resp_cash_out == 0.0
         # DP#18: income defaults to None (no change from base)
-        assert overlay.primary_income is None
-        assert overlay.spouse_income is None
+        assert overlay.income_overrides is None
         assert overlay.mortgage_rate == 0.05  # DP#13: round-number placeholder
         assert overlay.use_readvanceable is False
         assert overlay.deduct_later is False
@@ -85,18 +85,20 @@ class TestBuildOverlayConfig:
 
     def test_overlay_is_deepcopy_not_mutation(self):
         base = _base_cfg()
-        overlay = ScenarioOverlay(label="test", primary_income=180000)
+        raised = [paid_instead(180000)]
+        overlay = ScenarioOverlay(label="test", income_overrides={'primary': raised})
         derived = build_overlay_config(base, overlay)
         # Base should not be mutated
-        assert base['family']['members'][0]['gross_income'] == 160000
-        # Derived should have overridden income
-        assert derived['family']['members'][0]['gross_income'] == 180000
+        assert base == _base_cfg()
+        assert derived['family']['members'][0]['income_overrides'] == raised
+        assert 'income_overrides' not in derived['family']['members'][1]
 
     def test_spouse_income_override(self):
         base = _base_cfg()
-        overlay = ScenarioOverlay(label="test", spouse_income=90000)
+        raised = [paid_instead(90000)]
+        overlay = ScenarioOverlay(label="test", income_overrides={'spouse': raised})
         derived = build_overlay_config(base, overlay)
-        assert derived['family']['members'][1]['gross_income'] == 90000
+        assert derived['family']['members'][1]['income_overrides'] == raised
 
     def test_mortgage_rate_override(self):
         base = _base_cfg()
@@ -156,7 +158,7 @@ class TestBuildOverlayConfig:
     def test_no_income_overlay_preserves_original(self):
         """DP#18: When income is not set in overlay, base income is preserved."""
         base = _base_cfg()
-        overlay = ScenarioOverlay(label="test")  # n_income=None, spouse_income=None
+        overlay = ScenarioOverlay(label="test")
         derived = build_overlay_config(base, overlay)
         # Base income should be preserved, not zeroed out
         assert derived['family']['members'][0]['gross_income'] == 160000
@@ -236,8 +238,7 @@ class TestEnumerateOverlays:
         overlays = enumerate_overlays(base)
         # All should use base income
         for o in overlays:
-            assert o.primary_income == 160000  # primary from base config
-            assert o.spouse_income == 70000   # spouse from base config
+            assert o.income_overrides is None
 
     def test_uses_discover_anchors(self):
         base = _base_cfg()
@@ -371,31 +372,5 @@ class TestScenarioSectionsOverride:
         # Verify overlays use the overridden income
         overlays = enumerate_overlays(overridden)
         for o in overlays:
-            assert o.primary_income == 168000
-
-class TestScenarioOverlayFields:
-    """ScenarioOverlay uses primary_income/spouse_income field names."""
-
-    def test_primary_income_set_and_get(self):
-        overlay = ScenarioOverlay(label="test", primary_income=180000)
-        assert overlay.primary_income == 180000
-
-    def test_spouse_income_set_and_get(self):
-        overlay = ScenarioOverlay(label="test", spouse_income=90000)
-        assert overlay.spouse_income == 90000
-
-    def test_primary_income_no_warning(self):
-        import warnings
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            overlay = ScenarioOverlay(label="test", primary_income=180000)
-            assert overlay.primary_income == 180000
-            assert len(w) == 0
-
-    def test_spouse_income_no_warning(self):
-        import warnings
-        with warnings.catch_warnings(record=True) as w:
-            warnings.simplefilter("always")
-            overlay = ScenarioOverlay(label="test", spouse_income=90000)
-            assert overlay.spouse_income == 90000
-            assert len(w) == 0
+            assert o.income_overrides == {'primary': [paid_instead(168000)],
+                                          'spouse': [paid_instead(70000)]}

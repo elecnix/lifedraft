@@ -9,6 +9,7 @@ Tests verify:
 - build_overlay_config attaches _overlay metadata for round-trip
 """
 
+from one_persons_pay import paid_instead
 import json
 import sys
 import os
@@ -18,6 +19,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from scenario_overlay import ScenarioOverlay, build_overlay_config
 from copy import deepcopy
+
+
+PAY = {'primary': [paid_instead(160000)], 'spouse': [paid_instead(70000)]}
 
 
 class TestScenarioOverlayToDict(unittest.TestCase):
@@ -38,7 +42,7 @@ class TestScenarioOverlayToDict(unittest.TestCase):
     def test_full_overlay(self):
         overlay = ScenarioOverlay(
             label="SM+", cash_out=200000, resp_cash_out=10000,
-            primary_income=160000, spouse_income=70000, mortgage_rate=0.06,
+            income_overrides=PAY, mortgage_rate=0.06,
             use_readvanceable=True, deduct_later=True,
             investment_return=0.05, ltv=0.45,
         )
@@ -46,8 +50,7 @@ class TestScenarioOverlayToDict(unittest.TestCase):
         self.assertEqual(d['label'], 'SM+')
         self.assertEqual(d['cash_out'], 200000)
         self.assertEqual(d['resp_cash_out'], 10000)
-        self.assertEqual(d['primary_income'], 160000)
-        self.assertEqual(d['spouse_income'], 70000)
+        self.assertEqual(d['income_overrides'], PAY)
         self.assertEqual(d['mortgage_rate'], 0.06)
         self.assertTrue(d['use_readvanceable'])
         self.assertTrue(d['deduct_later'])
@@ -69,7 +72,7 @@ class TestScenarioOverlayFromDict(unittest.TestCase):
     def test_full_round_trip(self):
         original = ScenarioOverlay(
             label="SM+", cash_out=200000, resp_cash_out=10000,
-            primary_income=160000, spouse_income=70000, mortgage_rate=0.06,
+            income_overrides=PAY, mortgage_rate=0.06,
             use_readvanceable=True, deduct_later=True,
             investment_return=0.05, ltv=0.45,
         )
@@ -78,8 +81,7 @@ class TestScenarioOverlayFromDict(unittest.TestCase):
         self.assertEqual(original.label, restored.label)
         self.assertEqual(original.cash_out, restored.cash_out)
         self.assertEqual(original.resp_cash_out, restored.resp_cash_out)
-        self.assertEqual(original.primary_income, restored.primary_income)
-        self.assertEqual(original.spouse_income, restored.spouse_income)
+        self.assertEqual(original.income_overrides, restored.income_overrides)
         self.assertEqual(original.mortgage_rate, restored.mortgage_rate)
         self.assertEqual(original.use_readvanceable, restored.use_readvanceable)
         self.assertEqual(original.deduct_later, restored.deduct_later)
@@ -92,8 +94,7 @@ class TestScenarioOverlayFromDict(unittest.TestCase):
             'label': 'explicit',
             'cash_out': 0.0,
             'resp_cash_out': 0.0,
-            'primary_income': 0.0,
-            'spouse_income': 0.0,
+            'income_overrides': None,
             'mortgage_rate': 0.05,
             'use_readvanceable': False,
             'deduct_later': False,
@@ -176,7 +177,7 @@ class TestBuildOverlayConfigRoundTrip(unittest.TestCase):
     def test_overlay_metadata_round_trips(self):
         base = self._base_cfg()
         overlay = ScenarioOverlay(
-            label="test", cash_out=150000, primary_income=180000,
+            label="test", cash_out=150000, income_overrides={'primary': PAY['primary']},
             mortgage_rate=0.06, use_readvanceable=True,
             investment_return=0.05, ltv=0.44,
             refinance_amortization_years=25,
@@ -188,7 +189,7 @@ class TestBuildOverlayConfigRoundTrip(unittest.TestCase):
         
         self.assertEqual(recovered.label, overlay.label)
         self.assertEqual(recovered.cash_out, overlay.cash_out)
-        self.assertEqual(recovered.primary_income, overlay.primary_income)
+        self.assertEqual(recovered.income_overrides, overlay.income_overrides)
         self.assertEqual(recovered.mortgage_rate, overlay.mortgage_rate)
         self.assertEqual(recovered.use_readvanceable, overlay.use_readvanceable)
         self.assertEqual(recovered.investment_return, overlay.investment_return)

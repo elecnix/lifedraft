@@ -65,7 +65,7 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
             raise ValueError(
                 f"The member {m.get('role')!r} has {replaced}, which nothing reads any more. "
                 f"Dated pay goes in 'incomes' and 'income_overrides' "
-                f"(member_income.pay_by_state).")
+                f"(member_income.member_year_income).")
         m.setdefault('retirement_age', 65)
         # Issue #699: every member carries a stable entity id. The contract
         # loader (input_contract._map_member) already sets the schema

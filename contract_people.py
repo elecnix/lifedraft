@@ -24,14 +24,14 @@ from __future__ import annotations
 
 import logging
 from datetime import date as _date
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from contract_claim_schedule import validate_claim_slices
 from contract_disability import (
-    disability_segments, refuse_overlap, refuse_past_retirement,
+    disability_overrides, refuse_past_retirement,
 )
 from contract_errors import ContractAdaptationError, ContractValidationError
-from member_config import self_employment_net_amount
+from member_config import snapshot_pay
 
 logger = logging.getLogger(__name__)
 
@@ -403,13 +403,17 @@ def refuse_unmodelled_incomes(doc: Dict) -> None:
             )
 
 
-def _income_streams(person: Dict, as_of: str) -> List[Dict]:
+def _income_streams(person: Dict, as_of: str, scenarios: Sequence[Dict] = ()) -> List[Dict]:
     """The jobs and businesses that have a day in the ``as_of`` year or after it, as the
-    projection reads them (``member_income.pay_by_state``). DP#1: each keeps its dates."""
+    projection reads them (``member_income.member_year_income``). DP#1: each keeps its dates.
+
+    A finished income also stays when one of ``decisions.income[]`` names it: someone out
+    of work declares a new job that way (#618)."""
+    replaced = {ov["income_id"] for sc in scenarios for ov in sc["overrides"]}
     streams = []
     for inc in person.get("incomes", []):
         if inc["kind"] not in ("employment", "self_employment") or (
-                inc["to"] and inc["to"] <= f"{as_of[:4]}-01-01"):
+                inc["to"] and inc["to"] <= f"{as_of[:4]}-01-01" and inc["id"] not in replaced):
             continue
         state = ("later" if inc["from"] > as_of
                  else "ended" if inc["to"] and inc["to"] < as_of else "held")
@@ -433,12 +437,6 @@ def _refuse_unreadable_date(person_id: str, income: Dict, field: str) -> None:
             f"{income[field]!r}, which is not a YYYY-MM-DD date. The CPP or QPP pension "
             f"is estimated from the dates of each job, so this job can't be counted."
         ) from exc
-
-
-def _snapshot_pay(streams: List[Dict]) -> float:
-    """The yearly pay on the snapshot date: every job, and every business net of expenses."""
-    return sum((self_employment_net_amount(i) if i["kind"] == "self_employment"
-                else i["amount"] for i in streams if i["at_snapshot"] == "held"), 0.0)
 
 
 def _owner_shares(owner) -> Dict[str, float]:
@@ -642,21 +640,18 @@ def _map_member(doc: Dict, person_id: str, role: str,
     people = _people_by_id(doc)
     p = people[person_id]
     as_of = doc["as_of"]
-    streams = _income_streams(p, as_of)
+    streams = _income_streams(p, as_of, doc["decisions"]["income"])
     member: Dict[str, Any] = {
         "role": role,
         # Issue #785: the person_id, so the prologue can resolve a child's
         # `transfer_to` (a person_id) to the right member.
         "id": person_id,
-        "gross_income": _snapshot_pay(streams),
+        "gross_income": snapshot_pay(streams),
     }
     if streams:
         member["incomes"] = streams
-    # Issue #516: a declared disability stops the person's pay on its own dates. An overlap
-    # with a job that starts later is refused.
-    disability = disability_segments(doc, person_id)
-    refuse_overlap(person_id, [i for i in streams if i["at_snapshot"] == "later"],
-                   disability)
+    # Issue #516: a declared disability replaces the person's pay on its own dates.
+    disability = disability_overrides(doc, person_id)
     if disability:
         member["income_overrides"] = disability
     if p.get("birth_date"):
@@ -995,7 +990,7 @@ def _map_child(doc: Dict, person_id: str,
         # Issue #813: the person_id, so the simulation prologue can resolve a
         # private loan's lender/borrower (person_ids) to the right child.
         "id": person_id,
-        "gross_income": _snapshot_pay(streams),
+        "gross_income": snapshot_pay(streams),
     }
     if streams:
         child["incomes"] = streams

@@ -7,7 +7,7 @@ whatever end date the contract declared.
 effect on ``as_of`` into the member's undated ``gross_income`` scalar, and the
 fold paid that scalar on every year until ``retirement_age``. The income's
 ``to`` reached no reader after the ``as_of`` year. The fix is the mirror of
-#492's start dates: ``pay_by_state(...).stops`` has the parts that end (the declared
+#492's start dates: the member's ``incomes`` keep the end dates (the declared
 annual rate and its ``to``), and the fold pays that part of the base only on
 days before ``to``, in every year.
 
@@ -27,9 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import contract_people
 import sweep
-from member_income import (
-    _income_components_for_year, _income_shock_active_for_year, pay_by_state,
-)
+from one_persons_pay import incomes_at, job, pay_of
 from test_issue_492_year0_proration import AMOUNT, AS_OF, _config, _doc, _primary_member, _run
 
 GROWTH = 0.02          # the example's assumptions.salary_growth
@@ -53,7 +51,7 @@ def _days(frm: str, to: str) -> int:
 
 
 def _stops(member):
-    return [(job["amount"], job["to"]) for job in pay_by_state(member, 2026).stops]
+    return [(amount, to) for amount, _, to in incomes_at(member, "held") if to]
 
 
 
@@ -115,34 +113,24 @@ class TestTheFoldStopsPaying(unittest.TestCase):
         self.assertEqual(results[3].primary_income, 0.0)
 
 
-class TestIncomeComponentsWithStops(unittest.TestCase):
+class TestOneYearWithAnEnd(unittest.TestCase):
     """Unit coverage of the pure function (DP#11)."""
 
     def test_pays_the_part_only_before_its_end_and_counts_it_as_earned(self):
-        total, earned = _income_components_for_year(
-            100_000, None, 2030, 0.0, 4,
-            base_stops=[{"amount": 36_500, "to": "2030-01-11"}])
-        self.assertAlmostEqual(total, 100_000 - 36_500 * (365 - 10) / 365)
-        self.assertAlmostEqual(earned, total)
+        year = pay_of(job(63_500), job(36_500, end="2030-01-11", name="ends"), year=2030)
+        self.assertAlmostEqual(year.income, 100_000 - 36_500 * (365 - 10) / 365)
+        self.assertAlmostEqual(year.earned, year.income)
 
-    def test_a_dated_segment_covers_days_the_stop_would_otherwise_cut(self):
-        segments = [{"kind": "ei", "amount": 0.0, "from": "2030-07-01", "to": None}]
-        total, _ = _income_components_for_year(
-            100_000, segments, 2030, 0.0, 4,
-            base_stops=[{"amount": 100_000, "to": "2030-04-01"}])
-        self.assertAlmostEqual(total, 100_000 * 90 / 365)
-
-    def test_stops_larger_than_the_base_are_refused(self):
-        with self.assertRaises(ValueError):
-            _income_components_for_year(
-                100_000, None, 2030, 0.0, 4,
-                base_stops=[{"amount": 150_000, "to": "2030-04-01"}])
+    def test_an_override_after_the_end_takes_nothing_away(self):
+        laid_off = {"kind": "ei", "amount": 0.0, "from": "2030-07-01", "to": None}
+        year = pay_of(job(100_000, end="2030-04-01"), overrides=[laid_off], year=2030)
+        self.assertAlmostEqual(year.income, 100_000 * 90 / 365)
+        self.assertFalse(year.shock)
 
     def test_an_end_is_not_a_shock(self):
-        segments = [{"kind": "employment", "amount": 200_000, "from": "2029-01-01", "to": "2029-06-01"}]
-        self.assertFalse(_income_shock_active_for_year(
-            100_000, segments, 2030, 0.0, 4,
-            base_stops=[{"amount": 100_000, "to": "2030-04-01"}]))
+        raise_ = {"kind": "employment", "amount": 200_000, "from": "2029-01-01", "to": "2029-06-01"}
+        self.assertFalse(
+            pay_of(job(100_000, end="2030-04-01"), overrides=[raise_], year=2030).shock)
 
 
 class TestRetirementAgeAxis(unittest.TestCase):

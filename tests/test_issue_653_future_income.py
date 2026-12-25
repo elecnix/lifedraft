@@ -13,7 +13,7 @@ flipped -- all silently.
 
 The fix models a future-dated employment income as a dated entry of
 ``member["incomes"]`` (the same machinery #674 added for job-loss scenarios), so
-simulation.py's ``_income_components_for_year`` turns the income ON in the
+``member_income.member_year_income`` turns the income ON in the
 calendar year it actually begins -- $0 before, the declared amount after --
 instead of never.
 
@@ -28,7 +28,8 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import input_contract as ic
-from member_income import _income_components_for_year, pay_by_state
+from member_income import member_year_income
+from one_persons_pay import incomes_at
 import contract_people
 import contract_schema
 
@@ -69,58 +70,41 @@ class TestFutureDatedIncomeReachesEngine(unittest.TestCase):
         """A ``from`` strictly after ``as_of`` must not vanish: the member
         carries it with the date it starts."""
         member = _primary_member(_single_earner_doc("2029-01-01"))
-        segments = pay_by_state(member, 2026).replacing
-        self.assertTrue(segments, "future-dated income was silently dropped")
-        self.assertEqual(segments[0]["from"], "2029-01-01")
-        self.assertEqual(segments[0]["amount"], 200_000.0)
-        self.assertEqual(segments[0]["kind"], "employment")
+        self.assertEqual(incomes_at(member, "later"), [(200_000.0, "2029-01-01", None)])
 
     def test_income_is_zero_before_and_full_after_the_start_year(self):
         """The engine's own income function must read $0 for the years before
         the job starts and the full amount for the start year onward -- the
         exact behaviour that was silently zeroed across the whole horizon."""
         member = _primary_member(_single_earner_doc("2029-01-01"))
-        base = member["gross_income"]
-        segments = pay_by_state(member, 2026).replacing
 
         # start_year 2026 (as_of), 0% salary growth to isolate the schedule.
-        for calendar_year, year_index in [(2026, 0), (2027, 1), (2028, 2)]:
-            total, earned = _income_components_for_year(
-                base, segments, calendar_year, 0.0, year_index)
-            self.assertEqual(total, 0.0,
-                             f"income should be $0 in {calendar_year} (job not started)")
-
-        total, earned = _income_components_for_year(
-            base, segments, 2029, 0.0, 3)
-        self.assertAlmostEqual(total, 200_000.0)
-        self.assertAlmostEqual(earned, 200_000.0,
-                               msg="employment income accrues RRSP room once it starts")
-
-        total, _ = _income_components_for_year(base, segments, 2030, 0.0, 4)
-        self.assertAlmostEqual(total, 200_000.0)
+        years = [member_year_income(member, 2026 + n, 0.0, n) for n in range(5)]
+        self.assertEqual([y.income for y in years], [0.0, 0.0, 0.0, 200_000.0, 200_000.0])
+        self.assertEqual(years[3].earned, 200_000.0,
+                         msg="employment income accrues RRSP room once it starts")
 
 
 def _later(person):
-    streams = contract_people._income_streams(person, "2026-01-01")
-    return pay_by_state({"incomes": streams}, 2026).replacing
+    return [(i["id"], i["from"], i["amount"])
+            for i in contract_people._income_streams(person, "2026-01-01")
+            if i["at_snapshot"] == "later"]
 
 
-class TestFutureSegmentsHelper(unittest.TestCase):
-    """Unit coverage of the jobs that start later, as the fold reads them, (DP#11):
-    it selects strictly-future EMPLOYMENT incomes and nothing else."""
+class TestFutureIncomesHelper(unittest.TestCase):
+    """Unit coverage of the incomes that start later, as the fold reads them (DP#11)."""
 
-    def test_only_future_employment_incomes_become_segments(self):
+    def test_only_an_income_that_starts_later_is_marked_so(self):
         person = {"incomes": [
             {"id": "past", "kind": "employment", "amount": 90_000,
-             "from": "2015-01-01", "to": None},          # active -> base scalar
-            {"id": "future_emp", "kind": "employment", "amount": 200_000,
-             "from": "2029-01-01", "to": None},           # future -> segment
-            {"id": "future_other", "kind": "self_employment", "amount": 50_000,
-             "from": "2030-01-01", "to": None},           # not employment -> skipped
+             "from": "2015-01-01", "to": None},
+            {"id": "future_job", "kind": "employment", "amount": 200_000,
+             "from": "2029-01-01", "to": None},
+            {"id": "future_business", "kind": "self_employment", "amount": 50_000,
+             "from": "2030-01-01", "to": None},
         ]}
-        segments = _later(person)
-        self.assertEqual([s["from"] for s in segments], ["2029-01-01"])
-        self.assertEqual(segments[0]["amount"], 200_000)
+        self.assertEqual(_later(person), [("future_job", "2029-01-01", 200_000),
+                                          ("future_business", "2030-01-01", 50_000)])
 
     def test_no_incomes_yields_no_segments(self):
         self.assertEqual(_later({"incomes": []}), [])
@@ -135,7 +119,7 @@ class TestActiveIncomeIsUnchanged(unittest.TestCase):
     def test_currently_active_income_has_no_segments(self):
         member = _primary_member(_single_earner_doc("2015-01-01"))
         self.assertEqual(member["gross_income"], 200_000.0)
-        self.assertEqual(pay_by_state(member, 2026).replacing, [])
+        self.assertEqual(incomes_at(member, "later"), [])
 
 
 if __name__ == "__main__":

@@ -270,7 +270,7 @@ SIMULATE_DECISIONS = {
     "mortgage": "empty_options",
     "objective": "absent",
     "superficial_loss": "absent",
-    # Issue #516: a declared disability becomes dated income segments in the
+    # Issue #516: a declared disability becomes dated income overrides in the
     # adapter, so a single run projects it.
     "disability": "consumed",
     # Issue #513: a declared prepayment reduces its target's principal in the

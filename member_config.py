@@ -140,14 +140,25 @@ def self_employment_net_amount(seg: Dict) -> float:
     real deduction -- the 'returning 0 on <= 0' trap the codebase has fallen
     into before).
 
-    Pure function (DP#3): same inputs → same output. Called by BOTH
-    ``_income_components_for_year`` (tax base + earned income / RRSP room)
-    and ``_self_employment_income_for_year`` (contribution-stack base), so
-    all three consumers of a self_employment segment read the SAME net --
-    one spelling, not three (DP#9).
+    Pure function (DP#3): same inputs → same output. ``member_income`` reads
+    it once for the tax base, the RRSP room and the contribution stack (DP#9).
     """
     amount = seg["amount"]
     expenses = seg.get("expenses_annual")
     if expenses is None:
         return amount
     return amount - expenses
+
+
+def snapshot_pay(incomes: List[Dict]) -> float:
+    """The yearly pay on the snapshot date: every job, and every business net of expenses."""
+    return sum((self_employment_net_amount(i) if i['kind'] == 'self_employment'
+                else i['amount'] for i in incomes if i['at_snapshot'] == 'held'), 0.0)
+
+
+def pay_growth(starts_after_snapshot: bool, salary_growth: float, years: int) -> float:
+    """What a declared yearly amount is multiplied by, ``years`` after the snapshot year.
+
+    An income that starts after the snapshot never grows, which is wrong (#619).
+    """
+    return 1.0 if starts_after_snapshot else (1 + salary_growth) ** years

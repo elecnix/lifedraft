@@ -43,7 +43,7 @@ from scenario_discovery import discover_anchors
 # Importing simulation_deps configures the injection point at import time.
 import simulation_deps  # noqa: F401  (import side-effect: configures scenario_discovery)
 from config_access import declared_mean_return, has_readvanceable_facility
-from scenario_overlay import (ScenarioOverlay, build_overlay_config,
+from scenario_overlay import (ScenarioOverlay, build_overlay_config, income_overrides_of,
                               refinance_amortization_fallback, refinance_refusal)
 from simulation_config import SimulationConfig
 from year_result import YearResult
@@ -159,10 +159,7 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     result['label'] = overlay.label
     result['cash_out'] = overlay.cash_out
     result['resp_cash_out'] = overlay.resp_cash_out
-    result['primary_income'] = overlay.primary_income
-
-    result['spouse_income'] = overlay.spouse_income
-
+    result['income_overrides'] = overlay.income_overrides
     result['mortgage_rate'] = overlay.mortgage_rate
     result['use_readvanceable'] = overlay.use_readvanceable
     result['deduct_later'] = overlay.deduct_later
@@ -313,7 +310,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
     
     # Income scenarios from discover_anchors
     income_scenarios = [
-        (i['id'], i['label'], i['primary_income'], i['spouse_income'])
+        (i['id'], i['label'], income_overrides_of(i))
         for i in anchors['income']
     ]
     
@@ -350,7 +347,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
     overlays = []
 
     for refi_label, cash_out in refi_levels:
-        for inc_id, inc_label, n_income, a_income in income_scenarios:
+        for inc_id, inc_label, income_overrides in income_scenarios:
             for mort_id, mort_label, mort_rate in mortgage_scenarios:
                 for use_readvanceable in sm_options:
                     for deduct_later in deduct_later_options:
@@ -363,8 +360,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
                             overlays.append(ScenarioOverlay(
                                 label=label,
                                 cash_out=cash_out,
-                                primary_income=n_income,
-                                spouse_income=a_income,
+                                income_overrides=income_overrides,
                                 mortgage_rate=mort_rate,
                                 use_readvanceable=use_readvanceable,
                                 deduct_later=deduct_later,
@@ -397,7 +393,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
         if resp_proceeds <= 0:
             continue
         for refi_label, cash_out in refi_levels:
-            for inc_id, inc_label, n_income, a_income in income_scenarios:
+            for inc_id, inc_label, income_overrides in income_scenarios:
                 # Only do base mortgage rate for RESP scenarios
                 for mort_id, mort_label, mort_rate in mortgage_scenarios[:1]:
                     for use_readvanceable in sm_options:
@@ -407,8 +403,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
                                 label=label,
                                 cash_out=cash_out,
                                 resp_cash_out=resp_proceeds,
-                                primary_income=n_income,
-                                spouse_income=a_income,
+                                income_overrides=income_overrides,
                                 mortgage_rate=mort_rate,
                                 use_readvanceable=use_readvanceable,
                                 deduct_later=deduct_later,
@@ -499,8 +494,7 @@ def build_all_overlays(base_cfg: dict, anchors: dict) -> List[Dict]:
                                     label=label,
                                     cash_out=refi.get("cash_out", 0.0),
                                     resp_cash_out=resp_cash,
-                                    primary_income=inc.get("primary_income"),  # DP#18: None if not set → keeps base
-                                    spouse_income=inc.get("spouse_income"),  # DP#18: None if not set → keeps base
+                                    income_overrides=income_overrides_of(inc),
                                     mortgage_rate=mort.get("rate", 0.05),  # DP#13: round-number placeholder
                                     use_readvanceable=use_sm,
                                     deduct_later=deduct_later,

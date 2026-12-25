@@ -326,7 +326,7 @@ class TestAdapterMemberAndChildWiring(unittest.TestCase):
                            'study_periods': [{'institution': 'X', 'program': 'Y',
                              'start_date': '2026-01-01', 'end_date': '2026-12-31',
                              'tuition': 6000}]}],
-               'decisions': {'retirement_age': []}}
+               'decisions': {'retirement_age': [], 'income': []}}
         # Issue #783: a taxed member's Quebec tuition is now fully credited
         # (federal + QC provincial), so NO warning fires (the pre-#783
         # "QC provincial not modelled" warning is gone). The child-transfer
@@ -340,7 +340,7 @@ class TestAdapterMemberAndChildWiring(unittest.TestCase):
         from contract_people import _map_member
         doc = {'as_of': '2026-06-30', 'jurisdiction': {'province': 'quebec'},
                'people': [{'id': 'p2', 'room': {}, 'incomes': []}],
-               'decisions': {'retirement_age': []}}
+               'decisions': {'retirement_age': [], 'income': []}}
         member = _map_member(doc, 'p2', 'spouse', {})
         self.assertNotIn('tuition_by_year', member)
 

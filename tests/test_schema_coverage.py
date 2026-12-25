@@ -776,8 +776,8 @@ CONSUMED = {
     "decisions.income[].overrides[].income_id": ("contract_decisions.py", "owner_id = person_income_ids.get(ov[\"income_id\"])"),
     "decisions.income[].overrides[].amount": ("contract_decisions.py", "\"gross_income\": ov[\"amount\"],"),
     # ── issue #674: kind/from/to travel with the amount now (dated,
-    # kind-classified income shocks -- see simulation.py's
-    # _income_components_for_year and simulation_rules.py's
+    # kind-classified income shocks -- see member_income.py's
+    # member_year_income and simulation_rules.py's
     # apply_contribution_room, ITA s.146(1)) ──
     "decisions.income[].overrides[].kind": ("contract_decisions.py", "\"kind\": ov[\"kind\"],"),
     "decisions.income[].overrides[].from": ("contract_decisions.py", "\"from\": ov[\"from\"],"),

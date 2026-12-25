@@ -14,6 +14,7 @@ A check on the figure alone could pass by coincidence.
 The household is fabricated: round numbers and role names only.
 """
 
+from one_persons_pay import paid_instead
 import csv
 import json
 import math
@@ -89,7 +90,7 @@ def _chosen_overlay(**changes):
 
 #: A value other than the default for every overlay field a swept plan can carry.
 FULL_OVERLAY = dict(
-    cash_out=50000.0, primary_income=130000, spouse_income=70000,
+    cash_out=50000.0, income_overrides={"spouse": [paid_instead(70000)]},
     mortgage_rate=0.045, use_readvanceable=True, deduct_later=True,
     investment_return=0.055, ltv=0.3125, inflation=0.03, salary_growth=0.01,
     retirement_age=70, refinance_amortization_years=20,

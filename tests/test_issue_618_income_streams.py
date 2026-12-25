@@ -84,6 +84,8 @@ def test_a_scenario_leaves_the_loaded_household_alone():
 
 def test_a_scenario_reaches_the_second_adult_only():
     cfg = household()
+    cfg['family']['members'][1].update(gross_income=0, incomes=[
+        {**work(0, '2020-01-01'), 'id': 'other', 'at_snapshot': 'held'}])
     cut = {**override(32_000, '2027-01-01', '2028-01-01', kind='ei'), 'income_id': 'other'}
     changed = _apply_income_scenario(cfg, {'primary_segments': [], 'spouse_segments': [cut]})
     results = run(SimulationConfig.from_dict(changed))

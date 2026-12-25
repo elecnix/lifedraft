@@ -399,7 +399,7 @@ def apply_contribution_room(ws: YearWorkingState, ctx: RuleContext) -> bool:
     Issue #674 (ITA s.146(1)): RRSP room accrues on EARNED income, not on
     every taxable dollar -- an Employment Insurance benefit is taxable but
     is NOT earned income, so it must add $0 room. ``simulation.py``'s
-    ``_income_components_for_year`` computes ``_primary_earned_income``/
+    ``member_year_income`` computes ``_primary_earned_income``/
     ``_spouse_earned_income`` (kind-filtered) alongside the taxable
     ``_primary_income``/``_spouse_income`` and every production allocations-
     dict site sets both. The fallback to the taxable total below only fires

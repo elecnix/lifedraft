@@ -102,8 +102,8 @@ def _apply_notice_segments(
     termination, BEFORE the replacement income begins. This inserts a short
     ``kind=employment`` segment ``[termination, termination + notice_days)``
     at the base salary and shifts the shock's ``from`` forward by
-    ``notice_days`` so the two do not overlap (``_income_components_for_year``
-    rejects overlapping segments -- #674).
+    ``notice_days`` so the two do not overlap (``member_income`` refuses
+    overlapping overrides of one income -- #674).
 
     This extends runway: the household has full employment income
     (RRSP-room-accruing, kind=employment) during the notice window instead
@@ -175,7 +175,7 @@ def _apply_non_compete_to_overrides(
     * the shock's ``to`` is EXTENDED to ``earliest`` when it would otherwise
       end before the (clamped) recovery begins. Without this, the gap
       between the shock's end and the recovery's start would revert to the
-      BASE employment salary (``_income_components_for_year``'s uncovered-
+      BASE employment salary (``member_year_income``'s uncovered-
       days fallback) -- i.e. the engine would silently model re-employment
       at full salary DURING the non-compete window, which is exactly the
       runway overstatement #767 exists to prevent (DP#32: the engine must
@@ -637,7 +637,7 @@ def map_income_scenarios(doc: Dict, primary_id: str, spouse_id: Optional[str]) -
             # duration-bounded, kind-classified income_override is what lets
             # the engine tell an EI-shaped job-loss gap from a permanent
             # salary cut (see scenario_discovery._convert_income_scenarios
-            # and member_income.py's _income_components_for_year).
+            # and member_income.member_year_income).
             sc_members.append({
                 "role": role,
                 "gross_income": ov["amount"],

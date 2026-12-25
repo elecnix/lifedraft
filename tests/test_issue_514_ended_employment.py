@@ -23,7 +23,7 @@ from datetime import date
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import contract_people
-from member_income import _ended_employment_income_for_year, pay_by_state
+from one_persons_pay import incomes_at, job, pay_of
 from simulation_config import SimulationConfig
 from test_issue_492_year0_proration import (
     AMOUNT, AS_OF, _config, _days_from, _days_in, _doc, _primary_member, _run,
@@ -31,10 +31,6 @@ from test_issue_492_year0_proration import (
 
 OLD_RATE = 120_000.0
 NEW_FROM = "2026-06-01"
-
-
-def _rates(jobs):
-    return [(job["amount"], job["from"], job["to"]) for job in jobs]
 
 
 def _old_job(to: str, frm: str = "2020-01-01") -> dict:
@@ -59,7 +55,7 @@ class TestTheEndedJobReachesTheEngine(unittest.TestCase):
     def test_the_member_carries_the_ended_income_outside_the_base(self):
         member = _primary_member(_switcher())
         self.assertEqual(member["gross_income"], AMOUNT)
-        self.assertEqual(_rates(pay_by_state(member, 2026).ended),
+        self.assertEqual(incomes_at(member, "ended"),
                          [(OLD_RATE, "2020-01-01", "2026-04-01")])
 
     def test_year0_pays_each_job_for_its_own_days(self):
@@ -99,7 +95,7 @@ class TestNothingToPayOutsideTheYear(unittest.TestCase):
         for to in ("2025-10-01", "2026-01-01"):
             with self.subTest(to=to):
                 cfg = _switcher(to=to)
-                self.assertEqual(pay_by_state(_primary_member(cfg), 2026).ended, [])
+                self.assertEqual(incomes_at(_primary_member(cfg), "ended"), [])
                 self.assertAlmostEqual(
                     _run(cfg)[0].primary_income,
                     _run(_config(_doc(NEW_FROM)))[0].primary_income, places=6)
@@ -119,7 +115,7 @@ class TestEarnedIncomeAndRoom(unittest.TestCase):
             member = {"role": "primary", "birth_year": 1985, "gross_income": 0,
                       "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0}
             if ended is not None:
-                member["incomes"] = [{**job, "kind": "employment", "at_snapshot": "ended"} for job in ended]
+                member["incomes"] = ended
             cfg = SimulationConfig(
                 projection_years=1, salary_growth=0.0, house_value=0,
                 mortgage_balance=0, margin_available=0, start_year=2026,
@@ -130,14 +126,14 @@ class TestEarnedIncomeAndRoom(unittest.TestCase):
 
         self.assertAlmostEqual(room(None), 0.0)
         self.assertAlmostEqual(
-            room([{"amount": 50_000, "from": "2020-01-01", "to": "2026-07-01"}]),
+            room([job(50_000, "2020-01-01", "2026-07-01", state="ended")]),
             0.18 * 50_000 * _days("2026-01-01", "2026-07-01") / _days_in())
 
 
 class TestEndedIncomeHelpers(unittest.TestCase):
     """Unit coverage of the two pure functions (DP#11)."""
 
-    def test_selects_employment_that_ended_in_the_as_of_year_before_as_of(self):
+    def test_selects_the_incomes_that_ended_in_the_as_of_year_before_as_of(self):
         person = {"incomes": [
             {"id": "active", "kind": "employment", "amount": 90_000,
              "from": "2015-01-01", "to": None},
@@ -153,17 +149,14 @@ class TestEndedIncomeHelpers(unittest.TestCase):
              "from": "2026-01-01", "to": "2026-05-01"},
         ]}
         self.assertEqual(
-            _rates(pay_by_state(
-                {"incomes": contract_people._income_streams(person, AS_OF)}, 2026).ended),
-            [(15_000, "2026-02-01", "2026-06-01")])
+            incomes_at({"incomes": contract_people._income_streams(person, AS_OF)}, "ended"),
+            [(15_000, "2026-02-01", "2026-06-01"), (20_000, "2026-01-01", "2026-05-01")])
 
     def test_pays_the_overlap_with_the_year_by_day_count(self):
-        ended = [{"amount": 36_500, "from": "2025-12-01", "to": "2026-01-11"}]
-        self.assertAlmostEqual(_ended_employment_income_for_year(ended, 2026), 1_000.0)
-        self.assertAlmostEqual(_ended_employment_income_for_year(ended, 2025),
-                               36_500 * 31 / 365)
-        self.assertEqual(_ended_employment_income_for_year(ended, 2027), 0.0)
-        self.assertEqual(_ended_employment_income_for_year(None, 2026), 0.0)
+        ended = job(36_500, "2025-12-01", "2026-01-11", state="ended")
+        self.assertAlmostEqual(pay_of(ended, year=2026).income, 1_000.0)
+        self.assertAlmostEqual(pay_of(ended, year=2025).income, 36_500 * 31 / 365)
+        self.assertEqual(pay_of(ended, year=2027).income, 0.0)
 
 
 if __name__ == "__main__":

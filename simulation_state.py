@@ -113,8 +113,7 @@ def child_year_income(child: dict, start_year: int, salary_growth: float,
                       year: int) -> 'MemberYearIncome':
     """A child's pay this year, read from their dated incomes like an adult's (#599)."""
     from member_income import member_year_income
-    return member_year_income(child.get('gross_income', 0), child, start_year + year,
-                              salary_growth, year)
+    return member_year_income(child, start_year + year, salary_growth, year)
 
 
 def child_savings_for_year(children: list, savings_rate: float,

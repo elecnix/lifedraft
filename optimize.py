@@ -38,8 +38,8 @@ from config_access import (
     has_readvanceable_facility,
     resolve_heloc_rate,
 )
-from scenario_overlay import (ScenarioOverlay, build_overlay_config, max_refinance_ltv,
-                              refinance_amortization_fallback)
+from scenario_overlay import (ScenarioOverlay, build_overlay_config, income_overrides_of,
+                              max_refinance_ltv, refinance_amortization_fallback)
 from simulation_config import SimulationConfig
 from year_result import YearResult
 from member_config import find_member_by_role  # DP#25 (#998): data-layer helper
@@ -509,7 +509,7 @@ def evaluate_strategy_with_simulation(
     # Composes #679's solvency fold into a months figure -- the number a
     # household actually wants before signing a mortgage, and the one that
     # decides whether a bad year forces the sale of the house. The shock date
-    # is read off the config's dated income segments (#674); the projection's
+    # is read off the config's dated income overrides (#674); the projection's
     # start calendar year off the config. Signalled as DATA, never by raising
     # -- same reason as solvency/drawdown above (issue #657).
     from runway import compute_runway, shock_date_from_members
@@ -937,42 +937,15 @@ def _apply_income_scenario(cfg: Dict, income_scenario: Dict) -> Dict:
     MODIFIED COPY, never replaces the base outright.
 
     ``income_scenario`` is one entry of ``scenario_discovery.discover_anchors
-    (cfg)['income']`` (keys: id, label, primary_income, spouse_income,
-    primary_segments, spouse_segments). A role with no segments (``[]``, the
-    empty-list convention ``_convert_income_scenarios`` uses for "this
-    scenario did not override this person") is left exactly as the base
-    config states it, never coerced to 0 (DP#32; #665's "job loss for one
-    earner must not silently zero the other earner's income" finding).
-
-    Issue #674 fix: a role WITH segments no longer overwrites
-    ``gross_income`` directly (that was the flat-forever bug -- a "job
-    loss" scenario could only ever mean "permanently lower income for the
-    whole projection"). It instead attaches ``income_overrides`` -- the
-    dated, kind-classified schedule -- alongside the untouched base
-    ``gross_income``. ``member_income.py``'s ``_income_components_for_year``
-    consults them first for whatever calendar year it is
-    asked about, and falls back to the base (salary-grown) ``gross_income``
-    for any year -- or any part of a year -- no segment covers. This is
-    what lets a scenario express "N months of EI, then re-employment" and
-    lets RRSP-room accrual tell an EI dollar from an employment dollar
-    (ITA s.146(1); ``EARNED_INCOME_KINDS``).
+    (cfg)['income']``. Each of its overrides replaces the income it names, on its own
+    dates (#618). A person the scenario doesn't mention keeps their pay (#665). It is the
+    change ``compare-scenarios`` applies through ``ScenarioOverlay.income_overrides``.
     """
     cfg_variant = deepcopy(cfg)
-    members = cfg_variant.get('family', {}).get('members', [])
-    # Subscript, not ``.get(..., [])``: BOTH producers of an income anchor
-    # (``_convert_income_scenarios`` and the auto-discovered baseline
-    # ``_discover_income_scenarios``) always emit these keys -- `[]` where
-    # the scenario overrides nobody. So an absent key is not "no override",
-    # it is a broken producer, and it must crash rather than silently drop
-    # a schedule the household declared (DP#32; #665's "parsed, mapped,
-    # then never passed").
-    primary_segments = income_scenario['primary_segments']
-    spouse_segments = income_scenario['spouse_segments']
-    for i, m in enumerate(members):
-        if m.get('role') == 'primary' and primary_segments:
-            members[i] = with_income_overrides(m, primary_segments)
-        elif m.get('role') == 'spouse' and spouse_segments:
-            members[i] = with_income_overrides(m, spouse_segments)
+    overrides = income_overrides_of(income_scenario)
+    if overrides is not None:
+        cfg_variant['family']['members'] = with_income_overrides(
+            cfg_variant['family']['members'], overrides)
     return cfg_variant
 
 
@@ -1030,6 +1003,8 @@ def _sweep_income_scenario(cfg: Dict, input_path: str = "input.json",
             r['income_scenario_label'] = inc['label']
             r['income_primary'] = inc.get('primary_income')
             r['income_spouse'] = inc.get('spouse_income')
+            # The cash-flow report projects the best row again, with this pay (#618).
+            r['income_overrides'] = income_overrides_of(inc)
             # Issue #789: tag each result with the cash_out DOLLARS and LTV
             # of the scenario that produced it (the overlay applied at
             # ltv_max), so every report consumer (category_bests,
@@ -3511,9 +3486,9 @@ def _export_ranked_csv(results: List[Dict], ltv_results: Optional[List[Dict]]) -
 
     df = pd.DataFrame(results).sort_values('net_benefit', ascending=False)
     csv_path = output_path("strategy_results.csv")
-    # Drop the nested per-year series column from the flat summary CSV;
-    # it is exported separately as a tidy long-format file (issue #248).
-    df.drop(columns=['year_by_year'], errors='ignore').to_csv(csv_path, index=False)
+    # Drop the nested columns from the flat summary CSV; the per-year series
+    # is exported separately as a tidy long-format file (issue #248).
+    df.drop(columns=['year_by_year', 'income_overrides'], errors='ignore').to_csv(csv_path, index=False)
     print(f"\n  📁 Strategy results exported to {csv_path}")
     if ltv_results:
         ltv_path = output_path("ltv_exploration_results.csv")

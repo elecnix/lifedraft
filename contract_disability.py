@@ -1,20 +1,21 @@
 """Issue #516: ``decisions.disability`` and ``incomes[].disability_coverage`` ->
-the dated income segments the engine already folds.
+the income overrides the engine already folds.
 
 A long-term disability needs no new state in the simulation. It is a dated
 change in one person's income, which is what ``income_overrides`` express
-(#674): over ``[from, to)`` a segment replaces the person's base salary, and on
-every day no segment covers the base salary (grown, #492/#514) is paid. So the
-event becomes, in order:
+(#674): over ``[from, to)`` an override replaces one income, and on every other
+day that income is paid. The benefits of all the person's plans are on one of
+their jobs, and the other jobs pay nothing meanwhile (#618). So the event
+becomes, in order:
 
 1. the waiting period of each plan: nothing is paid;
 2. the rest of the disability: each plan pays the lower of its replacement
    rate times the salary at the start and twelve times its monthly cap, per
    year;
-3. an optional partial return: a reduced salary, as employment income;
-4. then nothing more -- the base salary resumes by itself.
+3. an optional partial return: a reduced salary from each job;
+4. then nothing more -- the salaries resume by themselves.
 
-Each segment carries ``taxable``. A benefit is taxable or tax-free under ITA
+Each override carries ``taxable``. A benefit is taxable or tax-free under ITA
 s.6(1)(f) depending on who pays the premium; the fold keeps a tax-free benefit
 out of taxable income and adds it to after-tax income.
 
@@ -22,7 +23,7 @@ Everything that cannot be expressed is refused, never guessed (DP#32): an event
 for a person whose coverage is not declared, a taxability that contradicts the
 premium payer, a start before ``as_of``, a person who is not the primary or
 the spouse, or an income scenario that would replace the same person's
-segments.
+overrides.
 """
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ from datetime import date
 from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError
+from member_config import pay_growth
 
 #: ``premium_payer`` -> the only taxability ITA s.6(1)(f) allows for it.
 _TAXABLE_FOR_PAYER = {"employer": True, "employee": False}
@@ -81,16 +83,16 @@ def validate_disability_event(doc: Dict, primary_id: str,
             raise ContractAdaptationError(
                 f"decisions.income[] scenario {scenario['id']!r} overrides "
                 f"{hit} of {person!r}, who also has a decisions.disability "
-                f"event. A scenario replaces that person's dated income "
-                f"segments wholesale, so it would erase the disability in every "
+                f"event. A scenario replaces that person's income overrides "
+                f"wholesale, so it would erase the disability in every "
                 f"run of that scenario. Declare one or the other (issue #516)."
             )
 
 
-def _grown(amount: float, growth: float, as_of: date, year: int) -> float:
-    """The salary the fold pays in calendar ``year``: the declared annual rate
-    grown once per year since the ``as_of`` year (the fold's own year_index)."""
-    return amount * (1 + growth) ** (year - as_of.year)
+def _salary(job: Dict, growth: float, as_of: date, year: int) -> float:
+    """What the projection pays for ``job`` in calendar ``year``, at the yearly rate."""
+    return job["amount"] * pay_growth(job["from"] > as_of.isoformat(), growth,
+                                      year - as_of.year)
 
 
 def _active_employment(person: Dict, on: date) -> List[Dict]:
@@ -120,8 +122,8 @@ def _coverage(person_id: str, inc: Dict) -> Optional[Dict]:
     return cov
 
 
-def disability_segments(doc: Dict, person_id: str) -> List[Dict[str, Any]]:
-    """The dated income segments the event puts on ``person_id``, or ``[]``
+def disability_overrides(doc: Dict, person_id: str) -> List[Dict[str, Any]]:
+    """The income overrides the event puts on ``person_id``, or ``[]``
     when no event is declared for that person."""
     event = declared_event(doc)
     if event is None or event["person"] != person_id:
@@ -160,6 +162,16 @@ def disability_segments(doc: Dict, person_id: str) -> List[Dict[str, Any]]:
             f"replaces a salary; with none there is nothing for it to stop "
             f"(issue #516)."
         )
+    partial = event["partial_return"]
+    back = end if partial is None else add_months(end, partial["months"])
+    for inc in person["incomes"]:
+        if inc["kind"] == "employment" and start.isoformat() < inc["from"] < back.isoformat():
+            raise ContractAdaptationError(
+                f"The job {inc['id']!r} of {person_id!r} starts on {inc['from']}, during "
+                f"their decisions.disability, which runs from {start.isoformat()} to "
+                f"{back.isoformat()}. The document can't say whether they start it while "
+                f"disabled. Move the disability, or the start of the job (issue #516)."
+            )
 
     # Each plan pays from the end of its own waiting period to the end of the
     # event. Cut the event at every date a payment starts, and sum the plans
@@ -170,7 +182,7 @@ def disability_segments(doc: Dict, person_id: str) -> List[Dict[str, Any]]:
         if cov is None:
             continue
         pays_from = start.toordinal() + cov["waiting_period_days"]
-        benefit = min(cov["replacement_rate"] * _grown(inc["amount"], growth, as_of, start.year),
+        benefit = min(cov["replacement_rate"] * _salary(inc, growth, as_of, start.year),
                       cov["monthly_cap"] * 12)
         plans.append((date.fromordinal(pays_from), benefit, cov["taxable"]))
     taxability = {taxable for _, _, taxable in plans}
@@ -182,16 +194,20 @@ def disability_segments(doc: Dict, person_id: str) -> List[Dict[str, Any]]:
         )
     taxable = taxability.pop() if taxability else True
     cuts = sorted({start, end} | {d for d, _, _ in plans if start < d < end})
-    segments: List[Dict[str, Any]] = []
+    benefits: List[Dict[str, Any]] = []
     for lo, hi in zip(cuts, cuts[1:]):
         amount = sum(b for d, b, _ in plans if d <= lo)
-        if segments and segments[-1]["amount"] == amount:
-            segments[-1]["to"] = hi.isoformat()
+        if benefits and benefits[-1]["amount"] == amount:
+            benefits[-1]["to"] = hi.isoformat()
             continue
-        segments.append({"kind": "other", "amount": amount, "from": lo.isoformat(),
+        benefits.append({"kind": "other", "amount": amount, "from": lo.isoformat(),
                          "to": hi.isoformat(), "taxable": taxable})
+    paying = next((inc for inc in jobs if inc["disability_coverage"] is not None), jobs[0])
+    overrides = [{**benefit, "income_id": paying["id"]} for benefit in benefits]
+    overrides += [{"kind": "other", "amount": 0.0, "from": start.isoformat(),
+                   "to": end.isoformat(), "taxable": True, "income_id": inc["id"]}
+                  for inc in jobs if inc is not paying]
 
-    partial = event["partial_return"]
     if partial is not None:
         returning_to = _active_employment(person, end)
         if not returning_to:
@@ -200,29 +216,28 @@ def disability_segments(doc: Dict, person_id: str) -> List[Dict[str, Any]]:
                 f"when {person_id!r} has no employment income in effect: there is "
                 f"no salary to return to a fraction of (issue #516)."
             )
-        back = add_months(end, partial["months"])
-        salary = sum(_grown(inc["amount"], growth, as_of, end.year)
-                     for inc in returning_to)
-        segments.append({"kind": "employment",
-                         "amount": partial["salary_fraction"] * salary,
-                         "from": end.isoformat(), "to": back.isoformat(),
-                         "taxable": True})
-    return segments
+        overrides += [{"kind": "employment",
+                       "amount": partial["salary_fraction"] * _salary(
+                           inc, growth, as_of, end.year),
+                       "from": end.isoformat(), "to": back.isoformat(),
+                       "taxable": True, "income_id": inc["id"]}
+                      for inc in returning_to]
+    return overrides
 
 
-def refuse_past_retirement(person_id: str, segments: List[Dict],
+def refuse_past_retirement(person_id: str, overrides: List[Dict],
                            birth_year: Optional[int], retirement_age: int) -> None:
-    """Refuse disability segments that reach the person's retirement.
+    """Refuse a disability that reaches the person's retirement.
 
     The fold treats a member as retired for the whole calendar year in which
     they reach ``retirement_age`` and stops all of their income from then on,
     benefits included. A benefit or partial return reaching that year would
     therefore be dropped without a word (DP#32). A plan that pays to the
     retirement age is the usual case, so the event must end before it."""
-    if not segments:
+    if not overrides:
         return
     retires = date(birth_year + retirement_age, 1, 1)
-    last = max(date.fromisoformat(s["to"]) for s in segments)
+    last = max(date.fromisoformat(s["to"]) for s in overrides)
     if last > retires:
         raise ContractAdaptationError(
             f"decisions.disability for {person_id!r} runs to {last.isoformat()}, "
@@ -231,17 +246,3 @@ def refuse_past_retirement(person_id: str, segments: List[Dict],
             f"Shorten the event or its partial return, or move the retirement "
             f"age (issue #516)."
         )
-
-
-def refuse_overlap(person_id: str, jobs: List[Dict], disability: List[Dict]) -> None:
-    """Refuse a job that starts later and overlaps the disability, or another such job:
-    the fold could pay only one of the two."""
-    merged = sorted(jobs + disability, key=lambda s: s["from"])
-    for prev, cur in zip(merged, merged[1:]):
-        if prev["to"] is None or prev["to"] > cur["from"]:
-            raise ContractAdaptationError(
-                f"decisions.disability for {person_id!r} overlaps another dated "
-                f"income of theirs (a segment from {prev['from']} to "
-                f"{prev['to']}, and one from {cur['from']}). Move the event, or "
-                f"the income (issue #516)."
-            )

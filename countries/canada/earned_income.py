@@ -5,7 +5,7 @@ Earned income (ITA s.146(1)) — which income accrues RRSP contribution room.
 Epic #795 bite 3 (DP#10/DP#25): this classification is Canadian tax law, so it
 lives in the Canada jurisdiction module, not in the generic fold
 (`simulation.py`). The fold's dated income-segment blending
-(`_income_components_for_year`) stays generic — it derives a year's income from
+(`member_income.member_year_income`) stays generic — it derives a year's income from
 stored `[from, to)` windows by day count, the way `age_in(year)` derives age
 from a birth date (DP#1) — and simply routes each segment's ``kind`` through the
 classifier here to decide whether it accrues RRSP room.

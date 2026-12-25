@@ -481,8 +481,7 @@ def _convert_income_scenarios(income_scenarios: List[dict]) -> List[dict]:
     untouched -- ``primary_income``/``spouse_income`` are ``None`` when the
     scenario's ``members`` list has no entry for that role, never coerced to
     0 (DP#32). Every consumer of this list already expects that convention
-    (``scenario_overlay.apply_overlay``: "if overlay.spouse_income is not
-    None"; ``simulate.py``'s own comments: "None if not set -> keeps base").
+    (``scenario_overlay.income_overrides_of`` leaves out a role with no segments).
     Defaulting to 0 here would silently zero out the unmentioned earner's
     income the moment a household declares a partial override -- exactly the
     kind of confident-but-wrong number DP#32 exists to prevent.
@@ -494,8 +493,8 @@ def _convert_income_scenarios(income_scenarios: List[dict]) -> List[dict]:
     ``income_override`` entries with the same ``income_id`` and adjoining
     ``from``/``to`` windows, issue #674's "small schedule of segments").
     Each entry carries ``kind``/``amount``/``from``/``to`` -- everything
-    ``member_income.py``'s ``_income_components_for_year`` needs to compute the
-    year-by-year blend of segment income vs. the base (pre-scenario) income,
+    ``member_income.member_year_income`` needs to pay it in place of the income
+    it names (``income_id``),
     and everything ``simulation_rules.py``'s RRSP-room accrual needs to
     exclude a non-earned kind (ITA s.146(1); ``EARNED_INCOME_KINDS``).
     ``primary_income``/``spouse_income`` are kept for existing DISPLAY

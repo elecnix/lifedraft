@@ -6,7 +6,7 @@ Follow-up to #665 (decisions.income[] reaches the optimizer for real, but
 could only express a flat, whole-horizon amount with no kind). Two gaps:
 
 Gap 1 -- duration: ``income_override`` now carries ``from``/``to`` (``to``
-null = permanent). ``simulation.py``'s ``_income_components_for_year``
+null = permanent). ``member_income.member_year_income``
 computes, for any calendar year, the day-weighted blend of whatever
 ``income_overrides`` are declared on a family member and the base (pre-
 scenario) salary-grown income for any part of the year no segment covers --
@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import input_contract as ic
 import scenario_discovery as sd
 from countries.canada.adapter import CanadaAdapter
-from member_income import _income_components_for_year
+from one_persons_pay import job, pay_of
 from simulation import FamilySimulation
 # Epic #795 bite 3: the ITA s.146(1) earned-income classification moved out of
 # the generic fold into the Canada jurisdiction module (DP#10/DP#25).
@@ -53,22 +53,22 @@ import contract_schema
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# 1. _income_components_for_year -- the pure day-weighted blend (DP#11: unit
+# 1. member_year_income -- the pure day-weighted blend (DP#11: unit
 #    tests verify this module in isolation, with fabricated data).
 # ═══════════════════════════════════════════════════════════════════════════
 
-class TestIncomeComponentsForYear(unittest.TestCase):
+class TestOneIncomeAndItsOverrides(unittest.TestCase):
     def test_no_segments_falls_back_to_base_salary_growth(self):
         """Unchanged pre-#674 behaviour when a member has no income_overrides
         at all: base * (1 + salary_growth) ** year_index, fully earned."""
-        total, earned = _income_components_for_year(100_000, None, 2026, 0.02, 3)
+        total, earned = pay_of(job(100_000), year=2026, growth=0.02, index=3)[:2]
         expected = 100_000 * (1.02 ** 3)
         self.assertAlmostEqual(total, expected)
         self.assertAlmostEqual(earned, expected, msg="base income is employment -- fully earned")
 
     def test_segment_covering_the_whole_year_wins_entirely(self):
         segments = [{"kind": "ei", "amount": 30_000, "from": "2026-01-01", "to": "2027-01-01"}]
-        total, earned = _income_components_for_year(100_000, segments, 2026, 0.0, 0)
+        total, earned = pay_of(job(100_000), overrides=segments, year=2026, growth=0.0, index=0)[:2]
         self.assertAlmostEqual(total, 30_000)
         self.assertEqual(earned, 0.0, "EI is not earned income (ITA s.146(1))")
 
@@ -77,9 +77,9 @@ class TestIncomeComponentsForYear(unittest.TestCase):
         `from` and one strictly AFTER `to` both revert fully to the base
         income; only the year inside the window sees the override."""
         segments = [{"kind": "ei", "amount": 20_000, "from": "2027-01-01", "to": "2028-01-01"}]
-        before_total, before_earned = _income_components_for_year(90_000, segments, 2026, 0.0, 0)
-        inside_total, inside_earned = _income_components_for_year(90_000, segments, 2027, 0.0, 1)
-        after_total, after_earned = _income_components_for_year(90_000, segments, 2028, 0.0, 2)
+        before_total, before_earned = pay_of(job(90_000), overrides=segments, year=2026, growth=0.0, index=0)[:2]
+        inside_total, inside_earned = pay_of(job(90_000), overrides=segments, year=2027, growth=0.0, index=1)[:2]
+        after_total, after_earned = pay_of(job(90_000), overrides=segments, year=2028, growth=0.0, index=2)[:2]
         self.assertEqual(before_total, 90_000)
         self.assertEqual(before_earned, 90_000)
         self.assertEqual(inside_total, 20_000)
@@ -91,7 +91,7 @@ class TestIncomeComponentsForYear(unittest.TestCase):
         """Job loss March 1 (open-ended): the calendar year is NOT rounded
         up to a full year of EI -- Jan 1-Mar 1 stays base income."""
         segments = [{"kind": "ei", "amount": 36_500, "from": "2026-03-01", "to": None}]
-        total, earned = _income_components_for_year(73_000, segments, 2026, 0.0, 0)
+        total, earned = pay_of(job(73_000), overrides=segments, year=2026, growth=0.0, index=0)[:2]
         # 2026 is not a leap year: Jan 1 -> Mar 1 is 59 days of base income,
         # Mar 1 -> Jan 1 2027 is 306 days of EI.
         expected_base_part = 73_000 * 59 / 365
@@ -103,7 +103,7 @@ class TestIncomeComponentsForYear(unittest.TestCase):
         """Re-employment November 1 (segment ends mid-year): the remainder
         of that calendar year is base income, not still EI."""
         segments = [{"kind": "ei", "amount": 36_500, "from": "2025-01-01", "to": "2026-11-01"}]
-        total, earned = _income_components_for_year(73_000, segments, 2026, 0.0, 0)
+        total, earned = pay_of(job(73_000), overrides=segments, year=2026, growth=0.0, index=0)[:2]
         expected_ei_part = 36_500 * 304 / 365   # Jan 1 -> Nov 1, 2026
         expected_base_part = 73_000 * 61 / 365  # Nov 1 -> Jan 1 2027
         self.assertAlmostEqual(total, expected_base_part + expected_ei_part)
@@ -119,7 +119,7 @@ class TestIncomeComponentsForYear(unittest.TestCase):
             {"kind": "ei", "amount": 20_000, "from": "2026-06-01", "to": "2027-01-01"},
         ]
         with self.assertRaises(ValueError):
-            _income_components_for_year(90_000, segments, 2026, 0.0, 0)
+            pay_of(job(90_000), overrides=segments, year=2026, growth=0.0, index=0)[:2]
 
     def test_adjoining_non_overlapping_segments_are_a_valid_schedule(self):
         """Issue #674's 'small schedule of segments': job loss (EI) then
@@ -129,7 +129,7 @@ class TestIncomeComponentsForYear(unittest.TestCase):
             {"kind": "ei", "amount": 20_000, "from": "2026-01-01", "to": "2026-07-01"},
             {"kind": "employment", "amount": 80_000, "from": "2026-07-01", "to": None},
         ]
-        total, earned = _income_components_for_year(999_999, segments, 2026, 0.0, 0)
+        total, earned = pay_of(job(999_999), overrides=segments, year=2026, growth=0.0, index=0)[:2]
         ei_part = 20_000 * 181 / 365   # Jan 1 -> Jul 1, 2026 (not a leap year)
         employment_part = 80_000 * 184 / 365
         self.assertAlmostEqual(total, ei_part + employment_part)

@@ -439,8 +439,7 @@ def _one_scenario_ranking():
                 'tfsa_pct': 0.30, 'fhsa_pct': 0.0,
                 'resp_pct': 0.07, 'non_reg_pct': 0.18}
     overlay = ScenarioOverlay(
-        label='test', primary_income=100000, spouse_income=50000,
-        mortgage_rate=0.05, ltv=0.5)
+        label='test', mortgage_rate=0.05, ltv=0.5)
     row = {'net_benefit': 1000, 'resp_cash_out': 0, 'label': 'test',
            'use_readvanceable': False, 'deduct_later': False,
            'objective_name': MAX_NET_BENEFIT.name, 'objective_score': 1000,

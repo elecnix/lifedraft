@@ -1943,14 +1943,8 @@ class HtmlReport(OutputReport):
         overlay = ScenarioOverlay(
             label="Cash Flow Analysis",
             cash_out=result.num('cash_out'),
-            # Absent income on the row means "no change from the base" (#655):
-            # an explicit optional, never a 0 income.
-            primary_income=result.opt_num('primary_income', absent=None, reason=(
-                'a swept row that never set a primary income means the base '
-                'income applies, not a $0 earner')),
-            spouse_income=result.opt_num('spouse_income', absent=None, reason=(
-                'a swept row that never set a spouse income means the base '
-                'income applies, not a $0 earner')),
+            # None in a row of the household's declared pay.
+            income_overrides=best_result.get('income_overrides'),
             # The same DP#13 placeholder optimize.py's overlay carries (#655):
             # a swept LTV level is not a declared rate.
             mortgage_rate=result.opt_num('mortgage_rate', absent=0.05, reason=(

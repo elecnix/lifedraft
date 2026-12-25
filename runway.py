@@ -62,7 +62,7 @@ uniform-monthly-burn assumption, the liquid stock lasted a fraction
 This is labelled ``interpolated=True`` and ``method="linear interpolation
 within the ruin year (uniform monthly burn)"``. The uniform-burn assumption
 is an approximation — the shock year's income is already day-count-blended
-by #674's ``_income_components_for_year``, so the true exhaustion month is
+by #674's ``member_year_income``, so the true exhaustion month is
 *within* the bracket but not necessarily at the linear point — and the
 bracket is always shown beside the point so a reader is never asked to trust
 the point alone (DP#32: an estimate must be labelled as one).
@@ -124,7 +124,7 @@ chosen one. That is reported as a POSITIVE finding, not a defect.
 ## DP status
 
 DP#3 (pure function, no state), DP#9 (composes #679's solvency fold and
-#674's dated income segments — one spelling of each rule), DP#25 (this is
+#674's dated income overrides — one spelling of each rule), DP#25 (this is
 a reporting-layer fold; it imports the INNER ``liquidation_waterfall``,
 never the simulation engine), DP#32 (absence of ``annual_living_costs``
 fails loudly via ``engaged=False`` unless a ruin was found; the months
@@ -448,18 +448,16 @@ def compute_runway(results: Sequence,
 # ── Reading the shock date off a config (issue #758) ────────────────────
 
 def shock_date_from_members(members: Sequence[Dict]) -> Optional[date]:
-    """The day the income shock begins: the earliest date of what replaces a member's pay.
+    """The day the income shock begins: the first day an override replaces someone's pay.
 
     Duck-typed over the config's ``family.members`` list (DP#25: this module does not
-    import ``SimulationConfig``). ``None`` when nothing does: the runway is then measured
-    from the start of the projection. A job that starts later counts as a shock too, which
-    is wrong (#618).
+    import ``SimulationConfig``). ``None`` without an override: the runway is then measured
+    from the start of the projection. A job that starts later adds to the pay, so it is no
+    shock (#618).
     """
     earliest: Optional[date] = None
     for m in members or []:
-        later = [i for i in m.get('incomes', [])
-                 if i['kind'] == 'employment' and i['at_snapshot'] == 'later']
-        for entry in later + m.get('income_overrides', []):
+        for entry in m.get('income_overrides', []):
             if entry.get('from') is None:
                 continue
             starts = date.fromisoformat(entry['from'])

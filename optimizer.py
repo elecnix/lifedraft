@@ -35,7 +35,7 @@ from charge_limits import (
 )
 from scenario_overlay import apply_ltv_overlay
 from loan_prepayment import check_loan_prepayments_runnable, mortgage_lump_sums
-from member_income import with_flat_pay
+from member_income import with_income_overrides
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #681: the run-path charge guard, asserted by BOTH folds (this one and
@@ -641,8 +641,10 @@ class GridOptimizer(Optimizer):
                 behaviour, rather than silently reintroducing the #735 bug
                 for callers that opt into this new dimension without
                 opting into the correctness fix along with it.
-            income_overrides: List of dicts overriding primary/spouse gross_income
-                e.g. [{'label': 'current', 'primary': 160000, 'spouse': 70000}, ...].
+            income_overrides: income scenarios, each with a label and the overrides
+                of the primary and the spouse, as in ``family.members[].income_overrides``,
+                e.g. [{'label': 'job loss', 'primary': [{'income_id': 'job', 'kind': 'ei',
+                'amount': 30000, 'from': '2027-01-01', 'to': '2027-07-01'}]}, ...].
                 REQUIRED, no silent default (DP#13/DP#32, issue #665): a
                 caller that means "base income only" must pass ``[None]``
                 explicitly. This parameter used to default to ``[None]`` via
@@ -679,8 +681,9 @@ class GridOptimizer(Optimizer):
                 "passed explicitly (DP#13/DP#32, issue #665). Pass [None] "
                 "to run the base config's income only (an explicit choice), "
                 "or a list of income scenario override dicts (e.g. "
-                "[{'label': 'current', 'primary': 160000}, "
-                "{'label': 'job loss', 'primary': 0}]). A silent "
+                "[{'label': 'job loss', 'primary': [{'income_id': 'job', "
+                "'kind': 'ei', 'amount': 30000, 'from': '2027-01-01', "
+                "'to': '2027-07-01'}]}]). A silent "
                 "`income_overrides or [None]` default here previously "
                 "discarded every income scenario a household declared "
                 "without any warning."
@@ -707,7 +710,7 @@ class GridOptimizer(Optimizer):
             # Apply income override if provided
             if income_ov is not None:
                 base_for_income = self._apply_income_override(self.base_config, income_ov)
-                income_label = income_ov.get('label', f"n{income_ov.get('primary', '?')}")
+                income_label = income_ov['label']
             else:
                 base_for_income = self.base_config
                 income_label = 'base'
@@ -829,14 +832,13 @@ class GridOptimizer(Optimizer):
         return ranked
 
     def _apply_income_override(self, config: SimulationConfig, override: Dict) -> SimulationConfig:
-        """Apply an income override to family members (DP#18).
+        """Apply an income scenario to the family members (DP#18).
 
-        override: {'primary': 220000, 'spouse': 70000, 'label': 'new-job'}
+        override: {'label': 'new job', 'primary': [{income_id, kind, amount, from, to}]}
         """
-        members = [
-            with_flat_pay(m, override[m['role']])
-            if m.get('role') in ('primary', 'spouse') and m['role'] in override else m
-            for m in deepcopy(config.family_members)]
+        members = with_income_overrides(
+            deepcopy(config.family_members),
+            {role: override[role] for role in ('primary', 'spouse') if role in override})
         return replace(config, family_members=members)
 
 # =============================================================================

@@ -12,10 +12,10 @@ A disability is declared in two places, because they are two kinds of fact:
   ``decisions.disability``: whose, at what age, for how long, and an optional
   partial return to work at a reduced salary.
 
-The adapter turns the event into the dated income segments the engine already
+The adapter turns the event into the dated income overrides the engine already
 folds (#674): no pay over the waiting period, the capped benefit until the
 event ends, the reduced salary over the partial return, then the base salary
-again. Solvency, drawdown and runway read those segments unchanged.
+again. Solvency, drawdown and runway read those overrides unchanged.
 
 All data is fabricated: round numbers, role-based ids (DP#4/DP#15).
 """
@@ -34,7 +34,7 @@ import input_contract as ic
 from contract_disability import disability_start, add_months
 from contract_errors import ContractAdaptationError
 from countries.canada.adapter import CanadaAdapter
-from member_income import _income_components_for_year
+from member_income import member_year_income
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 
@@ -130,9 +130,9 @@ class TestTheEventBecomesDatedSegments(unittest.TestCase):
         benefit = min(0.6 * _salary_in(2030), 5_000.0 * 12)
         self.assertEqual(member["income_overrides"], [
             {"kind": "other", "amount": 0.0, "from": START.isoformat(),
-             "to": BENEFIT_FROM.isoformat(), "taxable": True},
+             "to": BENEFIT_FROM.isoformat(), "taxable": True, "income_id": "p1_employment"},
             {"kind": "other", "amount": benefit, "from": BENEFIT_FROM.isoformat(),
-             "to": END.isoformat(), "taxable": True},
+             "to": END.isoformat(), "taxable": True, "income_id": "p1_employment"},
         ])
 
     def test_the_cap_binds_a_high_salary_and_not_a_low_one(self):
@@ -147,7 +147,7 @@ class TestTheEventBecomesDatedSegments(unittest.TestCase):
         member = _primary(_internal(_doc(coverage=None, event=_event())))
         self.assertEqual(member["income_overrides"], [
             {"kind": "other", "amount": 0.0, "from": START.isoformat(),
-             "to": END.isoformat(), "taxable": True}])
+             "to": END.isoformat(), "taxable": True, "income_id": "p1_employment"}])
 
     def test_a_waiting_period_longer_than_the_event_pays_nothing(self):
         member = _primary(_internal(_doc(
@@ -169,7 +169,7 @@ class TestTheEventBecomesDatedSegments(unittest.TestCase):
         self.assertEqual(last, {
             "kind": "employment", "amount": 0.5 * _salary_in(2032),
             "from": END.isoformat(), "to": date(2032, 9, 14).isoformat(),
-            "taxable": True})
+            "taxable": True, "income_id": "p1_employment"})
 
 
 class TestLoudRefusals(unittest.TestCase):
@@ -269,7 +269,10 @@ class TestSeveralPlans(unittest.TestCase):
         second_from = date(2030, 4, 13)   # start + 30 days
         first = min(0.6 * _salary_in(2030), 60_000.0)
         second = min(0.6 * 40_000.0 * (1 + GROWTH) ** 4, 12_000.0)
-        segs = _primary(_internal(doc))["income_overrides"]
+        *segs, other = _primary(_internal(doc))["income_overrides"]
+        self.assertEqual(other, {
+            "kind": "other", "amount": 0.0, "from": START.isoformat(), "to": END.isoformat(),
+            "taxable": True, "income_id": "p1_second_job"})
         self.assertEqual([(s["from"], s["to"]) for s in segs], [
             (START.isoformat(), second_from.isoformat()),
             (second_from.isoformat(), BENEFIT_FROM.isoformat()),
@@ -296,14 +299,14 @@ class TestSeveralPlans(unittest.TestCase):
                           frm="2031-01-01")
         with self.assertRaises(ContractAdaptationError) as ctx:
             _internal(doc)
-        self.assertIn("overlaps", str(ctx.exception))
+        self.assertIn("'p1_second_job' of 'p1' starts on 2031-01-01, during",
+                      str(ctx.exception))
 
 class TestTheFoldPaysTheSegments(unittest.TestCase):
 
     def test_income_in_the_start_year(self):
         member = _primary(_internal(_doc(coverage=_coverage(), event=_event())))
-        total, earned = _income_components_for_year(
-            SALARY, member["income_overrides"], 2030, GROWTH, 4)
+        total, earned = member_year_income(member, 2030, GROWTH, 4)[:2]
         days = (date(2031, 1, 1) - date(2030, 1, 1)).days
         base_days = (START - date(2030, 1, 1)).days
         benefit_days = (date(2031, 1, 1) - BENEFIT_FROM).days

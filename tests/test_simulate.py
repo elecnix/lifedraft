@@ -344,12 +344,8 @@ class TestIncomeOverrideUsed:
 
         # All overlays should use the overridden income
         for combo in combinations:
-            assert combo["overlay"].primary_income == 200000, (
-                f"Expected primary_income=200000, got {combo['overlay'].primary_income}"
-            )
-            assert combo["overlay"].spouse_income == 90000, (
-                f"Expected spouse_income=90000, got {combo['overlay'].spouse_income}"
-            )
+            paid = combo["overlay"].income_overrides
+            assert [paid[role][0]["amount"] for role in ("primary", "spouse")] == [200000, 90000]
 
 
 # ---------------------------------------------------------------------------

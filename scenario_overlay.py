@@ -22,7 +22,7 @@ key the ENGINE reads, or it evaporates silently.
 import logging
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Dict, Optional
+from typing import TYPE_CHECKING, Dict, List, Optional
 
 from charge_limits import (
     ChargeLimitExceededError,
@@ -33,7 +33,7 @@ from charge_limits import (
     refuse_refinance_over_charge,
 )
 from config_access import _dict_to_json, resolve_return_rate, set_return_rate
-from member_income import with_flat_pay
+from member_income import with_income_overrides
 from trajectory_invariants import InvariantBreachedError
 
 logger = logging.getLogger(__name__)
@@ -42,6 +42,24 @@ if TYPE_CHECKING:  # annotation-only: apply_ltv_overlay and from_overlay_diff
     # take a SimulationConfig but never import one -- they read attributes off
     # it, so there is no runtime dependency and no import cycle.
     from simulation_config import SimulationConfig
+
+def income_overrides_of(income_anchor: Dict) -> Optional[Dict[str, List[Dict]]]:
+    """An income scenario of ``discover_anchors``, as an overlay carries it. None when it
+    changes nobody's pay."""
+    by_role = {'primary': income_anchor['primary_segments'],
+               'spouse': income_anchor['spouse_segments']}
+    changed = {role: entries for role, entries in by_role.items() if entries}
+    return changed if changed else None
+
+
+def _changed_income_overrides(base: List[Dict], derived: List[Dict]
+                              ) -> Optional[Dict[str, List[Dict]]]:
+    """The income overrides ``derived`` members have and ``base`` ones don't, by role."""
+    before = {m['role']: m.get('income_overrides') for m in base}
+    changed = {m['role']: m['income_overrides'] for m in derived
+               if 'income_overrides' in m and m['income_overrides'] != before.get(m['role'])}
+    return changed if changed else None
+
 
 @dataclass
 class ScenarioOverlay:
@@ -56,8 +74,9 @@ class ScenarioOverlay:
     label: str
     cash_out: float = 0.0
     resp_cash_out: float = 0.0
-    primary_income: Optional[float] = None
-    spouse_income: Optional[float] = None
+    # Issue #618: what an income scenario pays in place of declared incomes, by role:
+    # {'primary': [{income_id, kind, amount, expenses_annual, from, to}, ...]}.
+    income_overrides: Optional[Dict[str, List[Dict]]] = None
     mortgage_rate: float = 0.05  # DP#13: round-number placeholder
     use_readvanceable: bool = False
     deduct_later: bool = False
@@ -115,7 +134,7 @@ class ScenarioOverlay:
     deposit_product: Optional[Dict] = None
 
     def __init__(self, label: str, cash_out: float = 0.0, resp_cash_out: float = 0.0,
-                 primary_income: Optional[float] = None, spouse_income: Optional[float] = None,
+                 income_overrides: Optional[Dict[str, List[Dict]]] = None,
                  mortgage_rate: float = 0.05,
                  use_readvanceable: bool = False, deduct_later: bool = False,
                  investment_return: Optional[float] = None,
@@ -133,8 +152,7 @@ class ScenarioOverlay:
         self.label = label
         self.cash_out = cash_out
         self.resp_cash_out = resp_cash_out
-        self.primary_income = primary_income
-        self.spouse_income = spouse_income
+        self.income_overrides = income_overrides
         self.mortgage_rate = mortgage_rate
         self.use_readvanceable = use_readvanceable
         self.deduct_later = deduct_later
@@ -168,10 +186,8 @@ class ScenarioOverlay:
             result['cash_out'] = self.cash_out
         if self.resp_cash_out != 0.0:
             result['resp_cash_out'] = self.resp_cash_out
-        if self.primary_income is not None:
-            result['primary_income'] = self.primary_income
-        if self.spouse_income is not None:
-            result['spouse_income'] = self.spouse_income
+        if self.income_overrides is not None:
+            result['income_overrides'] = self.income_overrides
 
         # mortgage_rate is always included (has a meaningful default)
         result['mortgage_rate'] = self.mortgage_rate
@@ -240,8 +256,7 @@ class ScenarioOverlay:
             label=data['label'],
             cash_out=data.get('cash_out', 0.0),
             resp_cash_out=data.get('resp_cash_out', 0.0),
-            primary_income=data.get("primary_income"),
-            spouse_income=data.get("spouse_income"),
+            income_overrides=data.get('income_overrides'),
             mortgage_rate=data.get('mortgage_rate', 0.05),
             use_readvanceable=data.get('use_readvanceable', False),
             deduct_later=data.get('deduct_later', False),
@@ -285,14 +300,10 @@ class ScenarioOverlay:
             if diff_key in overlays:
                 kwargs[field_name] = overlays[diff_key]['to']
 
-        # income: extract from family.members diffs
-        for key, change in overlays.items():
-            if key.startswith('family.members') and 'gross_income' in key:
-                val = change['to']
-                if '.0.' in key or key.endswith('.0.gross_income'):
-                    kwargs['primary_income'] = val
-                elif '.1.' in key or key.endswith('.1.gross_income'):
-                    kwargs['spouse_income'] = val
+        # A list is compared whole, so any change to a person gives the full member list.
+        if 'family.members' in overlays:
+            kwargs['income_overrides'] = _changed_income_overrides(
+                overlays['family.members']['from'], overlays['family.members']['to'])
 
         # cash_out: derived from mortgage_balance change
         if 'property.mortgage_balance' in overlays:
@@ -323,24 +334,8 @@ class ScenarioOverlay:
         base_asmp = base_cfg.get('assumptions', {})
         deriv_asmp = derived_cfg.get('assumptions', {})
 
-        # Income
-        base_members = base_fam.get('members', [])
-        deriv_members = deriv_fam.get('members', [])
-        for m in deriv_members:
-            if m.get('role') == 'primary':
-                base_income = next(
-                    (bm['gross_income'] for bm in base_members if bm.get('role') == 'primary'),
-                    m['gross_income']
-                )
-                if m['gross_income'] != base_income:
-                    kwargs['primary_income'] = m['gross_income']
-            elif m.get('role') == 'spouse':
-                base_income = next(
-                    (bm['gross_income'] for bm in base_members if bm.get('role') == 'spouse'),
-                    m['gross_income']
-                )
-                if m['gross_income'] != base_income:
-                    kwargs['spouse_income'] = m['gross_income']
+        kwargs['income_overrides'] = _changed_income_overrides(
+            base_fam.get('members', []), deriv_fam.get('members', []))
 
         # Mortgage rate
         if deriv_prop.get('mortgage_rate') != base_prop.get('mortgage_rate'):
@@ -450,8 +445,8 @@ def max_refinance_ltv(cfg: dict) -> float:
 def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
     """DP#18/DP#24: Apply a ScenarioOverlay to a base config dict, returning a derived config.
 
-    Per DP#18, overlays modify - they don't replace. Income fields are only
-    overridden when the overlay provides an explicit value (not None).
+    Per DP#18, overlays modify - they don't replace. A person's pay changes only on
+    the dates, and for the income, that an entry of ``income_overrides`` names (#618).
 
     The derived config is a deep copy of base_cfg with overlay fields applied.
     The overlay can be recovered via overlay.to_dict() for round-trip serialization (DP#24).
@@ -473,12 +468,9 @@ def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
     """
     cfg = deepcopy(base_cfg)
 
-    # Override income - only if overlay explicitly sets it (DP#18: null means no change)
-    # A scenario's first amount then lasts for the whole projection, whatever its dates (#618).
-    pay = {'primary': overlay.primary_income, 'spouse': overlay.spouse_income}
-    cfg['family']['members'] = [
-        m if pay.get(m['role']) is None else with_flat_pay(m, pay[m['role']])
-        for m in cfg['family']['members']]
+    if overlay.income_overrides is not None:
+        cfg['family']['members'] = with_income_overrides(
+            cfg['family']['members'], deepcopy(overlay.income_overrides))
 
     # Override mortgage rate
     cfg['property']['mortgage_rate'] = overlay.mortgage_rate

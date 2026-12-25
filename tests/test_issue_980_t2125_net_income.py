@@ -18,9 +18,9 @@ gross - expenses' fact, the SAME shape the structurally identical rental case
 uses for ``property[kind=rental].expenses_annual`` / CRA T776, DP#9, not a
 per-category block the engine merely sums). The engine derives
 net = gross - expenses_annual ONCE (:func:`member_config.self_employment_net_amount`)
-and feeds that net to all three consumers -- tax (``_income_components_for_year``
+and feeds that net to all three consumers -- tax (``member_year_income``
 total_income), RRSP room (its earned_income), and the contribution stack
-(``_self_employment_income_for_year``) -- so expenses reduce the QPP/QPIP/HSF
+(its ``self_employment``) -- so expenses reduce the QPP/QPIP/HSF
 base too, not just the tax base.
 
 DP#32 absence-safe: a self_employment segment with NO ``expenses_annual`` key
@@ -43,7 +43,7 @@ from countries.canada.provinces.quebec.quebec_credits import (
     quebec_health_services_fund_individual,
 )
 from member_config import self_employment_net_amount
-from member_income import _income_components_for_year, _self_employment_income_for_year
+from one_persons_pay import job, pay_of
 from simulation import FamilySimulation, _self_employed_contribution_stack
 from simulation_config import SimulationConfig
 
@@ -174,12 +174,10 @@ class TestNetFeedsTaxAndContributionsAndRRSPRoom(unittest.TestCase):
     NET, not the gross -- one spelling (DP#9)."""
 
     def test_tax_base_reads_net(self):
-        """``_income_components_for_year``'s ``total_income`` (the tax base)
+        """The year's ``income`` (the tax base)
         is gross - expenses for a self_employment segment."""
-        ti_no, _ = _income_components_for_year(
-            0, [_segment(GROSS)], YEAR, 0.03, 0)
-        ti_exp, _ = _income_components_for_year(
-            0, [_segment(GROSS, EXPENSES)], YEAR, 0.03, 0)
+        ti_no = pay_of(job(0), overrides=[_segment(GROSS)]).income
+        ti_exp = pay_of(job(0), overrides=[_segment(GROSS, EXPENSES)]).income
         self.assertEqual(ti_no, GROSS)
         self.assertEqual(ti_exp, NET)
         self.assertEqual(ti_no - ti_exp, EXPENSES,
@@ -187,13 +185,11 @@ class TestNetFeedsTaxAndContributionsAndRRSPRoom(unittest.TestCase):
                          "declared T2125 total.")
 
     def test_rrsp_room_base_reads_net(self):
-        """``_income_components_for_year``'s ``earned_income`` (the RRSP-room
+        """The year's ``earned`` income (the RRSP-room
         accrual base, ITA s.146(1) "earned income" = NET self-employment
         income) is gross - expenses for a self_employment segment."""
-        _, ei_no = _income_components_for_year(
-            0, [_segment(GROSS)], YEAR, 0.03, 0)
-        _, ei_exp = _income_components_for_year(
-            0, [_segment(GROSS, EXPENSES)], YEAR, 0.03, 0)
+        ei_no = pay_of(job(0), overrides=[_segment(GROSS)]).earned
+        ei_exp = pay_of(job(0), overrides=[_segment(GROSS, EXPENSES)]).earned
         self.assertEqual(ei_no, GROSS)
         self.assertEqual(ei_exp, NET)
         self.assertEqual(ei_no - ei_exp, EXPENSES,
@@ -202,13 +198,11 @@ class TestNetFeedsTaxAndContributionsAndRRSPRoom(unittest.TestCase):
                          "NET self-employment income (ITA s.146(1)).")
 
     def test_contribution_stack_base_reads_net(self):
-        """``_self_employment_income_for_year`` (the #978 contribution-stack
+        """The year's ``self_employment`` income (the #978 contribution-stack
         base) is gross - expenses -- expenses reduce the QPP/QPIP/HSF base
         too, not just the tax base."""
-        se_no = _self_employment_income_for_year(
-            0, [_segment(GROSS)], YEAR, 0.03, 0)
-        se_exp = _self_employment_income_for_year(
-            0, [_segment(GROSS, EXPENSES)], YEAR, 0.03, 0)
+        se_no = pay_of(job(0), overrides=[_segment(GROSS)]).self_employment
+        se_exp = pay_of(job(0), overrides=[_segment(GROSS, EXPENSES)]).self_employment
         self.assertEqual(se_no, GROSS)
         self.assertEqual(se_exp, NET)
         self.assertEqual(se_no - se_exp, EXPENSES)

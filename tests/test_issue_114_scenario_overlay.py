@@ -8,6 +8,8 @@ Income fields default to None (meaning "no change from base") rather than 0.0
 All test data uses round numbers per DP#13/DP#15.
 """
 
+from member_income import member_year_income
+from one_persons_pay import paid_instead
 import unittest
 
 from scenario_overlay import ScenarioOverlay, build_overlay_config
@@ -43,8 +45,7 @@ class TestScenarioOverlayNullDelta(unittest.TestCase):
     def test_income_defaults_to_none(self):
         """Per DP#18: income fields default to None, not 0.0."""
         overlay = ScenarioOverlay(label="test")
-        self.assertIsNone(overlay.primary_income)
-        self.assertIsNone(overlay.spouse_income)
+        self.assertIsNone(overlay.income_overrides)
 
     def test_none_income_preserves_base(self):
         """Per DP#18: None income means 'keep base', not 'set to zero'."""
@@ -55,39 +56,38 @@ class TestScenarioOverlayNullDelta(unittest.TestCase):
         self.assertEqual(derived['family']['members'][0]['gross_income'], 150000)
         self.assertEqual(derived['family']['members'][1]['gross_income'], 75000)
 
-    def test_explicit_income_overrides_base(self):
-        """When income is explicitly set, it overrides base."""
-        base = _base_cfg()
-        overlay = ScenarioOverlay(label="test", primary_income=180000, spouse_income=90000)
-        derived = build_overlay_config(base, overlay)
-        self.assertEqual(derived['family']['members'][0]['gross_income'], 180000)
-        self.assertEqual(derived['family']['members'][1]['gross_income'], 90000)
+    def _paid(self, **overrides):
+        """What each adult is paid in 2026, for overlays given by role."""
+        derived = build_overlay_config(_base_cfg(), ScenarioOverlay(
+            label="test", income_overrides=overrides))
+        return [member_year_income(m, 2026, 0.0, 0).income
+                for m in derived['family']['members']]
+
+    def test_an_override_replaces_the_pay(self):
+        self.assertEqual(self._paid(primary=[paid_instead(180000)],
+                                    spouse=[paid_instead(90000)]), [180000, 90000])
 
     def test_partial_income_override(self):
         """Can override just primary income while preserving spouse income."""
-        base = _base_cfg()
-        overlay = ScenarioOverlay(label="test", primary_income=200000)
-        derived = build_overlay_config(base, overlay)
-        self.assertEqual(derived['family']['members'][0]['gross_income'], 200000)
-        # Spouse income preserved from base
-        self.assertEqual(derived['family']['members'][1]['gross_income'], 75000)
+        self.assertEqual(self._paid(primary=[paid_instead(200000)]), [200000, 75000])
 
     def test_zero_income_is_explicit(self):
-        """Explicitly setting income to 0 should override (not be confused with None)."""
-        base = _base_cfg()
-        overlay = ScenarioOverlay(label="test", primary_income=0, spouse_income=0)
-        derived = build_overlay_config(base, overlay)
-        # Explicit zero overrides base
-        self.assertEqual(derived['family']['members'][0]['gross_income'], 0)
-        self.assertEqual(derived['family']['members'][1]['gross_income'], 0)
+        """An override that pays 0 isn't confused with no override."""
+        self.assertEqual(self._paid(primary=[paid_instead(0)], spouse=[paid_instead(0)]),
+                         [0, 0])
+
+    def test_an_override_for_a_role_nobody_has_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "'child_a'"):
+            self._paid(child_a=[paid_instead(1)])
 
     def test_overlay_does_not_mutate_base(self):
         """Per DP#18: overlay produces derived config without mutating base."""
         base = _base_cfg()
-        overlay = ScenarioOverlay(label="test", primary_income=180000)
+        overlay = ScenarioOverlay(
+            label="test", income_overrides={'primary': [paid_instead(180000)]})
         build_overlay_config(base, overlay)
         # Base should not be mutated
-        self.assertEqual(base['family']['members'][0]['gross_income'], 150000)
+        self.assertEqual(base, _base_cfg())
 
     def test_mortgage_rate_override_with_none_income(self):
         """Can override mortgage rate while keeping base incomes."""

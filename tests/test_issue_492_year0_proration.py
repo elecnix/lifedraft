@@ -12,7 +12,7 @@ count. One day's difference in ``from`` switched year 0 between a full-year
 salary and a prorated one.
 
 The fix keeps the ``from`` date of such an income on the member
-(``pay_by_state(...).starts``), and the fold counts that part of the base salary only on
+(the member's ``incomes``), and the fold counts that part of the base salary only on
 and after its start date. The scalar stays the annual rate, so later years,
 the tax bands and the retirement replacement target still read the annual
 figure, and nothing is prorated twice.
@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import contract_people
 import contract_schema
 import input_contract as ic
-from member_income import _income_components_for_year, pay_by_state
+from one_persons_pay import incomes_at, job, pay_of
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from countries.canada.adapter import CanadaAdapter
@@ -79,14 +79,9 @@ def _run(cfg: SimulationConfig):
     return FamilySimulation(cfg, adapter=CanadaAdapter(cfg)).run()
 
 
-def _held(amount, **dates):
-    """A job held on the snapshot date, as the loader writes it."""
-    return {"id": "job", "kind": "employment", "amount": amount, "to": None,
-            "at_snapshot": "held", **dates}
-
-
 def _starts(member):
-    return [(job["amount"], job["from"]) for job in pay_by_state(member, 2026).starts]
+    return [(amount, start) for amount, start, _ in incomes_at(member, "held")
+            if start > "2026-01-01"]
 
 
 
@@ -127,7 +122,7 @@ class TestNoDoubleProration(unittest.TestCase):
         member = _primary_member(_config(_doc("2026-03-01")))
         self.assertEqual(member["gross_income"], AMOUNT)
         self.assertEqual(_starts(member), [(AMOUNT, "2026-03-01")])
-        self.assertEqual(pay_by_state(member, 2026).replacing, [])
+        self.assertEqual(incomes_at(member, "later"), [])
 
 
 class TestIncomeThatStartedBeforeTheYearIsUnchanged(unittest.TestCase):
@@ -181,7 +176,7 @@ class TestRRSPRoomFollowsTheProratedEarnedIncome(unittest.TestCase):
         member = {"role": "primary", "birth_year": 1985, "gross_income": 50_000,
                   "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0}
         if income_starts is not None:
-            member["incomes"] = [_held(**start) for start in income_starts]
+            member["incomes"] = [job(start["amount"], start["from"]) for start in income_starts]
         cfg = SimulationConfig(
             projection_years=1, salary_growth=0.0,
             house_value=0, mortgage_balance=0, margin_available=0,
@@ -198,39 +193,28 @@ class TestRRSPRoomFollowsTheProratedEarnedIncome(unittest.TestCase):
         self.assertAlmostEqual(part, 0.18 * 50_000 * _days_from("2026-07-01") / _days_in())
 
 
-class TestIncomeComponentsWithStarts(unittest.TestCase):
+class TestOneYearWithAStart(unittest.TestCase):
     """Unit coverage of the fold's income function (DP#11)."""
 
-    def test_start_applies_only_to_days_no_segment_covers(self):
-        # A dated EI segment covers January and February; the base salary
-        # started on 2026-02-01, so it is paid from March 1 only.
-        segments = [{"kind": "ei", "amount": 12_000,
-                     "from": "2026-01-01", "to": "2026-03-01"}]
-        starts = [{"amount": 60_000, "from": "2026-02-01"}]
-        total, earned = _income_components_for_year(
-            60_000, segments, 2026, 0.0, 0, base_starts=starts)
+    def test_start_applies_only_to_days_no_override_covers(self):
+        # A dated EI override covers January and February; the job started on
+        # 2026-02-01, so it is paid from March 1 only.
+        ei = {"kind": "ei", "amount": 12_000, "from": "2026-01-01", "to": "2026-03-01"}
+        year = pay_of(job(60_000, "2026-02-01"), overrides=[ei])
         ei_days = (date(2026, 3, 1) - date(2026, 1, 1)).days
         base_days = _days_from("2026-03-01")
-        self.assertAlmostEqual(total, (12_000 * ei_days + 60_000 * base_days) / 365)
-        self.assertAlmostEqual(earned, 60_000 * base_days / 365)
+        self.assertAlmostEqual(year.income, (12_000 * ei_days + 60_000 * base_days) / 365)
+        self.assertAlmostEqual(year.earned, 60_000 * base_days / 365)
 
     def test_a_start_in_an_earlier_year_has_no_effect(self):
-        total, _ = _income_components_for_year(
-            60_000, None, 2027, 0.0, 1,
-            base_starts=[{"amount": 60_000, "from": "2026-07-01"}])
-        self.assertAlmostEqual(total, 60_000)
-
-    def test_starts_larger_than_the_base_are_refused(self):
-        with self.assertRaises(ValueError):
-            _income_components_for_year(
-                50_000, None, 2026, 0.0, 0,
-                base_starts=[{"amount": 60_000, "from": "2026-07-01"}])
+        year = pay_of(job(60_000, "2026-07-01"), year=2027, index=1)
+        self.assertAlmostEqual(year.income, 60_000)
 
 
 class TestStartDates(unittest.TestCase):
     """Unit coverage of the start dates that the fold reads."""
 
-    def test_selects_active_employment_incomes_that_started_this_year(self):
+    def test_selects_the_active_incomes_that_started_this_year(self):
         person = {"incomes": [
             {"id": "old", "kind": "employment", "amount": 90_000,
              "from": "2015-01-01", "to": None},
@@ -247,14 +231,11 @@ class TestStartDates(unittest.TestCase):
         ]}
         self.assertEqual(
             _starts({"incomes": contract_people._income_streams(person, AS_OF)}),
-            [(30_000, "2026-05-01")])
+            [(30_000, "2026-05-01"), (20_000, "2026-04-01")])
 
 
 
 # ─── The income-shock detector (#761) reads the same start dates ──────────
-
-from member_income import _income_shock_active_for_year
-
 
 def _shock_config(*, income_from, segment, time_step="yearly"):
     """A fabricated household whose 150,000 job started on ``income_from``
@@ -268,80 +249,56 @@ def _shock_config(*, income_from, segment, time_step="yearly"):
         family_members=[
             {"role": "primary", "birth_year": 1985, "gross_income": 150_000,
              "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
-             "incomes": [_held(**{"amount": 150_000, "from": income_from})],
-             "income_overrides": [segment]},
+             "incomes": [job(150_000, income_from)],
+             "income_overrides": [{"income_id": "job", **segment}]},
         ],
     )
 
 
-def _fold_income(segments, starts, year=2026, index=0):
-    return _income_components_for_year(
-        150_000, segments, year, 0.0, index, base_starts=starts)[0]
-
-
 class TestShockDetectorUsesTheStartDate(unittest.TestCase):
-    """#761 defines a shock as an override that pays LESS than the
-    no-override baseline. For an income that started this year that baseline
-    is the prorated salary the fold pays without segments, so the detector
-    must read the start date on both sides of its comparison."""
+    """#761: a shock is an override that pays LESS than what it replaces. The days before
+    a job started have no pay to replace."""
 
-    STARTS_JUL = [{"amount": 150_000, "from": "2026-07-01"}]
     EI_BEFORE_START = {"kind": "ei", "amount": 20_000,
                        "from": "2026-01-01", "to": "2026-04-01"}
 
     def test_ei_paid_before_the_job_started_is_not_a_shock(self):
-        # Without the start date the detector compared 20,000 x 90/365 +
-        # 150,000 x 275/365 with a full 150,000 and called it a shock. The
-        # fold pays 150,000 x 184/365 without the segment and more with it,
-        # so the override ADDS income: no shock.
-        self.assertGreater(_fold_income([self.EI_BEFORE_START], self.STARTS_JUL),
-                           _fold_income(None, self.STARTS_JUL))
-        self.assertFalse(_income_shock_active_for_year(
-            150_000, [self.EI_BEFORE_START], 2026, 0.0, 0,
-            base_starts=self.STARTS_JUL))
+        july = job(150_000, "2026-07-01")
+        year = pay_of(july, overrides=[self.EI_BEFORE_START])
+        self.assertGreater(year.income, pay_of(july).income)
+        self.assertFalse(year.shock)
 
     def test_ei_after_the_start_is_still_a_shock(self):
         ei_after = {"kind": "ei", "amount": 20_000,
                     "from": "2026-09-01", "to": "2027-01-01"}
-        self.assertTrue(_income_shock_active_for_year(
-            150_000, [ei_after], 2026, 0.0, 0, base_starts=self.STARTS_JUL))
+        self.assertTrue(pay_of(job(150_000, "2026-07-01"), overrides=[ei_after]).shock)
 
     def test_review_case_raise_before_the_start_is_not_a_shock(self):
-        # The case raised in review: a 100,000 job from 2026-12-01 and a
-        # 100,000 override over January-June. Without the segment the fold
-        # pays 100,000 x 31/365 (8,493); with it, 100,000 x (181 + 31)/365.
-        # The override raises the year's income, so it is not a shock.
-        starts = [{"amount": 100_000, "from": "2026-12-01"}]
+        # A 100,000 job from 2026-12-01 and a 100,000 override over January-June.
+        december = job(100_000, "2026-12-01")
         raise_ = {"kind": "employment", "amount": 100_000,
                   "from": "2026-01-01", "to": "2026-07-01"}
-        without = _income_components_for_year(
-            100_000, None, 2026, 0.0, 0, base_starts=starts)[0]
-        with_ = _income_components_for_year(
-            100_000, [raise_], 2026, 0.0, 0, base_starts=starts)[0]
-        self.assertAlmostEqual(without, 100_000 * 31 / 365)
-        self.assertAlmostEqual(with_, 100_000 * (181 + 31) / 365)
-        self.assertFalse(_income_shock_active_for_year(
-            100_000, [raise_], 2026, 0.0, 0, base_starts=starts))
+        year = pay_of(december, overrides=[raise_])
+        self.assertAlmostEqual(pay_of(december).income, 100_000 * 31 / 365)
+        self.assertAlmostEqual(year.income, 100_000 * (181 + 31) / 365)
+        self.assertFalse(year.shock)
 
-    def test_detector_agrees_with_the_fold(self):
-        # The detector and the fold must never disagree: a shock is exactly
-        # "the fold pays less with the segments than without them".
+    def test_a_shock_is_a_year_that_pays_less_with_the_override(self):
         cases = [
-            ("2026-07-01", self.EI_BEFORE_START),
+            ("2026-07-01", self.EI_BEFORE_START, False),
             ("2026-07-01", {"kind": "ei", "amount": 20_000,
-                            "from": "2026-09-01", "to": "2027-01-01"}),
+                            "from": "2026-09-01", "to": "2027-01-01"}, True),
             ("2026-03-01", {"kind": "employment", "amount": 200_000,
-                            "from": "2026-06-01", "to": None}),
+                            "from": "2026-06-01", "to": None}, False),
             ("2026-03-01", {"kind": "ei", "amount": 20_000,
-                            "from": "2026-01-01", "to": "2026-06-01"}),
+                            "from": "2026-01-01", "to": "2026-06-01"}, True),
         ]
-        for income_from, seg in cases:
-            with self.subTest(income_from=income_from, seg=seg):
-                starts = [{"amount": 150_000, "from": income_from}]
-                self.assertEqual(
-                    _income_shock_active_for_year(
-                        150_000, [seg], 2026, 0.0, 0, base_starts=starts),
-                    _fold_income([seg], starts) < _fold_income(None, starts) - 1e-6)
+        for income_from, override, shock in cases:
+            with self.subTest(income_from=income_from, override=override):
+                started = job(150_000, income_from)
+                year = pay_of(started, overrides=[override])
+                self.assertEqual(year.shock, shock)
+                self.assertEqual(year.income < pay_of(started).income, shock)
 
 
 class TestEngineThreadsStartsToTheShockDetector(unittest.TestCase):
