@@ -188,6 +188,12 @@ class RRSPListLedger:
             self._mark_claimed(entry, part, year, rate)
         return claims
 
+    def undeducted_by_owner(self) -> dict:
+        """All that each adult can still deduct, in whatever year they meant to."""
+        return {owner: sum(e['amount'] for e in self._entries
+                           if not e['deducted'] and e['role'] in roles)
+                for owner, roles in DEDUCTED_BY.items()}
+
     def scheduled(self, year: int, roles: tuple) -> float:
         """What the household fixed for ``year`` and that isn't claimed yet (#495)."""
         return sum(e['amount'] for e in self._scheduled_for(year, roles))

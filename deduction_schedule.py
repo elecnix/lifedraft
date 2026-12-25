@@ -26,7 +26,9 @@ objective over release-date constraints).
 
 The floor follows the run's strategy, exactly as the engine's own claim does.
 A deduct-later run is floored at ``SimulationConfig.deduct_later_bracket_target``
-(the strategy's declared target: income it does not want deducted below). A
+(the strategy's declared target: income it does not want deducted below), until
+the first adult's last year of pay ends the delay (#869). Only the first adult
+delays: the second adult's claims are floored as in a deduct-now run. A
 deduct-now run, or a deduct-later run with no declared target, is floored at
 the lowest taxed income, below which a deduction saves nothing. The target is
 a lever of ``decisions.contribution_strategy[]`` (null when ``deduct_later``
@@ -76,12 +78,13 @@ _SLOTS = {'primary': ('primary_rrsp', 'spousal_rrsp'), 'spouse': ('spouse_rrsp',
 
 
 def _floor(year: Dict, bracket_target: float) -> float:
-    """The income below which a deduction isn't claimed in ``year``. In retirement that's the
-    income that the engine doesn't tax, and the strategy's target no longer applies (#869)."""
+    """The income below which a deduction isn't claimed in ``year``. The strategy's target stops
+    applying in the last year of pay. In retirement it's the income that the engine doesn't tax
+    (#869)."""
     lowest = lowest_taxed_floor(year['brackets'])
     if 'not_taxed' in year:
         return max(lowest, year['not_taxed'])
-    return bracket_target if bracket_target > 0 else lowest
+    return bracket_target if bracket_target > 0 and not year.get('delay_is_over') else lowest
 
 
 def _bands(income: float, floor: float, brackets: List[Dict]) -> List[tuple]:
@@ -103,7 +106,8 @@ def best_deduction_schedule(pool: List[Dict], path: List[Dict],
     Args:
         pool: ``{'amount', 'available_from'}`` per contribution, the latter a
             0-based index into ``path`` (an opening position is 0).
-        path: per projection year, ``{'income', 'brackets'}``, and in retirement
+        path: per projection year, ``{'income', 'brackets'}``, ``'delay_is_over'`` from the
+            first adult's last year of pay on, and in retirement
             ``'not_taxed'``, the part of the income that the engine doesn't tax.
         bracket_target: income floor below which nothing is deducted; ``<= 0``
             means the lowest taxed income of each year's brackets.
@@ -189,7 +193,8 @@ def summarize_deduction_schedule(config, results,
 
     ``deduct_later`` is the run's own flag (``FamilySimulation.deduct_later``).
     It decides the floor, as it decides the engine's claim: the bracket target
-    only for a deduct-later run, the lowest taxed income otherwise.
+    only for the first adult of a deduct-later run, the lowest taxed income
+    otherwise.
 
     ``None`` when the household declared no RRSP one-off contribution and no
     claim schedule on its opening position -- absence is absence (DP#32).
@@ -215,13 +220,16 @@ def summarize_deduction_schedule(config, results,
     path_by_role = {
         role: [{'income': r.rrsp_deduction_base[role],
                 'brackets': r.rrsp_deduction_base['brackets'],
+                'delay_is_over': r.rrsp_deduction_base['delay_is_over'],
                 **({'not_taxed': r.rrsp_deduction_base['not_taxed'][role]}
                    if role in r.rrsp_deduction_base['not_taxed'] else {})}
                for r in results]
         for role in DEDUCTED_BY}
-    target = config.deduct_later_bracket_target if deduct_later else 0.0
     out: Dict[str, Dict] = {}
     for role, ledger_roles in DEDUCTED_BY.items():
+        # Only the first adult's claims wait, as in the engine.
+        target = (config.deduct_later_bracket_target
+                  if deduct_later and role == 'primary' else 0.0)
         member = config.member_by_role(role, {})
         mine = [c for c in declared if c['role'] in ledger_roles]
         opening = member.get('rrsp_undeducted_contributions')
@@ -453,7 +461,8 @@ def render_deduction_schedule(summary: Optional[Dict]) -> List[str]:
                                 for c in s['opening_declared_claims'])
                     + " (claimed exactly there; the best schedule below "
                       "covers the remaining declared contributions)")
-        floor = (f"${s['bracket_target']:,.0f} (deduct_later_bracket_target)"
+        floor = (f"${s['bracket_target']:,.0f} (deduct_later_bracket_target) "
+                 f"before the last year of pay"
                  if s['floor'] == 'deduct_later_bracket_target'
                  else "the lowest taxed income")
         lines.append(f"    floor: never deduct below {floor}")

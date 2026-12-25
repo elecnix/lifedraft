@@ -2018,6 +2018,8 @@ class YearInputs:
     mortgage_data: Dict = None
     use_readvanceable: bool = False
     deduct_later: bool = False
+    # Issue #869: the first adult's last year of pay has come, so nothing is delayed any more.
+    delay_is_over: bool = False
     # DP#13/26: Round fallback defaults. Callers should always provide actual marginal rates
     # computed from tax brackets. 0.40 is a rough national average, NOT this household's rate.
     primary_marginal_rate: float = 0.40
@@ -3015,6 +3017,8 @@ def simulate_year_pure(
         rrsp_tax_savings=(ws.rrsp_deduction_savings + ws.spouse_deduction_savings
                           + ws.rrsp_refund_on_rent + ws.rrsp_tax_saved_on_sales),
         rrsp_deduction_carried_forward=ws.rrsp_deduction_carried_forward,
+        rrsp_undeducted_by_owner=(
+            {} if ws.new_ledger is None else ws.new_ledger.undeducted_by_owner()),
         deduction_claims=ws.deduction_claims,
         deduction_advantage_vs_now=ws.deduction_advantage_vs_now,
         rrsp_deduction_base=ws.rrsp_deduction_base,

@@ -264,33 +264,31 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     if not _retired(ctx, 'primary') and _has_undeducted(ws.new_ledger, ws.year, primary_roles):
         primary_income_this_year = _deduction_base(ws, ctx, 'primary')
-        if not ctx.deduct_later:
-            p = ws.new_ledger.claim_useful_deductions(
+        if not ctx.deduct_later or ctx.delay_is_over:
+            claim = ws.new_ledger.claim_useful_deductions(
                 year=ws.year, income=primary_income_this_year,
                 brackets=brackets, roles=primary_roles)
-            rrsp_deduction_savings += p['savings']
-            deduction_claims = p['claims'] + deduction_claims
-            deducted['primary'] += p['amount']
-            carried_forward += p['carried_forward']
+            carried_forward += claim['carried_forward']
         else:
             # Issue #546: stagger the primary/spousal claim toward the bracket
             # target, valuing each year's slice at its bracket-fill marginal
-            # rate. What stays undeducted here is CHOSEN (the stagger), not a
-            # cap, so it is not reported as carried forward.
+            # rate, until the last year of pay (#869). What stays undeducted
+            # here is CHOSEN (the stagger), not a cap, so it is not reported as
+            # carried forward.
             claim = ws.new_ledger.claim_deferred_deduction(
                 year=ws.year,
                 income=primary_income_this_year,
                 brackets=brackets,
                 bracket_target=ctx.config.deduct_later_bracket_target,
             )
-            rrsp_deduction_savings += claim['savings']
-            deduction_claims = claim['claims'] + deduction_claims
-            deducted['primary'] += claim['amount']
-            if claim['amount'] > 0:
-                deduct_later_staggered_total += claim['savings']
-                if deduct_later_total_deducted == 0:
-                    deduct_later_first_claim_income = primary_income_this_year
-                deduct_later_total_deducted += claim['amount']
+        rrsp_deduction_savings += claim['savings']
+        deduction_claims = claim['claims'] + deduction_claims
+        deducted['primary'] += claim['amount']
+        if ctx.deduct_later and claim['amount'] > 0:
+            deduct_later_staggered_total += claim['savings']
+            if deduct_later_total_deducted == 0:
+                deduct_later_first_claim_income = primary_income_this_year
+            deduct_later_total_deducted += claim['amount']
 
     ws.rrsp_deduction_savings = rrsp_deduction_savings
     ws.spouse_deduction_savings = spouse_deduction_savings
@@ -314,6 +312,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
             **{role: 0.0 if _retired(ctx, role) else _deduction_base(ws, ctx, role)
                for role in ('primary', 'spouse')},
             'brackets': brackets,
+            'delay_is_over': ctx.delay_is_over,
             'not_taxed': {},
         }
 
@@ -599,7 +598,7 @@ def summarize_rrsp_deduction_carry_forward(results) -> Dict:
     Returns::
 
         {
-          'engaged':                bool,   # some year carried an excess
+          'engaged':                bool,   # some year carried an excess, or some is left
           'first_carried_year':     int | None,
           'first_carried_amount':   float,  # carried at the end of that year
           'max_carried_forward':    float,  # largest year-end carry
@@ -614,7 +613,6 @@ def summarize_rrsp_deduction_carry_forward(results) -> Dict:
     first_year = None
     first_amount = 0.0
     max_carried = 0.0
-    last = 0.0
     for r in results:
         carried = r.rrsp_deduction_carried_forward
         if carried > 0:
@@ -623,9 +621,10 @@ def summarize_rrsp_deduction_carry_forward(results) -> Dict:
                 first_year = r.year
                 first_amount = carried
             max_carried = max(max_carried, carried)
-        last = carried
+    # Issue #869: at the end, what was delayed on purpose counts too.
+    last = sum(results[-1].rrsp_undeducted_by_owner.values()) if results else 0.0
     return {
-        'engaged': engaged,
+        'engaged': engaged or last > 0.005,
         'first_carried_year': first_year,
         'first_carried_amount': first_amount,
         'max_carried_forward': max_carried,
@@ -634,18 +633,20 @@ def summarize_rrsp_deduction_carry_forward(results) -> Dict:
 
 
 def worst_rrsp_deduction_carry_forward(rows) -> Dict:
-    """Reduce ranked-scenario carry-forward summaries to the ONE the run-wide
-    caveat names: the scenario that carried the most (ties break to the
-    earliest first-carried year). An empty or all-clear row set returns the
+    """Reduce ranked-scenario carry-forward summaries to the one that the
+    run-wide caveat names: the scenario that carried the most (ties break to the
+    earliest first-carried year), with the most that any scenario still had
+    waiting at the end (#869). An empty or all-clear row set returns the
     all-clear summary (a checked result, not an absence -- DP#32)."""
     engaged = [r for r in rows if isinstance(r, dict) and r.get('engaged')]
     if not engaged:
         return {'engaged': False, 'first_carried_year': None,
                 'first_carried_amount': 0.0, 'max_carried_forward': 0.0,
                 'carried_at_horizon_end': 0.0}
-    return max(
+    most = max(
         engaged,
         key=lambda row: (row['max_carried_forward'],
                          -(row['first_carried_year']
                            if row['first_carried_year'] is not None
                            else float('inf'))))
+    return {**most, 'carried_at_horizon_end': max(r['carried_at_horizon_end'] for r in engaged)}

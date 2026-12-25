@@ -112,6 +112,8 @@ class RuleContext:
     spouse_income_pre: float = 0.0
     primary_retired: bool = False
     spouse_retired: bool = False
+    # Issue #869: the first adult's last year of pay has come, so nothing is delayed any more.
+    delay_is_over: bool = False
     # Year-0 (base) gross employment incomes per member -- the stable
     # pre-retirement standard of living the NET replacement target is sized
     # against (pre_gross/pre_net in the transition). Distinct from

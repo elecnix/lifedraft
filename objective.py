@@ -847,7 +847,7 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     members = _couple_terminal_returns(
         registered_primary=final.primary_rrsp + final.lif_balance + final.lira_balance,
         registered_spouse=final.spouse_rrsp + final.spousal_rrsp,
-        plan=plan,
+        plan=plan, undeducted=final.rrsp_undeducted_by_owner,
     )
     resp_args = {}
     if final.resp_balance > 0.0:

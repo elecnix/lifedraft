@@ -1453,27 +1453,30 @@ def _describe_rrsp_carry_forward(ctx: FidelityContext) -> List[str]:
     s = rrsp_carry_forward_summary(ctx.cfg)
     if not s.get('engaged'):
         return []
-    parts = [
-        (f"year {s['first_carried_year']}: RRSP contributions exceeded the "
-         f"deduction still useful against that year's taxable income; "
+    parts = [] if s['first_carried_year'] is None else [
+        (f"year {s['first_carried_year']}: more RRSP deductions were waiting "
+         f"than that year's taxable income could use; "
          f"${s['first_carried_amount']:,.0f} was carried forward undeducted "
          f"(not refunded that year)"),
         (f"largest year-end carry-forward: ${s['max_carried_forward']:,.0f}"),
     ]
-    if s['carried_at_horizon_end'] > 0:
+    if s['carried_at_horizon_end'] > 0.005:
         parts.append(
             f"${s['carried_at_horizon_end']:,.0f} was still undeducted at the "
-            f"end of the horizon -- the model never claimed it (it doesn't tax "
-            f"CPP, OAS or a pension yet, so nothing is deducted from them)")
+            f"end of the horizon. It comes off its owner's last return, before "
+            f"the tax on their RRSP, and what that return has no income for is lost. "
+            f"The model doesn't tax CPP, OAS or a pension yet, so nothing is "
+            f"deducted from them")
     return parts
 
 
 register(Approximation(
     id='rrsp_deduction_carried_forward',
-    summary=("An RRSP contribution exceeded the deduction that could still "
-             "reduce that year's tax, so the excess was carried forward "
-             "undeducted and is claimed in later years at a PROJECTED income "
-             "and rate -- not refunded in the contribution year"),
+    summary=("Some RRSP contributions were deducted after the year they were made, "
+             "or never, because they exceeded the deduction that could still "
+             "reduce that year's tax or the plan delayed them past the "
+             "projection's end. A later claim uses a PROJECTED income and rate "
+             "-- not refunded in the contribution year"),
     biased_figure=("rrsp_tax_savings (the RRSP refund) in the years after the "
                    "carry, and any ranking that sums it"),
     direction=Direction.UNKNOWN,

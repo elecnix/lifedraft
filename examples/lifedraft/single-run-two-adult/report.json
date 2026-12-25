@@ -2,8 +2,8 @@
   "engine_entry": "input_contract.load_and_map -> SimulationConfig.from_dict -> FamilySimulation(config, adapter=CanadaAdapter(config)).run()",
   "mode": "simulate",
   "projection": {
-    "full_report_bytes": 390877,
-    "full_report_digest": "sha256:e660e8b80d36997ebcb3955e3d9cf370fd40c20db674a56e08e2485df1058efe",
+    "full_report_bytes": 393646,
+    "full_report_digest": "sha256:598b4d529325c770b58115849702ca28ac9d9450e6800258f4dbb14346232e53",
     "function": "tools/examples.py::project_simulation",
     "series_columns": [
       "year",
