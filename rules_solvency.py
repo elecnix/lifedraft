@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Tuple
 
 from liquidation_waterfall import months_covered, reserve_target
 from rule_registry import RuleContext, YearWorkingState, rule
+from rules_leverage import credit_facility_room
 
 
 def _still_locked(ctx: 'RuleContext', kind: str) -> float:
@@ -824,8 +825,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     sale = ctx.config.principal_sale
     line_is_closed = (ctx.config.credit_facility_secured and sale is not None
                       and ctx.calendar_year >= sale['year'])
-    revolving_credit_available = 0.0 if line_is_closed else max(
-        0.0, ctx.config.credit_facility_limit - ws.new_credit_facility_balance)
+    # Until then, it lends only what the home can still secure that year (#740).
+    revolving_credit_available = 0.0 if line_is_closed else credit_facility_room(
+        ws, ctx, owed=ws.new_credit_facility_balance,
+        drawn_revolving=ws.new_heloc_balance + ws.new_sm_heloc)
     ws.solvency_credit_facility_unrepresentable = ctx.config.credit_facility_limit <= 0
 
     from liquidation_waterfall import LiquidationSource, identity_cost, run_waterfall

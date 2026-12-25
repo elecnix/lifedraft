@@ -382,12 +382,11 @@ def _value_lent_against(ctx, results, index: int, lines) -> float:
     New lending is measured against that year's value. Without any, a home that
     lost value doesn't put its old debt in breach, so the limit is the larger of
     that value and the original one. ``lines`` names the balances whose rise is
-    new lending. A secured line of credit is not one of them: the engine adds its
-    interest to it every year, whether or not anything is borrowed.
+    new lending. A secured line of credit is one of them: the interest added to it needs
+    the same room as a draw (#745, #740).
 
-    This misses two cases on a home that lost value: a loan repaid and borrowed
-    again on the same line within a year, and a secured line of credit drawn over
-    that year's limit but under the original one (#740).
+    This misses one case on a home that lost value: a loan repaid and borrowed
+    again on the same line within a year.
 
     A ``ctx`` without ``house_value_at`` describes a home whose value does
     not move."""
@@ -444,9 +443,12 @@ def check_total_secured_debt_within_charge(results, ctx):
     charge_ltv_limit = ctx.get('charge_ltv_limit', 0.80)
     tol = ctx.get('tolerance', 1.0)
     credit_facility_secured = ctx.get('credit_facility_secured', False)
+    lines = ['mortgage_balance', 'heloc_balance']
+    if credit_facility_secured:
+        lines.append('credit_facility_balance')
     violations = []
     for i, r in enumerate(results):
-        value = _value_lent_against(ctx, results, i, ('mortgage_balance', 'heloc_balance'))
+        value = _value_lent_against(ctx, results, i, lines)
         limit = value * charge_ltv_limit
         secured_cf = r.credit_facility_balance if credit_facility_secured else 0.0
         total_secured = r.mortgage_balance + r.heloc_balance + secured_cf
