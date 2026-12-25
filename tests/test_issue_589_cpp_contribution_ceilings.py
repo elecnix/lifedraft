@@ -97,7 +97,8 @@ def _qpp_charged_by_engine(gross: float, year: int) -> float:
     income_tax_provider = TaxDataProvider()
     income_tax_provider.indexation_rate = employee.inflation
     return (gap
-            - canada_employment_credit(gross, year, income_tax_provider)
+            # The credit also lowers the Quebec abatement by 16.5% of itself (#350).
+            - canada_employment_credit(gross, year, income_tax_provider) * (1 - 0.165)
             - quebec_qpip_premium(gross, is_self_employed=True, year=year)
             - quebec_health_services_fund_individual(gross, year=year))
 

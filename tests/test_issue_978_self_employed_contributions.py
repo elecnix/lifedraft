@@ -55,7 +55,7 @@ def _self_employed_stack(gross: float, province: str, year: int) -> float:
     return qpp + qpip + hsf
 
 
-def _employment_amount_advantage(gross: float, year: int) -> float:
+def _employment_amount_advantage(gross: float, year: int, province: str) -> float:
     """Issue #530: the Canada Employment Amount credit (ITA s.118(1)(1.1),
     line 31260) an EMPLOYEE gets and a self-employed earner does not.
 
@@ -65,8 +65,12 @@ def _employment_amount_advantage(gross: float, year: int) -> float:
     two earners' disposable income differ by this credit ON TOP of the #978
     contribution stack -- a real asymmetry of the tax system, not a defect.
     Reuses the engine's calculator (DP#9).
+
+    In Quebec, the credit also lowers the federal abatement by 16.5% of itself
+    (issue #350), so the employee keeps 83.5% of it.
     """
-    return canada_employment_credit(gross, year)
+    credit = canada_employment_credit(gross, year)
+    return credit * (1 - 0.165) if province == 'quebec' else credit
 
 
 def _run(province: str, kind: str) -> float:
@@ -121,7 +125,7 @@ class TestSelfEmployedContributionStack(unittest.TestCase):
         # calculators, so this is a structural equality, not a hand-typed
         # constant).
         expected_delta = (_self_employed_stack(GROSS, 'quebec', YEAR)
-                          + _employment_amount_advantage(GROSS, YEAR))
+                          + _employment_amount_advantage(GROSS, YEAR, 'quebec'))
         self.assertAlmostEqual(employee - self_employed, expected_delta, places=2,
                               msg="the disposable-income delta must equal the "
                               "QPP(both-halves) + QPIP(SE) + individual-HSF total, "
@@ -177,7 +181,7 @@ class TestSelfEmployedContributionStack(unittest.TestCase):
         self.assertAlmostEqual(
             emp - se,
             (_self_employed_stack(gross, 'quebec', YEAR)
-             + _employment_amount_advantage(gross, YEAR)),
+             + _employment_amount_advantage(gross, YEAR, 'quebec')),
             places=2)
 
     def test_non_quebec_self_employed_pays_no_stack_here(self):
@@ -194,7 +198,7 @@ class TestSelfEmployedContributionStack(unittest.TestCase):
         ont_se = _run('ontario', 'self_employment')
         ont_emp = _run('ontario', 'employment')
         self.assertAlmostEqual(
-            ont_emp - ont_se, _employment_amount_advantage(GROSS, YEAR), places=2,
+            ont_emp - ont_se, _employment_amount_advantage(GROSS, YEAR, 'ontario'), places=2,
             msg="outside Quebec #978 charges no self-employed stack (QPP-vs-CPP "
             "is a separate gap), so the delta is the CEA credit alone -- not "
             "the ~$10k Quebec stack.")
