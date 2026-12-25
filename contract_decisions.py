@@ -24,11 +24,12 @@ from __future__ import annotations
 
 import logging
 from datetime import date as _date
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError
 from contract_people import _people_by_id
-from member_config import pay_growth, self_employment_net_amount
+from member_config import pay_growth, self_employment_net_amount, snapshot_pay
+from member_income import member_year_income
 
 logger = logging.getLogger(__name__)
 
@@ -157,13 +158,15 @@ def _apply_notice_segments(
     return result
 
 
-def overtaken_raises(doc: Dict, last_year: int) -> List[Dict]:
-    """Issue #619: the raises in ``decisions.income[]`` that the ordinary pay passes.
+def overtaken_raises(doc: Dict, members: List[Dict], income_scenarios: List[Dict],
+                     last_year: int) -> List[Dict]:
+    """Issue #619: the raises of ``income_scenarios`` that the ordinary pay passes.
 
     A raise grows like the pay it replaces, so it stays ahead. One declared year by year at
     the same amount doesn't grow, and in the end pays less than no raise would have. Each
-    entry gives the first such year. A lower amount declared later is a cut that the
-    household chose, so it isn't listed.
+    entry gives the first such year, with what the projection pays for that income in it,
+    with and without the scenario. A lower amount declared later is a cut that the household
+    chose, so it isn't listed.
     """
     as_of_year, growth = int(doc["as_of"][:4]), doc["assumptions"]["salary_growth"]
 
@@ -173,32 +176,49 @@ def overtaken_raises(doc: Dict, last_year: int) -> List[Dict]:
         return amount * pay_growth(entry["kind"], entry["from"], growth, year, as_of_year)
 
     found = []
-    for person in doc["people"]:
+    for member in members:
         ages = [age for cand in doc["decisions"]["retirement_age"]
-                if cand["person"] == person["id"] for age in cand["candidate_ages"]]
-        works_until = min(last_year, int(person["birth_date"][:4]) + max(ages) - 1
-                          ) if ages else last_year
-        for inc in person.get("incomes", []):
-            for scenario in doc["decisions"]["income"]:
-                raised_to = None
-                for ov in sorted(scenario["overrides"], key=lambda o: o["from"]):
-                    if ov["income_id"] != inc["id"] or ov["kind"] not in _REEMPLOYMENT_KINDS:
-                        continue
-                    first = int(ov["from"][:4])
-                    end = last_year + 1 if ov["to"] is None else (
-                        int(ov["to"][:4]) + (ov["to"][5:] > "01-01"))
-                    if raised_to is None and rate(ov, first) > rate(inc, first):
-                        raised_to = rate(ov, first)
-                    if raised_to is None or rate(ov, first) < raised_to:
-                        continue
-                    year = next((y for y in range(first, min(end, works_until + 1))
-                                 if rate(ov, y) < rate(inc, y)), None)
-                    if year is not None:
-                        found.append({"scenario": scenario["label"], "income_id": inc["id"],
-                                      "year": year, "raise": rate(ov, year),
-                                      "ordinary": rate(inc, year)})
-                        break
+                if cand["person"] == member["id"] for age in cand["candidate_ages"]]
+        works_until = min(last_year, member["birth_year"] + max(ages) - 1) if ages else last_year
+        for inc in member.get("incomes", []):
+            alone = {"role": member["role"], "incomes": [inc], "gross_income": snapshot_pay([inc])}
+            declared = [o for o in member.get("income_overrides", [])
+                        if o["income_id"] == inc["id"]]
+
+            def pays(overrides: List[Dict], year: int) -> float:
+                paid = member_year_income({**alone, "income_overrides": overrides}, year,
+                                          growth, year - as_of_year)
+                return paid.income + paid.tax_free
+
+            for scenario in income_scenarios:
+                overrides = sorted(
+                    ({**o, "amount": o["gross_income"]} for o in scenario["members"]
+                     if o["income_id"] == inc["id"]), key=lambda o: o["from"])
+                year = next((y for raised in _raises(inc, overrides, rate)
+                             for y in range(max(as_of_year, int(raised["from"][:4])),
+                                            works_until + 1)
+                             if max(pays([raised], y), pays(overrides, y))
+                             < pays(declared, y) - 0.005), None)
+                if year is not None:
+                    found.append({"scenario": scenario["label"], "income_id": inc["id"],
+                                  "year": year, "raise": pays(overrides, year),
+                                  "ordinary": pays(declared, year)})
     return found
+
+
+def _raises(inc: Dict, overrides: List[Dict], rate: Callable) -> List[Dict]:
+    """The ``overrides`` of ``inc`` that raise its pay, and those after them that keep the
+    raise. ``rate(entry, year)`` is a yearly amount as it stands in ``year``."""
+    kept, raised_to = [], None
+    for ov in overrides:
+        first = int(ov["from"][:4])
+        if ov["kind"] not in _REEMPLOYMENT_KINDS:
+            continue
+        if raised_to is None and rate(ov, first) > rate(inc, first):
+            raised_to = rate(ov, first)
+        if raised_to is not None and rate(ov, first) >= raised_to:
+            kept.append(ov)
+    return kept
 
 
 def _apply_non_compete_to_overrides(

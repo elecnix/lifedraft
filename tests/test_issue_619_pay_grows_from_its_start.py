@@ -76,8 +76,10 @@ PLAN_LABEL = ("Current mortgage rate | Refinance to 80% LTV | Balanced | SM: Yes
               "Deduction: Immediate | Retire @ 70")
 
 
-def _example(**scenarios):
+def _example(job_dates=None, **scenarios):
     doc = json.loads((ROOT / "examples/lifedraft/single-run-two-adult/input.json").read_text())
+    if job_dates:
+        doc["people"][0]["incomes"][0].update(job_dates)
     doc["decisions"]["income"] = [
         {"id": label.lower(), "label": label, "overrides": overrides}
         for label, overrides in scenarios.items()]
@@ -124,8 +126,9 @@ def test_a_raise_declared_flat_stays_flat(compared):
     assert pays[4:19] == pytest.approx([150_000] * 15)
 
 
-def _notes(**scenarios):
-    return [line for entry in model_fidelity.to_dict(_example(**scenarios))["approximations"]
+def _notes(job_dates=None, **scenarios):
+    return [line for entry in model_fidelity.to_dict(
+                _example(job_dates, **scenarios))["approximations"]
             if entry["id"] == "raise_overtaken_by_ordinary_pay" for line in entry["findings"]]
 
 
@@ -141,3 +144,31 @@ def test_the_report_names_the_year_the_ordinary_pay_passes_a_flat_raise():
 ], ids=["raise", "layoff", "growing", "ends in time", "lower pay later"])
 def test_the_report_says_nothing_when_no_raise_falls_behind(overrides):
     assert _notes(Changed=overrides) == []
+
+
+@pytest.mark.parametrize("job_dates", [
+    {"to": "2032-01-01"}, {"to": "2039-07-01"}, {"from": "2020-01-01", "to": "2026-03-01"},
+], ids=["ends before", "ends that year", "already over"])
+def test_the_report_says_nothing_when_the_job_would_have_ended(job_dates):
+    """The salary would pass 150,000 in 2039, but the job is over by then or during that year,
+    so the scenario pays more."""
+    assert _notes(job_dates, Flat=_each_year(1.0)) == []
+
+
+def test_the_report_gives_the_pay_of_a_job_that_ends_with_its_raise():
+    """Both stop on 2039-07-01, so each pays 181 days of that year."""
+    overrides = _each_year(1.0)[:10]
+    overrides[-1]["to"] = "2039-07-01"
+    note, = _notes({"to": "2039-07-01"}, Flat=overrides)
+    ordinary = 118_000 * GROWTH ** 13
+    assert f"{150_000 * 181 / 365:,.0f} in 2039" in note
+    assert f"{ordinary * 181 / 365:,.0f} without" in note
+
+
+def test_a_household_where_one_adult_has_no_income_still_gets_the_note():
+    doc = json.loads((ROOT / "examples/lifedraft/single-run-two-adult/input.json").read_text())
+    doc["people"][1]["incomes"] = []
+    doc["decisions"]["income"] = [
+        {"id": "flat", "label": "Flat", "overrides": _each_year(1.0)}]
+    found, = input_contract.to_internal_config(doc)["assumptions"]["overtaken_raises"]
+    assert (found["income_id"], found["year"]) == ("p1_employment", 2039)

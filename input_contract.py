@@ -213,9 +213,6 @@ def to_internal_config(doc: Dict) -> Dict:
     assumptions_cfg, resp_account_settings = map_assumptions(doc, start_year)
     if stale_rooms:
         assumptions_cfg["stale_contribution_rooms"] = stale_rooms
-    overtaken = overtaken_raises(doc, start_year + projection_years - 1)
-    if overtaken:
-        assumptions_cfg["overtaken_raises"] = overtaken
     accounts_cfg.update(resp_account_settings)
 
     # Issue #823: per-account expected_return / locked_until overrides,
@@ -258,6 +255,10 @@ def to_internal_config(doc: Dict) -> Dict:
 
     retirement_out = map_retirement(doc)
     income_scenarios = map_income_scenarios(doc, primary_id, spouse_id)
+    overtaken = overtaken_raises(doc, members, income_scenarios,
+                                 start_year + projection_years - 1)
+    if overtaken:
+        assumptions_cfg["overtaken_raises"] = overtaken
     resp_action_scenarios = map_resp_action_scenarios(doc)
     strategies_cfg, declared_targets = map_contribution_strategies(doc)
     if declared_targets:
