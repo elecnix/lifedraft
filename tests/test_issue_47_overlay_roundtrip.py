@@ -71,13 +71,14 @@ class TestScenarioOverlayFromDict(unittest.TestCase):
             label="SM+", cash_out=200000, resp_cash_out=10000,
             primary_income=160000, spouse_income=70000, mortgage_rate=0.06,
             use_readvanceable=True, deduct_later=True,
-            investment_return=0.05, ltv=0.45,
+            investment_return=0.05, ltv=0.45, resp_action="collapse",
         )
         d = original.to_dict()
         restored = ScenarioOverlay.from_dict(d)
         self.assertEqual(original.label, restored.label)
         self.assertEqual(original.cash_out, restored.cash_out)
         self.assertEqual(original.resp_cash_out, restored.resp_cash_out)
+        self.assertEqual(restored.resp_action, "collapse")
         self.assertEqual(original.primary_income, restored.primary_income)
         self.assertEqual(original.spouse_income, restored.spouse_income)
         self.assertEqual(original.mortgage_rate, restored.mortgage_rate)
