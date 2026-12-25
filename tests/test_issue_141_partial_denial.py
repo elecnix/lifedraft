@@ -19,7 +19,8 @@ SOLD = {'owner': 'primary', 'amount': 20_000.0, 'sold': 50_000.0, 'account': 'no
 
 
 def window(losses, bought, *, held=(), borrowed=0.0, substitutes=False):
-    return classify_window(losses, held, {'non_reg': bought, 'borrowed': borrowed}, substitutes, 2027)
+    accounts = {'non_reg': bought, 'borrowed': borrowed}
+    return classify_window(losses, held, accounts, dict.fromkeys(accounts, 0.0), accounts, substitutes, 2027)
 
 
 def test_one_fifth_bought_back_denies_one_fifth():
@@ -126,12 +127,13 @@ def test_a_held_loss_is_compared_at_this_years_price(mode):
 @pytest.mark.parametrize('annual_return, interest', [(0.05, 0.05), (0.30, 0.10), (-0.20, 0.05)])
 def test_interest_that_is_reinvested_does_not_raise_the_price(mode, annual_return, interest):
     """The price moves by the return without the interest. The tax on the interest, 36.12%, leaves
-    the account. What is left of it buys new units, at the price of the end of the year (#140)."""
+    the account. What is left of it buys new units, at the price of the end of the year, and
+    those of the first 30 days deny a part of last year's loss (#140)."""
     held = [{'amount': 20_000.0, 'sold': 50_000.0}]
     flat = run(mode, sale=[0], held=held)[0]
     year = run(mode, sale=[0], held=held, annual_return=annual_return, interest=interest)[0]
     assert year.non_reg_acb - year.superficial_loss_denied > flat.non_reg_acb - flat.superficial_loss_denied + 5_000
-    bought, price = 412_000 * interest * (1 - 0.3612), 1 + annual_return - interest
+    bought, price = 412_000 * interest * (1 - 0.3612) * 30 / 365, 1 + annual_return - interest
     assert flat.superficial_loss_denied == pytest.approx(4_800)
     assert year.superficial_loss_denied == pytest.approx(4_800 + 20_000 * bought / (50_000 * price))
 
@@ -148,7 +150,7 @@ def test_a_loan_that_buys_investments_again_denies_a_loss(mode, annual_return, i
     without, year = run(mode, **house)[0], run(mode, **house, held=held)[0]
     borrowed = year.sm_readvanced
     assert 1_000 < borrowed < 10_000
-    ordinary = 400_000 * interest * (1 - 0.3612) / (1 + annual_return - interest) / 5
+    ordinary = 400_000 * interest * (1 - 0.3612) * 30 / 365 / (1 + annual_return - interest) / 5
     assert year.superficial_loss_denied == pytest.approx(borrowed / 5 + ordinary)
     assert year.superficial_loss_released == pytest.approx(20_000 - borrowed / 5 - ordinary)
     assert year.non_reg_acb == pytest.approx(without.non_reg_acb + ordinary)

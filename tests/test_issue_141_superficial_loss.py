@@ -50,6 +50,7 @@ HELD = {'year': 2026, **LOSS}
 
 def window(losses=(), held=(), bought=0.0, substitutes=False):
     return classify_window(losses=losses, opening_held=held, bought={'non_reg': bought},
+                           bought_evenly={'non_reg': 0.0}, still_held={'non_reg': bought},
                            substitutes_declared=substitutes, year=2027)
 
 

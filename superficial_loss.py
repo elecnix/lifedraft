@@ -48,10 +48,13 @@ a sold rental isn't counted yet (#754), nor are the distributions that the borro
 reinvests (https://github.com/elecnix/lifedraft/issues/437). Cash in the account is neither
 bought back nor sold at a loss.
 
-The law counts only the distributions reinvested within 30 days of the sale. The engine counts
-those of the whole year, and of the next, so it can deny too much. A household that sells less
-in a year than its distributions buy can have the whole loss denied. What is denied comes back
-through the cost.
+The other purchases come once, on a day that the engine doesn't know, so they count in full.
+Distributions are paid all through the year, so only 30 days' worth counts on each side of a
+sale. The engine sells at the price of the end of the year. The last 30 days of a year therefore
+count against that year's loss, and the first 30 days of the next year against the same loss, if
+it is still held. This is an average: a real quarterly payment is inside the window or it isn't.
+For a sale in the middle of the year, both sides fall in that year, and the engine denies half a
+year late.
 
 RESP money and a tax refund are invested first. When the year's bills then need a sale, they
 still count as bought, up to what the account still holds. The part of a RRIF minimum that pays
@@ -98,13 +101,17 @@ class Window(NamedTuple):
 
 
 def classify_window(losses: Sequence[Loss], opening_held: Sequence[Loss], bought: Dict[str, float],
+                    bought_evenly: Dict[str, float], still_held: Dict[str, float],
                     substitutes_declared: bool, year: int) -> Window:
     """Deny the part of each loss that the household bought back.
 
     Args:
         losses: this year's losses, in the order of the sales.
         opening_held: last year's losses that no purchase has denied yet.
-        bought: what each account bought this year and still holds.
+        bought: what each account bought at once this year.
+        bought_evenly: what each account buys in 30 days, all through the year. It counts twice:
+            the first 30 days against last year's losses, the last 30 against this year's.
+        still_held: what each account holds at the end of the year. It can't deny more.
         substitutes_declared: the household says that it buys something that isn't identical,
             so nothing is denied or held. The caller allows this year's losses at once.
         year: the calendar year, kept with a loss that is held.
@@ -122,30 +129,33 @@ def classify_window(losses: Sequence[Loss], opening_held: Sequence[Loss], bought
             raise ValueError(f"superficial_loss: {loss!r} must have a positive amount, and a sale of 0 or more")
     if any('year' not in loss for loss in opening_held):
         raise ValueError(f"superficial_loss: a held loss has no year: {list(opening_held)!r}")
-    if any(amount < 0.0 for amount in bought.values()):
-        raise ValueError(f"superficial_loss: a purchase must be 0 or more, got {bought!r}")
+    for purchases in (bought, bought_evenly, still_held):
+        if any(amount < 0.0 for amount in purchases.values()):
+            raise ValueError(f"superficial_loss: a purchase must be 0 or more, got {purchases!r}")
 
     if substitutes_declared:
         return Window({}, _by_owner(opening_held), [], {})
-    left = dict(bought)
+    at_once, holds = dict(bought), dict(still_held)
     denied: List[Loss] = []
     cost_added: Dict[str, float] = {}
 
-    def keep(loss: Loss) -> Loss:
+    def keep(loss: Loss, evenly: Dict[str, float]) -> Loss:
         """What is left of the loss once each account's purchases have denied their part."""
         amount, sold = loss['amount'], loss['sold']
-        for account in left:
-            matched = min(sold, left[account])
+        for left, account in [(left, account) for account in at_once for left in (evenly, at_once)]:
+            matched = min(sold, left[account], holds[account])
             if matched > 0.0:
                 part = amount * matched / sold
                 left[account] -= matched
+                holds[account] -= matched
                 amount, sold = amount - part, sold - matched
                 denied.append({**loss, 'amount': part})
                 cost_added[account] = cost_added.get(account, 0.0) + part
         return {**loss, 'amount': amount, 'sold': sold}
 
-    released = [keep(loss) for loss in opening_held]
-    held = [{'year': year, **keep(loss)} for loss in losses]
+    first_days, last_days = dict(bought_evenly), dict(bought_evenly)
+    released = [keep(loss, first_days) for loss in opening_held]
+    held = [{'year': year, **keep(loss, last_days)} for loss in losses]
     return Window(_by_owner(denied), _by_owner(released),
                   [loss for loss in held if loss['amount'] > 0.0], cost_added)
 

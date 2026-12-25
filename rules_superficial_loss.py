@@ -35,8 +35,8 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     - ``ws.principal_sale_proceeds_invested``: the proceeds of the home (#956 bite E);
     - ``ws.forced_withdrawal_reinvested``: what is left of a RRIF or LIF minimum (#140);
     - ``ws.invested_after_growth``: RESP money and the RRSP refund (#140);
-    - ``ws.distributions_reinvested``: distributions that bought more of the same (#140). Those of
-      the borrowed portfolio aren't counted yet (#437);
+    - ``ws.distributions_reinvested``: distributions that bought more of the same, 30 days' worth
+      before the sale and after it (#140). Those of the borrowed portfolio aren't counted yet (#437);
     - ``ws.sm_readvanced``: the readvance invested in the borrowed portfolio.
 
     Sales are made at the price of the end of the year, so a loss held since last year and a
@@ -86,15 +86,15 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # A home that sells for less than it owes takes money out of the account (#645), and that
     # isn't a purchase.
     bought = {
-        'non_reg': max(0.0, min(
-            invested * ws.new_nonreg_bal,
-            invested * (ws.non_reg_alloc * ws.non_reg_price_factor + max(0.0, ws.principal_sale_proceeds_invested)
-                        + ws.forced_withdrawal_reinvested + ws.invested_after_growth)
-            + ws.distributions_reinvested)),
-        'borrowed': min(ws.new_sm_investment, ws.sm_readvanced * ws.taxable_price_factor)}
+        'non_reg': invested * (
+            ws.non_reg_alloc * ws.non_reg_price_factor + max(0.0, ws.principal_sale_proceeds_invested)
+            + ws.forced_withdrawal_reinvested + ws.invested_after_growth),
+        'borrowed': ws.sm_readvanced * ws.taxable_price_factor}
     substitutes_declared = bool(ctx.config.superficial_loss_substitute_pairs)
     window = classify_window(
         losses=losses, opening_held=opening, bought=bought,
+        bought_evenly={'non_reg': ws.distributions_reinvested * 30 / 365, 'borrowed': 0.0},
+        still_held={'non_reg': invested * max(0.0, ws.new_nonreg_bal), 'borrowed': ws.new_sm_investment},
         substitutes_declared=substitutes_declared, year=ctx.calendar_year)
 
     def total(of, owner):
@@ -129,7 +129,8 @@ def deny_held_losses(ws: YearWorkingState, ctx: RuleContext, invested: float) ->
     held = ws.new_superficial_loss_pending
     if not held or invested <= 0:
         return
-    window = classify_window(losses=held, opening_held=[], bought={'non_reg': invested * (1 - ws.non_reg_cash_share)},
+    bought = {'non_reg': invested * (1 - ws.non_reg_cash_share)}
+    window = classify_window(losses=held, opening_held=[], bought=bought, bought_evenly={'non_reg': 0.0}, still_held=bought,
                              substitutes_declared=False, year=ctx.calendar_year)
     ws.new_superficial_loss_pending = window.held
     for owner, denied in window.denied.items():

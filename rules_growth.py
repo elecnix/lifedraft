@@ -296,10 +296,12 @@ def apply_non_reg_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Issue #141: what a unit is worth at the end of the year, for 1 at its start.
     # The value of cash doesn't change, so the investments moved more than the whole account (#140).
     invested = 1 - cash_share
+    # An empty account declares its return too. The next dollar that buys there would earn it.
+    price_rate = gross_rate if ws.new_nonreg_bal > 0 else _pot_gross_rate(ctx, 'non_reg', 1.0, cash=cash_share)
     ws.non_reg_price_factor = 1.0 if invested <= 0 else _price_factor(
         ctx, f"the {'invested part of the ' if cash_share else ''}non-registered account",
-        (pot_rate - cash_share * cash_after_tax_rate) / invested, dist_rate,
-        ctx.investment_return + (gross_rate - ctx.investment_return) / invested,
+        (pot_rate + price_rate - gross_rate - cash_share * cash_after_tax_rate) / invested, dist_rate,
+        ctx.investment_return + (price_rate - ctx.investment_return) / invested,
         None if mer_rate is None else mer_rate / invested)
     ws.taxable_price_factor = _price_factor(
         ctx, 'the borrowed portfolio', taxable_rate, dist_rate, ctx.investment_return, None)
