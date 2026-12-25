@@ -201,6 +201,13 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     inclusion = ctx.config.capital_gains_inclusion
     taxable_capital_gains = inclusion * realized_gain
 
+    # Issue #610: the loan interest lowers the income, as far as the income goes. Only
+    # what was really deducted comes back in the minimum tax, for half. Quebec allows
+    # its own amount, limited to investment income.
+    interest = min(max(0.0, ws.sm_interest_deduction), taxable_income)
+    quebec_interest = min(max(0.0, ws.qc_deductible), taxable_income)
+    taxable_income -= interest
+
     # Issue #570: an s.111(1)(a) non-capital-loss carryover is a DEDUCTION from
     # regular taxable income, not merely a preference-item add-back. Remove only
     # the loss dollars the income can actually absorb, then hand that SAME
@@ -237,15 +244,9 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         taxable_income=taxable_income,
         taxable_capital_gains=taxable_capital_gains,
         capital_gains_inclusion=inclusion,
-        # Issue #142 (a PRE-EXISTING bug fixed in passing): the year's booked
-        # s.20(1)(c) deductions (``ws.sm_interest_deduction`` -- the SM
-        # readvance line + the mortgage advance + the drawn margin + the
-        # non-reg management fee) are an s.127.52(1)(j)(ii) add-back: HALF
-        # returns to the AMT base. Omitting it understated AMTI for EVERY
-        # carrying-charge household -- an SM-interest payer's minimum tax was
-        # computed as if the deduction never happened. 0.0 for a household
-        # with no traced borrowing (the golden path) -> unchanged (DP#32).
-        carrying_charges=ws.sm_interest_deduction,
+        # Issue #142: half of the interest and management fees deducted this year
+        # returns to the minimum tax base (s.127.52(1)(j)(ii)).
+        carrying_charges=interest,
         # Issue #570: s.111(1)(a) non-capital-loss carryovers deducted this
         # year are only HALF added back to the AMT base (s.127.52(1)(i)).
         # Omitting them would compute a minimum tax as if the prior-year loss
@@ -279,11 +280,12 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     qc_room = 0.0
     if province in ('quebec', 'qc'):
         credits, gifts = _quebec_credits(ws, ctx, tax_year)
-        regular_qc = max(0.0, quebec_tax(taxable_income, tax_year, provider)
+        more_income = interest - quebec_interest
+        regular_qc = max(0.0, quebec_tax(taxable_income + more_income, tax_year, provider)
                          - credits - gifts)
         imr = compute_quebec_imr(
             regular_qc_tax=regular_qc,
-            adjusted_income=tax['adjusted_income'],
+            adjusted_income=tax['adjusted_income'] + 0.5 * more_income,
             params=QuebecIMRParameters.for_year(minimum_tax_year, provider),
             nonrefundable_credits=credits,
             gift_credits=gifts,

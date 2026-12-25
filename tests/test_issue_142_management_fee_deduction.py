@@ -341,7 +341,7 @@ def test_amt_noop_gate_includes_carrying_charges():
     ws.drawdown_taxable = 100000.0
     ws.sm_interest_deduction = 10000.0
     assert not apply_amt(ws, _ctx(config))  # no surcharge, but assessed
-    assert ws.amt_taxable_income == 100000.0
+    assert ws.amt_taxable_income == 90000.0
 
 
 def test_amt_half_add_back_raises_the_surcharge():
