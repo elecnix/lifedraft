@@ -861,6 +861,9 @@ class YearWorkingState:
     # recovery tax already booked this year.
     forced_taxable_by_owner: Dict[str, float] = field(default_factory=dict)
     sale_taxable_by_owner: Dict[str, float] = field(default_factory=dict)
+    # Issue #823: the taxable half of the gain on property sold this year, for each owner.
+    # The minimum tax counts the other half too.
+    property_gain_by_owner: Dict[str, float] = field(default_factory=dict)
     oas_taken_back_by_owner: Dict[str, float] = field(default_factory=dict)
 
     # ── emergency_reserve_growth rule (issue #688) ──

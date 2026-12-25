@@ -122,12 +122,15 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
                     + ws.solvency_realized_gain
                     + ws.heloc_servicing_realized_gain
                     + ws.loan_prepayment_realized_gain)
+    # Issue #823: the taxed half of a sold property's gain, without the exempt part of a
+    # home. The sale taxes half whatever inclusion rate is declared (#809).
+    property_gain = sum(ws.property_gain_by_owner.values())
     # Fast no-op: with no realized gain AND no minimum-tax credit carried in,
     # neither a new minimum-tax assessment nor a recovery is possible (a year
     # with no gain has AMTI == regular taxable income, so the minimum cannot
     # exceed regular tax; with no opening credit there is nothing to recover).
     # The golden household hits this every one of its 46 years (DP#32).
-    if realized_gain <= 0 and ws.sm_interest_deduction <= 0 \
+    if realized_gain <= 0 and property_gain <= 0 and ws.sm_interest_deduction <= 0 \
             and ws.federal_non_capital_loss_deducted <= 0 \
             and not ctx.amt_credit_opening and not ctx.qc_imr_credit_opening:
         return False
@@ -187,6 +190,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         + ws.heloc_servicing_taxable
         + ws.loan_prepayment_taxable
         + ws.solvency_taxable
+        + property_gain
         + ws.lif_withdrawal
         + ws.cpp_income
         + ws.oas_income
@@ -244,6 +248,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         taxable_income=taxable_income,
         taxable_capital_gains=taxable_capital_gains,
         capital_gains_inclusion=inclusion,
+        untaxed_property_gain=property_gain,
         # Issue #142: half of the interest and management fees deducted this year
         # returns to the minimum tax base (s.127.52(1)(j)(ii)).
         carrying_charges=interest,

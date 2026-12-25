@@ -259,6 +259,7 @@ def amt_adjusted_income(
     employment_deductions: float = 0,
     stock_option_deduction: float = 0,
     non_capital_loss_deducted: float = 0,
+    untaxed_property_gain: float = 0,
 ) -> float:
     """Adjusted taxable income (AMTI) — ITA s.127.52(1), 2024+ regime.
 
@@ -316,6 +317,10 @@ def amt_adjusted_income(
             added back in FULL, per (h).
         non_capital_loss_deducted: s.111(1) loss carryovers deducted — HALF added
             back, per (i).
+        untaxed_property_gain: The untaxed half of a sold property's gain (issue
+            #823) — added back in FULL, per (d). It stays apart from
+            ``taxable_capital_gains`` because a sale is taxed on half of the gain
+            whatever inclusion rate is declared.
 
     Returns:
         AMT-adjusted taxable income (AMTI).
@@ -340,6 +345,7 @@ def amt_adjusted_income(
             )
         full_gain = taxable_capital_gains / capital_gains_inclusion
         amti += full_gain - taxable_capital_gains
+    amti += untaxed_property_gain
 
     # (j)(ii) half of s.20(1)(c)-(f)/(bb) interest and carrying charges
     amti += 0.5 * carrying_charges
@@ -450,6 +456,7 @@ def total_tax_with_amt(
     employment_deductions: float = 0,
     stock_option_deduction: float = 0,
     non_capital_loss_deducted: float = 0,
+    untaxed_property_gain: float = 0,
     nonrefundable_credits: float = 0,
     params: AMTParameters = None,
     year: int = 2026,
@@ -479,6 +486,7 @@ def total_tax_with_amt(
         employment_deductions: s.8(1) deductions — half added back.
         stock_option_deduction: s.110(1)(d) deduction — added back in full.
         non_capital_loss_deducted: s.111(1) carryovers — half added back.
+        untaxed_property_gain: The untaxed half of a sold property's gain.
         params: AMT parameters (loaded for ``year`` when omitted).
         year: Tax year (used if params is None).
 
@@ -498,6 +506,7 @@ def total_tax_with_amt(
         employment_deductions=employment_deductions,
         stock_option_deduction=stock_option_deduction,
         non_capital_loss_deducted=non_capital_loss_deducted,
+        untaxed_property_gain=untaxed_property_gain,
     )
 
     # Compute AMT
