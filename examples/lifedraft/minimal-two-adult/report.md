@@ -37,14 +37,14 @@ Known approximations affecting this run's headline figures:
 | Category | Net Benefit |
 | --- | --- |
 | Fill Registered Room Yes (Readvanceable) Yes (Stagger Years) | $12,392,508 |
-| Fill Registered Room No No | $8,713,023 |
+| Fill Registered Room No No | $8,833,753 |
 
 ## Optimal Refinance Level
 
 | Readvanceable Mortgage | Staggered Deduction | No Refinance | Fill Registered Room | Maximum Refinance (80%) | Best |
 | --- | --- | --- | --- | --- | --- |
 | Yes (Readvanceable) | Yes (Stagger Years) | $0 | $12,392,508 | $0 | Fill Registered Room |
-| No | No | $0 | $8,713,023 | $0 | Fill Registered Room |
+| No | No | $0 | $8,833,753 | $0 | Fill Registered Room |
 
 ## Top 15 Scenarios
 
@@ -52,19 +52,21 @@ Known approximations affecting this run's headline figures:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | smith_deduct_later + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $12,392,508 | $14,930,146 | $15,654,803 | $724,657 |  |
 | 2 | smith_deduct_later + RRSP-meltdown (spend registered first, preserve TFSA) | 80.0% | $12,210,598 | $14,741,258 | $15,465,915 | $724,657 |  |
-| 3 | smith_deduct_later + Non-registered-first (realize taxable investments first) | 80.0% | $12,034,750 | $14,443,498 | $15,168,155 | $724,657 |  |
-| 4 | smith_deduct_later | 80.0% | $11,628,746 | $14,752,256 | $15,476,912 | $724,657 |  |
-| 5 | smith_deduct_later + TFSA-first (spend tax-free, preserve registered) | 80.0% | $11,628,746 | $14,752,256 | $15,476,912 | $724,657 |  |
-| 6 | readvance_priority | 80.0% | $11,537,601 | $14,675,448 | $15,400,105 | $724,657 |  |
+| 3 | smith_deduct_later + Non-registered-first (realize taxable investments first) | 80.0% | $12,048,849 | $14,461,846 | $15,186,503 | $724,657 |  |
+| 4 | smith_deduct_later | 80.0% | $11,734,233 | $14,857,743 | $15,582,400 | $724,657 |  |
+| 5 | smith_deduct_later + TFSA-first (spend tax-free, preserve registered) | 80.0% | $11,734,233 | $14,857,743 | $15,582,400 | $724,657 |  |
+| 6 | readvance_priority | 80.0% | $11,644,395 | $14,782,242 | $15,506,899 | $724,657 |  |
 | 7 | readvance_priority + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $11,453,916 | $13,827,645 | $14,574,208 | $746,563 |  |
 | 8 | readvance_priority + RRSP-meltdown (spend registered first, preserve TFSA) | 80.0% | $11,270,955 | $13,637,827 | $14,384,390 | $746,563 |  |
-| 9 | readvance_priority + Non-registered-first (realize taxable investments first) | 80.0% | $11,229,221 | $13,480,068 | $14,226,631 | $746,563 |  |
-| 10 | readvance_priority | 80.0% | $10,822,538 | $13,800,192 | $14,546,755 | $746,563 |  |
-| 11 | readvance_priority + TFSA-first (spend tax-free, preserve registered) | 80.0% | $10,822,538 | $13,800,192 | $14,546,755 | $746,563 |  |
-| 12 | smith_deduct_later | 80.0% | $10,817,951 | $13,756,859 | $14,503,422 | $746,563 |  |
+| 9 | readvance_priority + Non-registered-first (realize taxable investments first) | 80.0% | $11,244,117 | $13,499,452 | $14,246,015 | $746,563 |  |
+| 10 | readvance_priority | 80.0% | $10,942,438 | $13,920,092 | $14,666,655 | $746,563 |  |
+| 11 | readvance_priority + TFSA-first (spend tax-free, preserve registered) | 80.0% | $10,942,438 | $13,920,092 | $14,666,655 | $746,563 |  |
+| 12 | smith_deduct_later | 80.0% | $10,938,464 | $13,877,372 | $14,623,935 | $746,563 |  |
 | 13 | readvance_priority + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $10,576,349 | $12,914,346 | $13,639,003 | $724,657 |  |
-| 14 | readvance_priority + Non-registered-first (realize taxable investments first) | 80.0% | $10,468,660 | $12,684,806 | $13,409,463 | $724,657 |  |
+| 14 | readvance_priority + Non-registered-first (realize taxable investments first) | 80.0% | $10,484,313 | $12,705,174 | $13,429,831 | $724,657 |  |
 | 15 | readvance_priority + RRSP-meltdown (spend registered first, preserve TFSA) | 80.0% | $10,400,201 | $12,732,144 | $13,456,801 | $724,657 |  |
+
+Plan 3 counts on $3,186 of Guaranteed Income Supplement, starting in 2045, when you hold $4,112,688 of savings. The supplement depends on income, not on savings, so it can change with the rules or with the order in which you draw your accounts.
 
 ## Year-by-Year Breakdown — #1 Scenario: smith_deduct_later + Bracket-filling (draw registered up to a target bracket, then TFSA)
 
