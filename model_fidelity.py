@@ -885,10 +885,34 @@ register(Approximation(
     detail=("mortgage_rates.py, monthly_rates(): the signed rate applies for the "
             "first year of a variable mortgage, or until a fixed one is renewed. "
             "Then assumptions.rate_paths.mortgage applies, one rate per calendar "
-            "year."),
+            "year. When a scenario lowers the signed rate, a later rate that would "
+            "fall below 0% stops at 0%."),
     issue='#762',
     applies=lambda ctx: _mortgage_rate_statement(ctx) is not None,
     findings=lambda ctx: [_mortgage_rate_statement(ctx)],
+))
+
+
+def _passed_renewals(ctx: FidelityContext) -> List[str]:
+    prop = ctx.cfg.get('property') if ctx.cfg else None
+    if prop is None or 'mortgage_rate_path' not in prop:
+        return []
+    return prop['mortgage_rate_path']['renewals_passed']
+
+
+register(Approximation(
+    id='mortgage_renewal_date_passed',
+    summary=("The renewal date of your fixed mortgage is already past, so the date its "
+             "rate ends isn't known"),
+    biased_figure="mortgage interest and payments from the second year",
+    direction=Direction.UNKNOWN,
+    detail=("mortgage_rates.py, declared_path(): the rate you gave is taken as the new "
+            "contract's, and it applies for one year. Then "
+            "assumptions.rate_paths.mortgage applies. Give the new contract's "
+            "renewal_date to use its rate until then."),
+    issue='#762',
+    applies=lambda ctx: bool(_passed_renewals(ctx)),
+    findings=lambda ctx: [f'renewal date {day}' for day in _passed_renewals(ctx)],
 ))
 
 register(Approximation(

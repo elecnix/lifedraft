@@ -68,7 +68,7 @@ def _rate_tranche(tranche: Dict) -> Dict:
     return {"balance": tranche["balance"]["amount"], "rate": tranche["rate"],
             "rate_type": tranche["rate_type"],
             "renewal_date": tranche["renewal_date"],
-            "as_of": tranche["balance"]["as_of"]}
+            "deductible": bool(tranche.get("deductible"))}
 
 
 def _normalized_mortgage_facility(tranche: Dict) -> Dict:
@@ -374,14 +374,16 @@ def map_mortgage_rate_path(doc: Dict, mortgage: Optional[Dict],
                            start_year: int) -> Optional[Dict]:
     """``property.mortgage_rate_path``: what the mortgage pays, year by year.
 
-    None without a mortgage. Raises when a variable mortgage's declared list
-    starts at another rate than the signed one (issue #762).
+    None without a mortgage. Raises when the declared list is empty, or when a
+    variable mortgage's list starts at another rate than the signed one (#762).
     """
+    from datetime import date
     if mortgage is None:
         return None
     try:
         return declared_path(
-            doc["assumptions"]["rate_paths"]["mortgage"], mortgage, start_year)
+            doc["assumptions"]["rate_paths"]["mortgage"], mortgage, start_year,
+            date.fromisoformat(doc["as_of"]))
     except ContradictoryMortgagePathError as exc:
         raise ContractAdaptationError(str(exc)) from exc
 

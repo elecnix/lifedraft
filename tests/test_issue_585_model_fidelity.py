@@ -501,6 +501,8 @@ _CODE_ANCHORS = {
     # nothing charges yet.
     'mortgage_rate_path_is_a_belief': (
         'mortgage_rates.py', 'def monthly_rates('),
+    'mortgage_renewal_date_passed': (
+        'mortgage_rates.py', 'def declared_path('),
     'heloc_rate_path_not_used': (
         'contract_liabilities.py', 'def unused_line_rates('),
     # Issue #707: a runtime ruin, not a code approximation -- but it is

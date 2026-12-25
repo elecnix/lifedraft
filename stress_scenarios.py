@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 from copy import deepcopy
 
+from mortgage_rates import one_rate_for_every_year
+
 
 
 # =============================================================================
@@ -526,7 +528,8 @@ def apply_stress_overlay(cfg: Dict, stress_path: StressPath,
     }
     avg_rate = stress_path.average_rate(projection_years)
     mod_cfg['property'] = dict(cfg.get('property', {}))
-    mod_cfg['property']['mortgage_rate'] = avg_rate
+    # The stress is a belief about every year, so the declared path steps aside.
+    one_rate_for_every_year(mod_cfg['property'], avg_rate)
     return mod_cfg
 
 

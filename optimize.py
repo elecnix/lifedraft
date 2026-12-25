@@ -92,7 +92,7 @@ from decumulation import (
     summarize_drawdown_shortfall, worst_drawdown_shortfall, ranking_key,
 )
 import model_fidelity
-from mortgage_rates import renew_mortgage
+from mortgage_rates import one_rate_for_every_year, renew_mortgage
 from datetime import date as _date
 
 import os
@@ -2512,7 +2512,9 @@ ANCHOR_PRESETS = {
     },
     'refinance_fixed': {
         'mortgage_rate': 0.04,  # DP#13: round-number fallback
-        'label': 'Refinance to fixed (4%)',
+        'type': 'fixed',
+        'term_years': 5,
+        'label': 'Refinance to fixed (4%, 5 years)',
     },
 }
 
@@ -2676,7 +2678,7 @@ def apply_preset(cfg: Dict, preset_name: str) -> Dict:
         # directly is a silent no-op whenever a return_model block is present.
         set_return_rate(cfg, preset['investment_return'])
     if 'mortgage_rate' in preset and 'property' in cfg:
-        cfg['property']['mortgage_rate'] = preset['mortgage_rate']
+        one_rate_for_every_year(cfg['property'], preset['mortgage_rate'])
     if 'salary_growth' in preset and 'assumptions' in cfg:
         cfg['assumptions']['salary_growth'] = preset['salary_growth']
 

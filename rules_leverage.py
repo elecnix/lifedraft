@@ -26,6 +26,7 @@ from charge_limits import (
     charge_room_for_readvance,
     ReadvanceableWithoutPropertyError,
 )
+from mortgage_rates import deductible_rate
 from tax_data import default_tax_provider
 
 from rule_registry import RuleContext, YearWorkingState, rule
@@ -485,7 +486,12 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     exact_deductible_balance = ctx.config.deductible_mortgage_balance
     if exact_deductible_interest > 0 and ctx.config.mortgage_balance > 0:
         amort_scale = ws.opening_mortgage_balance / ctx.config.mortgage_balance
-        ws.advance_deductible_interest = exact_deductible_interest * amort_scale
+        # Issue #762: those tranches' own rate changes with the mortgage's path.
+        rate = deductible_rate(
+            ctx.config.mortgage_rate_path, ctx.config.mortgage_rate, ctx.year)
+        ws.advance_deductible_interest = amort_scale * (
+            exact_deductible_interest if rate is None
+            else exact_deductible_balance * rate)
         ws.advance_deductible_balance = exact_deductible_balance * amort_scale
     else:
         ws.advance_deductible_interest = ws.mort.get('total_interest', 0.0) * advance_proportion

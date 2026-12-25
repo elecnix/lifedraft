@@ -32,6 +32,7 @@ from charge_limits import (
     charge_limit,
     heloc_revolving_limit,
 )
+from mortgage_rates import split_path
 
 logger = logging.getLogger(__name__)
 
@@ -318,6 +319,16 @@ def _apply_tranched_structure(property_cfg: dict, structure: Dict) -> dict:
         charge, new_mortgage, new_margin, combined_max, revolving_max,
         charge_ltv_limit, heloc_ltv_limit)
 
+    path = property_cfg.get('mortgage_rate_path')
+    if path is not None and new_mortgage > 0:
+        # Issue #762: each tranche follows its own rate_type from now on.
+        property_cfg['mortgage_rate_path'] = split_path(path, [
+            {'amount': amount, 'rate': rate,
+             'rate_type': tranche.get('rate_type') if tranche else None,
+             'deductible': bool(tranche and tranche.get('deductible'))}
+            for amount, rate, tranche in (
+                (house, house_rate, house_tranche),
+                (investment, investment_rate, investment_tranche)) if amount > 0])
     property_cfg['mortgage_rate'] = blended_rate
     facility = dict(structure)
     facility['revolving_rate'] = line_rate
