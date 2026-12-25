@@ -65,6 +65,11 @@ def federal_all_years():
             bpa_phaseout_end=258482,
             bpa_minimum=14829,
             canada_employment_amount=1501,
+            # Age and pension amounts: CRA T4127, January 2026, and form TD1-WS 2026
+            age_amount=9208,
+            age_amount_threshold=46432,
+            age_amount_reduction_rate=0.15,
+            pension_income_amount=2000,
             # DP#20, DP#27: Year-versioned DTC rates and capital gains inclusion
             federal_eligible_dtc_rate=0.150198,
             federal_non_eligible_dtc_rate=0.090301,
@@ -104,6 +109,11 @@ def federal_all_years():
             bpa_phaseout_end=253414,
             bpa_minimum=14538,
             canada_employment_amount=1471,
+            # Age and pension amounts: CRA worksheet 5000-D1, 2025, lines 30100 and 31400
+            age_amount=9028,
+            age_amount_threshold=45522,
+            age_amount_reduction_rate=0.15,
+            pension_income_amount=2000,
             federal_eligible_dtc_rate=0.150198,
             federal_non_eligible_dtc_rate=0.090301,
             federal_eligible_gross_up=0.38,
@@ -146,6 +156,11 @@ def federal_all_years():
             bpa_phaseout_end=246752,
             bpa_minimum=14156,
             canada_employment_amount=1433,  # CRA 2024: $1,433 (T4127 Table 8.2)
+            # Age and pension amounts: CRA worksheet 5000-D1, 2024, lines 30100 and 31400
+            age_amount=8790,
+            age_amount_threshold=44325,
+            age_amount_reduction_rate=0.15,
+            pension_income_amount=2000,
             federal_eligible_dtc_rate=0.150198,
             federal_non_eligible_dtc_rate=0.090301,
             federal_eligible_gross_up=0.38,
@@ -188,6 +203,11 @@ def federal_all_years():
             bpa_phaseout_end=235675,
             bpa_minimum=13520,  # CRA 2023 Federal Worksheet Line 30000
             canada_employment_amount=1368,  # CRA 2023: $1,368 (T4127 Table 8.2)
+            # Age and pension amounts: CRA worksheet 5000-D1, 2023, lines 30100 and 31400
+            age_amount=8396,
+            age_amount_threshold=42335,
+            age_amount_reduction_rate=0.15,
+            pension_income_amount=2000,
             federal_eligible_dtc_rate=0.150198,
             federal_non_eligible_dtc_rate=0.090301,
             federal_eligible_gross_up=0.38,

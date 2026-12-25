@@ -21,7 +21,7 @@ References:
 
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Dict, Optional, Sequence, Tuple
 
 from tax_data import TaxDataProvider, TaxYearData
 
@@ -486,20 +486,38 @@ def quebec_age_amount_credit(
 
     Source: https://www.revenuquebec.ca/en/citizens/tax-credits/age-amount-amount-for-a-person-living-alone-and-amount-for-retirement-income/
     """
+    return quebec_family_age_credit(
+        family_income, [(age, lives_alone, retirement_income)], year, provider)
+
+
+# Schedule B multiplies eligible retirement income by 1.25, up to the maximum amount
+# (TP-1.D.B 2025-12, retirement income worksheet, line 9; TP-1015.3 for 2026).
+QC_RETIREMENT_INCOME_FACTOR = 1.25
+
+
+def quebec_family_age_credit(
+    family_income: float,
+    people: Sequence[Tuple[int, bool, float]],
+    year: int = 2026,
+    provider: Optional[TaxDataProvider] = None,
+) -> float:
+    """Line 361 for a household: each person's ``(age, lives_alone, retirement_income)``
+    amounts are added together, then reduced ONCE on family income (Schedule B, lines 20
+    to 32). The couple may share the result as they like (lines 33 and 34).
+
+    Returns the credit, already converted at the Quebec rate. DP#3: pure.
+    """
     data = _get_quebec_data(year, provider)
     amount = 0.0
-    if age >= 65:
-        amount += data.qc_age_amount
-    if lives_alone:
-        amount += data.qc_living_alone_amount
-    if retirement_income > 0:
-        amount += min(data.qc_retirement_income_amount, retirement_income)
-    if amount <= 0:
-        return 0.0
-    income = max(0.0, family_income)
-    if income > data.qc_age_credit_reduction_threshold:
-        amount -= data.qc_age_credit_reduction_rate * (income - data.qc_age_credit_reduction_threshold)
-        amount = max(0.0, amount)
+    for age, lives_alone, retirement_income in people:
+        if age >= 65:
+            amount += data.qc_age_amount
+        if lives_alone:
+            amount += data.qc_living_alone_amount
+        amount += min(data.qc_retirement_income_amount,
+                      QC_RETIREMENT_INCOME_FACTOR * max(0.0, retirement_income))
+    over = max(0.0, family_income - data.qc_age_credit_reduction_threshold)
+    amount = max(0.0, amount - data.qc_age_credit_reduction_rate * over)
     return amount * data.qc_non_refundable_credit_rate
 
 
