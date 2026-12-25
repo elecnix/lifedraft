@@ -3193,9 +3193,9 @@ def simulate_year_pure(
         # so the yearly check finds a sale that the rule forgets.
         realized_capital_loss=sum(max(0.0, -gain) for gain in (
             ws.drawdown_realized_capital_loss,
-            ws.sm_unwind_realized_gain,
+            -ws.sm_unwind_realized_loss,
             ws.solvency_realized_gain,
-            ws.heloc_servicing_realized_gain,
+            -ws.heloc_servicing_realized_loss,
             ws.loan_prepayment_realized_gain)),
         capital_loss_allowed=sum(ws.capital_loss_allowed.values()),
         # Issue #137: surface the year-0 deployment-lag carry cost (computed

@@ -277,11 +277,11 @@ def _sell_non_reg_for(ws: YearWorkingState, ctx: RuleContext, pre: Dict[str, Any
     ws.new_nonreg_acb = acb - acb * sold
     ws.loan_prepayment_tax += sale.tax
     # Signed: a loss reaches the carry-forward pool, and is never taxable income.
-    ws.loan_prepayment_realized_gain += sale.gross_sold - acb * sold
+    ws.loan_prepayment_realized_gain += sale.realized_gain - sale.realized_loss
     taxable = sale.realized_gain * inclusion
     ws.loan_prepayment_taxable += taxable
     record_sale_gain(ws, 'primary', taxable)
-    record_sale_loss(ws, 'primary', acb * sold - sale.gross_sold)
+    record_sale_loss(ws, 'primary', sale.realized_loss)
     record_oas_paid_by_sale(ws, {'primary': sale.oas_given_back})
 
 

@@ -594,7 +594,8 @@ class SmUnwindResult:
     oas_given_back: float = 0.0      # the OAS that the gain takes back (#787)
     heloc_repaid: float = 0.0        # SM HELOC principal repaid from the proceeds
     net_delivered: float = 0.0       # what is left of the proceeds (to spending)
-    realized_gain: float = 0.0       # pre-inclusion realized gain (proceeds - ACB)
+    realized_gain: float = 0.0       # pre-inclusion realized gain (proceeds - ACB), or 0
+    realized_loss: float = 0.0       # what the sold part lost, or 0. The caller records it (#110)
 
 
 def price_sm_unwind(net_need: float, sm_fmv: float, sm_acb: float, sm_heloc: float,
@@ -608,10 +609,14 @@ def price_sm_unwind(net_need: float, sm_fmv: float, sm_acb: float, sm_heloc: flo
     is ``owner``'s, on top of ``incomes``. When the need can't be reached, everything is sold
     and ``net_delivered`` is what remains, down to 0.
 
-    ``gross_sold = tax + oas_given_back + heloc_repaid + net_delivered``."""
+    ``gross_sold = tax + oas_given_back + heloc_repaid + net_delivered``.
+
+    A loss lowers no tax here: it can only lower the tax on a gain. It is returned apart from
+    the gain, for the caller to record (#110)."""
     if net_need <= 0.0 or sm_fmv <= 0.0:
         return SmUnwindResult()
-    gain_frac = max(0.0, (sm_fmv - sm_acb) / sm_fmv)
+    signed = (sm_fmv - sm_acb) / sm_fmv
+    gain_frac, loss_frac = max(0.0, signed), max(0.0, -signed)
     loan_frac = sm_heloc / sm_fmv
 
     def costs(sold):
@@ -643,4 +648,5 @@ def price_sm_unwind(net_need: float, sm_fmv: float, sm_acb: float, sm_heloc: flo
         heloc_repaid=heloc_repaid,
         net_delivered=max(0.0, net),
         realized_gain=realized_gain,
+        realized_loss=gross * loss_frac,
     )

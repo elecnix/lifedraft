@@ -31,7 +31,8 @@ from tax_data import default_tax_provider
 
 from rule_registry import RuleContext, YearWorkingState, rule
 from rules_drawdown import income_before_the_withdrawal, income_so_far
-from rules_retirement_income import record_oas_paid_by_sale, record_sale_gain, tax_of_the_year
+from rules_retirement_income import (
+    record_oas_paid_by_sale, record_sale_gain, record_sale_loss, tax_of_the_year)
 
 logger = logging.getLogger(__name__)
 
@@ -831,6 +832,8 @@ def apply_heloc_interest_servicing(ws: YearWorkingState, ctx: RuleContext) -> bo
             inclusion_rate=ctx.config.capital_gains_inclusion)
         record_sale_gain(ws, 'primary',
                          unwind.realized_gain * ctx.config.capital_gains_inclusion)
+        record_sale_loss(ws, 'primary', unwind.realized_loss)
+        ws.heloc_servicing_realized_loss += unwind.realized_loss
         record_oas_paid_by_sale(ws, {'primary': unwind.oas_given_back})
         f = (unwind.gross_sold / fmv_before if fmv_before > 0 else 0.0)
         new_fmv = max(0.0, fmv_before - unwind.gross_sold)
@@ -1021,6 +1024,8 @@ def apply_sm_unwind(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.drawdown_taxable += taxable
     # Issue #691: an emergency sale later this year is taxed on top of it.
     record_sale_gain(ws, 'primary', taxable)
+    record_sale_loss(ws, 'primary', unwind.realized_loss)
+    ws.sm_unwind_realized_loss = unwind.realized_loss
     ws.drawdown_realized_capital_gain += unwind.realized_gain
     ws.sm_unwind_proceeds = unwind.gross_sold
     ws.sm_unwind_tax = unwind.tax

@@ -29,9 +29,7 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """Issue #141: deny a superficial loss; defer it into repurchase ACB.
 
     The year's realized LOSS is ``ws.sale_losses``: what each sale of securities below cost
-    recorded, with its owner. The planned withdrawal, the emergency sale and the sale that
-    repays a loan early record theirs. The sale of the borrowed portfolio floors its loss at
-    zero for now (#110).
+    recorded, with its owner.
 
     Each loss is subject to the window. The REPURCHASE
     side of the window is the household's re-acquisition of securities in

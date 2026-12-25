@@ -577,6 +577,7 @@ class YearWorkingState:
     sm_unwind_heloc_repaid: float = 0.0
     sm_unwind_net_delivered: float = 0.0
     sm_unwind_realized_gain: float = 0.0
+    sm_unwind_realized_loss: float = 0.0  # Issue #110: apart from the gain, 0 or more.
     readvance_interest: float = 0.0
     readvance_tax_savings: float = 0.0
     deductible_proportion: float = 0.0
@@ -696,6 +697,7 @@ class YearWorkingState:
     # (incl. the golden household, which has no SM sleeve and never draws its
     # HELOC) -- inert, byte-identical (DP#32).
     heloc_servicing_realized_gain: float = 0.0
+    heloc_servicing_realized_loss: float = 0.0  # Issue #110: both accounts, 0 or more.
     heloc_servicing_tax: float = 0.0
     heloc_servicing_taxable: float = 0.0
 

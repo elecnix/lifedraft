@@ -189,8 +189,9 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  304: #140 added drawdown_realized_capital_loss, the loss of a planned withdrawal.
     #  306: #140 added sale_losses, each sale's loss with its owner, and
     #      superficial_loss_by_owner.
-    assert total_fields == 306, (
-        f"expected 306 ws fields, got {total_fields} -- the scanner missed "
+    #  308: #110 added sm_unwind_realized_loss and heloc_servicing_realized_loss.
+    assert total_fields == 308, (
+        f"expected 308 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
