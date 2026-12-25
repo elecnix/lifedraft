@@ -35,8 +35,24 @@ class OntarioTaxData:
 
     PROVINCE = "ontario"
     ABATEMENT = 0.0  # No abatement for Ontario
-    BASIC_PERSONAL_AMOUNT_2026 = 11865
-    BASIC_PERSONAL_AMOUNT_2025 = 11863
+    # Basic personal amount and brackets (issue #788):
+    #   2026: CRA guide T4127, January 2026, "ON" rows
+    #   https://www.canada.ca/content/dam/cra-arc/formspubs/pub/t4127-jan/t4127-01-26e.pdf
+    #   2025: form ON428, Part A and line 58040
+    #   https://www.canada.ca/content/dam/cra-arc/formspubs/pbg/5006-c/5006-c-25e.pdf
+    BASIC_PERSONAL_AMOUNT_2026 = 12989
+    BASIC_PERSONAL_AMOUNT_2025 = 12747
+
+    # Ontario doesn't index its top two bracket limits: the documents above give
+    # the same two figures for 2025 and 2026.
+    FIXED_BRACKET_LIMITS = (150000, 220000)
+
+    # Dividend tax credit, on the taxable (grossed-up) dividend: Worksheet ON428,
+    # line 61520. The 2026 worksheet isn't published yet, so 2026 repeats the
+    # 2025 rates (checked 2026-12-25).
+    # https://www.canada.ca/content/dam/cra-arc/formspubs/pbg/5006-d/5006-d-25e.pdf
+    ELIGIBLE_DTC_RATE = 0.10
+    NON_ELIGIBLE_DTC_RATE = 0.029863
 
     # ── Ontario Health Premium tiers (DP#8: structure as data) ──
     # Tuple = (lower_taxable_income, base_premium, marginal_rate, max_premium).
@@ -47,8 +63,8 @@ class OntarioTaxData:
         (20000.0, 0.0, 0.06, 300.0),     # >$20,000–$36,000: 6% of income over $20k, max $300
         (36000.0, 300.0, 0.06, 450.0),   # >$36,000–$48,000: $300 + 6% over $36k, max $450
         (48000.0, 450.0, 0.25, 600.0),     # >$48,000–$72,000: $450 + 25% over $48k, max $600
-        (72000.0, 600.0, 0.25, 750.0),     # >$72,000–$200,600: $600 + 25% over $72k, max $750
-        (200600.0, 750.0, 0.25, 900.0),    # >$200,600: $750 + 25% over $200,600, max $900
+        (72000.0, 600.0, 0.25, 750.0),     # >$72,000–$200,000: $600 + 25% over $72k, max $750
+        (200000.0, 750.0, 0.25, 900.0),    # >$200,000: $750 + 25% over $200k, max $900
     ]
 
     @classmethod
@@ -61,13 +77,14 @@ class OntarioTaxData:
         return TaxYearData(
             year=2026, country="canada", province="ontario",
             provincial_brackets=[
-                TaxBracket(0, 51446, 0.0505, "5.05%"),
-                TaxBracket(51446, 102894, 0.0915, "9.15%"),
-                TaxBracket(102894, 150000, 0.1116, "11.16%"),
+                TaxBracket(0, 53891, 0.0505, "5.05%"),
+                TaxBracket(53891, 107785, 0.0915, "9.15%"),
+                TaxBracket(107785, 150000, 0.1116, "11.16%"),
                 TaxBracket(150000, 220000, 0.1216, "12.16%"),
                 TaxBracket(220000, 0, 0.1316, "13.16%"),
             ],
             provincial_abatement=cls.ABATEMENT,
+            provincial_fixed_limits=cls.FIXED_BRACKET_LIMITS,
             basic_personal_amount=cls.BASIC_PERSONAL_AMOUNT_2026,
             # DP#20: Year-parameterized CPP/OAS data (federal amounts, same for all provinces)
             cpp_max_pensionable=74600,
@@ -81,8 +98,8 @@ class OntarioTaxData:
             oas_annual_max=8908,
             oas_clawback_threshold=95323,
             # DP#20: Year-versioned provincial DTC rates
-            provincial_eligible_dtc_rate=0.1008,     # 10.08% ON DTC on grossed-up eligible
-            provincial_non_eligible_dtc_rate=0.0455,  # 4.55% ON DTC on grossed-up non-eligible
+            provincial_eligible_dtc_rate=cls.ELIGIBLE_DTC_RATE,
+            provincial_non_eligible_dtc_rate=cls.NON_ELIGIBLE_DTC_RATE,
             # ── Ontario surtax (2026) ──
             # Source: https://www.taxtips.ca/taxrates/on.htm
             on_surtax_threshold_1=5818,
@@ -112,13 +129,14 @@ class OntarioTaxData:
         return TaxYearData(
             year=2025, country="canada", province="ontario",
             provincial_brackets=[
-                TaxBracket(0, 51346, 0.0505, "5.05%"),
-                TaxBracket(51346, 102694, 0.0915, "9.15%"),
-                TaxBracket(102694, 150000, 0.1116, "11.16%"),
+                TaxBracket(0, 52886, 0.0505, "5.05%"),
+                TaxBracket(52886, 105775, 0.0915, "9.15%"),
+                TaxBracket(105775, 150000, 0.1116, "11.16%"),
                 TaxBracket(150000, 220000, 0.1216, "12.16%"),
                 TaxBracket(220000, 0, 0.1316, "13.16%"),
             ],
             provincial_abatement=cls.ABATEMENT,
+            provincial_fixed_limits=cls.FIXED_BRACKET_LIMITS,
             basic_personal_amount=cls.BASIC_PERSONAL_AMOUNT_2025,
             # https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
             cpp_max_pensionable=71300,   # YMPE 2025
@@ -129,8 +147,8 @@ class OntarioTaxData:
             qpp_rate=0.0,  # Ontario doesn't use QPP (DP#52)
             oas_annual_max=8381,
             oas_clawback_threshold=90997,
-            provincial_eligible_dtc_rate=0.1008,
-            provincial_non_eligible_dtc_rate=0.0455,
+            provincial_eligible_dtc_rate=cls.ELIGIBLE_DTC_RATE,
+            provincial_non_eligible_dtc_rate=cls.NON_ELIGIBLE_DTC_RATE,
             # ── Ontario surtax (2025) ──
             # Source: https://www.taxtips.ca/taxrates/on.htm
             on_surtax_threshold_1=5710,

@@ -186,7 +186,7 @@ RRSP dollar limits, TFSA limits, YMPE, YAMPE (updated annually by CRA):
 - **Federal basic personal amount**: https://www.canada.ca/en/revenue-agency/services/tax/individuals/frequently-asked-questions-individuals/canadian-income-tax-rates-individuals-tax-years.html
 - **Quebec basic personal amount**: https://www.revenuquebec.ca/en/individuals/income-tax-rates/
 - **Ontario basic personal amount**: https://www.canada.ca/en/revenue-agency/services/tax/individuals/frequently-asked-questions-individuals/canadian-income-tax-rates-individuals-tax-years.html
-- **Key data (2026)**: Federal $16,129; Quebec $18,952; Ontario $11,865
+- **Key data (2026)**: Federal $16,452; Quebec $18,952; Ontario $12,989
 - **Used by**: tax_data.py (basic_personal_amount), countries/canada/provinces/quebec/tax_data.py, countries/canada/provinces/ontario/ontario.py
 
 ## Provincial Dividend Tax Credit Rates

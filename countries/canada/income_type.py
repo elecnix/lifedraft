@@ -164,7 +164,7 @@ def _provincial_dtc_fallback(province: str) -> Dict[str, float]:
     """Fallback provincial DTC rates when year-versioned data is unavailable."""
     rates = {
         'quebec': {'eligible_dtc_rate': 0.11510, 'non_eligible_dtc_rate': 0.05575},
-        'ontario': {'eligible_dtc_rate': 0.1008, 'non_eligible_dtc_rate': 0.0455},
+        'ontario': {'eligible_dtc_rate': 0.10, 'non_eligible_dtc_rate': 0.029863},
         'alberta': {'eligible_dtc_rate': 0.10, 'non_eligible_dtc_rate': 0.0367},
         'bc': {'eligible_dtc_rate': 0.12, 'non_eligible_dtc_rate': 0.0606},
     }
