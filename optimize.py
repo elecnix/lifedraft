@@ -909,7 +909,10 @@ def _print_estate_ranking(results_sorted: List[Dict], results: List[Dict]) -> No
     print(f"  This ranks the SAME strategies by max_after_tax_estate: the ITA s.70(5)/s.146(8.8) deemed")
     print(f"  disposition applied to the terminal balance sheet, given those elections.")
 
-    estate_sorted = sorted(results, key=lambda r: r.get('after_tax_estate', 0), reverse=True)
+    # Issue #822: what a plan fails to pay decides first here too, so the two tables
+    # only disagree when the two objectives do.
+    estate_sorted = sorted(
+        results, key=lambda r: ranking_key(r, r.get('after_tax_estate', 0)), reverse=True)
     print(f"\n  {'#':<3} {'Strategy':<55} {'Net benefit':>13} {'After-tax estate':>18}")
     print(f"  {'-' * 95}")
     for i, r in enumerate(estate_sorted):

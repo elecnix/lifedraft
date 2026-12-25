@@ -24,7 +24,7 @@ class RankedRow:
 
     ``exhausted`` is not the solvency verdict: a plan that funds its retirement
     spending and leaves another obligation unpaid is ``ruined`` on its
-    ``result``, and ranks below every plan that pays (#822)."""
+    ``result``, and from one cent on it ranks below every plan that pays (#822)."""
     rank: int
     score: float
     exhausted: bool
