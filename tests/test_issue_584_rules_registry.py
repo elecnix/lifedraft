@@ -106,6 +106,7 @@ EXPECTED_RULE_NAMES = frozenset({
     'superficial_loss',            # issue #141: ITA s.53(1)(c) deny a loss whose household repurchase lands in the annualized window + defer the denial into the repurchased pot's ACB under s.53(1)(f)
     'quebec_retired_interest',     # issue #834: interest that lowered a retired borrower's Quebec tax no longer waits
     'quebec_gains_limit',          # issue #834: Quebec's limit on investment expenses counts the year's taxable gains, so waiting interest is deducted in a sale year
+    'quebec_minimum_tax_expenses', # issue #834: Quebec's minimum tax deducts half of the expenses and keeps a balance of its own
     'capital_loss',                # issue #140: settle the year's signed net capital position against the capital-loss carry-forward pool (same-year offset + carry-forward; never against ordinary income)
     'amt',                         # issue #710: year-end Alternative Minimum Tax assessment (max(regular, AMT)) over the year's realized capital gains
 })
@@ -257,6 +258,7 @@ EXPECTED_RULE_ORDER = (
     'capital_loss',
     'quebec_retired_interest',
     'quebec_gains_limit',
+    'quebec_minimum_tax_expenses',
     # issue #710: the AMT assessment runs DEAD LAST -- it is a year-end
     # assessment over ALL of the year's realized income, so it must run after
     # solvency has crystallized every forced-liquidation gain (the AMT base).

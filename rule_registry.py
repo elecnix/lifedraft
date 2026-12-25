@@ -351,6 +351,8 @@ class YearWorkingState:
     # Issue #796: the part of it that comes from private loans, by adult. The
     # primary's is included in the amount above; the spouse has no other kind.
     opening_qc_loan_carry_forward: dict = field(default_factory=dict)
+    # Issue #834: by adult, the investment expenses that wait for Quebec's minimum tax.
+    opening_qc_minimum_tax_carry: dict = field(default_factory=dict)
     # Issue #570: dated FEDERAL non-capital losses carried into the year
     # ({'year', 'amount'} entries, ITA s.111(1)(a)). [] for a household whose
     # deductions always fit inside its income. The ledger is forward-only;
@@ -601,6 +603,12 @@ class YearWorkingState:
     # Issue #834: the interest above Quebec's limit that lowered Quebec's tax all the same,
     # written by quebec_retired_interest.
     qc_interest_above_limit: float = 0.0
+    # Issue #834: each adult's investment income of the year for Quebec's minimum tax,
+    # without the sales, written by sm_interest. Then what Quebec's minimum tax deducts of their investment expenses, and
+    # its own balance of what it couldn't deduct yet, written by quebec_minimum_tax_expenses.
+    qc_minimum_tax_income_by_owner: dict = field(default_factory=dict)
+    qc_minimum_tax_expenses: dict = field(default_factory=dict)
+    new_qc_minimum_tax_carry: dict = field(default_factory=dict)
     # Issue #834: Quebec tax saved by the interest that the year's taxable gains let the
     # adults deduct, written by quebec_gains_limit.
     qc_gains_limit_tax_saved: float = 0.0
@@ -1259,6 +1267,7 @@ class YearWorkingState:
         ws.opening_qc_carry_forward = canada.get('qc_carry_forward', 0)
         ws.opening_qc_loan_carry_forward = dict(
             canada.get('qc_loan_carry_forward', {}))
+        ws.opening_qc_minimum_tax_carry = dict(canada.get('qc_minimum_tax_carry', {}))
         # Issue #570: the dated federal non-capital-loss ledger (forward-only).
         ws.opening_federal_non_capital_losses = list(
             canada.get('federal_non_capital_losses', []))

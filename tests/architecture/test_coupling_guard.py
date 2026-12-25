@@ -190,8 +190,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  313: #834 added interest_taken_off_pension, interest_taken_off_rent,
     #       emergency_taxable_by_owner and qc_interest_above_limit.
     #  314: #834 added qc_gains_limit_tax_saved, written by quebec_gains_limit.
-    assert total_fields == 314, (
-        f"expected 314 ws fields, got {total_fields} -- the scanner missed "
+    #  318: #834 added qc_minimum_tax_income_by_owner, qc_minimum_tax_expenses, and
+    #       opening_ and new_qc_minimum_tax_carry.
+    assert total_fields == 318, (
+        f"expected 318 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -285,8 +287,9 @@ def test_seam_inventory(inventory: _Inventory):
     #      rrif_minimum and sm_unwind.
     # 91: #834 added quebec_gains_limit. It adds up what each rule that taxes an income
     #      charged, so that no more is refunded, and amt reads what it allowed.
-    assert len(seam_pairs) == 91, (
-        f"expected 91 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    # 97: #834 added quebec_minimum_tax_expenses, which reads what the regular tax allowed.
+    assert len(seam_pairs) == 97, (
+        f"expected 97 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

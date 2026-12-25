@@ -379,6 +379,16 @@ RULE_ORDER: tuple = (
     # every withdrawal and sale, and the next rule releases what still waits.
     'quebec_retired_interest',
     'quebec_gains_limit',
+    # Issue #834: what Quebec's minimum tax deducts of the same expenses. It needs what
+    # the regular tax allowed, and 'amt' reads the result.
+    'quebec_minimum_tax_expenses',
+    # issue #710/#747: the Alternative Minimum Tax is a YEAR-END assessment over
+    # all of the year's realized income, so it runs DEAD LAST -- after solvency
+    # has run every forced liquidation (each of which can realize a capital gain
+    # the AMT base reads). It compares the minimum amount (net of 50% of credits,
+    # #747) against regular tax, books the surcharge (max(regular, AMT) -
+    # regular), recovers any carried minimum-tax credit (ITA s.120.2), and books
+    # Quebec's separate IMR for QC residents (#747). See apply_amt.
     'amt',
 )
 

@@ -229,14 +229,15 @@ def apply_sm_readvance(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.sm_interest_deduction = 0.0
     return fired
 
-def _sm_schedule_l_income(ctx: RuleContext, pot_balances) -> float:
+def _sm_schedule_l_income(ctx: RuleContext, pot_balances, whole_gains=False) -> float:
     """The year's TP-1 Schedule L net investment income (lines 2-6 total) of
     the non-reg pots the traced borrowings bought (#1035).
 
     Per pot: eligible + non-eligible dividends + interest/other + foreign
     (line 4's "other"), plus HALF the declared capital-gain yield component
     (line 5: only REALIZED taxable capital gains count, at the inclusion
-    rate). The per-type rates come from the config's declared non-reg portfolio
+    rate). Quebec's minimum tax counts them whole: ``whole_gains`` (issue #834).
+    The per-type rates come from the config's declared non-reg portfolio
     yield (DP#2/DP#27); when none is declared every component falls back to the
     configurable ``non_reg_yield_rate`` as interest -- reproducing the pre-
     #1035 ``balance * yield_rate`` base exactly (DP#32).
@@ -262,11 +263,12 @@ def _sm_schedule_l_income(ctx: RuleContext, pot_balances) -> float:
                 balance, yield_data=yield_data,
                 default_yield_rate=fallback_rate)
             # Schedule L line 5: capital gains enter at the inclusion rate.
+            inclusion = 1.0 if whole_gains else _CAPITAL_GAINS_INCLUSION
             total += (breakdown['eligible_dividends']
                       + breakdown['non_eligible_dividends']
                       + breakdown['interest']
                       + breakdown['foreign_income']
-                      + _CAPITAL_GAINS_INCLUSION * breakdown['capital_gains'])
+                      + inclusion * breakdown['capital_gains'])
     return total
 
 
@@ -319,9 +321,12 @@ def _limit_spouse_private_loans(ctx: RuleContext, ws: YearWorkingState) -> bool:
     if not in_quebec(ctx) or interest + opening <= 0:
         return False
     account = ws.new_nonreg_bal * ctx.config.taxable_account_share('spouse')
+    income = _sm_schedule_l_income(ctx, [account]) + ctx.spouse_private_loan_income
+    ws.qc_minimum_tax_income_by_owner['spouse'] = (
+        _sm_schedule_l_income(ctx, [account], whole_gains=True) + ctx.spouse_private_loan_income)
     _, carried, _, tax, _ = _limit_private_loan_interest(
         ctx, other_expenses=0.0, interest=interest,
-        income=_sm_schedule_l_income(ctx, [account]) + ctx.spouse_private_loan_income,
+        income=income,
         opening=opening, opening_from_loans=opening,
         taxable_income=ctx.spouse_taxable_income)
     ws.new_qc_loan_carry_forward['spouse'] = carried
@@ -557,6 +562,17 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     quebec = in_quebec(ctx)
     loan_interest = ctx.primary_private_loan_deduction if quebec else 0.0
     opening_from_loans = ws.opening_qc_loan_carry_forward.get('primary', 0.0)
+    if quebec:
+        # Issue #796: the pots are the SM sleeve and the primary's share of the couple's
+        # taxable account, whatever was borrowed. Schedule N adds up all of a person's
+        # investment income, so one loan must not change the limit of another.
+        # Recorded even when nothing is deducted here: a sale can still release what
+        # waits, and the minimum tax reads this income then (issue #834).
+        pots = [ws.new_sm_investment,
+                ws.new_nonreg_bal * ctx.config.taxable_account_share('primary')]
+        income = _sm_schedule_l_income(ctx, pots) + ctx.primary_private_loan_income
+        ws.qc_minimum_tax_income_by_owner['primary'] = (
+            _sm_schedule_l_income(ctx, pots, whole_gains=True) + ctx.primary_private_loan_income)
     if (not sm_active and traced_deductible <= 0 and ws.management_fee_deductible <= 0
             and loan_interest + opening_from_loans <= 0
             and (ws.opening_qc_carry_forward <= 0 or ctx.primary_retired or not quebec)):
@@ -579,23 +595,16 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # portfolio from a growth one and permanently under-used the cap for
     # growth-tilted households.
     #
-    # Issue #796: the pots are the SM sleeve and the primary's share of the couple's
-    # taxable account, whatever was borrowed. Schedule N adds up all of a person's
-    # investment income, so one loan must not change the limit of another.
-    #
     # The cap itself is QUEBEC-ONLY (TA s.336.0.1): a household whose tax
     # province is not Quebec faces no investment-income limitation in any
     # statute, so it deducts the full traced interest provincially too, and
     # any carry-forward it somehow carries simply carries (#1035).
-    qc_income_pots = [ws.new_sm_investment,
-                      ws.new_nonreg_bal * ctx.config.taxable_account_share('primary')]
     quebec_taxable_income = ctx.primary_taxable_income
     if quebec:
         (qc_deductible, new_qc_carry_forward, loans_carried,
          ws.qc_expense_limit_tax_primary, income_added) = _limit_private_loan_interest(
             ctx, other_expenses=total_deductible, interest=loan_interest,
-            income=(_sm_schedule_l_income(ctx, qc_income_pots)
-                    + ctx.primary_private_loan_income),
+            income=income,
             opening=ws.opening_qc_carry_forward, opening_from_loans=opening_from_loans,
             taxable_income=ctx.primary_taxable_income)
         ws.new_qc_loan_carry_forward['primary'] = loans_carried

@@ -99,6 +99,13 @@ def taxable_gains(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
                + gains.property_half)
 
 
+def whole_gains(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
+    """The same gains before the inclusion rate, as the minimum tax counts them. The exempt
+    part of a home isn't in it either."""
+    gains = _gains(ws, ctx, role)
+    return max(0.0, gains.investments + 2 * gains.property_half)
+
+
 def quebec_income_and_tax(ws: YearWorkingState, ctx: RuleContext, role: str) -> tuple:
     """``(income, tax)``: this adult's Quebec taxable income of the year with what Quebec
     allowed so far, and the function that gives the tax on an income, after credits."""
@@ -165,6 +172,7 @@ def _assess(ws: YearWorkingState, ctx: RuleContext, role: str,
         compute_quebec_imr,
         total_tax_with_amt,
     )
+    from rules_quebec_limit import loan_interest_allowed
     from countries.canada.tax_calc import (
         compute_non_refundable_credits,
         federal_tax_before_abatement,
@@ -185,13 +193,19 @@ def _assess(ws: YearWorkingState, ctx: RuleContext, role: str,
     # The borrowing and the losses it left are the first adult's, as everywhere else.
     # Interest lowers the income, as far as it goes, then the losses of other years
     # (#570). Only what was really deducted comes back in the minimum tax, for half.
-    # Quebec allows its own amount of interest, limited to investment income.
+    # Quebec allows its own amounts, limited to investment income: one in its regular tax
+    # and another in its minimum tax (issue #834). ``income`` is already less the year's
+    # interest on private loans.
     interest = quebec_interest = loss = 0.0
     if role == 'primary':
         interest = min(max(0.0, ws.sm_interest_deduction), income)
-        quebec_interest = min(max(0.0, ws.qc_deductible), income)
+        quebec_interest = ws.qc_deductible + ws.qc_interest_above_limit
         loss = min(max(0.0, ws.federal_non_capital_loss_deducted), income - interest)
     taxable_income = income - interest - loss
+    loan_interest, quebec_loan_interest = loan_interest_allowed(ws, ctx, role)
+    # An income below 0 means that a part of this interest lowered nothing.
+    unused = max(0.0, gains.loss_deducted - _income_before_deductions(ws, ctx, role))
+    loan_interest = max(0.0, loan_interest - unused)
 
     retired, pay = ((ctx.primary_retired, ctx.primary_income_pre) if role == 'primary'
                     else (ctx.spouse_retired, ctx.spouse_income_pre))
@@ -214,7 +228,7 @@ def _assess(ws: YearWorkingState, ctx: RuleContext, role: str,
         taxable_capital_gains=inclusion * gains.investments,
         capital_gains_inclusion=inclusion,
         untaxed_property_gain=gains.property_half,
-        carrying_charges=interest,
+        carrying_charges=interest + loan_interest,
         non_capital_loss_deducted=loss,
         nonrefundable_credits=credits,
         params=AMTParameters.for_year(minimum_tax_year, provider),
@@ -223,12 +237,15 @@ def _assess(ws: YearWorkingState, ctx: RuleContext, role: str,
     quebec = quebec_room = 0.0
     if province in ('quebec', 'qc'):
         others, gifts = _quebec_credits(ws, ctx, tax_year, role, before_deductions)
-        more_income = interest - quebec_interest
-        regular = max(0.0, quebec_tax(taxable_income + more_income, tax_year, provider)
-                      - others - gifts)
+        without_interest = taxable_income + interest + loan_interest
+        regular = max(0.0, quebec_tax(
+            max(0.0, without_interest - quebec_interest - quebec_loan_interest),
+            tax_year, provider) - others - gifts)
         imr = compute_quebec_imr(
             regular_qc_tax=regular,
-            adjusted_income=tax['adjusted_income'] + 0.5 * more_income,
+            # The federal figure is after half of the same interest.
+            adjusted_income=(tax['adjusted_income'] + 0.5 * (interest + loan_interest)
+                             - ws.qc_minimum_tax_expenses.get(role, 0.0)),
             params=QuebecIMRParameters.for_year(minimum_tax_year, provider),
             nonrefundable_credits=others,
             gift_credits=gifts,
@@ -323,6 +340,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # hits this every one of its 46 years.
     if not any(g.investments > 0 or g.property_half > 0 for g in gains.values()) \
             and ws.sm_interest_deduction <= 0 \
+            and ctx.primary_private_loan_deduction + ctx.spouse_private_loan_deduction <= 0 \
             and ws.federal_non_capital_loss_deducted <= 0 \
             and not any(ctx.amt_credit_opening.values()) \
             and not any(ctx.qc_imr_credit_opening.values()):

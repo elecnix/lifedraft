@@ -1,7 +1,8 @@
-"""Quebec's limit on investment expenses at the end of the year.
+"""Quebec's limit on investment expenses at the end of the year, in both of its taxes.
 
 ``quebec_retired_interest`` settles what a retired borrower's interest already lowered.
 ``quebec_gains_limit`` lets a sale's gain release waiting interest in the regular tax.
+``quebec_minimum_tax_expenses`` works out what the minimum tax deducts.
 
 Quebec allows a person's investment expenses only up to their investment income of the
 year, and that income includes the year's taxable capital gains (issue #834):
@@ -237,3 +238,53 @@ def loan_interest_allowed(ws: YearWorkingState, ctx: RuleContext, role: str) -> 
     waited = ws.opening_qc_loan_carry_forward.get(role, 0.0)
     return owed, owed + waited - ws.new_qc_loan_carry_forward.get(role, 0.0)
 
+
+@rule('quebec_minimum_tax_expenses')
+def apply_quebec_minimum_tax_expenses(ws: YearWorkingState, ctx: RuleContext) -> bool:
+    """What Quebec's minimum tax deducts of each adult's investment expenses.
+
+    Form TP-776.42-V (2026-10), Work Chart 6. The minimum tax counts half of the year's
+    expenses, up to the year's investment income (lines 201 to 215). That income holds the
+    whole of a gain, not its taxable half: line 205 has the half already, and line 207 adds
+    it again. It has no dividend gross-up (line 212), which the program never adds. What
+    exceeds that income waits in a balance of its own, apart from the regular tax's (line
+    234). In a year when the regular tax uses waiting expenses, the minimum tax deducts as
+    much, but only up to the income left and that balance (line 235).
+
+    The capital losses of other years are expenses here too (line 181), counted whole (line
+    199). What a retired borrower's interest lowered above the limit counts for half, like
+    the rest, and doesn't wait.
+
+    The balance is updated every year, whether or not a minimum tax is owed. It is 0 when
+    the projection starts, like the regular one, because the household document has no
+    place for either.
+    """
+    from rules_amt import ADULTS, taxable_gains, whole_gains
+    from rules_leverage import in_quebec
+
+    ws.new_qc_minimum_tax_carry = dict(ws.opening_qc_minimum_tax_carry)
+    if not in_quebec(ctx):
+        return False
+    changed = False
+    gains = {role: taxable_gains(ws, ctx, role) for role in ADULTS}
+    total = sum(gains.values())
+    for role in ADULTS:
+        above_limit = 0.0
+        owed, allowed = loan_interest_allowed(ws, ctx, role)
+        if role == 'primary':
+            owed += ws.sm_interest_deduction
+            allowed += ws.qc_deductible
+            above_limit = ws.qc_interest_above_limit
+        if owed <= 0 and allowed <= 0:
+            continue
+        # ``sm_interest`` writes it for every adult who owes interest or has some waiting.
+        income = ws.qc_minimum_tax_income_by_owner[role] + whole_gains(ws, ctx, role)
+        half = (owed - above_limit) / 2
+        past_losses = _past_losses(ws, total) * gains[role] / total if total > 0 else 0.0
+        waiting = ws.opening_qc_minimum_tax_carry.get(role, 0.0)
+        waits = max(0.0, half + past_losses - income)
+        used = min(max(0.0, allowed - owed), max(0.0, income - half - past_losses), waiting)
+        ws.qc_minimum_tax_expenses[role] = above_limit / 2 + half - waits + used
+        ws.new_qc_minimum_tax_carry[role] = waiting + waits - used
+        changed = True
+    return changed
