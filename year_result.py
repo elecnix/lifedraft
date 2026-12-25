@@ -353,17 +353,17 @@ class YearResult:
     pension_income: float = 0.0       # Combined defined-benefit pension this year
     # Issue #1020 (S04 Step 1): GIS (Guaranteed Income Supplement) paid to
     # the family this retirement year. The simulation fold now calls the
-    # existing ``countries.canada.retirement.gis_benefit`` (DP#9: reused, not
+    # existing ``countries.canada.gis.gis_benefit`` (DP#9: reused, not
     # re-spelled) from ``apply_retirement_income`` using the PRIOR year's
     # GIS-countable income (CRA's prior-year income test — OAS is excluded
     # from the test base, per the helper's documented ``net_income`` contract).
     # Folded into ``retirement_income`` / ``total_family_income`` / the
     # drawdown ``covered_net`` (GIS is cash that covers spending, so it
     # reduces the discretionary drawdown shortfall). 0.0 in every pre-retirement
-    # year and for every GIS-ineligible household (high income -> GIS=0,
-    # DP#32). The golden household is GIS-ineligible, so this stays 0.0 across
-    # its whole 46-year horizon and the golden invariant is byte-unchanged.
+    # year and in every year that follows a high income (DP#32).
     gis_income: float = 0.0           # GIS paid this year (prior-year income test)
+    # Issue #327: the income of this year that next year's GIS is based on.
+    gis_countable_income: float = 0.0
     drawdown_income: float = 0.0      # Registered/non-reg drawdown this year (gross)
     drawdown_taxable: float = 0.0     # Portion of drawdown taxable as ordinary income
     # Issues #363/#579: the requested NET (after-tax) spending target for the

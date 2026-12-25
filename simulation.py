@@ -230,6 +230,31 @@ def _mortgage_data_for(year: int, *, amort_annual: list, amort: list) -> Dict:
     }
 
 
+def _non_reg_portfolio(portfolio, non_reg_yield_rate: float):
+    """What the non-registered savings hold, or interest at the default yield (DP#13)."""
+    account = None
+    if portfolio is not None and portfolio.has_data:
+        account = portfolio.accounts.get('non_reg')
+    if account is None:
+        from countries.canada.portfolio import AccountPortfolio, YieldBreakdown
+        account = AccountPortfolio(yield_breakdown=YieldBreakdown(interest=non_reg_yield_rate))
+    return account
+
+
+def _non_reg_taxable_distribution_for(year: int, *, portfolio, non_reg_yield_rate: float,
+                                      capital_gains_inclusion: float) -> float:
+    """The part of a dollar of non-registered savings that a tax return adds to the
+    income of ``year`` (#327): dividends at their taxable amount, gains at the
+    inclusion rate, and no return of capital."""
+    from countries.canada.income_type import _get_federal_dtc_rates
+    yields = _non_reg_portfolio(portfolio, non_reg_yield_rate).yield_breakdown
+    dividends = _get_federal_dtc_rates(year)
+    return (yields.interest + yields.foreign_income
+            + yields.eligible_dividends * (1 + dividends['eligible_gross_up'])
+            + yields.non_eligible_dividends * (1 + dividends['non_eligible_gross_up'])
+            + yields.capital_gains * capital_gains_inclusion)
+
+
 def _non_reg_after_tax_return_for(year: int, primary_marginal_rate: float,
                                    gross_return: float, *, portfolio,
                                    non_reg_yield_rate: float, province: str) -> float:
@@ -291,18 +316,7 @@ def _non_reg_after_tax_return_for(year: int, primary_marginal_rate: float,
         declared-yield composition (DP#13: a configurable default, not a
         hardcoded rate, and not "no tax at all").
     """
-    non_reg_acct = None
-    if portfolio is not None and portfolio.has_data:
-        non_reg_acct = portfolio.accounts.get('non_reg')
-
-    if non_reg_acct is None:
-        # No non-reg account in portfolio config — use a configurable
-        # default composition (DP#2/DP#13), not a hardcoded rate.
-        from countries.canada.portfolio import AccountPortfolio, YieldBreakdown
-        non_reg_acct = AccountPortfolio(
-            yield_breakdown=YieldBreakdown(interest=non_reg_yield_rate),
-        )
-
+    non_reg_acct = _non_reg_portfolio(portfolio, non_reg_yield_rate)
     declared_yield = non_reg_acct.yield_breakdown.total_yield
     after_tax_yield = non_reg_acct.after_tax_return_by_account(
         'non_reg', primary_marginal_rate, province)
@@ -335,18 +349,8 @@ def _non_reg_after_tax_distribution_for(primary_marginal_rate: float, *,
     non_reg`` block, the same configurable ``non_reg_yield_rate`` fallback as
     the after-tax-return function applies (DP#13), resolved the same way.
     """
-    non_reg_acct = None
-    if portfolio is not None and portfolio.has_data:
-        non_reg_acct = portfolio.accounts.get('non_reg')
-
-    if non_reg_acct is None:
-        from countries.canada.portfolio import AccountPortfolio, YieldBreakdown
-        non_reg_acct = AccountPortfolio(
-            yield_breakdown=YieldBreakdown(interest=non_reg_yield_rate),
-        )
-
     from countries.canada.income_type import IncomeType, effective_tax_rate
-    yb = non_reg_acct.yield_breakdown
+    yb = _non_reg_portfolio(portfolio, non_reg_yield_rate).yield_breakdown
     after_tax = 0.0
 
     def _taxed(rate: float, income_type) -> float:
@@ -2256,6 +2260,10 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             tfsa_annual_limit=tfsa_limit,
             non_reg_after_tax_return=non_reg_atr,
             non_reg_after_tax_distribution_rate=non_reg_dist,
+            non_reg_taxable_distribution_rate=_non_reg_taxable_distribution_for(
+                sim_year, portfolio=ctx.portfolio,
+                non_reg_yield_rate=cfg.non_reg_yield_rate,
+                capital_gains_inclusion=cfg.capital_gains_inclusion),
             # Issue #641: registered pots' foreign-WHT drag from their declared
             # holdings (None when no registered composition -- golden no-op).
             registered_wht_drag=_registered_wht_drag_for(ctx.portfolio),
@@ -3429,6 +3437,10 @@ class FamilySimulation:
                         portfolio=self._portfolio,
                         non_reg_yield_rate=cfg.non_reg_yield_rate,
                         province=cfg.province),
+                    non_reg_taxable_distribution_rate=_non_reg_taxable_distribution_for(
+                        sim_year, portfolio=self._portfolio,
+                        non_reg_yield_rate=cfg.non_reg_yield_rate,
+                        capital_gains_inclusion=cfg.capital_gains_inclusion),
                     registered_wht_drag=_registered_wht_drag_for(self._portfolio),
                     # epic #795 bite 1: the retirement transition OUTPUTS are no
                     # longer passed by the prologue -- the registered

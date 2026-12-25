@@ -2042,6 +2042,8 @@ class YearInputs:
     # to the non-reg ACB. None -> no accretion (hand-built callers; golden
     # byte-identical when no distribution yield is declared).
     non_reg_after_tax_distribution_rate: Optional[float] = None
+    # Issue #327: what the same distributions add to the year's taxable income, before tax.
+    non_reg_taxable_distribution_rate: float = 0.0
     # Issue #294: retirement transition. When a member crosses retirement_age,
     # the engine passes the family's government income (already computed from
     # member data + clawback) and a NET drawdown target; the pure step executes
@@ -2752,14 +2754,11 @@ def simulate_year_pure(
     total_family_income = employment_income + ws.cpp_income + ws.oas_income + ws.pension_income + ws.gis_income + ws.drawdown_total + ws.lif_withdrawal
 
     # ── Issue #277: carry this year's GIS-countable income into next year ──
-    # CRA's GIS income test is PRIOR-YEAR: next year's GIS is sized on this
-    # year's countable income -- everything received EXCEPT OAS and GIS (both
-    # excluded by statute; see gis_benefit's ``net_income`` contract), which
-    # includes a still-working year's salary. Written UNCONDITIONALLY on every
+    # The GIS income test is PRIOR-YEAR. Written UNCONDITIONALLY on every
     # step: new_canada is a shallow copy of last year's dict, so a skipped
     # write would silently carry a stale value forward rather than none.
-    new_canada[GIS_COUNTABLE_INCOME_KEY] = (
-        retirement_income + employment_income - ws.oas_income - ws.gis_income)
+    from countries.canada.gis import income_that_counts
+    new_canada[GIS_COUNTABLE_INCOME_KEY] = income_that_counts(ws, allocations)
 
     # ── Build new state ──
     # Issue #679: emergency_reserve_balance and heloc_balance are read from
@@ -2971,6 +2970,7 @@ def simulate_year_pure(
         # above and into the drawdown covered_net inside the retirement_income
         # rule). Surfaced so a test/optimizer can observe it directly.
         gis_income=ws.gis_income,
+        gis_countable_income=new_canada[GIS_COUNTABLE_INCOME_KEY],
         drawdown_income=ws.drawdown_total,
         drawdown_taxable=ws.drawdown_taxable,
         drawdown_net_target=ws.drawdown_net_target,

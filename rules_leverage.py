@@ -697,6 +697,7 @@ def apply_sm_investment_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if ctx.use_readvanceable:
         pre = ws.new_sm_investment
         ws.new_sm_investment *= (1 + ws.taxable_after_tax_rate)
+        ws.other_taxable_income += pre * ctx.non_reg_taxable_distribution_rate
         return pre > 0 and ws.taxable_after_tax_rate != 0
     return False
 

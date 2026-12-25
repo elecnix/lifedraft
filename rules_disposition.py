@@ -17,7 +17,7 @@ Split out of ``simulation_rules.py``; the rule bodies are unchanged.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from rule_registry import RuleContext, YearWorkingState, rule
 
@@ -46,6 +46,42 @@ from rule_registry import RuleContext, YearWorkingState, rule
 # Money is conserved: the equity converted to investable cash, less the
 # friction that genuinely left the household (third-party costs + government
 # tax). The money-conservation invariant (trajectory_invariants.py) passes.
+
+
+def _taxable_fraction(sale: Dict[str, Any], cal_year: int) -> float:
+    """The part of a gain that the principal-residence exemption leaves taxable."""
+    from countries.canada.pre_designation import (
+        designated_years, taxable_gain_fraction)
+    periods = sale.get('designated_principal_residence_years', [])
+    designated = {y for y in designated_years(periods, cal_year) if y <= cal_year}
+    designated_count = len(designated)
+    if designated_count <= 0:
+        return 1.0
+    # Issue #969: the FAMILY window (span across all the couple's
+    # designated properties) is the denominator when the sale carries it
+    # -- the same family horizon `input_contract._family_pre_window`
+    # computes and the estate path prices against. Absent it (a single-
+    # property household, or no designation anywhere) the property's OWN
+    # designation span is the denominator -- byte-identical to the prior
+    # single-property path (DP#9/DP#32). An explicit `is None` test, never
+    # `or` (DP#32: 0 is a real window value the family-window helper only
+    # returns when >=2 properties designate, so a 0 here is genuine).
+    family_window = sale.get('family_pre_window')
+    if family_window is None:
+        window = (max(designated) - min(designated) + 1) if designated else 0
+    else:
+        window = family_window
+    return taxable_gain_fraction(designated_count, window)
+
+
+_INCLUSION_RATE = 0.5
+
+
+def _taxable_gain(gain: float, sale: Dict[str, Any], cal_year: int) -> float:
+    """What a sale's gain adds to the year's income, at the rate its tax uses."""
+    return gain * _taxable_fraction(sale, cal_year) * _INCLUSION_RATE
+
+
 def _disposition_gain_tax(
         gain: float, sale: Dict[str, Any], cal_year: int, brackets: list,
         primary_taxable_income: float, spouse_taxable_income: float,
@@ -84,29 +120,7 @@ def _disposition_gain_tax(
     """
     if gain <= 0.0:
         return 0.0
-    from countries.canada.pre_designation import (
-        designated_years, taxable_gain_fraction)
-    periods = sale.get('designated_principal_residence_years', [])
-    designated = {y for y in designated_years(periods, cal_year) if y <= cal_year}
-    designated_count = len(designated)
-    if designated_count <= 0:
-        taxable_fraction = 1.0
-    else:
-        # Issue #969: the FAMILY window (span across all the couple's
-        # designated properties) is the denominator when the sale carries it
-        # -- the same family horizon `input_contract._family_pre_window`
-        # computes and the estate path prices against. Absent it (a single-
-        # property household, or no designation anywhere) the property's OWN
-        # designation span is the denominator -- byte-identical to the prior
-        # single-property path (DP#9/DP#32). An explicit `is None` test, never
-        # `or` (DP#32: 0 is a real window value the family-window helper only
-        # returns when >=2 properties designate, so a 0 here is genuine).
-        family_window = sale.get('family_pre_window')
-        if family_window is None:
-            window = (max(designated) - min(designated) + 1) if designated else 0
-        else:
-            window = family_window
-        taxable_fraction = taxable_gain_fraction(designated_count, window)
+    taxable_fraction = _taxable_fraction(sale, cal_year)
     from countries.canada.estate import tax_on_capital_gain_at_death
     owner_roles = sale.get('owner_roles', {})
     couple_share = sum(owner_roles.values())
@@ -124,9 +138,22 @@ def _disposition_gain_tax(
                         else spouse_taxable_income)
         disposition_tax += tax_on_capital_gain_at_death(
             fmv=owner_gain_share, acb=0.0, brackets=brackets,
-            other_income=other_income, inclusion_rate=0.5,
+            other_income=other_income, inclusion_rate=_INCLUSION_RATE,
             taxable_fraction=taxable_fraction)
     return disposition_tax
+
+
+def _sale_recapture(prop: Dict[str, Any], p_gross: float,
+                    opening_rental_ucc: Dict[str, float]) -> Tuple[float, float]:
+    """The CCA recapture and the terminal loss of a sold rental, or zeros without CCA."""
+    rental = prop.get('rental')
+    cca = rental.get('cca') if rental else None
+    if not cca:
+        return 0.0, 0.0
+    from countries.canada.cca import recapture_on_disposition
+    conseq = recapture_on_disposition(
+        p_gross, cca['capital_cost'], opening_rental_ucc.get(prop['id'], cca['opening_ucc']))
+    return conseq['recapture'], conseq['terminal_loss']
 
 
 def _disposition_cca_recapture_tax(
@@ -182,23 +209,13 @@ def _disposition_cca_recapture_tax(
     without a CCA election (the absence-safe no-op, DP#32 -- a rental that
     never elected CCA has nothing to recapture).
     """
-    rental = prop.get('rental')
-    cca = rental.get('cca') if rental else None
-    if not cca:
+    recapture, terminal_loss = _sale_recapture(prop, p_gross, opening_rental_ucc)
+    if recapture <= 0.0 and terminal_loss <= 0.0:
         return 0.0
     sale = prop['sale']
     owner_roles = sale.get('owner_roles', {})
     couple_share = sum(owner_roles.values())
     if couple_share <= 0.0:
-        return 0.0
-    prop_id = prop['id']
-    ucc = opening_rental_ucc.get(prop_id, cca['opening_ucc'])
-    from countries.canada.cca import recapture_on_disposition
-    conseq = recapture_on_disposition(
-        p_gross, cca['capital_cost'], ucc)
-    recapture = conseq['recapture']
-    terminal_loss = conseq['terminal_loss']
-    if recapture <= 0.0 and terminal_loss <= 0.0:
         return 0.0
     from tax_calculator import tax_on_income
     tax = 0.0
@@ -278,9 +295,13 @@ def _property_disposition_for(
     disposition_tax += _disposition_cca_recapture_tax(
         prop, p_gross, cal_year, brackets,
         primary_taxable_income, spouse_taxable_income, opening_rental_ucc)
+    recapture, terminal_loss = _sale_recapture(prop, p_gross, opening_rental_ucc)
+    taxable_income = (_taxable_gain(realized_gain, sale, cal_year)
+                      + recapture - terminal_loss)
     p_net = p_gross - secured_share - selling_costs - disposition_tax
     return {'p_gross': p_gross, 'p_net': p_net,
-            'disposition_tax': disposition_tax, 'realized_gain': realized_gain}
+            'disposition_tax': disposition_tax, 'realized_gain': realized_gain,
+            'taxable_income': taxable_income}
 
 @rule('property_disposition')
 def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
@@ -391,6 +412,7 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         total_p_net += p_net
         total_tax += figures['disposition_tax']
         total_gain += figures['realized_gain']
+        ws.other_taxable_income += figures['taxable_income']
 
     ws.sale_proceeds_invested = total_p_net
     ws.sale_disposition_tax = total_tax
@@ -636,6 +658,7 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ws.principal_sale_proceeds_invested = p_net
         ws.principal_sale_disposition_tax = figures['disposition_tax']
         ws.principal_sale_realized_gain = figures['realized_gain']
+        ws.other_taxable_income += _taxable_gain(figures['realized_gain'], sale, cal_year)
     # Post-sale years: only the debt-zeroing fires (above) -- no proceeds,
     # tax, or gain to price (the sale settled once, in its sale year).
     return True

@@ -435,6 +435,7 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 resp_aip_rrsp_transfer += transfer
                 resp_pse_paid += contrib_i
                 resp_aip_tax += collapse['aip_tax']
+                ws.other_taxable_income += collapse['taxable_aip']
                 # Issue #568: the collapse's cash leg must reach the balance
                 # sheet, or the comparison against a transfer has no basis.
                 # Returned contributions are tax-free; the untransferred AIP

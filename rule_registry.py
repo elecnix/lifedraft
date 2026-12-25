@@ -242,6 +242,8 @@ class RuleContext:
     # return; defaulted so hand-built contexts (direct-unit-test pattern) stay
     # a strict no-op -- no distribution rate, no accretion.
     non_reg_after_tax_distribution_rate: Optional[float] = None
+    # Issue #327: what the same distributions add to the year's taxable income, before tax.
+    non_reg_taxable_distribution_rate: float = 0.0
     # Issue #576: the declared allocation strategy for the room-filling rule
     # (#569). Static scenario data, threaded explicitly through the fold; None
     # is refused only when a study-year RESP withdrawal actually needs it.
@@ -504,6 +506,10 @@ class YearWorkingState:
     # plus its declared shift; the SM sleeve (sm_investment_growth) grows at
     # exactly this. Written by non_reg_growth on every path.
     taxable_after_tax_rate: float = 0.0
+    # Issue #327: the year's income that a tax return counts and that no other field
+    # holds: what savings and deposits pay, the taxable part of a sold property and an
+    # RESP's earnings paid to its owner. Read for the next year's GIS.
+    other_taxable_income: float = 0.0
 
     # ── growth rules: foreign withholding cost (issue #81) ──
     # The dollar cost of the registered pots' declared international-equity

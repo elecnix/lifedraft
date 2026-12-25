@@ -293,6 +293,9 @@ def apply_non_reg_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if dist_rate is not None:
         ws.new_nonreg_acb += pre * (1 - cash_share) * dist_rate
     ws.new_nonreg_acb += pre * cash_share * cash_after_tax_rate
+    ws.other_taxable_income += pre * (1 - cash_share) * ctx.non_reg_taxable_distribution_rate
+    if cash_share:
+        ws.other_taxable_income += pre * cash_share * ctx.config.account_non_reg_cash['rate']
     return pre > 0 and pot_rate != 0
 
 @rule('emergency_reserve_growth')
@@ -343,6 +346,8 @@ def apply_emergency_reserve_growth(ws: YearWorkingState, ctx: RuleContext) -> bo
         )
 
     ws.new_emergency_reserve = opening * (1 + rate)
+    if ctx.config.emergency_reserve_held_in == 'non_reg':
+        ws.other_taxable_income += opening * rate
     return rate != 0
 
 def _deposit_step_duration_years(step: dict) -> Optional[float]:
@@ -459,5 +464,7 @@ def apply_deposit_product_growth(ws: YearWorkingState, ctx: RuleContext) -> bool
     after_tax_rate = _deposit_product_after_tax_rate(
         product, ctx.year, opening, ctx.primary_marginal_rate)
     ws.deposit_product_rate = after_tax_rate
+    ws.other_taxable_income += opening * _deposit_product_after_tax_rate(
+        product, ctx.year, opening, marginal_rate=0.0)
     ws.new_deposit_product_balance = opening * (1 + after_tax_rate)
     return after_tax_rate != 0

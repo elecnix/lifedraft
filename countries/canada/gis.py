@@ -44,6 +44,31 @@ def work_income_that_counts(pay: float) -> float:
     return above - min(above, WORK_HALF_EXEMPT) / 2
 
 
+def income_that_counts(ws, allocations: dict) -> float:
+    """The household's income of the year that lowers next year's supplement.
+
+    The government uses the net income of the tax return, less the OAS and the GIS, so
+    a TFSA withdrawal is left out, and the RRSP deduction and the interest that can be
+    deducted are subtracted. Guide ISP-3550A, "C2 - C3: Income":
+    https://catalogue.servicecanada.gc.ca/apps/EForms/pdf/en/ISP-3550A.pdf
+    An emergency sale of savings isn't counted yet (#816).
+
+    ``ws`` is the closed year's working state, and ``allocations`` holds each adult's
+    pay, with the rent and the loan interest already in the taxable income.
+    """
+    counted = 0.0
+    for role in ('primary', 'spouse'):
+        pay = allocations.get(f'_{role}_income', 0.0)
+        earned = allocations.get(f'_{role}_earned_income', pay)
+        taxable = allocations.get(f'_{role}_taxable_income', pay)
+        counted += taxable - earned + work_income_that_counts(earned)
+    counted += (ws.cpp_income + ws.pension_income + ws.lif_withdrawal + ws.drawdown_taxable
+                + ws.heloc_servicing_taxable + ws.loan_prepayment_taxable
+                + ws.other_taxable_income)
+    counted -= ws.sm_interest_deduction + sum(c['amount'] for c in ws.deduction_claims)
+    return max(0.0, counted)
+
+
 def _maximums(year: int, oas_growth: float) -> Tuple[float, float]:
     if year in GIS_MAXIMUMS:
         return GIS_MAXIMUMS[year]

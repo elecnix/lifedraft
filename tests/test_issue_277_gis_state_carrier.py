@@ -121,9 +121,8 @@ def _with_carried(state, value):
 
 
 def _countable(r) -> float:
-    # The CRA prior-year income test base, spelled from the RESULT (not from
-    # engine internals): everything the household received EXCEPT OAS and GIS.
-    return r.retirement_income + r.employment_income - r.oas_income - r.gis_income
+    # What counts is checked in tests/test_issue_327_gis_income.py.
+    return r.gis_countable_income
 
 
 # ── the fix: every fold pays GIS the same way ──────────────────────────────
@@ -161,8 +160,8 @@ def test_grid_fold_matches_run_on_gis_household():
     # 2043; now 138.91 is paid that year, and nothing changes before 2042.
     # #327 moved both: the GIS was 841.09375 in total with the old amounts, and the
     # terminal assets 221,053.6536158821.
-    assert _gis_sum(run_results) == 199522.47104507763
-    assert _gis_sum(grid_results) == 199522.47104507763
+    assert _gis_sum(run_results) == 166681.0219139232
+    assert _gis_sum(grid_results) == 166681.0219139232
     assert run_results[-1].total_assets == 340604.05996686796
     assert grid_results[-1].total_assets == 340604.05996686796
 

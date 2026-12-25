@@ -31,9 +31,9 @@ names, no real data):
   2. A HIGH-income household receives ``gis_income == 0`` every year (GIS-
      ineligible: its income is far above the 23,112 where the supplement of a
      single person ended at the end of 2026).
-  3. The GOLDEN household (``golden_household_config``) is GIS-ineligible and
-     its terminal ``total_assets`` is byte-exact ``11456781.240301777`` -- GIS
-     wiring is a no-op there (DP#32).
+  3. The GOLDEN household (``golden_household_config``) lives off its TFSA from 65
+     to 71, but its income stays above the couple's cut-off: no GIS, and its
+     terminal ``total_assets`` is byte-exact ``11456781.240301777``.
 
 The pre-65 RRSP->TFSA preservation MANEUVER is deliberately NOT implemented here
 (Step 2 follow-up): this test only verifies that GIS is now PAID and visible.
@@ -188,8 +188,7 @@ class TestGISWiredIntoFold(unittest.TestCase):
         """The fold's GIS agrees with gis_benefit() on the prior-year base.
 
         DP#9: the rule reuses the helper; the amount the fold pays must equal
-        what the helper computes on the prior year's countable income (CPP +
-        pension + drawdown + LIF + employment, EXCLUDING OAS and GIS).
+        what the helper computes on the prior year's countable income (#327).
         """
         cfg = _modest_gis_household()
         results = _run_cfg(cfg)
@@ -200,8 +199,7 @@ class TestGISWiredIntoFold(unittest.TestCase):
             prior = results[i - 1]
             if not r.any_retired:
                 continue
-            prior_countable = (prior.retirement_income + prior.employment_income
-                               - prior.oas_income - prior.gis_income)
+            prior_countable = prior.gis_countable_income
             cal = 2026 + r.year - 1
             expected = gis_benefit(prior_countable, year=cal)
             self.assertAlmostEqual(r.gis_income, expected, places=2,
@@ -227,17 +225,10 @@ class TestGISWiredIntoFold(unittest.TestCase):
             self.assertEqual(r.gis_income, 0.0)
 
     def test_golden_invariant_unchanged(self):
-        """The golden household is GIS-ineligible -> GIS wiring is a no-op.
-
-        Terminal total_assets must stay byte-exact 11456781.240301777 (DP#32:
-        the golden household's prior-year countable income is always far above
-        the GIS threshold, so gis_income == 0 across all 46 years).
-        """
+        """From 65 to 71 the golden household lives off its TFSA, which doesn't count
+        (#327), but its QPP and what its savings pay stay above the cut-off."""
         results = _run(golden_household_config())
-        # GIS is $0 every year for the golden (high-income) household.
-        gis_total = sum(getattr(r, 'gis_income', 0.0) for r in results)
-        self.assertEqual(gis_total, 0.0,
-                         "golden household must receive $0 GIS (ineligible)")
+        self.assertEqual([r.year for r in results if r.gis_income], [])
         self.assertEqual(results[-1].total_assets, 11456781.240301777)
 
 
