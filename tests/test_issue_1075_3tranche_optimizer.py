@@ -34,6 +34,7 @@ role-based. No real household's data appears here.
 """
 import copy
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -90,12 +91,16 @@ ALL_IN_ONE = {
 
 
 def _doc(structure_options=None, house_mortgage=HOUSE_MIN,
-         heloc_room=CHARGE - HOUSE_MIN, cash_back=None):
+         heloc_room=CHARGE - HOUSE_MIN, cash_back=None, until_age=95):
     """The shipped example trimmed to the couple+children, re-based to the
     #1075 household: house 900,000 (80% charge = 720,000), house mortgage
     ``house_mortgage`` (default 600,000 -- the cash-back threshold), HELOC
     room ``heloc_room`` (default 120,000 so the charge is exactly 720,000),
     ONE refinance basis (no cash-out) and ONE income scenario.
+
+    ``until_age`` ends the projection. A test that runs the optimizer passes a
+    lower one to rank faster. Every sweep point stays, but the withdrawal orders
+    are searched only when the projection reaches the retirement: at 65, not at 50.
 
     ``cash_back``, when given, is attached to the mortgage liability (a
     CONDITIONAL origination cash-back declaring ``min_house_amount`` -- the
@@ -130,6 +135,7 @@ def _doc(structure_options=None, house_mortgage=HOUSE_MIN,
             liab["limit"] = heloc_room
             liab["balance"]["amount"] = 0
             liab["rate"] = LINE_RATE
+    doc["decisions"]["horizon"]["until_age"] = until_age
     doc["decisions"]["income"] = [{"id": "stay", "label": "Stay at current jobs",
                                    "overrides": []}]
     doc["decisions"]["mortgage"]["refinance_options"] = [{
@@ -213,12 +219,13 @@ class TestTranchedStructureLoadsAndApplies(unittest.TestCase):
 # (2) The EXACT deductible interest drives the s.20(1)(c) leg, per-tranche
 # ============================================================================
 
-def _tranched_run(investment, line, use_readvanceable=False, lump_sum=0.0,
+def _tranched_run(investment, line, use_readvanceable=False,
                   non_reg_balance=400_000):
     """Run the engine on the #1075 household structured as house 600,000 +
     investment tranche + line. The property block is produced by the REAL
     overlay (apply_structure_overlay) so this test exercises the exact path
-    the sweep will feed the engine (DP#11 -- not a hand-built state)."""
+    the sweep will feed the engine (DP#11 -- not a hand-built state). What the
+    split borrows is invested in year 0, as in the sweep (#726)."""
     base = {"house_value": HOUSE_VALUE, "mortgage_balance": HOUSE_MIN,
             "margin_available": CHARGE - HOUSE_MIN, "mortgage_rate": HOUSE_RATE}
     structure = copy.deepcopy(ALL_IN_ONE)
@@ -246,11 +253,11 @@ def _tranched_run(investment, line, use_readvanceable=False, lump_sum=0.0,
     sim_cfg = SimulationConfig.from_dict(cfg)
     sim = FamilySimulation(sim_cfg, adapter=CanadaAdapter(sim_cfg),
                            use_readvanceable=use_readvanceable,
-                           deduct_later=False, lump_sum=lump_sum)
+                           deduct_later=False, line_draw=sim_cfg.line_draw(0.0))
     return sim.run()
 
 
-def _declared_liabilities_run(investment=80_000, lump_sum=100_000):
+def _declared_liabilities_run(investment=80_000, new_money=100_000):
     """Run the engine on a household whose DEDUCTIBLE investment tranche is
     DECLARED IN LIABILITIES (a kind=mortgage liability with deductible: true,
     sharing the principal's collateral), NOT carved out by a structure
@@ -258,9 +265,10 @@ def _declared_liabilities_run(investment=80_000, lump_sum=100_000):
     tranches and surfaces ``deductible_mortgage_balance`` /
     ``deductible_mortgage_interest`` (the flagged tranche's balance x ITS OWN
     rate) on the config, which is exactly the seam the s.20(1)(c) leg's
-    leg-2 exact-interest path consumes. ``lump_sum`` is a NEW year-0 cash-out
-    advance: with no declared deductible keys the traced path would price the
-    blended product against it, and this fixture pins that the keys win.
+    leg-2 exact-interest path consumes. ``new_money`` is NEW year-0 borrowing,
+    the line's room first and the rest already in the declared mortgage: with
+    no declared deductible keys the traced path would price the blended product
+    against it, and this fixture pins that the keys win.
 
     Returns ``(cfg, results)`` -- the internal config (so the assertions can
     read the mapped deductible keys and the blended mortgage_rate) and the
@@ -287,9 +295,11 @@ def _declared_liabilities_run(investment=80_000, lump_sum=100_000):
     contract_schema.validate_contract(doc)
     cfg = ic.to_internal_config(doc)
     sim_cfg = SimulationConfig.from_dict(cfg)
+    room = sim_cfg.margin_available
+    sim_cfg = dataclasses.replace(sim_cfg, cash_out=new_money - room)
     sim = FamilySimulation(sim_cfg, adapter=CanadaAdapter(sim_cfg),
                            use_readvanceable=False, deduct_later=False,
-                           lump_sum=lump_sum)
+                           line_draw=room)
     return cfg, sim.run()
 
 
@@ -341,7 +351,7 @@ class TestExactDeductibleInterestDrivesTheSmLeg(unittest.TestCase):
         and afterwards the balance/interest fall pro rata with the
         amortizing principal (the #849 erosion, preserved)."""
         cfg, results = _declared_liabilities_run(investment=80_000,
-                                                 lump_sum=100_000)
+                                                 new_money=100_000)
         # The adapter surfaced the tranche's facts from the DECLARED
         # liability: balance 600,000 + 80,000, exact own-rate interest.
         self.assertEqual(cfg["property"]["deductible_mortgage_balance"], 80_000)
@@ -406,7 +416,8 @@ class TestOptimizerSweepGeneratesTrancheAmounts(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.cfg = ic.to_internal_config(_doc())
+        # 20 years: the whole 18-year mortgage, so the limits are checked on it all.
+        cls.cfg = ic.to_internal_config(_doc(until_age=65))
         cls.cells = optimize.structure_refinance_cells(cls.cfg)
         cls.results = optimize.explore('mortgage_structure', cls.cfg)
 
@@ -520,9 +531,9 @@ class TestCashBackConditionalOnHouseAmount(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.cfg = ic.to_internal_config(_doc(cash_back=CONDITIONAL_CASH_BACK))
+        cls.cfg = ic.to_internal_config(_doc(cash_back=CONDITIONAL_CASH_BACK,
+                                             until_age=50))
         cls.cells = optimize.structure_refinance_cells(cls.cfg)
-        cls.results = optimize.explore('mortgage_structure', cls.cfg)
 
     def test_below_the_threshold_the_cash_back_is_forgone(self):
         """The sweep EXPLORES below the threshold (the whole point: house
@@ -566,7 +577,8 @@ class TestCashBackConditionalOnHouseAmount(unittest.TestCase):
             from simulation import FamilySimulation
             from simulation_config import SimulationConfig
             sim_cfg = SimulationConfig.from_dict(cell['cfg'])
-            sim = FamilySimulation(sim_cfg, adapter=CanadaAdapter(sim_cfg))
+            sim = FamilySimulation(sim_cfg, adapter=CanadaAdapter(sim_cfg),
+                                   line_draw=sim_cfg.line_draw(0.0))
             return sim.run()[0].annual_savings
 
         forgone = next(c for c in self.cells if not c['structure']['cash_back_credited'])
@@ -582,7 +594,10 @@ class TestCashBackConditionalOnHouseAmount(unittest.TestCase):
         """The report states the verdict beside the winning split (DP#9: the
         printed verdict is the condition the printed net benefit was scored
         under)."""
-        winners = output_plugins.winners_by_structure_scenario(self.results)
+        # Only this test ranks the sweep. In setUpClass, each CI worker that got
+        # one test of this class would run it again.
+        results = optimize.explore('mortgage_structure', self.cfg, cells=self.cells)
+        winners = output_plugins.winners_by_structure_scenario(results)
         tranche_winners = [w for w in winners if w.get('tranche_amounts')]
         self.assertTrue(tranche_winners)
         for w in tranche_winners:
@@ -591,7 +606,7 @@ class TestCashBackConditionalOnHouseAmount(unittest.TestCase):
             self.assertEqual(w['cash_back_threshold'], HOUSE_MIN)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            output_plugins._print_structure_report(self.results, cells=self.cells)
+            output_plugins._print_structure_report(results, cells=self.cells)
         out = buf.getvalue()
         self.assertIn('OPTIMAL 3-TRANCHE SPLIT', out)
         self.assertIn('cash-back $1,200', out)
@@ -616,6 +631,8 @@ class TestCashBackConditionalOnHouseAmount(unittest.TestCase):
             'structure_readvanceable': True,
             'structure_tranche_amounts': {'house': 600_000, 'investment': 60_000,
                                           'line': 60_000},
+            'structure_advance': 60_000, 'structure_line_draw': 0,
+            'structure_debt_moved': 0, 'structure_deductible': 60_000,
             'structure_cash_back_amount': CASH_BACK_AMOUNT,
             'structure_cash_back_threshold': HOUSE_MIN,
             'structure_cash_back_credited': True,
@@ -843,12 +860,15 @@ class TestSweepCompositionDetails(unittest.TestCase):
     def test_a_cash_out_basis_is_swept_and_reported_with_sourcing(self):
         """The sweep is composed per refinance basis (issue #845): with a
         declared cash-out option, the tranche points partition the basis's
-        REGISTERED charge (720,000 -- the 50k cash-out is the separate
-        year-0 drawn lump the sourcing machinery prices, line-first per
-        #849, not part of the split), every cell carries the basis's
-        cash_out, and the printed optimal split states the advance-vs-line
-        sourcing."""
-        doc = _doc()
+        REGISTERED charge (720,000), and the printed optimal split states the
+        advance-vs-line sourcing.
+
+        The household owes 600,000 and borrows 50,000. Each cell says where that
+        money comes from (#726): ``cash_out`` is what the split adds to the
+        mortgage, ``refinance_line_draw`` what it takes from the line. A
+        mortgage of 620,000 adds 20,000 and leaves 30,000 to the line. One above
+        650,000 borrows more than the option asks."""
+        doc = _doc(until_age=50)
         doc["decisions"]["mortgage"]["refinance_options"] = [{
             "id": "refi_50k", "label": "Refinance 50k", "cash_out": 50_000,
             "amortization_years": 25}]
@@ -857,11 +877,14 @@ class TestSweepCompositionDetails(unittest.TestCase):
         self.assertGreaterEqual(len(cells), 50)
         self.assertTrue(all(c['cfg'] is not None for c in cells))
         for c in cells:
-            self.assertEqual(c['cfg']['property']['cash_out'], 50_000)
-            a = c['structure']['tranche_amounts']
+            prop, a = c['cfg']['property'], c['structure']['tranche_amounts']
+            mortgage = a['house'] + a['investment']
+            self.assertAlmostEqual(prop['cash_out'], max(0, mortgage - 600_000))
+            self.assertAlmostEqual(prop['refinance_line_draw'],
+                                   max(0, 650_000 - max(600_000, mortgage)))
             self.assertAlmostEqual(
                 a['house'] + a['investment'] + a['line'], CHARGE)
-        results = optimize.explore('mortgage_structure', cfg)
+        results = optimize.explore('mortgage_structure', cfg, cells=cells)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             output_plugins._print_structure_report(results, cells=cells)
@@ -1206,7 +1229,7 @@ class TestShareFormUnchanged(unittest.TestCase):
         none exist here."""
         cfg = ic.to_internal_config(_doc(
             [ALL_MORTGAGE, READVANCEABLE, SPLIT_WITH_LINE],
-            house_mortgage=450_000, heloc_room=110_000))
+            house_mortgage=450_000, heloc_room=110_000, until_age=50))
         results = optimize.explore('mortgage_structure', cfg)
         self.assertTrue(results)
         self.assertTrue(all(r.get('structure_tranche_amounts') is None

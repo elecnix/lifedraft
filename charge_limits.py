@@ -58,6 +58,7 @@ def heloc_revolving_limit(house_value: float, heloc_ltv_limit: float = OSFI_B20_
 def charge_room_for_readvance(house_value: float,
                                mortgage_balance: float,
                                drawn_revolving: float,
+                               secured_credit: float,
                                charge_ltv_limit: float = OSFI_B20_CHARGE_LTV_MAX,
                                heloc_ltv_limit: float = OSFI_B20_REVOLVING_LTV_MAX) -> float:
     """How much a readvanceable line may advance right now, given the
@@ -73,8 +74,9 @@ def charge_room_for_readvance(house_value: float,
     Two ceilings bind, whichever is lower (OSFI B-20, see the module
     constants):
 
-      - the COMBINED charge (80% LTV): the amortizing mortgage plus the
-        drawn revolving balance must fit inside ``charge_limit``;
+      - the COMBINED charge (80% LTV): the amortizing mortgage, the drawn
+        revolving balance and any other line of credit the home secures must
+        fit inside ``charge_limit``;
       - the REVOLVING-only ceiling (65% LTV): the drawn revolving balance
         alone must fit inside ``heloc_revolving_limit``, independent of how
         much combined room the 80% cap leaves -- lending between 65% and 80%
@@ -89,13 +91,17 @@ def charge_room_for_readvance(house_value: float,
         mortgage_balance: the amortizing segment's balance right now.
         drawn_revolving: the revolving segment's DRAWN balance right now
             (SM-readvanced + any personal-draw margin) -- not its limit.
+        secured_credit: what is owed on a separate line of credit secured by
+            the same home, 0 without one (issue #741). It counts against the
+            combined charge only. Required, so that no caller can leave it out.
         charge_ltv_limit: combined ceiling as a fraction of house_value.
         heloc_ltv_limit: revolving-only ceiling as a fraction of house_value.
 
     Returns:
         The advanceable room, in [0, inf).
     """
-    combined_room = charge_limit(house_value, charge_ltv_limit) - (mortgage_balance + drawn_revolving)
+    combined_room = charge_limit(house_value, charge_ltv_limit) - (
+        mortgage_balance + drawn_revolving + secured_credit)
     revolving_room = heloc_revolving_limit(house_value, heloc_ltv_limit) - drawn_revolving
     return max(0.0, min(combined_room, revolving_room))
 

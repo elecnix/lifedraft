@@ -191,8 +191,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      forced_rrif_after_tax, drawdown_net_target_pre_rrif and expected_minimum_by_owner
     #      are gone. pension_left_over, read by rrif_minimum, is new.
     #  295: retiree_marginal_rate is gone. No sale had used that flat rate since #787.
-    assert total_fields == 295, (
-        f"expected 295 ws fields, got {total_fields} -- the scanner missed "
+    #  296: #726 added line_draw, set with lump_sum before any rule runs, and
+    #      read by borrowing_purpose.
+    assert total_fields == 296, (
+        f"expected 296 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )

@@ -170,16 +170,16 @@ class TestCrossEngineByteIdentical(unittest.TestCase):
     its own copy of "the year step."
     """
 
-    def _assert_identical(self, config, strategy, use_readvanceable, deduct_later, lump_sum=0.0):
+    def _assert_identical(self, config, strategy, use_readvanceable, deduct_later, line_draw=0.0):
         sim = FamilySimulation(config, strategy=strategy,
                                 use_readvanceable=use_readvanceable,
-                                deduct_later=deduct_later, lump_sum=lump_sum)
+                                deduct_later=deduct_later, line_draw=line_draw)
         sim_results = sim.run()
 
         opt = GridOptimizer(config)
         opt_results, _ = opt._run_simulation(
             config, strategy, use_readvanceable=use_readvanceable,
-            deduct_later=deduct_later, lump_sum=lump_sum)
+            deduct_later=deduct_later, line_draw=line_draw)
 
         self.assertEqual(len(sim_results), len(opt_results))
         for year, (a, b) in enumerate(zip(sim_results, opt_results)):
@@ -198,10 +198,11 @@ class TestCrossEngineByteIdentical(unittest.TestCase):
                                 use_readvanceable=False, deduct_later=True)
 
     def test_with_year0_lump_sum(self):
-        config = small_household_config()
+        # 100,000 from the line and 50,000 already in the declared mortgage.
+        config = dataclasses.replace(small_household_config(), cash_out=50_000.0)
         self._assert_identical(config, STRATEGY_RRSP_MAX,
                                 use_readvanceable=True, deduct_later=False,
-                                lump_sum=150_000.0)
+                                line_draw=100_000.0)
 
 
 class TestOptimizerPathModelsTheRules(unittest.TestCase):
@@ -212,11 +213,11 @@ class TestOptimizerPathModelsTheRules(unittest.TestCase):
     """
 
     def _run(self, config, strategy=STRATEGY_RRSP_MAX, use_readvanceable=True,
-              deduct_later=False, lump_sum=0.0):
+              deduct_later=False, line_draw=0.0):
         opt = GridOptimizer(config)
         results, final_state = opt._run_simulation(
             config, strategy, use_readvanceable=use_readvanceable,
-            deduct_later=deduct_later, lump_sum=lump_sum)
+            deduct_later=deduct_later, line_draw=line_draw)
         return results, final_state
 
     # ── item 1: retirement transition ──
@@ -272,8 +273,8 @@ class TestOptimizerPathModelsTheRules(unittest.TestCase):
     # optimizer path, so even fill_room's FHSA step was permanently gated
     # off regardless of strategy).
     def test_fhsa_is_funded_from_a_lump_sum_when_room_exists(self):
-        config = small_household_config()
-        results, _ = self._run(config, strategy=STRATEGY_RRSP_MAX, lump_sum=500_000.0)
+        config = dataclasses.replace(small_household_config(), cash_out=400_000.0)
+        results, _ = self._run(config, strategy=STRATEGY_RRSP_MAX, line_draw=100_000.0)
         self.assertGreater(
             results[0].contributions.get('fhsa', 0), 0.0,
             "FHSA must receive a contribution in year 0 when the primary has "
@@ -284,8 +285,8 @@ class TestOptimizerPathModelsTheRules(unittest.TestCase):
 
     # ── item 6: RESP CESG/QESI grants ──
     def test_resp_grant_inflates_balance_beyond_contributions(self):
-        config = small_household_config()
-        results, _ = self._run(config, strategy=STRATEGY_RRSP_MAX, lump_sum=500_000.0)
+        config = dataclasses.replace(small_household_config(), cash_out=400_000.0)
+        results, _ = self._run(config, strategy=STRATEGY_RRSP_MAX, line_draw=100_000.0)
         resp_contrib_year0 = results[0].contributions.get('resp', 0)
         self.assertGreater(resp_contrib_year0, 0.0, "fixture must actually contribute to RESP")
         opening_resp_balance = config.resp_current_balance
@@ -359,7 +360,7 @@ class TestOptimizerPathModelsTheRules(unittest.TestCase):
         config = small_household_config()
         opt = GridOptimizer(config)
         from simulation_state import initial_state_for_run
-        opening_state = initial_state_for_run(config)
+        opening_state = initial_state_for_run(config, 0.0)
         ctx = opt._build_context(config, STRATEGY_BALANCED, False, False, 0.0, opening_state)
         limit_year0 = ctx.tax_provider.get_rrsp_limit(config.start_year)
         limit_year10 = ctx.tax_provider.get_rrsp_limit(config.start_year + 10)

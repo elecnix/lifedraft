@@ -32,7 +32,7 @@ ALL_NON_REGISTERED = AllocationStrategy(
 
 TIME_STEPS = pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
 YEAR_0_CASH = pytest.mark.parametrize('margin, cash', [
-    pytest.param(20_000.0, {'lump_sum': 20_000.0}, id='lump_sum'),
+    pytest.param(20_000.0, {'line_draw': 20_000.0}, id='line_draw'),
     pytest.param(0.0, {'free_cash': 20_000.0}, id='free_cash')])
 
 

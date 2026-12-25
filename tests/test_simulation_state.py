@@ -150,7 +150,7 @@ class TestSimStateInitial(unittest.TestCase):
     # balance owed — heloc_balance stays 0 at cold SimState.initial()
     # regardless of margin size, since nothing has been drawn yet. A real
     # draw is booked by FamilySimulation.__init__ when the caller actually
-    # invests the margin via lump_sum — see
+    # invests the margin via line_draw — see
     # test_strategy_simulation.py::TestDebtTracking and
     # tests/test_issue_577_undrawn_heloc_margin.py) ──
 

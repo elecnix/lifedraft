@@ -463,21 +463,15 @@ class TestDrawFractionDefaultsToZero(unittest.TestCase):
 
     def test_zero_draw_fraction_means_margin_never_becomes_debt(self):
         """The #735 fix, exercised the way the engine actually computes a
-        year-0 lump sum: margin_available * draw_fraction + cash_out."""
-        from simulation_state import margin_draw_for_lump_sum
+        year-0 draw: config.line_draw(draw_fraction)."""
+        from simulation_state import year0_line_draw
         cfg = _base_config(margin_available=150_000, cash_out=0.0)
-        draw_fraction = 0.0
-        lump_sum = cfg.margin_available * draw_fraction + cfg.cash_out
-        self.assertEqual(lump_sum, 0.0)
-        self.assertEqual(margin_draw_for_lump_sum(lump_sum, cfg.margin_available), 0.0)
+        self.assertEqual(year0_line_draw(cfg, cfg.line_draw(0.0)), 0.0)
 
     def test_partial_draw_fraction_draws_only_that_share(self):
-        from simulation_state import margin_draw_for_lump_sum
+        from simulation_state import year0_line_draw
         cfg = _base_config(margin_available=100_000, cash_out=0.0)
-        draw_fraction = 0.25
-        lump_sum = cfg.margin_available * draw_fraction + cfg.cash_out
-        self.assertEqual(lump_sum, 25_000.0)
-        self.assertEqual(margin_draw_for_lump_sum(lump_sum, cfg.margin_available), 25_000.0)
+        self.assertEqual(year0_line_draw(cfg, cfg.line_draw(0.25)), 25_000.0)
 
     def test_grid_optimizer_default_never_draws_margin(self):
         """GridOptimizer.optimize() called with NO draw_fraction_options

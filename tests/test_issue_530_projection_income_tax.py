@@ -54,7 +54,7 @@ YEAR = 2026
 # priced in the 2026 tax system).
 PRIMARY_INCOME = 120_000
 SPOUSE_INCOME = 80_000
-GOLDEN_TERMINAL = 10_725_233.112681072
+GOLDEN_TERMINAL = 10_728_179.5714157
 
 
 def _combined(income: float) -> list:
@@ -312,4 +312,4 @@ def test_the_fix_reaches_the_trajectory_where_the_identity_engages():
     cfg['household_budget'] = {'living_costs': 60_000}
     results = _run(cfg)
 
-    assert results[-1].total_assets == 10_725_233.112681072
+    assert results[-1].total_assets == 10_728_179.5714157

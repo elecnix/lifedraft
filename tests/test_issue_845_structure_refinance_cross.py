@@ -42,7 +42,6 @@ import output_plugins
 from charge_limits import ChargeLimitExceededError
 from property_structure import apply_sourcing_overlay, apply_structure_overlay
 from scenario_overlay import ScenarioOverlay, apply_overlay
-from simulation_state import margin_draw_for_lump_sum
 import contract_schema
 
 
@@ -91,16 +90,12 @@ def _booked(property_cfg):
     """What the engine will actually book from this property dict at
     draw_fraction 0.0: (mortgage debt, drawn HELOC, invested lump sum).
 
-    Mirrors ``optimizer.py``'s own two rules -- ``lump_sum = margin_available *
-    draw_fraction + cash_out`` and ``SimState.initial``'s
-    ``margin_draw_for_lump_sum`` -- rather than re-deriving them, so this
-    assertion is about the ENGINE's behaviour, not about a restatement of it.
+    The engine invests what the property says was borrowed: ``cash_out`` on the
+    mortgage and ``refinance_line_draw`` on the line (#726).
     """
-    room = property_cfg.get("margin_available", 0.0)
-    lump = room * 0.0 + property_cfg.get("cash_out", 0.0)
-    return (property_cfg["mortgage_balance"],
-            margin_draw_for_lump_sum(lump, room),
-            lump)
+    line_draw = property_cfg.get("refinance_line_draw", 0.0)
+    return (property_cfg["mortgage_balance"], line_draw,
+            property_cfg.get("cash_out", 0.0) + line_draw)
 
 
 # ============================================================================
@@ -151,7 +146,7 @@ class TestApplySourcingOverlay:
         assert mortgage + heloc == pytest.approx(EXISTING_MORTGAGE + SURPLUS)
         assert invested == pytest.approx(SURPLUS)
 
-    def test_the_naive_composition_it_replaces_would_mis_book_the_debt(self):
+    def test_the_naive_composition_it_replaces_would_leave_the_surplus_on_the_mortgage(self):
         """Why this function exists rather than reusing apply_structure_overlay
         (DP#17: the negative case, measured, not asserted from the docstring).
 
@@ -159,12 +154,10 @@ class TestApplySourcingOverlay:
         revolving segment as undrawn room and carries the drawn mortgage through
         (correct on its own no-cash-out path, #851). Composed onto a property a
         refinance has already advanced ``cash_out`` on, that is wrong for a
-        line-carrying structure: the surplus stays booked on the mortgage AND
-        the optimizer draws the same ``cash_out`` from the line
-        (``lump_sum = margin_available * draw_fraction + cash_out``), investing
-        the one borrowed dollar twice. apply_sourcing_overlay instead moves the
-        surplus draw ONTO the line (``mortgage_balance -= line_draw``), so the
-        household owes exactly what it borrowed at every share."""
+        line-carrying structure: the household owes the right total, but the
+        surplus stays on the mortgage, where the structure takes it from the
+        line. apply_sourcing_overlay moves it ONTO the line
+        (``mortgage_balance -= line_draw``)."""
         base = {"family": {"members": []},
                 "property": {"house_value": HOUSE_VALUE,
                              "mortgage_balance": EXISTING_MORTGAGE,
@@ -175,22 +168,20 @@ class TestApplySourcingOverlay:
         overlay = ScenarioOverlay(label="advance", cash_out=100_000.0,
                                   mortgage_rate=ADVANCE_RATE, ltv=0.325)
         post = apply_overlay(base, overlay)["property"]
-        owed = EXISTING_MORTGAGE + 100_000.0  # charge is 360,000 (260k drawn + 100k room)
+        # The charge is 360,000: 260,000 owed and 100,000 of room.
         # A structure that sources the surplus from the line: its revolving
         # segment (360,000 * 0.5 = 180,000) exceeds the 100,000 to be drawn.
         line_structure = {"id": "line", "label": "Surplus from the line",
                           "revolving_share": 0.5, "revolving_rate": LINE_RATE,
                           "revolving_rate_type": "variable"}
 
-        naive_mortgage, naive_heloc, _ = _booked(apply_structure_overlay(post, line_structure))
-        assert naive_mortgage + naive_heloc == pytest.approx(owed + 100_000.0), (
-            "premise check: the naive composition leaves the surplus on the "
-            "mortgage yet still draws cash_out from the line -- over-booking "
-            "the 100,000 cash_out twice")
+        naive = _booked(apply_structure_overlay(post, line_structure))
+        assert naive == pytest.approx((260_000.0, 0.0, 100_000.0)), (
+            "premise check: the naive composition leaves the 100,000 surplus on "
+            "the mortgage, although this structure takes it from the line")
 
-        mortgage, heloc, invested = _booked(apply_sourcing_overlay(post, line_structure))
-        assert mortgage + heloc == pytest.approx(owed)
-        assert invested == pytest.approx(100_000.0)
+        sourced = _booked(apply_sourcing_overlay(post, line_structure))
+        assert sourced == pytest.approx((160_000.0, 100_000.0, 100_000.0))
 
     def test_a_share_over_the_revolving_ceiling_is_refused_not_clamped(self):
         """DP#32/#664: the OSFI B-20 revolving-only ceiling (65% LTV) is
@@ -241,6 +232,9 @@ def _doc(refinance_options, structure_options):
         if liability["kind"] == "mortgage":
             liability["balance"]["amount"] = EXISTING_MORTGAGE
             liability["rate"] = ADVANCE_RATE
+    # Eleven years, to rank faster. Every cell stays, but nobody retires by then,
+    # so the withdrawal orders aren't searched.
+    doc["decisions"]["horizon"]["until_age"] = 56
     # No pre-existing revolving facility: the charge is registered on notary day.
     doc["liabilities"] = [l for l in doc["liabilities"] if l["kind"] != "heloc"]
     doc["decisions"]["mortgage"]["refinance_options"] = copy.deepcopy(refinance_options)
@@ -401,9 +395,8 @@ class TestExplorationRanksTheProduct:
             assert (c["basis"]["id"], c["structure"]["id"]) not in scored
 
     def test_the_draw_fraction_is_not_swept_on_a_cash_out_basis(self):
-        """It would invest the same borrowed dollar twice (``lump_sum =
-        margin_available * draw_fraction + cash_out``). At a fixed charge the
-        draw is IMPLIED by the sourcing split -- see apply_sourcing_overlay."""
+        """A swept draw would borrow more than the option asks for. At a fixed
+        charge the draw is IMPLIED by the sourcing split -- see apply_sourcing_overlay."""
         at_80 = [r for r in self.results if r["structure_basis_id"] == "cash_out_80"]
         assert at_80
         assert {r["draw_fraction"] for r in at_80} == {0.0}

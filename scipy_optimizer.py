@@ -145,11 +145,10 @@ class ScipyOptimizer(Optimizer):
                 # not yet expose draw_fraction as its own decision variable
                 # (a real, separate follow-up, not silently claimed here);
                 # it fixes the same bug at 0.0, the correct default.
-                lump_sum = config.margin_available * 0.0 + config.cash_out
                 results, _ = self._run_simulation(
                     config, strategy,
                     use_readvanceable=use_readvanceable, deduct_later=deduct_later,
-                    lump_sum=lump_sum,
+                    line_draw=config.line_draw(0.0),
                 )
                 # Issue #290: score with the cfg of the config this candidate
                 # simulated, never an empty dict.

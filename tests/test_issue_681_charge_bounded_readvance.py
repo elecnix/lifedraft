@@ -78,9 +78,8 @@ def _household(ltv=0.0, margin_available=400_000, mortgage_balance=157_387,
         savings_rate=0.10,
     )
     overlaid = apply_ltv_overlay(cfg, ltv) if ltv > 0 else cfg
-    lump_sum = overlaid.margin_available + overlaid.cash_out
     sim = FamilySimulation(overlaid, adapter=CanadaAdapter(overlaid),
-                            use_readvanceable=use_readvanceable, lump_sum=lump_sum)
+                            use_readvanceable=use_readvanceable, line_draw=overlaid.margin_available)
     return overlaid, sim.run()
 
 
@@ -92,26 +91,26 @@ def _household(ltv=0.0, margin_available=400_000, mortgage_balance=157_387,
 class TestChargeRoomForReadvance:
     def test_room_is_what_the_charge_has_left(self):
         room = charge_room_for_readvance(HOUSE_VALUE, mortgage_balance=400_000,
-                                          drawn_revolving=100_000)
+                                          drawn_revolving=100_000, secured_credit=0)
         assert room == pytest.approx(CHARGE - 500_000)  # 140,000
 
     def test_room_is_zero_when_the_charge_is_full(self):
         """When the charge is full the readvance STOPS -- 0, never negative."""
         assert charge_room_for_readvance(
-            HOUSE_VALUE, mortgage_balance=CHARGE, drawn_revolving=0) == 0.0
+            HOUSE_VALUE, mortgage_balance=CHARGE, drawn_revolving=0, secured_credit=0) == 0.0
 
     def test_room_is_zero_when_the_charge_is_over_full(self):
         assert charge_room_for_readvance(
-            HOUSE_VALUE, mortgage_balance=CHARGE + 200_000, drawn_revolving=50_000) == 0.0
+            HOUSE_VALUE, mortgage_balance=CHARGE + 200_000, drawn_revolving=50_000, secured_credit=0) == 0.0
 
     def test_paying_the_mortgage_down_is_what_creates_room(self):
         """The whole readvanceable mechanism, in one assertion: room grows
         dollar-for-dollar as mortgage principal is repaid, because the charge
         is FIXED."""
         before = charge_room_for_readvance(HOUSE_VALUE, mortgage_balance=500_000,
-                                            drawn_revolving=100_000)
+                                            drawn_revolving=100_000, secured_credit=0)
         after = charge_room_for_readvance(HOUSE_VALUE, mortgage_balance=490_000,
-                                           drawn_revolving=100_000)
+                                           drawn_revolving=100_000, secured_credit=0)
         assert after - before == pytest.approx(10_000)
 
     def test_revolving_ceiling_binds_before_the_combined_charge(self):
@@ -119,13 +118,13 @@ class TestChargeRoomForReadvance:
         constraint. With a tiny mortgage the 80% charge would allow far more,
         but the revolving segment alone may not pass 65% LTV."""
         room = charge_room_for_readvance(HOUSE_VALUE, mortgage_balance=10_000,
-                                          drawn_revolving=REVOLVING_CEILING - 5_000)
+                                          drawn_revolving=REVOLVING_CEILING - 5_000, secured_credit=0)
         # Combined room would be 640k - 515k = 125k; revolving room is only 5k.
         assert room == pytest.approx(5_000)
 
     def test_revolving_ceiling_is_zero_once_reached(self):
         assert charge_room_for_readvance(
-            HOUSE_VALUE, mortgage_balance=0, drawn_revolving=REVOLVING_CEILING) == 0.0
+            HOUSE_VALUE, mortgage_balance=0, drawn_revolving=REVOLVING_CEILING, secured_credit=0) == 0.0
 
 
 # ============================================================================
@@ -250,7 +249,7 @@ class TestInvariantRunsInProductionPath:
                 lambda *a, **kw: float('inf'))
             with pytest.raises(InvariantBreachedError):
                 opt._run_simulation(cfg, STRATEGY_BALANCED, use_readvanceable=True,
-                                     lump_sum=cfg.margin_available)
+                                     line_draw=cfg.margin_available)
         finally:
             rules_leverage.charge_room_for_readvance = original
 

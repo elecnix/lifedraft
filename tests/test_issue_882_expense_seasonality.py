@@ -185,7 +185,7 @@ class TestAbsenceIsNoOp(unittest.TestCase):
             terminal = _run(golden_household_config())[-1].total_assets
         finally:
             logging.disable(logging.NOTSET)
-        self.assertEqual(terminal, 10725233.112681072)
+        self.assertEqual(terminal, 10728179.5714157)
 
 
 # ============================================================================

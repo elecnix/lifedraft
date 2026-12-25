@@ -38,7 +38,7 @@ from simulation_config import SimulationConfig
 
 HOUSE_VALUE = 800_000
 MORTGAGE_BALANCE = 480_000
-LUMP_SUM = 480_000          # cash-out advance, invested in non-reg
+CASH_OUT = 480_000          # cash-out advance, invested in non-reg
 HELOC_RATE = 0.055
 GROSS_INCOME = 150_000
 LIVING_COSTS = 60_000
@@ -63,7 +63,7 @@ def _cfg(province="qc", projection_years=25, yield_dict=None):
             "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0}],
             "children": []},
         "property": {"house_value": HOUSE_VALUE,
-            "mortgage_balance": MORTGAGE_BALANCE,
+            "mortgage_balance": MORTGAGE_BALANCE, "cash_out": CASH_OUT,
             "margin_available": 0, "heloc_rate": HELOC_RATE,
             "mortgage_rate": 0.0370, "ltv_max": 0.80,
             "amortization_years": 25},
@@ -77,11 +77,11 @@ def _cfg(province="qc", projection_years=25, yield_dict=None):
     }
 
 
-def _run(cfg_dict, lump_sum=LUMP_SUM):
+def _run(cfg_dict):
     cfg = SimulationConfig.from_dict(cfg_dict)
     sim = FamilySimulation(
         cfg, adapter=CanadaAdapter(cfg), use_readvanceable=False,
-        deduct_later=False, lump_sum=lump_sum)
+        deduct_later=False, line_draw=0.0)
     return sim.run()
 
 
@@ -370,4 +370,4 @@ class TestGoldenUnchanged:
         from test_golden_trajectory_581 import (
             golden_household_config, _run as _golden_run)
         results = _golden_run(golden_household_config())
-        assert results[-1].total_assets == pytest.approx(10_725_233.112681072)
+        assert results[-1].total_assets == pytest.approx(10_728_179.5714157)

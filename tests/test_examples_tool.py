@@ -21,6 +21,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import re
 import os
 import subprocess
 import sys
@@ -1549,22 +1550,40 @@ def test_simulate_example_unsabotaged_copy_matches(tmp_path, sim_regenerated):
                                    (SIM / "report.md").read_text())
 
 
-def test_simulate_sabotage_hand_edited_report_json_number_fails(tmp_path, sim_regenerated):
-    import re
+def _terminal_total_assets(text: str) -> re.Match:
+    """The number as it is written in report.json."""
+    return re.compile(r"-?\d[\d.e+-]*").search(
+        text, text.index('"total_assets"', text.index('"terminal"')) + len('"total_assets"'))
+
+
+def _as_the_comparison_shows(number: str) -> str:
+    """The canonical Python compares report.json as text, and the others compare
+    parsed numbers. Python can write a number differently after parsing it."""
+    return number if ex.is_canonical_python() else repr(json.loads(number))
+
+
+# Python writes 21510483.478761347, the second one after the edit, as 21510483.478761345.
+@pytest.mark.parametrize("engine_number", [None, "11510483.478761347"])
+def test_simulate_sabotage_hand_edited_report_json_number_fails(tmp_path, sim_regenerated, engine_number):
+    json_text, md_text = sim_regenerated
+    if engine_number is not None:
+        number = _terminal_total_assets(json_text)
+        json_text = json_text[:number.start()] + engine_number + json_text[number.end():]
     example = _sim_tree(tmp_path)
-    text = (example / "report.json").read_text()
-    at = text.index('"total_assets"', text.index('"terminal"'))
-    digit = re.search(r"\d", text[at + 15:]).start() + at + 15
-    edited = text[:digit] + str((int(text[digit]) + 1) % 10) + text[digit + 1:]
+    (example / "report.json").write_text(json_text)
+    assert _compare_with_engine(example, json_text, md_text) == []
+    number = _terminal_total_assets(json_text)
+    digit = number.start()
+    edited = json_text[:digit] + str(int(json_text[digit]) % 9 + 1) + json_text[digit + 1:]
     (example / "report.json").write_text(edited)
-    problems = _compare_with_engine(example, *sim_regenerated)
+    problems = _compare_with_engine(example, json_text, md_text)
     assert len(problems) == 1
     # The message shows the edited number beside the engine's, so the edit was
     # caught, not some other difference in the same file.
-    engine_value = json.loads(sim_regenerated[0])["terminal"]["total_assets"]
-    edited_value = json.loads(edited)["terminal"]["total_assets"]
-    assert edited_value != engine_value
-    assert repr(edited_value) in problems[0] and repr(engine_value) in problems[0]
+    edited_number = _terminal_total_assets(edited).group()
+    assert edited_number != number.group()
+    assert _as_the_comparison_shows(edited_number) in problems[0]
+    assert _as_the_comparison_shows(number.group()) in problems[0]
     assert "lifedraft/single-run-two-adult/report.json differs" in problems[0]
     assert "Never hand-edit a report" in problems[0]
     assert "tools/examples.py regen examples/lifedraft/single-run-two-adult" in problems[0]

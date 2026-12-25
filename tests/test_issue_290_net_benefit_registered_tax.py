@@ -235,14 +235,19 @@ def test_objective_cfg_is_the_ranking_cfg():
     inline, now from objective_cfg."""
     config = SimulationConfig.from_dict(golden_household_config())
     ocfg = objective.objective_cfg(config)
-    assert set(ocfg) == {'assumptions', 'family', 'property', 'tax', 'estate'}
+    assert set(ocfg) == {'assumptions', 'family', 'property', 'properties', 'tax',
+                         'estate', 'zev_purchases'}
     assert ocfg['assumptions'] == {
         'capital_gains_inclusion': config.capital_gains_inclusion,
         'resp_eap_taxable_portion': config.resp_eap_taxable_portion,
         'resp_eap_tax_rate': config.resp_eap_tax_rate,
+        'start_year': config.start_year,
     }
     assert ocfg['family'] == {'members': config.family_members}
-    assert ocfg['property'] == {'house_value': config.house_value}
+    assert ocfg['property'] == {'house_value': config.house_value,
+                                'appreciation_rate': None, 'principal_sale': None}
+    assert ocfg['properties'] == []
+    assert ocfg['zev_purchases'] == []
     assert ocfg['tax'] == {'province': config.province, 'start_year': config.start_year}
     assert ocfg['estate'] is config.estate_data
 
@@ -401,7 +406,7 @@ def test_ranking_path_computes_the_estate_once(monkeypatch):
     out = optimize.evaluate_strategy_with_simulation(
         name='once', strategy=STRATEGY_BALANCED, config=config, rate_path=rp,
         use_readvanceable=False, objective=objective.MAX_NET_BENEFIT,
-        include_year_by_year=False)
+        include_year_by_year=False, line_draw=config.line_draw(0.0))
     assert calls == ['optimize']
     import math
     assert math.isfinite(out['net_benefit'])
@@ -574,7 +579,7 @@ def test_disclosure_names_what_remains():
     assert caveat.direction == model_fidelity.Direction.UNKNOWN
     text = (caveat.summary + ' ' + caveat.detail).lower()
     for phrase in ('deemed disposition', 'horizon', 'tax.start_year + len(results) - 1',
-                   'tax.province', 'fhsa', 'primary', '_undeclared_estate_defaults'):
+                   'tax.province', 'primary', '_undeclared_estate_defaults'):
         assert phrase in text, phrase
     # LIF / LIRA are attributed to the PRIMARY (objective._estate_call_args);
     # the disclosure must say so rather than claim true per-owner locked-in.

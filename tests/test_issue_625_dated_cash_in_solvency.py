@@ -70,7 +70,7 @@ def _simulate(tmp_path, doc, loan=0.0):
     path = tmp_path / "input.json"
     path.write_text(json.dumps(doc))
     config = SimulationConfig.from_dict(input_contract.load_and_map(str(path)))
-    results = FamilySimulation(config, adapter=CanadaAdapter(config), lump_sum=loan).run()
+    results = FamilySimulation(config, adapter=CanadaAdapter(config), line_draw=loan).run()
     return {START + i: r for i, r in enumerate(results)}
 
 

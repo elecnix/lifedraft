@@ -284,6 +284,12 @@ class OutputReport:
 # Helper: extract common data from results
 # =============================================================================
 
+def _draw_fraction(result: Fields) -> float:
+    """How much of the room left on the line the ranked plan draws in year 0."""
+    return result.opt_num('draw_fraction', absent=0.0, reason=(
+        'a command that never sweeps the draw leaves the line undrawn, a real 0%'))
+
+
 def _sort_results(results: List[Dict], *, report: str = 'report') -> List[Dict]:
     # Issue #707: a trajectory that exhausted its assets before the horizon
     # sorts below one that did not -- a bankrupt plan is not comparable on
@@ -477,6 +483,36 @@ def _rank_score(row: Dict, *, report: str, where: str) -> float:
     fields = Fields(row, report=report, where=where)
     return (fields.num('objective_score')
             if fields.has('objective_score') else fields.num('net_benefit'))
+
+
+#: How many plans the ranked table shows: in all, or for each job choice when
+#: the run compares several.
+_TOP_PLANS = 15
+_TOP_PLANS_PER_JOB_CHOICE = 5
+
+
+def _top_plans(results: List[Dict]) -> Tuple[str, List[Tuple[int, Dict, Optional[str]]]]:
+    """The ranked table's title and rows, as (overall rank, result, job choice).
+
+    With several job choices (``decisions.income``), one cut over the whole
+    ranking can leave a job choice out
+    (https://github.com/elecnix/lifedraft/issues/679). The table then takes the
+    best plans of each, in the overall order and with their overall rank, so a
+    gap in the ranks shows that plans were left out. The job choice is None
+    when there is only one.
+    """
+    ranked = list(enumerate(results, start=1))
+    if len({r['income_scenario_id'] for r in results if 'income_scenario_id' in r}) < 2:
+        shown = ranked[:_TOP_PLANS]
+        return f"Top {len(shown)} Scenarios", [(rank, r, None) for rank, r in shown]
+    taken: Dict[str, int] = {}
+    rows = []
+    for rank, r in ranked:
+        job_choice = r['income_scenario_id']
+        taken[job_choice] = taken.get(job_choice, 0) + 1
+        if taken[job_choice] <= _TOP_PLANS_PER_JOB_CHOICE:
+            rows.append((rank, r, r['income_scenario_label']))
+    return f"{_TOP_PLANS_PER_JOB_CHOICE} Best Plans for Each Job Choice", rows
 
 
 def _scenario_label(row: Fields) -> str:
@@ -1096,15 +1132,19 @@ class TextReport(OutputReport):
             lines.append(f"     {l['sm_label']} {l['dl_label']}: No Refinance ${l['no_refi']:>10,.0f} | Fill Room ${l['min_refi']:>10,.0f} | Max (${l['max_refi']:>10,.0f}) → {best}")
 
         # Top results
-        lines.append(f"\n  📈 Top {min(15, len(results))} scenarios:")
-        hdr = f"  {'#':<3} {'Scenario':<45} {'Loan-to-Value':>14} {'Net Benefit':>13} {'Liquid NW':>12} {'Assets':>11} {'Debt':>11}"
+        title, top_plans = _top_plans(results)
+        lines.append(f"\n  📈 {title[0]}{title[1:].lower()}:")
+        several_jobs = any(job is not None for _, _, job in top_plans)
+        job_header = f"{'Job choice':<28} " if several_jobs else ""
+        hdr = f"  {'#':<3} {job_header}{'Scenario':<45} {'Loan-to-Value':>14} {'Net Benefit':>13} {'Liquid NW':>12} {'Assets':>11} {'Debt':>11}"
         lines.append(hdr)
-        lines.append(f"  {'-' * 110}")
-        for i, r in enumerate(results[:15]):
+        lines.append(f"  {'-' * (110 + len(job_header))}")
+        for rank, r, job in top_plans:
+            job_cell = '' if job is None else f"{job[:28]:<28} "
             # Issue #483: every figure below is a declared engine output, so it
             # is read loudly -- an absent net_benefit used to print as $0 and
             # rank the scenario as a real (bad) result.
-            row = Fields(r, report=report, where=f'results[{i}]')
+            row = Fields(r, report=report, where=f'results[{rank - 1}]')
             label = _scenario_label(row)[:44]
             ltv = row.num('ltv')
             nb = row.num('net_benefit')
@@ -1126,9 +1166,9 @@ class TextReport(OutputReport):
                     'out; a row flagged exhausted without one is a defect, and '
                     'this placeholder makes it visible as yr 0 rather than a '
                     'silent "None"'))
-                lines.append(f"  {i+1:<3} {label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}  ⛔ EXHAUSTED yr {yr:.0f}")
+                lines.append(f"  {rank:<3} {job_cell}{label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}  ⛔ EXHAUSTED yr {yr:.0f}")
             else:
-                lines.append(f"  {i+1:<3} {label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}")
+                lines.append(f"  {rank:<3} {job_cell}{label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}")
 
         # Year-by-year breakdown for the #1 scenario (issue #248).
         # Always shown when the data is present (DP#8: compose through data).
@@ -1339,6 +1379,9 @@ class HtmlReport(OutputReport):
         cats = _category_bests(results, report=report)
         levels = _optimal_refi_level(results, report=report)
         resp = _resp_cashout_comparison(results, self.base_cfg, report=report)
+        title, top_plans = _top_plans(results)
+        job_header = ('<th>Job choice</th>'
+                      if any(job is not None for _, _, job in top_plans) else '')
         
         return f"""<!DOCTYPE html>
 <html lang="en">
@@ -1462,13 +1505,13 @@ class HtmlReport(OutputReport):
   {self._render_execution_plan(results[0] if results else {}, report=report)}
 
   <div class="card">
-    <h2>📈 Top {min(15, len(results))} Scenarios</h2>
+    <h2>📈 {title}</h2>
     <table>
       <thead>
-        <tr><th>#</th><th>Scenario</th><th>Loan-to-Value</th><th>Net Benefit</th><th>Liquid NW</th><th>Assets</th><th>Debt</th><th>Decumulation</th></tr>
+        <tr><th>#</th>{job_header}<th>Scenario</th><th>Loan-to-Value</th><th>Net Benefit</th><th>Liquid NW</th><th>Assets</th><th>Debt</th><th>Decumulation</th></tr>
       </thead>
       <tbody>
-        {self._render_result_rows(results[:15])}
+        {self._render_result_rows(top_plans)}
       </tbody>
     </table>
   </div>
@@ -1610,9 +1653,12 @@ class HtmlReport(OutputReport):
         cash_out = result.num('cash_out')
         base = Fields(self.base_cfg, report=report, where='base_cfg')
         prop = base.opt_mapping('property', reason=NO_PROPERTY_REASON)
-        margin = prop.opt_num('margin_available', absent=0.0,
-                              reason=NO_PROPERTY_REASON)
-        total_cash = cash_out + margin
+        # Issue #726: the plan invests what it draws from the line, not all of
+        # the line. The refinance uses the same room first.
+        room = max(0.0, prop.opt_num('margin_available', absent=0.0,
+                                     reason=NO_PROPERTY_REASON) - cash_out)
+        line_draw = _draw_fraction(result) * room
+        total_cash = cash_out + line_draw
 
         # Get property details for sources & uses
         house_value = prop.opt_num('house_value', absent=0.0,
@@ -1721,7 +1767,7 @@ class HtmlReport(OutputReport):
             house_value=house_value,
             mortgage_balance=mortgage_balance,
             refinance_cash=cash_out,
-            margin_available=margin,
+            line_draw=line_draw,
             report=report,
         )
 
@@ -1732,7 +1778,7 @@ class HtmlReport(OutputReport):
                             initial_alloc, use_sm: bool, deduct_later: bool,
                             yearly_cashflow: List[Dict] = None,
                             house_value: float = 0, mortgage_balance: float = 0,
-                            refinance_cash: float = 0, margin_available: float = 0,
+                            refinance_cash: float = 0, line_draw: float = 0,
                             *, report: str = 'HTML report') -> str:
         """Generic plan renderer - jurisdictions can override for specific labels."""
         sm_label = "Enabled (readvanceable mortgage)" if use_sm else "Disabled"
@@ -1745,8 +1791,8 @@ class HtmlReport(OutputReport):
       <thead><tr><th>Source</th><th>Amount</th><th>Description</th></tr></thead>
       <tbody>
         <tr><td>Refinance Cash-Out (80% LTV)</td><td>${refinance_cash:,.0f}</td><td>Withdraw from increased mortgage principal</td></tr>
-        <tr><td>Existing HELOC Margin</td><td>${margin_available:,.0f}</td><td>Already available on readvanceable mortgage</td></tr>
-        <tr style="border-top: 2px solid #ddd;"><td><strong>Total Available</strong></td><td><strong>${refinance_cash + margin_available:,.0f}</strong></td><td>Ready to invest</td></tr>
+        <tr><td>Drawn From the Home-Equity Line</td><td>${line_draw:,.0f}</td><td>What this plan borrows from the line in year 1</td></tr>
+        <tr style="border-top: 2px solid #ddd;"><td><strong>Total Available</strong></td><td><strong>${refinance_cash + line_draw:,.0f}</strong></td><td>Ready to invest</td></tr>
       </tbody>
     </table>"""
 
@@ -1969,6 +2015,7 @@ class HtmlReport(OutputReport):
                 'income applies, not a $0 earner')),
             # The same DP#13 placeholder optimize.py's overlay carries (#655):
             # a swept LTV level is not a declared rate.
+            draw_fraction=_draw_fraction(result),
             mortgage_rate=result.opt_num('mortgage_rate', absent=0.05, reason=(
                 'a swept refinance level is not a declared mortgage rate, so '
                 'the mini-projection runs at the same 5% placeholder the '
@@ -1989,11 +2036,6 @@ class HtmlReport(OutputReport):
             renewal_rates=[overlay.mortgage_rate],
         )
 
-        base = Fields(self.base_cfg, report=report, where='base_cfg')
-        lump_sum = result.num('cash_out') + base.opt_mapping(
-            'property', reason=NO_PROPERTY_REASON
-        ).opt_num('margin_available', absent=0.0, reason=NO_PROPERTY_REASON)
-
         try:
             from simulation import FamilySimulation
             from countries.canada.adapter import CanadaAdapter
@@ -2008,7 +2050,7 @@ class HtmlReport(OutputReport):
             rate_path=rate_path,
             use_readvanceable=overlay.use_readvanceable,
             deduct_later=overlay.deduct_later,
-            lump_sum=lump_sum,
+            line_draw=temp_config.line_draw(overlay.draw_fraction),
         )
 
         year_results = sim.run()
@@ -2048,21 +2090,22 @@ class HtmlReport(OutputReport):
         return cashflow
 
 
-    def _render_result_rows(self, results: List[Dict]) -> str:
+    def _render_result_rows(self, top_plans: List[Tuple[int, Dict, Optional[str]]]) -> str:
         report = self.REPORT_NAME
         rows = []
-        for i, r in enumerate(results):
+        for rank, r, job in top_plans:
             # Issue #483: a figure the reader sees is read loudly -- pre-fix an
             # absent net_benefit printed as a real $0 and ranked the scenario
             # as an achievable (bad) retirement.
-            row = Fields(r, report=report, where=f'results[{i}]')
+            row = Fields(r, report=report, where=f'results[{rank - 1}]')
             label = _scenario_label(row)[:55]
+            job_cell = '' if job is None else f'<td>{html_text(job)}</td>'
             ltv = row.num('ltv')
             nb = row.num('net_benefit')
             assets = row.num('future_value')
             debt = row.num('total_debt')
             lqw = assets - debt
-            row_class = 'rank-1' if i == 0 else ''
+            row_class = 'rank-1' if rank == 1 else ''
             # Issue #707: a bankrupt scenario is marked inline, in its own
             # cell, so the HTML reader cannot take the net benefit figure as
             # an achievable retirement. Explicit absence test (DP#32).
@@ -2084,7 +2127,8 @@ class HtmlReport(OutputReport):
                 exhausted_cell = '<td></td>'
             rows.append(
                 f'<tr class="{row_class}">'
-                f'<td>{i+1}</td>'
+                f'<td>{rank}</td>'
+                f'{job_cell}'
                 f'<td>{html_text(label)}</td>'
                 f'<td>{ltv:.1%}</td>'
                 f'<td>${nb:,.0f}</td>'
@@ -2500,14 +2544,16 @@ class MarkdownReport(OutputReport):
         parts.append("")
 
         # Top N scenarios
-        top = results[:15]
-        parts.append(f"## Top {min(15, len(results))} Scenarios")
+        title, top_plans = _top_plans(results)
+        parts.append(f"## {title}")
         parts.append("")
+        job_header = (["Job choice"]
+                      if any(job is not None for _, _, job in top_plans) else [])
         scenario_rows = []
-        for i, r in enumerate(top):
+        for rank, r, job in top_plans:
             # Issue #483: every cell is read loudly -- a bare absent
             # net_benefit used to print as a real $0 row.
-            row = Fields(r, report=report, where=f'results[{i}]')
+            row = Fields(r, report=report, where=f'results[{rank - 1}]')
             label = _scenario_label(row)
             ltv = row.num('ltv')
             nb = row.num('net_benefit')
@@ -2530,12 +2576,13 @@ class MarkdownReport(OutputReport):
                     'placeholder makes it visible as yr 0 instead of "None"'))
                 decum = f"⛔ EXHAUSTED yr {first_year:.0f}"
             scenario_rows.append([
-                i + 1, md_text(label), f"{ltv:.1%}", f"${nb:,.0f}", f"${lqw:,.0f}",
+                rank, *([] if job is None else [md_text(job)]), md_text(label),
+                f"{ltv:.1%}", f"${nb:,.0f}", f"${lqw:,.0f}",
                 f"${assets:,.0f}", f"${debt:,.0f}", decum,
             ])
         parts.append(_md_table(
-            ["#", "Scenario", "Loan-to-Value", "Net Benefit", "Liquid NW",
-             "Assets", "Debt", "Decumulation"],
+            ["#", *job_header, "Scenario", "Loan-to-Value", "Net Benefit",
+             "Liquid NW", "Assets", "Debt", "Decumulation"],
             scenario_rows,
         ))
         parts.append("")
@@ -3203,6 +3250,11 @@ def winners_by_structure_scenario(results: List[Dict]) -> List[Dict]:
             # off the row that produced it (None for a share-form structure)
             # -- and the cash-back verdict the split was scored under.
             'tranche_amounts': best.get('structure_tranche_amounts'),
+            # issue #726: what that split really borrows, and from where.
+            'structure_advance': best.get('structure_advance'),
+            'structure_line_draw': best.get('structure_line_draw'),
+            'structure_debt_moved': best.get('structure_debt_moved'),
+            'structure_deductible': best.get('structure_deductible'),
             'cash_back_amount': best.get('structure_cash_back_amount'),
             'cash_back_threshold': best.get('structure_cash_back_threshold'),
             'cash_back_credited': best.get('structure_cash_back_credited'),
@@ -3364,8 +3416,12 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
         if basis_labels:
             print(f"      Refinance option: '{basis_labels[0]}' "
                   f"(decisions.mortgage.refinance_options).")
-        print(f"      These structures are ranked as SPLITS of the charge you already carry, so the")
-        print(f"      comparison isolates structure from leverage. If the LTV EXPLORATION above")
+        if has_tranche_rows:
+            print(f"      A split in tranches can borrow more than you owe today. The winning split's")
+            print(f"      borrowing is printed below. If the LTV EXPLORATION above")
+        else:
+            print(f"      These structures are ranked as SPLITS of the charge you already carry, so the")
+            print(f"      comparison isolates structure from leverage. If the LTV EXPLORATION above")
         print(f"      recommends a different LTV, these structures were NOT ranked at that leverage")
         print(f"      — do not read the two tables as one plan (#845).")
     elif basis_ltvs:
@@ -3376,14 +3432,17 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
         print(f"\n  ✅ BASIS: your declared refinance option "
               f"'{basis_labels[0] if basis_labels else '?'}' — "
               f"CASH-OUT ${basis_cash_out:,.0f} (LTV {basis_ltv:.1%}).")
-        print(f"      Every structure below is scored at THAT charge, so they are comparable to each")
-        print(f"      other AT the leverage this option takes — not at your current one (#845).")
+        print(f"      Every structure below is scored at the charge this option leaves you (#845).")
         print(f"      This is NOT the LTV-sweep basis: that table ranks STRATEGIES across cash-out")
         print(f"      levels; this one ranks STRUCTURES at ONE fixed charge.")
-        print(f"      ⚖️  ADVANCE vs LINE (#849): at this fixed charge, the structure's")
-        print(f"          revolving_share IS the tap — 0% takes the whole ${basis_cash_out:,.0f} surplus as an")
-        print(f"          amortizing mortgage advance; a share large enough to hold it draws the whole")
-        print(f"          surplus from the revolving line instead; in between splits it, line first.")
+        if has_tranche_rows:
+            print(f"      A split in tranches can borrow more than this option, up to that charge, so the")
+            print(f"      plans below can owe different amounts. The winning split's borrowing is printed below.")
+        if any(r.get('structure_tranche_amounts') is None for r in results):
+            print(f"      ⚖️  ADVANCE vs LINE (#849): at this fixed charge, the structure's")
+            print(f"          revolving_share IS the tap — 0% takes the whole ${basis_cash_out:,.0f} surplus as an")
+            print(f"          amortizing mortgage advance; a share large enough to hold it draws the whole")
+            print(f"          surplus from the revolving line instead; in between splits it, line first.")
 
     # DP#32 / model_fidelity (#585): issue #735 FIXED the approximation this
     # block used to warn about (a revolving line used to be drawn in full,
@@ -3411,23 +3470,22 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
     if has_tranche_rows:
         if basis_cash_out > 0:
             print(f"\n  ℹ️  HOW THE REVOLVING SEGMENT IS MODELLED at this cash-out (#1075):")
-            print(f"      Each tranche point's line is drawn by the cash-out sourcing: "
-                  f"min(${basis_cash_out:,.0f} cash-out, its line amount) comes off the line, ")
-            print(f"      the remainder of the surplus stays on the mortgage as the (deductible)"
-                  f" investment tranche, and any residual line room stays UNDRAWN standby")
-            print(f"      liquidity. The line is NOT also swept at #735 draw fractions.")
+            print(f"      You owe at least your old debt plus the ${basis_cash_out:,.0f} cash-out. The line lends what")
+            print(f"      the house and investment tranches don't cover, and the rest of its room stays UNDRAWN")
+            print(f"      standby liquidity. The line is NOT also swept at #735 draw fractions.")
         else:
             print(f"\n  ℹ️  HOW THE REVOLVING SEGMENT IS MODELLED (#1075):")
             print(f"      The line AMOUNT is the swept variable -- each sweep point carries its own")
             print(f"      line, and the winning row's split is printed below. The #735 draw-")
-            print(f"      fraction ladder is pinned to undrawn: at cash-out $0 the line is standby")
+            print(f"      fraction ladder is pinned to undrawn: at cash-out $0 the line only takes over")
+            print(f"      the debt that a smaller mortgage leaves uncovered. The rest is standby")
             print(f"      liquidity, and drawing it is a separate decision this ranking does not")
             print(f"      make for the tranched form.")
     elif any(s is not None and s > 0 for s in shares) and basis_cash_out > 0:
         # Issue #845/#849: on a cash-out basis the draw is NOT swept -- it is
         # IMPLIED by the sourcing split (explore('mortgage_structure', ...)
         # pins draw_fraction to 0.0; apply_sourcing_overlay already booked
-        # min(cash_out, revolving) as the line's opening balance). Printing
+        # min(cash_out, revolving) as the line's part of it). Printing
         # #735's "evaluated at several draw fractions" here would describe a
         # sweep that did not happen (DP#32).
         print(f"\n  ℹ️  HOW THE REVOLVING SEGMENT IS MODELLED at this cash-out (#845/#849):")
@@ -3521,9 +3579,8 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
     # (house / deductible investment / line) rather than the household fixing
     # them. Read off the winning rows' OWN ``tranche_amounts`` (DP#9: the
     # printed split is the very split the printed net benefit was scored at),
-    # and on a cash-out basis the sourcing (#849: the surplus is drawn
-    # line-first up to the structure's line, the rest as a mortgage advance)
-    # is stated beside it.
+    # and what the split really borrows, from the mortgage and from the line, is
+    # stated beside it (#726).
     tranche_rows = [w for w in winners if w.get('tranche_amounts')]
     if tranche_rows:
         print(f"\n  🧱  OPTIMAL 3-TRANCHE SPLIT (structure_options.tranches -- issue #1075):")
@@ -3532,7 +3589,8 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
             total = a['house'] + a['investment'] + a['line']
             print(f"      • '{w['structure_label']}' under '{w['income_scenario_label']}':")
             print(f"          house ${a['house']:,.0f}  +  investment ${a['investment']:,.0f}"
-                  f" (deductible)  +  line ${a['line']:,.0f}  =  ${total:,.0f} charge")
+                  f"  +  line ${a['line']:,.0f}  =  ${total:,.0f} charge")
+            print(f"          interest is deductible on ${w['structure_deductible']:,.0f} of the investment tranche")
             print(f"          net benefit ${w['net_benefit']:,.0f}"
                   f" (strategy {w['strategy']})")
             # Issue #1075 (optimizer half): state the cash-back verdict the
@@ -3553,11 +3611,16 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
                                f"(house ${a['house']:,.0f} below the "
                                f"${thresh:,.0f} threshold)")
                 print(f"          {verdict}")
-            if basis_cash_out > 0:
-                line_draw = min(basis_cash_out, a['line'])
-                advance = basis_cash_out - line_draw
+            advance, line_draw = w['structure_advance'], w['structure_line_draw']
+            if advance + line_draw > 0:
                 print(f"          cash-out sourcing (#849): ${advance:,.0f} as a mortgage advance,"
                       f" ${line_draw:,.0f} drawn from the line")
+            if w['structure_debt_moved'] >= 1:
+                print(f"          ${w['structure_debt_moved']:,.0f} of old debt moves from the mortgage to the line"
+                      f" (not deductible)")
+            if abs(advance + line_draw - basis_cash_out) >= 1:
+                print(f"          this split really borrows ${advance + line_draw:,.0f}, and "
+                      f"the refinance option ${basis_cash_out:,.0f} (#726)")
     print()
 
 

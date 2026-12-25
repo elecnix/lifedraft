@@ -254,17 +254,15 @@ def _accumulation_only_result_count(results):
 
 class TestDrawdownOrderIsSearchedOnGoldenHousehold:
 
-    def test_combinatorics_are_additive_not_multiplicative(self):
-        """Guard: results must grow by AT MOST len(DRAWDOWN_ORDER_CANDIDATES)
-        extra rows over the pass-1 accumulation count -- never by their
-        PRODUCT. A cross-product over 3 accumulation strategies x 4
-        decumulation orders would be 12 rows; the two-pass design caps it at
-        3 + 4 = 7."""
+    def test_every_strategy_gets_every_order_and_nothing_else(self):
+        """Each accumulation strategy appears once with the household's own
+        order and once per candidate order: a full product, with no cut-off
+        (https://github.com/elecnix/lifedraft/issues/679) and no other row."""
         cfg = golden_household_config()
         results = run_optimization(cfg, objective=MAX_AFTER_TAX_ESTATE)
         n_accum = _accumulation_only_result_count(results)
         assert n_accum >= 1
-        assert n_accum < len(results) <= n_accum + len(DRAWDOWN_ORDER_CANDIDATES)
+        assert len(results) == n_accum * (1 + len(DRAWDOWN_ORDER_CANDIDATES))
 
     def test_short_horizon_run_is_unaffected(self):
         """A household whose horizon never reaches retirement gets back

@@ -31,7 +31,7 @@ from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from simulation_state import (borrowing_purpose_tracings,
                               compute_heloc_deductible_proportion,
-                              margin_draw_for_lump_sum)
+                              initial_state_for_run)
 
 
 # ── The fabricated household (DP#15) ────────────────────────────────────────
@@ -47,8 +47,8 @@ LINE_RATE = 0.0470      # revolving, interest-only, dearer
 
 
 def _sourced(revolving_share: float) -> tuple:
-    """The (mortgage_balance, margin_available) the household ends up with when
-    it sources the surplus with ``revolving_share`` of the charge revolving.
+    """The (mortgage_balance, margin_available, line_draw) the household ends up
+    with when it sources the surplus with ``revolving_share`` of the charge revolving.
 
     This is ``apply_sourcing_overlay``'s arithmetic (PR #852), reproduced here
     ONLY as a fixture: that function lives on #845's branch and is not on main
@@ -59,11 +59,11 @@ def _sourced(revolving_share: float) -> tuple:
     """
     revolving = CHARGE * revolving_share
     line_draw = min(SURPLUS, revolving)
-    return CHARGE - line_draw, revolving
+    return CHARGE - line_draw, revolving, line_draw
 
 
 def _household(revolving_share: float, non_reg_yield: float = 0.02) -> dict:
-    mortgage_balance, margin_available = _sourced(revolving_share)
+    mortgage_balance, margin_available, line_draw = _sourced(revolving_share)
     return {
         'family': {
             'members': [
@@ -100,6 +100,8 @@ def _household(revolving_share: float, non_reg_yield: float = 0.02) -> dict:
             'mortgage_rate': ADVANCE_RATE,
             'heloc_rate': LINE_RATE,
             'margin_available': margin_available,
+            'cash_out': SURPLUS - line_draw,
+            'refinance_line_draw': line_draw,
             'heloc_readvance': False,
             'amortization_years': 25,
         },
@@ -107,11 +109,11 @@ def _household(revolving_share: float, non_reg_yield: float = 0.02) -> dict:
     }
 
 
-def _run(cfg: dict, lump_sum: float = SURPLUS):
+def _run(cfg: dict):
     sim_cfg = SimulationConfig.from_dict(cfg)
     sim = FamilySimulation(sim_cfg, adapter=CanadaAdapter(sim_cfg),
                            use_readvanceable=False, deduct_later=False,
-                           lump_sum=lump_sum)
+                           line_draw=sim_cfg.line_draw(0.0))
     return sim.run()
 
 
@@ -129,10 +131,10 @@ class TestMoneyIsConserved:
         """Method: for each share, sum the two legs' traced INVESTMENT advances
         and compare to the invested lump. Not one borrowed dollar may be
         traced to both the advance and the line, or to neither."""
-        mortgage_balance, margin_available = _sourced(share)
+        mortgage_balance, _room, line_draw = _sourced(share)
         advance, margin = borrowing_purpose_tracings(
             lump_sum=SURPLUS, lump_non_reg=SURPLUS,
-            margin_available=margin_available, mortgage_balance=mortgage_balance)
+            line_draw=line_draw, mortgage_balance=mortgage_balance)
         traced = advance['investment_advances'] + margin['investment_advances']
         assert traced == pytest.approx(SURPLUS), (
             f"at revolving_share {share} the two legs traced ${traced:,.0f} of "
@@ -142,16 +144,16 @@ class TestMoneyIsConserved:
     @pytest.mark.parametrize('share', [0.0, 0.5, 0.75])
     def test_the_split_reuses_the_rule_that_books_the_debt(self, share):
         """DP#9: the tracing must not re-derive which borrowing is which. The
-        margin leg's total MUST equal ``margin_draw_for_lump_sum`` -- the same
-        function ``initial_state_for_run`` books ``heloc_balance`` from -- so
-        the debt on the balance sheet and the debt being deducted are the same
-        debt by construction, not by coincidence."""
-        mortgage_balance, margin_available = _sourced(share)
+        margin leg's total MUST equal the ``heloc_balance`` that
+        ``initial_state_for_run`` books, so the debt on the
+        balance sheet and the debt being deducted are the same debt by construction, not by coincidence."""
+        config = SimulationConfig.from_dict(_household(share))
+        line_draw = config.line_draw(0.0)
         _advance, margin = borrowing_purpose_tracings(
             lump_sum=SURPLUS, lump_non_reg=SURPLUS,
-            margin_available=margin_available, mortgage_balance=mortgage_balance)
-        assert margin['total_advances'] == margin_draw_for_lump_sum(
-            SURPLUS, margin_available)
+            line_draw=line_draw, mortgage_balance=config.mortgage_balance)
+        assert margin['total_advances'] == initial_state_for_run(
+            config, line_draw).heloc_balance
 
     def test_the_advance_is_traced_against_the_whole_blended_mortgage(self):
         """The pre-existing 160,000 was borrowed to buy a HOUSE -- a personal
@@ -160,7 +162,7 @@ class TestMoneyIsConserved:
         investment over the WHOLE blended borrowing (CRA IT-533 pro rata)."""
         advance, _margin = borrowing_purpose_tracings(
             lump_sum=SURPLUS, lump_non_reg=SURPLUS,
-            margin_available=0.0, mortgage_balance=CHARGE)
+            line_draw=0.0, mortgage_balance=CHARGE)
         assert advance['total_advances'] == CHARGE
         assert advance['investment_advances'] == SURPLUS
         assert compute_heloc_deductible_proportion(
@@ -181,7 +183,7 @@ class TestOnlyIncomeProducingUseQualifies:
         would hand this household a deduction it cannot claim."""
         advance, margin = borrowing_purpose_tracings(
             lump_sum=SURPLUS, lump_non_reg=0.0,   # all of it went registered
-            margin_available=CHARGE * 0.75, mortgage_balance=EXISTING_MORTGAGE)
+            line_draw=SURPLUS, mortgage_balance=EXISTING_MORTGAGE)
         assert compute_heloc_deductible_proportion(advance, yield_rate=0.02) == 0.0
         assert compute_heloc_deductible_proportion(margin, yield_rate=0.02) == 0.0
 
@@ -192,7 +194,7 @@ class TestOnlyIncomeProducingUseQualifies:
         not reimplemented."""
         advance, _margin = borrowing_purpose_tracings(
             lump_sum=SURPLUS, lump_non_reg=SURPLUS,
-            margin_available=0.0, mortgage_balance=CHARGE)
+            line_draw=0.0, mortgage_balance=CHARGE)
         assert compute_heloc_deductible_proportion(advance, yield_rate=0.0) == 0.0
 
     def test_no_lump_sum_traces_no_borrowing(self):
@@ -201,7 +203,7 @@ class TestOnlyIncomeProducingUseQualifies:
         through every year of its 46-year horizon."""
         advance, margin = borrowing_purpose_tracings(
             lump_sum=0.0, lump_non_reg=0.0,
-            margin_available=150_000, mortgage_balance=400_000)
+            line_draw=0.0, mortgage_balance=400_000)
         assert advance['investment_advances'] == 0.0
         assert margin['investment_advances'] == 0.0
 
@@ -378,7 +380,9 @@ class TestAbsenceIsANoOp:
         """The golden gate, stated locally: no lump sum => both legs are hard
         zeros in every year. (The golden invariant itself is pinned bit-exact
         by tests/test_issue_759_installment_obligation.py.)"""
-        rs = _run(_household(revolving_share=0.0), lump_sum=0.0)
+        cfg = _household(revolving_share=0.0)
+        cfg['property']['cash_out'] = 0
+        rs = _run(cfg)
         assert all(r.advance_deductible_balance == 0.0 for r in rs)
         assert all(r.margin_deductible_balance == 0.0 for r in rs)
         assert all(r.traced_borrowing_tax_savings == 0.0 for r in rs)

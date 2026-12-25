@@ -81,8 +81,9 @@ def _retired_at_start_dict(**assumptions) -> dict:
     return d
 
 
-def _sim(cfg: SimulationConfig, **kw) -> FamilySimulation:
-    return FamilySimulation(cfg, adapter=CanadaAdapter(cfg),
+def _sim(cfg: SimulationConfig, *, cash_out=0.0, **kw) -> FamilySimulation:
+    cfg = dataclasses.replace(cfg, cash_out=cash_out)
+    return FamilySimulation(cfg, adapter=CanadaAdapter(cfg), line_draw=0.0,
                             use_readvanceable=False, deduct_later=False, **kw)
 
 
@@ -136,7 +137,7 @@ def test_grid_fold_matches_run_on_gis_household():
     strategy = sim.strategy
     run_results = sim.run()
     grid_results, _ = GridOptimizer(cfg)._run_simulation(
-        cfg, strategy, use_readvanceable=False, deduct_later=False, lump_sum=0.0)
+        cfg, strategy, use_readvanceable=False, deduct_later=False, line_draw=0.0)
 
     # Non-vacuity FIRST, on both sides: agreeing on $0 GIS is the bug.
     assert _gis_sum(run_results) > 0, "run() must pay GIS on this household"
@@ -170,7 +171,7 @@ def test_grid_fold_pays_gis_per_the_rule():
     cfg = _modest_cfg()
     strategy = _sim(cfg).strategy
     results, _ = GridOptimizer(cfg)._run_simulation(
-        cfg, strategy, use_readvanceable=False, deduct_later=False, lump_sum=0.0)
+        cfg, strategy, use_readvanceable=False, deduct_later=False, line_draw=0.0)
 
     assert results[0].gis_income == 0.0
     checked = 0
@@ -199,7 +200,7 @@ def test_dp_optimizer_baseline_fold_pays_gis():
     strategy = _sim(cfg).strategy
     dp_results = _dp_all_results(cfg)
     grid_results, _ = GridOptimizer(cfg)._run_simulation(
-        cfg, strategy, use_readvanceable=False, deduct_later=True, lump_sum=0.0)
+        cfg, strategy, use_readvanceable=False, deduct_later=True, line_draw=0.0)
 
     assert _gis_sum(dp_results) > 0, "DP fold must pay GIS on this household"
     assert _gis_sum(grid_results) > 0
@@ -212,7 +213,7 @@ def test_dp_optimizer_baseline_fold_pays_gis():
 @pytest.mark.parametrize("time_step,kw", [
     ('annual', {}),
     ('monthly', {}),
-    ('monthly', {'lump_sum': 10_000.0}),
+    ('monthly', {'cash_out': 10_000.0}),
     ('monthly', {'free_cash': 10_000.0}),
 ], ids=['annual', 'monthly', 'monthly-lump-sum', 'monthly-free-cash'])
 def test_year0_has_no_prior_year_on_every_fold(time_step, kw):
@@ -232,7 +233,7 @@ def test_monthly_lump_sum_does_not_seed_year0_gis():
     year" there. It once ran an extra year-0 step whose countable income could
     have paid GIS in year 0 (issue #278)."""
     cfg = SimulationConfig.from_dict(_retired_at_start_dict(time_step='monthly'))
-    results = _sim(cfg, lump_sum=10_000.0).run()
+    results = _sim(cfg, cash_out=10_000.0).run()
     assert results[0].gis_income == 0.0
     assert any(r.gis_income > 0 for r in results[1:]), "non-vacuity"
 
@@ -241,7 +242,7 @@ def test_grid_year0_has_no_prior_year():
     cfg = SimulationConfig.from_dict(_retired_at_start_dict())
     strategy = _sim(cfg).strategy
     results, _ = GridOptimizer(cfg)._run_simulation(
-        cfg, strategy, use_readvanceable=False, deduct_later=False, lump_sum=0.0)
+        cfg, strategy, use_readvanceable=False, deduct_later=False, line_draw=0.0)
     assert results[0].gis_income == 0.0
     assert results[1].gis_income > 0
 
@@ -331,11 +332,11 @@ def test_every_fold_opens_each_year_on_a_carried_value(monkeypatch, fold):
         if fold == 'grid':
             GridOptimizer(cfg)._run_simulation(
                 cfg, _sim(cfg).strategy, use_readvanceable=False,
-                deduct_later=False, lump_sum=0.0)
+                deduct_later=False, line_draw=0.0)
         elif fold == 'dp':
             _dp_all_results(cfg)
         else:
-            kw = {'lump_sum': 10_000.0} if fold.endswith('lump-sum') else {}
+            kw = {'cash_out': 10_000.0} if fold.endswith('lump-sum') else {}
             _sim(cfg, **kw).run()
 
     seen = _assert_every_opening_carries_a_float(monkeypatch, go)

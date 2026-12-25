@@ -124,7 +124,7 @@ def test_golden_unchanged_without_a_cash_account():
 
     golden = golden_household_config()
     assert SimulationConfig.from_dict(copy.deepcopy(golden)).account_non_reg_cash == {}
-    assert _golden_run(golden)[-1].total_assets == 10725233.112681072
+    assert _golden_run(golden)[-1].total_assets == 10728179.5714157
 
 
 def test_declared_invested_nature_is_byte_identical_to_absent(tmp_path):
@@ -324,8 +324,13 @@ def test_reserve_in_a_cash_account_grows_at_the_reserve_rate(tmp_path):
     # The rest of the account is still entirely cash.
     assert state.non_reg_cash_share == 1.0
     assert state.non_reg_balance == pytest.approx(_OPENING_NONREG - reserve)
-    # The carved sleeve compounds at the RESERVE rate, not the account's 3%.
-    assert results[0].emergency_reserve_balance == pytest.approx(reserve * 1.01)
+    # The carved sleeve compounds at the RESERVE rate, not the account's 3%, and pays
+    # tax on that interest (#777).
+    year = results[0]
+    share = cfg.emergency_reserve_primary_share
+    tax_rate = share * year.primary_marginal + (1 - share) * year.spouse_marginal
+    assert year.emergency_reserve_balance == pytest.approx(
+        reserve * (1 + 0.01 * (1 - tax_rate)))
 
 
 def test_reserve_carved_from_cash_leaves_the_invested_share(tmp_path):

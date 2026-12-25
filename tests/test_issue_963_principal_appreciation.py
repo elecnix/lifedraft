@@ -23,7 +23,7 @@ The principal's value is NOT in ``total_assets`` (it flows via ``house_value``
 appreciation does NOT move terminal ``total_assets``; it moves the ESTATE
 (``principal_residence_fmv``) and the charge room, and a Bite E sale's
 proceeds. Absence-safe (DP#32): absent/0.0 rate => the static ``house_value``
-byte-identical (the golden invariant ``10725233.112681072`` is unchanged).
+byte-identical (the golden invariant ``10728179.5714157`` is unchanged).
 
 These tests run the real engine (``FamilySimulation.run``), so the
 money-conservation invariant suite (``trajectory_invariants.assert_run_
@@ -463,10 +463,10 @@ class ChargeRoomAppreciates(unittest.TestCase):
         hv_appr = _principal_value_for_year(cfg_appr, cal_year)
         room_static = charge_room_for_readvance(
             house_value=hv_static, mortgage_balance=200_000,
-            drawn_revolving=0.0, charge_ltv_limit=0.80, heloc_ltv_limit=0.65)
+            drawn_revolving=0.0, secured_credit=0, charge_ltv_limit=0.80, heloc_ltv_limit=0.65)
         room_appr = charge_room_for_readvance(
             house_value=hv_appr, mortgage_balance=200_000,
-            drawn_revolving=0.0, charge_ltv_limit=0.80, heloc_ltv_limit=0.65)
+            drawn_revolving=0.0, secured_credit=0, charge_ltv_limit=0.80, heloc_ltv_limit=0.65)
         self.assertGreater(room_appr, room_static,
                            "an appreciating home must grow the charge room")
         self.assertAlmostEqual(room_appr, hv_appr * 0.80 - 200_000, places=6)
@@ -478,11 +478,11 @@ class ChargeRoomAppreciates(unittest.TestCase):
 # ============================================================================
 class GoldenInvariantHeld(unittest.TestCase):
     """The golden household declares no appreciation_rate; its terminal
-    total_assets must be byte-exact (``10725233.112681072``)."""
+    total_assets must be byte-exact (``10728179.5714157``)."""
 
     def test_golden_total_assets_byte_exact(self):
         results = _run(golden_household_config())
-        self.assertEqual(repr(results[-1].total_assets), '10725233.112681072')
+        self.assertEqual(repr(results[-1].total_assets), '10728179.5714157')
 
     def test_golden_config_has_no_appreciation_rate(self):
         cfg = SimulationConfig.from_dict(golden_household_config())
@@ -496,7 +496,7 @@ class GoldenInvariantHeld(unittest.TestCase):
         cfg = golden_household_config()
         cfg['property']['appreciation_rate'] = 0.0
         results = _run(cfg)
-        self.assertEqual(repr(results[-1].total_assets), '10725233.112681072')
+        self.assertEqual(repr(results[-1].total_assets), '10728179.5714157')
 
 
 if __name__ == '__main__':

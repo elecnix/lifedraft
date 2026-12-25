@@ -186,7 +186,7 @@ def _job_loss_reports(savings, living_costs=30_000, **extra):
         'household_budget': {'living_costs': living_costs}, **extra}
     rows = [{**evaluate_strategy_with_simulation(
         'balanced', STRATEGY_BALANCED, SimulationConfig.from_dict(config),
-        RatePath('flat', [RateStep(0.05, 0, 60)], 'fixed')),
+        RatePath('flat', [RateStep(0.05, 0, 60)], 'fixed'), line_draw=0.0),
         'label': 'Job loss', 'income_scenario_id': 'jobloss',
         'income_scenario_label': 'Job loss', 'ltv': 0.0, 'cash_out': 0.0}]
     console = io.StringIO()

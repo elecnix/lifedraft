@@ -800,9 +800,9 @@ def map_borrow_to_invest(doc: Dict, heloc: Optional[Dict]) -> List[Dict[str, Any
       reference to a non-heloc liability (a margin account, an unsecured
       line_of_credit) is refused loudly -- the engine draws against a
       property-secured HELOC in this slice; other sources are follow-up.
-    * ``amount`` must be > 0 and <= the source HELOC's limit. A draw larger
-      than the limit is refused (it would silently cap, hiding the over-limit
-      declaration); a zero/negative amount is refused (it is not a
+    * ``amount`` must be > 0 and <= the room left on the source HELOC, its limit
+      less the balance already drawn (#726). A larger draw is refused, because
+      the line can't lend it; a zero/negative amount is refused (it is not a
       borrow-to-invest candidate, it is the no-draw baseline the sweep already
       runs implicitly).
     * ``target_account`` must be ``non_reg``. Registered targets (RRSP/TFSA)
@@ -820,12 +820,12 @@ def map_borrow_to_invest(doc: Dict, heloc: Optional[Dict]) -> List[Dict[str, Any
     if not borrow_to_invest:
         return []
 
-    # The set of declared kind=heloc liability ids + their limits, for
-    # source resolution and the amount<=limit check. The engine supports a
+    # The set of declared kind=heloc liabilities by id, for source resolution
+    # and the check of the amount against the room left. The engine supports a
     # single HELOC facility today (_find_liability returns one), but the
     # schema permits more than one, so resolve by id across all of them.
-    heloc_limits = {
-        liab["id"]: liab["limit"]
+    helocs = {
+        liab["id"]: liab
         for liab in doc.get("liabilities", [])
         if liab["kind"] == "heloc"
     }
@@ -835,24 +835,24 @@ def map_borrow_to_invest(doc: Dict, heloc: Optional[Dict]) -> List[Dict[str, Any
     # `property.margin_available` is ITS limit. The single-facility charge
     # check refuses two helocs on the PRINCIPAL residence, but a SECOND heloc
     # on a non-principal (recreational/rental) property passes it -- so
-    # `heloc_limits` can hold more than one entry (D5). A borrow-to-invest
+    # `helocs` can hold more than one entry (D5). A borrow-to-invest
     # source must be the FACILITY heloc (`heloc`): the draw is booked on
     # `new_heloc_balance` (the engine's one drawn margin), at the facility's
     # rate and charge room. A source naming any other heloc (e.g. a
-    # recreational-property line) would pass the amount<=limit check against
-    # THAT line's limit while the draw actually hits the principal facility --
+    # recreational-property line) would pass the check against THAT line's
+    # room while the draw actually hits the principal facility --
     # silently aliasing another liability, exactly the DP#32 defect. Refuse
     # unless source == the facility.
     facility_heloc_id = heloc["id"] if heloc else None
     btv_options: List[Dict[str, Any]] = []
     for opt in borrow_to_invest:
         source_id = opt["source"]
-        if source_id not in heloc_limits:
+        if source_id not in helocs:
             raise ContractAdaptationError(
                 f"decisions.borrow_to_invest[id={opt['id']!r}] declares "
                 f"source={source_id!r}, but no kind=heloc liability with "
                 f"that id is declared (declared heloc ids: "
-                f"{sorted(heloc_limits)}). This slice draws against a "
+                f"{sorted(helocs)}). This slice draws against a "
                 f"property-secured HELOC only; a margin account or an "
                 f"unsecured line_of_credit source is follow-up. Refusing "
                 f"loudly rather than silently drawing against nothing or "
@@ -862,10 +862,10 @@ def map_borrow_to_invest(doc: Dict, heloc: Optional[Dict]) -> List[Dict[str, Any
             raise ContractAdaptationError(
                 f"decisions.borrow_to_invest[id={opt['id']!r}] declares "
                 f"source={source_id!r}, but the engine's single drawn "
-                f"HELOC facility is {facility_heloc_id!r} (whose limit is "
+                f"HELOC facility is {facility_heloc_id!r} (whose room is "
                 f"property.margin_available). A draw against any other "
                 f"heloc -- e.g. a non-principal-property line -- would pass "
-                f"the amount<=limit check against THAT line while the draw "
+                f"the room check against THAT line while the draw "
                 f"actually books on the principal facility, silently "
                 f"aliasing another liability (D5/DP#32). Refusing loudly; "
                 f"multi-facility support is follow-up."
@@ -879,16 +879,16 @@ def map_borrow_to_invest(doc: Dict, heloc: Optional[Dict]) -> List[Dict[str, Any
                 f"sweep already includes; a declared option must be a real "
                 f"draw > 0. Refusing loudly (DP#32)."
             )
-        source_limit = heloc_limits[source_id]
-        if amount > source_limit:
+        limit = helocs[source_id]["limit"]
+        drawn = helocs[source_id]["balance"]["amount"]
+        room = limit - drawn
+        if amount > room + 0.01:  # a cent, as in year0_line_draw
             raise ContractAdaptationError(
-                f"decisions.borrow_to_invest[id={opt['id']!r}] declares "
-                f"amount={amount:,.0f} > source {source_id!r}'s limit "
-                f"({source_limit:,.0f}). The draw is capped at the HELOC's "
-                f"limit at runtime; declaring an over-limit amount would "
-                f"silently cap, hiding the over-limit declaration. Refusing "
-                f"loudly rather than silently drawing less than declared "
-                f"(DP#32)."
+                f"decisions.borrow_to_invest[id={opt['id']!r}] asks to draw "
+                f"${amount:,.0f} from {source_id!r}, which is over-limit: the "
+                f"line's limit is ${limit:,.0f} and ${drawn:,.0f} is already "
+                f"drawn, so the most it can lend is ${room:,.0f}. Lower the "
+                f"amount to that or less."
             )
         # target_account is enforced by the schema's enum ("non_reg" only)
         # -- a registered target (RRSP/TFSA) is non-deductible under s.18(11)

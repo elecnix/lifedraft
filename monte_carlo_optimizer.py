@@ -142,6 +142,7 @@ class MonteCarloOptimizer(Optimizer):
                                 results, _ = self._run_simulation(
                                     self.base_config, strategy,
                                     use_readvanceable=use_readvanceable, deduct_later=deduct_later,
+                                    line_draw=self.base_config.line_draw(0.0),
                                 )
                             finally:
                                 self.return_model = saved_return_model

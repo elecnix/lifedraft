@@ -300,7 +300,7 @@ def _risk_ensemble_scores(
     rate_path: RatePath,
     use_readvanceable: bool,
     deduct_later: bool,
-    lump_sum: float,
+    line_draw: float,
     free_cash: float,
     objective: ObjectiveFunction,
     cfg_dict: Dict,
@@ -344,7 +344,7 @@ def _risk_ensemble_scores(
             rate_path=rate_path,
             use_readvanceable=use_readvanceable,
             deduct_later=deduct_later,
-            lump_sum=lump_sum,
+            line_draw=line_draw,
             free_cash=free_cash,
             return_model=rm,
         )
@@ -359,10 +359,11 @@ def evaluate_strategy_with_simulation(
     rate_path: RatePath,
     use_readvanceable: bool = True,
     deduct_later: bool = False,
-    lump_sum: float = 0.0,
     free_cash: float = 0.0,
     objective: ObjectiveFunction = None,
     include_year_by_year: bool = True,
+    *,
+    line_draw: float,
 ) -> Dict:
     """Evaluate a strategy using the modular simulation engine.
 
@@ -373,6 +374,8 @@ def evaluate_strategy_with_simulation(
     Args:
         objective: ObjectiveFunction for scoring (default: MAX_NET_BENEFIT).
                    Per DP#22, the optimizer ranks, it doesn't choose.
+        line_draw: What is drawn from the home-equity line in year 0, usually
+                   ``config.line_draw(fraction)`` (issue #726).
 
     The returned dict always carries ``year_by_year`` — the serialized per-year
     series (issue #248), which the JSONL session logger (issue #239) persists
@@ -398,7 +401,7 @@ def evaluate_strategy_with_simulation(
         rate_path=rate_path,
         use_readvanceable=use_readvanceable,
         deduct_later=deduct_later,
-        lump_sum=lump_sum,
+        line_draw=line_draw,
         free_cash=free_cash,
     )
     results = sim.run()
@@ -437,7 +440,7 @@ def evaluate_strategy_with_simulation(
     if objective.rank_from_distribution is not None:
         _ensemble = _risk_ensemble_scores(
             config, adapter, strategy, rate_path, use_readvanceable,
-            deduct_later, lump_sum, free_cash, objective, cfg_dict)
+            deduct_later, line_draw, free_cash, objective, cfg_dict)
         if _ensemble is not None:
             objective_score = objective.aggregate(_ensemble, cfg_dict)
     brackets = default_tax_provider().get_combined_brackets()
@@ -738,8 +741,8 @@ def _sweep_ltv(cfg: Dict, input_path: str = "input.json",
                objective: ObjectiveFunction = None) -> List[Dict]:
     """Run strategies at each refinance candidate.
 
-    At each candidate, the cash-out increases margin_available and the
-    mortgage_balance grows. This lets us compare strategies across
+    At each candidate, the cash-out is added to the mortgage and uses the room
+    left on the home-equity line. This lets us compare strategies across
     all refinance levels.
 
     Issue #846: the candidates come from ``refinance_candidates`` -- the
@@ -1410,10 +1413,9 @@ def _compose_structure_cell(cfg: Dict, basis: Dict, structure: Dict) -> List[Dic
     Returns a LIST (the #687 share form composes ONE cell; a tranches-
     declared structure composes one cell PER sweep point).
 
-    A cash-out of 0 takes NO overlay at all and keeps ``apply_structure_
-    overlay``'s existing split of the current charge, byte-for-byte as before
-    this fix: at cash-out $0 there is no surplus to source, so the sourcing
-    question this PR adds does not arise and must not perturb the answer.
+    A cash-out of 0 takes no overlay. A share-form structure then splits the
+    current charge and borrows nothing. A split in tranches can still borrow, when
+    its house and investment tranches exceed the old mortgage (#726).
 
     Issue #1075: a sweep point carrying ``tranche_amounts`` is applied by the
     tranche machinery (``property_structure._apply_tranched_structure`` via
@@ -1544,7 +1546,8 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
     the same charge, and sweeping LTV per structure would let every structure
     top itself back up and hide the difference" -- survives INSIDE each
     refinance option: the charge is fixed by the option, identically for every
-    structure, and only the split moves. What it never justified was pinning
+    structure, and only the split moves. A split in tranches can still borrow
+    more than the option, up to that charge (#726). What it never justified was pinning
     that fixed charge to the CURRENT one while the report recommended another.
 
     Issue #735 FIXED the limitation this docstring used to record here:
@@ -1594,11 +1597,9 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
         cfg_structure = cell['cfg']
         if basis['cash_out'] > 0:
             # Issue #845/#849: on a CASH-OUT basis the draw is IMPLIED by the
-            # sourcing split -- apply_sourcing_overlay already booked
-            # min(cash_out, revolving) as the line's opening balance, and
-            # optimizer.py invests `margin_available * draw_fraction +
-            # cash_out`. Sweeping the fraction here would invest the same
-            # borrowed dollar twice (see apply_sourcing_overlay's docstring).
+            # sourcing split -- apply_sourcing_overlay wrote the line's part as
+            # property.refinance_line_draw, and config.line_draw(0.0) is
+            # exactly that part (#726).
             # The "keep the line undrawn" question is answered by the
             # structure's OWN share instead: a line larger than the surplus
             # keeps its residual room undrawn, and the cash-out $0 basis below
@@ -1659,6 +1660,14 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
             r['structure_basis_source'] = basis['source']
             r['structure_basis_cash_out'] = basis['cash_out']
             r['structure_basis_ltv'] = basis['ltv']
+            # Issue #726: what this structure really borrows, and from where.
+            r['structure_advance'] = cfg_structure['property'].get('cash_out', 0.0)
+            r['structure_line_draw'] = cfg_structure['property'].get('refinance_line_draw', 0.0)
+            r['structure_debt_moved'] = (
+                cfg_structure['property'].get('heloc_opening_balance', 0.0)
+                - cfg['property'].get('heloc_opening_balance', 0.0))
+            r['structure_deductible'] = cfg_structure['property'].get(
+                'deductible_mortgage_balance', 0.0)
         all_results.extend(results)
 
     all_results.sort(key=lambda r: ranking_key(r, r.get('net_benefit', 0)), reverse=True)
@@ -1794,7 +1803,7 @@ def _sweep_borrow_to_invest(cfg: Dict, input_path: str = "input.json",
     The draw reuses the year-0 margin-draw machinery already built for the
     ``draw_fraction`` axis: each declared amount becomes a
     ``draw_fraction = amount / margin_available`` rung, and ``run_optimization``
-    books ``lump_sum = margin_available * draw_fraction`` via
+    books ``config.line_draw(draw_fraction)`` via
     ``initial_state_for_run`` -> ``heloc_balance``, invests it in non-reg, and
     the existing ``apply_margin_heloc_interest`` + ``sm_interest`` Leg 3 price
     the interest and deduct it under ITA s.20(1)(c) (traced 100% investment --
@@ -2248,13 +2257,6 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
             renewal_rates=[config.mortgage_rate],
         )
 
-        # issue #257: invested lump sum = HELOC draw (pre-existing undrawn margin)
-        # + cash-out proceeds. margin_available is NOT inflated by cash_out, so the
-        # cash-out is sourced from config.cash_out (set by apply_overlay /
-        # run_at_each_ltv). This keeps invested capital == total new debt, each
-        # borrowed dollar counted exactly once.
-        cashout = config.cash_out
-
         # issue #735: what fraction of margin_available is actually drawn
         # and invested at year 0 is a DECISION, not a constant -- the
         # ``draw_fraction_options`` PARAMETER (default [0.0], undrawn, see
@@ -2267,11 +2269,10 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
             use_readvanceable = strategy.prioritize_readvanceable
             deduct_later = strategy.deduct_later
             for draw_fraction in draw_fraction_options:
-                lump_sum = config.margin_available * draw_fraction + cashout
                 # `name` (unsuffixed) is deliberately what's passed as
-                # ``result['strategy']`` -- pass 2 below looks candidates up
-                # in `discovered` BY this exact key (`discovered.get(winner
-                # ['strategy'])`), so it must round-trip unchanged. The
+                # ``result['strategy']`` -- pass 2 below looks each row's
+                # strategy up in `discovered` BY this exact key, so it must
+                # round-trip unchanged. The
                 # draw-fraction dimension is distinguished by the separate
                 # `draw_fraction` field, not by mangling the strategy name.
                 result = evaluate_strategy_with_simulation(
@@ -2281,7 +2282,7 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
                     rate_path=rate_path,
                     use_readvanceable=use_readvanceable,
                     deduct_later=deduct_later,
-                    lump_sum=lump_sum,
+                    line_draw=config.line_draw(draw_fraction),
                     objective=objective,
                     include_year_by_year=include_year_by_year,
                 )
@@ -2293,60 +2294,56 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
         results.sort(key=lambda r: ranking_key(r, r.get('objective_score', r.get('net_benefit', 0))), reverse=True)
 
         # ── Issue #618: decumulation search, pass 2 ──────────────────────
-        # Pass 1 above only ever varies ACCUMULATION levers (rrsp_pct,
-        # tfsa_pct, use_smith, deduct_later, ...) via discover_strategies();
-        # `config.retirement_data['drawdown_order']` was a fixed input every
-        # candidate shared. Two households that differ ONLY in withdrawal
-        # order can differ by $500k+ in after-tax estate (#618) -- a signal
-        # pass 1 cannot see no matter which objective scores it.
+        # Pass 1 above only varies ACCUMULATION levers (rrsp_pct, tfsa_pct,
+        # use_smith, deduct_later, ...): every row shares the household's own
+        # withdrawal order. Two plans that differ ONLY in that order can
+        # differ by $100k+ in after-tax estate.
         #
-        # Guarding the combinatorics: rather than a full cross-product
-        # (N_accum accumulation strategies x N_drawdown orders -- here
-        # ~3x4=12 simulation runs), this is a SECOND PASS over only the
-        # winning accumulation strategy from pass 1: N_accum + (N_drawdown-1)
-        # extra runs (~3+3=6). Growth is additive in the number of
-        # decumulation candidates, not multiplicative in both dimensions.
-        # Gated by discover_drawdown_orders (Issue #303's exact gating
-        # pattern): a horizon that never reaches retirement gets back a
-        # single 'configured' candidate and pass 2 costs nothing extra.
+        # Every pass-1 row is tried with every other order. Trying them on
+        # pass 1's winner alone, as this did until
+        # https://github.com/elecnix/lifedraft/issues/679, hid the best plan
+        # when its strategy lost with the household's own order, and a first
+        # ranking decided by a few dollars could change the recommendation.
+        # The runs multiply (3 strategies x 5 orders = 15). An order is
+        # skipped only when its account list is identical to one already run.
+        # A horizon that never reaches retirement gets a single candidate
+        # from discover_drawdown_orders (issue #303) and runs nothing extra.
         from scenario_discovery import discover_drawdown_orders
         drawdown_candidates = discover_drawdown_orders(cfg)
-        if results and len(drawdown_candidates) > 1:
-            winner = results[0]
-            winner_strategy = discovered.get(winner['strategy'])
+        if len(drawdown_candidates) > 1:
             # DP#32: absence (key missing / None) falls back to the engine's
             # own default (simulation.py); an explicitly configured order
             # (including an unusual empty list) is not silently overridden.
             configured_order = (config.retirement_data or {}).get('drawdown_order')
             if configured_order is None:
                 configured_order = ['tfsa', 'non_reg', 'rrsp']
-            if winner_strategy is not None:
-                for candidate in drawdown_candidates:
-                    if candidate['order'] == configured_order:
-                        # Already evaluated as `winner` in pass 1 -- the
-                        # configured/default order IS this candidate.
-                        continue
-                    variant_retirement = dict(config.retirement_data or {})
-                    variant_retirement['drawdown_order'] = candidate['order']
-                    variant_config = replace(config, retirement_data=variant_retirement)
-                    # issue #735: pass 2 varies ONLY decumulation order --
-                    # it must reuse pass 1's winning ACCUMULATION decision,
-                    # including how much of the facility that winner drew,
-                    # not silently re-derive a different lump sum.
-                    winner_draw_fraction = winner.get('draw_fraction', 0.0)
+            orders_run = [configured_order]  # pass 1 priced this one
+            own_order_rows = list(results)
+            for candidate in drawdown_candidates:
+                if candidate['order'] in orders_run:
+                    continue
+                orders_run.append(candidate['order'])
+                variant_retirement = dict(config.retirement_data or {})
+                variant_retirement['drawdown_order'] = candidate['order']
+                variant_config = replace(config, retirement_data=variant_retirement)
+                for own_row in own_order_rows:
+                    # issue #735: pass 2 varies ONLY the withdrawal order. The
+                    # rest of the plan, including how much of the facility is
+                    # drawn, is read off the pass-1 row.
+                    draw_fraction = own_row['draw_fraction']
                     variant_result = evaluate_strategy_with_simulation(
-                        name=f"{winner['strategy']} + {candidate['label']}",
-                        strategy=winner_strategy,
+                        name=f"{own_row['strategy']} + {candidate['label']}",
+                        strategy=discovered[own_row['strategy']],
                         config=variant_config,
                         rate_path=rate_path,
-                        use_readvanceable=winner.get('readvanceable_mortgage', False),
-                        deduct_later=winner.get('deduct_later', False),
-                        lump_sum=config.margin_available * winner_draw_fraction + cashout,
+                        use_readvanceable=own_row['readvanceable_mortgage'],
+                        deduct_later=own_row['deduct_later'],
+                        line_draw=config.line_draw(draw_fraction),
                         objective=objective,
                         include_year_by_year=include_year_by_year,
                     )
                     variant_result['drawdown_order_id'] = candidate['id']
-                    variant_result['draw_fraction'] = winner_draw_fraction
+                    variant_result['draw_fraction'] = draw_fraction
                     results.append(variant_result)
 
             results.sort(key=lambda r: ranking_key(r, r.get('objective_score', r.get('net_benefit', 0))), reverse=True)
@@ -2383,6 +2380,11 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
     use_new_format = 'family' in cfg and 'members' in cfg.get('family', {})
     if not use_new_format:
         return None
+
+    # Issue #701: compare the timings on the refinanced household, as the
+    # ranking does, so the money invested is owed.
+    cfg = build_overlay_config(cfg, _scenario_overlay(
+        cfg, max_refinance_ltv(cfg), 'RRSP deduction timing'))
 
     brackets = default_tax_provider().get_combined_brackets()
     config = SimulationConfig.from_dict(cfg)
@@ -2434,14 +2436,13 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
         rate_type='variable',
         renewal_rates=[config.mortgage_rate],
     )
-    cashout = _cashout_for_ltv(cfg, max_refinance_ltv(cfg))
     # issue #735: undrawn by default, same fix as run_optimization/
     # GridOptimizer -- this A/B (deduct-now vs. deduct-later) comparison
     # does not itself sweep a draw-fraction dimension (it is not ranking
     # structures, only comparing two deduction TIMINGS on the SAME
     # accumulation decision), so it fixes the bug at the correct default
     # (0.0) rather than adding a sweep loop nothing here would consume.
-    lump_sum = config.margin_available * 0.0 + cashout
+    line_draw = config.line_draw(0.0)
 
     # Apples-to-apples: for each strategy, simulate it BOTH ways (the only
     # honest deduct-timing comparison — same allocation, only the deduction
@@ -2460,7 +2461,7 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
                 rate_path=rate_path,
                 use_readvanceable=strat.prioritize_readvanceable,
                 deduct_later=deduct_later,
-                lump_sum=lump_sum,
+                line_draw=line_draw,
                 objective=objective,
                 include_year_by_year=False,  # score-only caller — skip year_by_year serialization, #1058
             )
@@ -2470,9 +2471,10 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
     if not pairs:
         return None
 
-    # The optimizer's recommended strategy is the top-ranked one; report its own
-    # (apples-to-apples) deduct-now vs deduct-later delta so the figure agrees
-    # with the simulated ranking. If that strategy is timing-neutral, surface the
+    # Report the deduct-now vs deduct-later delta of the strategy that is best
+    # with the household's own withdrawal order, the only order priced here.
+    # The full ranking also tries the other orders (issue #618), so it can
+    # recommend another strategy. If this one is timing-neutral, surface the
     # most deduct-timing-sensitive strategy instead so the user sees the real
     # signal (still simulated, never the bogus closed-form $43k).
     top_ranked = max(pairs, key=lambda p: max(p[1], p[2]))

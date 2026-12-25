@@ -119,6 +119,7 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
         heloc_rate=prop.get('heloc_rate'),
         heloc_rate_type=prop.get('heloc_rate_type'),
         cash_out=prop.get('cash_out', 0.0),
+        refinance_line_draw=prop.get('refinance_line_draw', 0.0),
         # issue #689: absence-safe, same convention as heloc_rate above.
         credit_facility_limit=prop.get('credit_facility_limit', 0.0),
         credit_facility_rate=prop.get('credit_facility_rate'),
@@ -204,6 +205,7 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
         emergency_reserve_rate=_reserve_cfg(cfg).get('rate'),
         emergency_reserve_held_in=_reserve_cfg(cfg).get('held_in'),
         emergency_reserve_instrument=_reserve_cfg(cfg).get('instrument'),
+        emergency_reserve_primary_share=_reserve_cfg(cfg).get('primary_share', 1.0),
         # issue #763: closed-end consumer loans (car_loan/student_loan/
         # personal_loan). Absence-safe -- .get with no default returns []
         # (a household with no consumer debt), never a fabricated entry,
@@ -332,6 +334,7 @@ def config_to_dict(config: 'SimulationConfig') -> Dict:
                 'rate': config.emergency_reserve_rate,
                 'held_in': config.emergency_reserve_held_in,
                 'instrument': config.emergency_reserve_instrument,
+                'primary_share': config.emergency_reserve_primary_share,
             }} if config.emergency_reserve_target_months is not None else {}),
         },
         'cash_flows': config.cash_flows,
@@ -387,6 +390,8 @@ def config_to_dict(config: 'SimulationConfig') -> Dict:
             # re-emitted it, so any saved config lost the cash-out leg of
             # its refinance on the next load.
             **({'cash_out': config.cash_out} if config.cash_out else {}),
+            **({'refinance_line_draw': config.refinance_line_draw}
+               if config.refinance_line_draw else {}),
             # Issue #1039 (DP#24): re-emit a declared opening drawn HELOC
             # position so a load->modify->save cycle does not silently
             # drop it. Emitted only when non-zero -- 0.0 round-trips to

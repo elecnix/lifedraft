@@ -328,9 +328,15 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     for key, delta in plan.balance_deltas.items():
         if key == 'non_reg_balance':
+            # A sale takes the cost of what was sold, not the amount received:
+            # the average cost of the rest doesn't change (CRA guide T4037).
+            # Below its cost, the plan reports a gain of 0, so the cost falls by
+            # the amount received and the whole loss stays in the pot (#140).
+            # The plan caps the gain at the proceeds, so a negative cost (#645)
+            # stays as it is: raising it would leave some gain untaxed.
+            ws.new_nonreg_acb += max(
+                delta, min(0.0, ws.new_nonreg_acb * (delta / ws.new_nonreg_bal)))
             ws.new_nonreg_bal += delta
-            if ws.new_nonreg_bal >= 0 and ws.new_nonreg_acb > 0:
-                ws.new_nonreg_acb = max(0.0, ws.new_nonreg_acb + delta)
         elif key == 'tfsa_primary_balance':
             ws.new_tfsa_p_bal += delta
         elif key == 'tfsa_spouse_balance':

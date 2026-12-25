@@ -10,9 +10,8 @@ with no borrowed dollar and no invested dollar behind it.
 The fix separates the two concepts:
   - `SimState.initial()` always leaves `heloc_balance` at 0 -- nothing is
     drawn yet at construction time (see simulation_state.py).
-  - `FamilySimulation.__init__` books the ACTUALLY drawn portion --
-    `min(lump_sum, config.margin_available)` -- only when the caller
-    explicitly invests the margin via `lump_sum` (the mechanism
+  - `FamilySimulation.__init__` books the ACTUALLY drawn portion only when
+    the caller states it as `line_draw` (the mechanism
     simulate.py/optimize.py/scipy_optimizer.py already use for their
     cash-out / margin-draw comparison strategies).
   - A Smith-Manoeuvre readvance draws the margin gradually as mortgage
@@ -34,7 +33,7 @@ import unittest
 
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
-from simulation_state import SimState
+from simulation_state import SimState, initial_state_for_run, year0_line_draw
 from countries.canada.adapter import CanadaAdapter
 
 
@@ -73,7 +72,7 @@ def _sim(config, **kwargs):
 class TestZeroDrawn(unittest.TestCase):
     """DP#17 threshold: nothing drawn -> zero debt, no matter the limit size."""
 
-    def test_no_lump_sum_no_sm_heloc_balance_is_zero(self):
+    def test_no_draw_no_sm_heloc_balance_is_zero(self):
         config = _make_config(margin_available=250_000)
         sim = _sim(config, use_readvanceable=False)
         self.assertEqual(sim._state.heloc_balance, 0.0)
@@ -99,10 +98,10 @@ class TestPartiallyDrawn(unittest.TestCase):
     """DP#17 threshold: some of the limit is drawn -> exactly that much debt,
     not the full limit."""
 
-    def test_partial_lump_sum_books_only_what_was_drawn(self):
+    def test_partial_draw_books_only_what_was_drawn(self):
         config = _make_config(margin_available=200_000)
         half = config.margin_available / 2
-        sim = _sim(config, use_readvanceable=False, lump_sum=half)
+        sim = _sim(config, use_readvanceable=False, line_draw=half)
         self.assertEqual(sim._state.heloc_balance, half)
         # Must NOT be the full limit.
         self.assertLess(sim._state.heloc_balance, config.margin_available)
@@ -112,7 +111,7 @@ class TestPartiallyDrawn(unittest.TestCase):
         $200k -- the undrawn $150k of room contributes nothing."""
         config = _make_config(margin_available=200_000)
         drawn = 50_000.0
-        sim = _sim(config, use_readvanceable=False, lump_sum=drawn)
+        sim = _sim(config, use_readvanceable=False, line_draw=drawn)
         heloc_rate = sim.heloc_path.get_heloc_rate(0, sim.rate_path.rate_type)
         expected_year1_interest = drawn * heloc_rate
         results = sim.run()
@@ -134,16 +133,16 @@ class TestFullyDrawn(unittest.TestCase):
 
     def test_full_margin_draw_books_the_whole_limit(self):
         config = _make_config(margin_available=200_000)
-        sim = _sim(config, use_readvanceable=False, lump_sum=config.margin_available)
+        sim = _sim(config, use_readvanceable=False, line_draw=config.margin_available)
         self.assertEqual(sim._state.heloc_balance, 200_000)
 
-    def test_lump_sum_larger_than_margin_is_capped_at_the_limit(self):
-        """lump_sum = margin_available + cash_out (simulate.py/optimize.py's
-        formula): the cash_out portion must land on the mortgage, not the
-        HELOC -- heloc_balance is capped at margin_available."""
+    def test_a_refinance_beside_a_full_draw_stays_on_the_mortgage(self):
+        """The whole line is drawn and the household also refinances: the
+        cash_out portion must land on the mortgage, not the HELOC, and both
+        are invested."""
         config = _make_config(margin_available=200_000, cash_out=150_000)
-        lump_sum = config.margin_available + config.cash_out  # 350,000
-        sim = _sim(config, use_readvanceable=False, lump_sum=lump_sum)
+        sim = _sim(config, use_readvanceable=False, line_draw=config.margin_available)
+        self.assertEqual(sim.lump_sum, 350_000)
         self.assertEqual(sim._state.heloc_balance, 200_000)
         # The cash-out is already reflected in mortgage_balance (config
         # construction above adds cash_out to mortgage_balance directly).
@@ -157,7 +156,7 @@ class TestSmithManoeuvreUnaffected(unittest.TestCase):
 
     def test_sm_readvance_grows_independently_of_margin_heloc_balance(self):
         config = _make_config(margin_available=200_000, heloc_readvance=True)
-        sim = _sim(config, use_readvanceable=True)  # no lump_sum: margin itself stays undrawn
+        sim = _sim(config, use_readvanceable=True)  # no line_draw: margin itself stays undrawn
         results = sim.run()
         # The margin itself was never lump-summed -> stays undrawn.
         self.assertEqual(sim._state.heloc_balance, 0.0)
@@ -182,29 +181,28 @@ class TestSmithManoeuvreUnaffected(unittest.TestCase):
 class TestBothEnginesBookTheDrawIdentically(unittest.TestCase):
     """There are TWO engines that invest a year-0 lump sum: FamilySimulation
     (simulate.py's path) and Optimizer._run_simulation (the Grid/Scipy
-    optimizers' path, which calls SimState.initial directly and never touches
-    FamilySimulation.__init__).
+    optimizers' path, which never touches FamilySimulation.__init__).
 
     Both must book the margin draw from the SAME rule
-    (margin_draw_for_lump_sum), or they silently disagree about how much debt
+    (initial_state_for_run), or they silently disagree about how much debt
     a leveraged strategy carries -- and the optimizer's *ranking* is what the
     user actually reads. Booking nothing on the optimizer path would make
     every margin-drawing strategy look free (borrowed money invested, no debt
     recorded): money from nowhere, DP#18.
     """
 
-    def _grid_state(self, config, lump_sum):
+    def _grid_state(self, config, line_draw):
         from optimizer import GridOptimizer
         from countries.canada.strategies import STRATEGY_BALANCED
         opt = GridOptimizer(config)
         _results, state = opt._run_simulation(
-            config, STRATEGY_BALANCED, use_readvanceable=False, lump_sum=lump_sum)
+            config, STRATEGY_BALANCED, use_readvanceable=False, line_draw=line_draw)
         return state
 
     def test_optimizer_engine_books_debt_for_a_drawn_margin(self):
         """Optimizer path draws the full margin -> must carry that debt."""
         config = _make_config(margin_available=200_000)
-        state = self._grid_state(config, lump_sum=config.margin_available)
+        state = self._grid_state(config, line_draw=config.margin_available)
         # The drawn margin is real debt; without it the $200k invested would
         # be money from nowhere.
         self.assertGreater(state.heloc_balance, 0.0)
@@ -214,48 +212,52 @@ class TestBothEnginesBookTheDrawIdentically(unittest.TestCase):
         """Optimizer path with no lump sum -> nothing drawn, nothing owed
         (the #577 invariant, on the second engine)."""
         config = _make_config(margin_available=200_000)
-        state = self._grid_state(config, lump_sum=0.0)
+        state = self._grid_state(config, line_draw=0.0)
         self.assertEqual(state.heloc_balance, 0.0)
 
     def test_both_engines_agree_on_the_opening_drawn_balance(self):
         """The two engines must open with the SAME drawn HELOC balance for
-        the same draw -- zero, partial and full."""
-        from simulation_state import margin_draw_for_lump_sum
-        config = _make_config(margin_available=200_000)
-        for lump_sum in (0.0, 50_000.0, 200_000.0, 350_000.0):
-            with self.subTest(lump_sum=lump_sum):
-                expected = margin_draw_for_lump_sum(lump_sum, config.margin_available)
-                fam = _sim(config, use_readvanceable=False, lump_sum=lump_sum)
-                self.assertEqual(fam._state.heloc_balance, expected)
-                # GridOptimizer books the same opening draw (read it before the
-                # year-0 fold mutates it, via the shared pure rule).
+        the same draw -- zero, partial, full, and full beside a refinance.
+        GridOptimizer opens from initial_state_for_run
+        (test_issue_583_pure_fold.py checks that), so its opening is read there
+        before the year-0 fold changes it."""
+        for draw, cash_out in ((0.0, 0.0), (50_000.0, 0.0), (200_000.0, 0.0),
+                               (200_000.0, 150_000.0)):
+            with self.subTest(draw=draw, cash_out=cash_out):
+                config = _make_config(margin_available=200_000, cash_out=cash_out)
+                fam = _sim(config, use_readvanceable=False, line_draw=draw)
+                self.assertEqual(fam._state.heloc_balance, draw)
                 self.assertEqual(
-                    margin_draw_for_lump_sum(lump_sum, config.margin_available),
-                    expected)
+                    initial_state_for_run(config, draw).heloc_balance, draw)
 
 
-class TestMarginDrawRule(unittest.TestCase):
+class TestYearZeroDrawRule(unittest.TestCase):
     """Direct unit tests of the shared pure rule (DP#3, DP#17)."""
 
-    def test_no_lump_sum_no_draw(self):
-        from simulation_state import margin_draw_for_lump_sum
-        self.assertEqual(margin_draw_for_lump_sum(0.0, 200_000), 0.0)
+    def test_no_draw_stated_draws_nothing(self):
+        config = _make_config(margin_available=200_000)
+        self.assertEqual(year0_line_draw(config, 0.0), 0.0)
+        self.assertEqual(year0_line_draw(config, None), 0.0)
 
     def test_no_margin_no_draw(self):
-        """A caller can invest a lump sum with no HELOC at all (e.g. pure
-        cash-out refinance): nothing is drawn against a limit that is zero."""
-        from simulation_state import margin_draw_for_lump_sum
-        self.assertEqual(margin_draw_for_lump_sum(150_000, 0), 0.0)
+        """A household can refinance with no HELOC at all: nothing is drawn
+        against a limit that is zero, and a stated draw is refused."""
+        config = _make_config(margin_available=0, cash_out=150_000)
+        self.assertEqual(year0_line_draw(config, 0.0), 0.0)
+        with self.assertRaisesRegex(ValueError, "must be between"):
+            year0_line_draw(config, 150_000)
 
-    def test_partial_draw_is_the_lump_sum(self):
-        from simulation_state import margin_draw_for_lump_sum
-        self.assertEqual(margin_draw_for_lump_sum(50_000, 200_000), 50_000)
+    def test_a_partial_draw_is_what_was_stated(self):
+        config = _make_config(margin_available=200_000)
+        self.assertEqual(year0_line_draw(config, 50_000), 50_000)
 
-    def test_draw_capped_at_the_limit(self):
-        """lump_sum = margin + cash_out: only the margin half is a HELOC draw;
-        the cash-out half is already mortgage debt (#257)."""
-        from simulation_state import margin_draw_for_lump_sum
-        self.assertEqual(margin_draw_for_lump_sum(350_000, 200_000), 200_000)
+    def test_a_draw_above_the_limit_is_refused(self):
+        """The cash-out is already mortgage debt (#257), so adding it to the
+        draw is an error, not an amount to cut down."""
+        config = _make_config(margin_available=200_000, cash_out=150_000)
+        self.assertEqual(year0_line_draw(config, 200_000), 200_000)
+        with self.assertRaisesRegex(ValueError, "must be between"):
+            year0_line_draw(config, 350_000)
 
 
 if __name__ == '__main__':

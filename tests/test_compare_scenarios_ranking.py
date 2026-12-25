@@ -402,7 +402,7 @@ def _engine_figures(doc, row, objective_name):
     at_optimum = apply_ltv_overlay(config, row["ltv"])
     years, _ = engine._run_simulation(
         at_optimum, strategy, use_readvanceable=row["use_readvanceable"],
-        deduct_later=row["deduct_later"], lump_sum=at_optimum.cash_out)
+        deduct_later=row["deduct_later"], line_draw=at_optimum.line_draw(0.0))
     scored = objective_cfg(at_optimum)
     return {
         "future_value": years[-1].total_assets,
@@ -666,7 +666,7 @@ def _fail_every_refinance(monkeypatch, error):
     real = simulate.evaluate_strategy_with_simulation
 
     def fail(*args, **kwargs):
-        if kwargs["lump_sum"] > 0:
+        if kwargs["config"].cash_out + kwargs["line_draw"] > 0:
             raise error
         return real(*args, **kwargs)
 

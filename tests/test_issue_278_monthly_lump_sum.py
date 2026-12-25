@@ -72,10 +72,10 @@ def _strategy(**pcts):
                               **(base | (pcts or {'tfsa_pct': 1.0})))
 
 
-def _run(time_step, *, lump_sum=0.0, free_cash=0.0, strategy=None, **config):
+def _run(time_step, *, line_draw=0.0, free_cash=0.0, strategy=None, **config):
     return FamilySimulation(
         _config(time_step, **config), strategy=strategy or _strategy(),
-        use_readvanceable=False, lump_sum=lump_sum, free_cash=free_cash).run()
+        use_readvanceable=False, line_draw=line_draw, free_cash=free_cash).run()
 
 
 def _example_config(time_step):
@@ -91,14 +91,14 @@ def _assert_same_totals(monthly, yearly):
         assert m.total_assets == pytest.approx(y.total_assets, abs=CENT), y.year
 
 
-CASH_KINDS = [pytest.param({'lump_sum': CASH}, id='lump_sum'),
+CASH_KINDS = [pytest.param({'cash_out': CASH}, id='cash_out'),
               pytest.param({'free_cash': CASH}, id='free_cash')]
 
 
 @pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
 @pytest.mark.parametrize('cash', [
     *CASH_KINDS,
-    pytest.param({'lump_sum': CASH, 'free_cash': CASH}, id='both'),
+    pytest.param({'cash_out': CASH, 'free_cash': CASH}, id='both'),
     pytest.param({}, id='none')])
 def test_the_year_step_runs_once_per_year(monkeypatch, time_step, cash):
     years = []
@@ -116,7 +116,7 @@ def test_the_year_step_runs_once_per_year(monkeypatch, time_step, cash):
 @pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
 def test_the_example_household_runs_with_a_lump_sum(time_step):
     cfg = _example_config(time_step)
-    results = FamilySimulation(cfg, lump_sum=1.0).run()
+    results = FamilySimulation(cfg, line_draw=1.0).run()
     assert len(results) == cfg.projection_years
 
 
@@ -148,7 +148,7 @@ def test_savings_never_reuse_the_room_the_cash_filled(cash):
 def test_free_cash_takes_room_before_the_lump_as_in_the_yearly_path():
     """With room for one of the two, the withdrawn cash keeps the TFSA and the
     borrowed lump, whose interest is then deductible, goes non-registered."""
-    kwargs = dict(lump_sum=30_000.0, free_cash=20_000.0, tfsa_room=20_000.0,
+    kwargs = dict(line_draw=30_000.0, free_cash=20_000.0, tfsa_room=20_000.0,
                   savings_rate=0.0, margin=30_000.0)
     monthly, yearly = _run('monthly', **kwargs)[0], _run('yearly', **kwargs)[0]
     assert monthly.contributions == pytest.approx(yearly.contributions)
@@ -158,7 +158,7 @@ def test_free_cash_takes_room_before_the_lump_as_in_the_yearly_path():
 
 def _child_run(time_step, *, cash=None, **kwargs):
     """No other room, so the cash's first stop is the RESP."""
-    return _run(time_step, **(cash or {'lump_sum': CASH}), tfsa_room=0.0, savings_rate=0.0,
+    return _run(time_step, **(cash or {'cash_out': CASH}), tfsa_room=0.0, savings_rate=0.0,
                 children=[{'name': 'child_a', 'birth_year': 2020}], **kwargs)
 
 
@@ -198,10 +198,12 @@ def test_the_resp_ceiling_is_shared_by_the_cash_and_the_savings(cash):
 
 @pytest.mark.parametrize('cash', CASH_KINDS)
 def test_the_fhsa_room_is_shared_by_the_cash_and_the_savings(cash):
-    cfg = _config('monthly', tfsa_room=0.0, annual_return=0.0, living_costs=1.0)
+    cfg = _config('monthly', tfsa_room=0.0, annual_return=0.0, living_costs=1.0,
+                  cash_out=cash.get('cash_out', 0.0))
     cfg.family_members[0]['fhsa_room_accumulated'] = 8_000.0
     sim = FamilySimulation(cfg, strategy=_strategy(fhsa_pct=1.0),
-                           use_readvanceable=False, **cash)
+                           use_readvanceable=False, line_draw=0.0,
+                           free_cash=cash.get('free_cash', 0.0))
     assert sim.has_fhsa, "non-vacuity"
     first = sim.run()[0]
     assert first.contributions['fhsa'] == pytest.approx(8_000.0)
@@ -216,17 +218,17 @@ def test_the_fhsa_room_is_shared_by_the_cash_and_the_savings(cash):
     ('transaction_cost_year0', {'transaction_cost_year0': -5_000.0}, -5_000.0),
     # 50,000 parked at 0% for half a year, instead of earning 6%.
     ('deployment_lag_cost',
-     {'cash_out': CASH, 'deployment_lag_months': 6,
+     {'deployment_lag_months': 6,
       'deployment_lag_parking_rate': 0.0}, 1_500.0),
     # Four yearly tranches: 50,000 x 6% x 3/2.
     ('deployment_schedule_cost',
-     {'cash_out': CASH, 'deployment_schedule_years': 4,
+     {'deployment_schedule_years': 4,
       'deployment_schedule_parking_rate': 0.0}, 4_500.0),
 ])
 def test_a_year0_cost_reduces_what_the_lump_deploys(time_step, field, declared, amount):
     """A cost lowers the invested principal; a net credit never raises it above
     what was borrowed."""
-    first = _run(time_step, lump_sum=CASH, savings_rate=0.0, **declared)[0]
+    first = _run(time_step, cash_out=CASH, savings_rate=0.0, **declared)[0]
     assert getattr(first, field) == pytest.approx(amount)
     assert sum(first.contributions.values()) == pytest.approx(CASH - max(amount, 0.0))
 
@@ -272,7 +274,7 @@ def test_savings_never_reuse_the_rrsp_room_the_cash_filled(cash):
 def test_only_the_non_registered_part_of_the_lump_is_deductible(declared, non_reg):
     """30,000 borrowed with 10,000 of TFSA room: the split, declared or not, sets
     the deductible interest, and it is the same in both time steps."""
-    kwargs = dict(lump_sum=30_000.0, margin=30_000.0, tfsa_room=10_000.0,
+    kwargs = dict(line_draw=30_000.0, margin=30_000.0, tfsa_room=10_000.0,
                   savings_rate=0.0, refinance_advance_deductible_non_reg=declared)
     monthly, yearly = _run('monthly', **kwargs), _run('yearly', **kwargs)
     whole = _run('monthly', **(kwargs | {'tfsa_room': 0.0}))
@@ -287,7 +289,7 @@ def test_only_the_non_registered_part_of_the_lump_is_deductible(declared, non_re
 def test_the_lump_is_traced_as_borrowed_once():
     """A drawn margin invested non-registered: same debt, same deductible share
     in both time steps."""
-    kwargs = dict(lump_sum=30_000.0, margin=30_000.0, tfsa_room=0.0)
+    kwargs = dict(line_draw=30_000.0, margin=30_000.0, tfsa_room=0.0)
     monthly, yearly = _run('monthly', **kwargs), _run('yearly', **kwargs)
     assert yearly[0].margin_deductible_interest > 0, "non-vacuity"
     for m, y in zip(monthly, yearly, strict=True):
@@ -296,7 +298,9 @@ def test_the_lump_is_traced_as_borrowed_once():
         assert m.mortgage_balance == pytest.approx(y.mortgage_balance)
 
 
-@pytest.mark.parametrize('cash', CASH_KINDS)
+@pytest.mark.parametrize('cash', [
+    pytest.param({'line_draw': CASH}, id='line_draw'),
+    pytest.param({'free_cash': CASH}, id='free_cash')])
 @pytest.mark.parametrize('name', [
     'no_nan_or_inf', 'no_negative_balances', 'debt_never_negative', 'acb_le_fmv',
     'mortgage_conserves_principal', 'non_reg_grows_with_positive_return',

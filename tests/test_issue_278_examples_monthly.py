@@ -143,11 +143,14 @@ def test_example_runs_in_monthly_mode(example_dir, engine_runs, tmp_path):
 def test_example_household_deploys_year_0_cash_in_monthly_mode(example_dir, engine_runs, tmp_path):
     config = SimulationConfig.from_dict(
         input_contract.load_and_map(str(_monthly_input(example_dir, tmp_path))))
-    config = dataclasses.replace(config, transaction_cost_year0=5_000.0)
+    # 1,000,000 borrowed: all the room left on the line, and the rest from the mortgage.
+    room = config.margin_available
+    config = dataclasses.replace(config, transaction_cost_year0=5_000.0,
+                                 cash_out=1_000_000.0 - room)
     # The withdrawn cash is placed first and fits in registered room. The lump then
     # fills the rest, so its remainder and all the savings are non-registered.
     FamilySimulation(config, adapter=CanadaAdapter(config),
-                     lump_sum=1_000_000.0, free_cash=50_000.0).run()
+                     line_draw=room, free_cash=50_000.0).run()
     _assert_runs_are_sound(engine_runs)
     allocations = engine_runs[0]['inputs'][0].allocations
     assert allocations['_lump_non_reg'] > 0, 'non-vacuity: the lump must overflow'

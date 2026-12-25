@@ -90,7 +90,7 @@ def reports(tmp_path):
             rows.append({
                 **evaluate_strategy_with_simulation(
                     "balanced", STRATEGY_BALANCED, config, RATES,
-                    use_readvanceable=owns_home),
+                    use_readvanceable=owns_home, line_draw=0.0),
                 "income_scenario_id": scenario["id"], "label": scenario["label"],
                 "income_scenario_label": scenario["label"], "ltv": 0.0,
                 "cash_out": 0.0})

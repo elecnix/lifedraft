@@ -720,7 +720,8 @@ def test_every_rule_fires_somewhere_in_representative_households():
                     # $200,000 borrowed at year 0, all of it into the
                     # non-registered account -- an income-producing use, so both
                     # borrowings trace as deductible.
-                    '_lump_sum': 200_000, '_lump_non_reg': 200_000,
+                    '_lump_sum': 200_000, '_line_draw': 100_000,
+                    '_lump_non_reg': 200_000,
                     'non_reg': 200_000,
                 },
                 config=borrowing_config, investment_return=0.06,

@@ -229,7 +229,7 @@ class TestOverlaySweepChangesSimulatedResult:
             rate_path=rate_path,
             use_readvanceable=False,
             deduct_later=False,
-            lump_sum=config.margin_available,
+            line_draw=config.margin_available,
             free_cash=0.0,
         )
         results = sim.run()

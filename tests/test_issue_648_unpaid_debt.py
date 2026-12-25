@@ -46,7 +46,7 @@ def _worth_after_borrowing(share):
             for role, cpp, tfsa in (("primary", 1_200, 200_000), ("spouse", 900, 0))],
     ), share)
     results = FamilySimulation(
-        config, use_readvanceable=False, lump_sum=config.cash_out).run()
+        config, use_readvanceable=False, line_draw=config.line_draw(0.0)).run()
     assert not any(r.ruined for r in results)
     return results[-1].total_assets - results[-1].total_debt
 
@@ -159,7 +159,7 @@ def test_the_reason_counts_the_years_without_living_costs():
     assert "in 3 of 12 projection years" in summarize_solvency(results)["unchecked_reason"]
 
 
-def _one_adult(*, birth_year, income=0, **config):
+def _one_adult(*, birth_year, income=0, pension=0, **config):
     return FamilySimulation(SimulationConfig(**{
         'projection_years': 5, 'start_year': START, 'investment_return': 0.0,
         'non_reg_yield_rate': 0.0, 'inflation': 0.0, 'salary_growth': 0.0,
@@ -168,17 +168,20 @@ def _one_adult(*, birth_year, income=0, **config):
         'savings_rate': 0.0, 'portfolio_data': {},
         'family_members': [{'role': 'primary', 'id': 'primary', 'gross_income': income,
                             'birth_year': birth_year, 'retirement_age': 65,
+                            'pension_income_annual': pension,
                             'cpp_monthly_estimated': 0}], **config})).run()
 
 
-@pytest.mark.parametrize('birth_year, pension', [(1950, 8_908), (1990, 0)],
-                         ids=['retired', 'working'])
-def test_a_debt_is_owed_without_a_budget_or_a_target(birth_year, pension):
-    """250,000 at 0% over 25 years is 10,000 a year. Only an old age pension can
-    pay part of it."""
-    results = _one_adult(birth_year=birth_year, mortgage_balance=250_000)
+@pytest.mark.parametrize('birth_year, debt, pension, oas', [
+    (1950, 1_000_000, 25_000, 8_908), (1990, 250_000, 0, 0)], ids=['retired', 'working'])
+def test_a_debt_is_owed_without_a_budget_or_a_target(birth_year, debt, pension, oas):
+    """A debt at 0% over 25 years costs a 25th of it a year. Only pensions can pay part
+    of it. The workplace pension is large enough to leave no income supplement (#735)."""
+    results = _one_adult(birth_year=birth_year, pension=pension, mortgage_balance=debt,
+                         house_value=2 * debt)
+    assert all(r.gis_income == 0 for r in results)
     assert [r.solvency_shortfall for r in results] == pytest.approx(
-        [10_000 - pension] * 5)
+        [debt / 25 - pension - oas] * 5)
     assert [r.solvency_covered for r in results] == [0] * 5
     assert all(r.ruined for r in results)
     assert not any(r.living_costs_known for r in results)

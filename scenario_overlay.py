@@ -446,6 +446,15 @@ def max_refinance_ltv(cfg: dict) -> float:
         **_other_claims_on_the_charge(prop))
 
 
+def _refuse_second_refinance(cash_out: float, line_draw: float) -> None:
+    """Refuse to put a refinance on a household that already has one. The first
+    one's debt would stay, and its money would no longer be invested (#726)."""
+    if cash_out + line_draw > 0:
+        raise ValueError(
+            f"this household already borrows ${cash_out + line_draw:,.0f} through a "
+            f"refinance. Apply the overlay to the household as it is before it.")
+
+
 def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
     """DP#18/DP#24: Apply a ScenarioOverlay to a base config dict, returning a derived config.
 
@@ -471,6 +480,8 @@ def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
             apply_ltv_overlay's docstring).
     """
     cfg = deepcopy(base_cfg)
+    _refuse_second_refinance(cfg['property'].get('cash_out', 0.0),
+                             cfg['property'].get('refinance_line_draw', 0.0))
 
     # Override income - only if overlay explicitly sets it (DP#18: null means no change)
     for member in cfg['family']['members']:
@@ -707,8 +718,8 @@ def apply_ltv_overlay(config: 'SimulationConfig', ltv: float,
         neither is available, raises ``MissingRefinanceAmortizationError``
         (DP#32) rather than silently inheriting ``config.amortization_years``.
       - ``cash_out`` is recorded on the returned config so callers can size
-        the invested lump sum as ``margin_available * draw_fraction +
-        cash_out`` (issue #735: the margin draw is a swept decision,
+        the invested lump sum as ``config.line_draw(draw_fraction) +
+        cash_out`` (issue #735: the line's draw is a swept decision,
         defaulting to 0.0/undrawn -- see ``GridOptimizer.optimize()``'s
         ``draw_fraction_options`` -- while the refinance proceeds are
         always fully realized) instead of recomputing it against an
@@ -740,6 +751,7 @@ def apply_ltv_overlay(config: 'SimulationConfig', ltv: float,
                                  mortgage=config.mortgage_balance)
     if cash_out == 0:
         return config
+    _refuse_second_refinance(config.cash_out, config.refinance_line_draw)
 
     amort = refinance_amortization_years
     if amort is None:

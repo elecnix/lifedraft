@@ -59,13 +59,14 @@ def _weighted_rolled_fraction(doc: Dict, person_id: Optional[str],
     end -- so it is folded in here, by balance, and the estate model consumes a
     FRACTION rather than a flag (see EstatePlan's docstring).
 
-    Returns 0.0 when the person holds nothing of these kinds (nothing to roll --
-    a real zero, not a defaulted one).
+    An account can be empty at the start and filled later. When they all are, each
+    counts by the person's share of it, with its own override. With no such account
+    declared, the household's choice applies (#776).
     """
     if person_id is None:
         return 0.0
-    total = 0.0
-    rolled = 0.0
+    total = rolled = 0.0
+    shares = shares_rolled = 0.0
     for acc in doc.get("accounts", []):
         if acc["kind"] not in kinds:
             continue
@@ -74,14 +75,18 @@ def _weighted_rolled_fraction(doc: Dict, person_id: Optional[str],
             continue
         amount = acc["balance"]["amount"] * share
         total += amount
+        shares += share
         # DP#32: `in` (explicit presence), never `or`/truthiness -- an override
         # declaring `false` must not read as "no override".
         rolls = overrides[acc["id"]] if acc["id"] in overrides else default_rollover
         if rolls:
             rolled += amount
-    if total <= 0:
-        return 0.0
-    return rolled / total
+            shares_rolled += share
+    if total > 0:
+        return rolled / total
+    if shares > 0:
+        return shares_rolled / shares
+    return float(default_rollover)
 
 
 def _family_pre_designations(doc: Dict, couple: List[str],
@@ -299,6 +304,8 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
     first_id = primary_id if primary_dies_first else spouse_id
     registered_rolled = _weighted_rolled_fraction(
         doc, first_id, _REGISTERED_KINDS, overrides, default_rollover)
+    fhsa_rolled = _weighted_rolled_fraction(
+        doc, first_id, {"fhsa"}, overrides, default_rollover)
     non_reg_rolled = _weighted_rolled_fraction(
         doc, first_id, {"non_reg"}, overrides, default_rollover)
 
@@ -458,6 +465,7 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
         "spousal_rollover": default_rollover,
         "primary_dies_first": primary_dies_first,
         "registered_rolled_fraction": registered_rolled,
+        "fhsa_rolled_fraction": fhsa_rolled,
         "non_reg_rolled_fraction": non_reg_rolled,
         "tfsa_successor_holder": tfsa_successor,
         "non_reg_primary_share": non_reg_primary_share,

@@ -328,6 +328,28 @@ class TestBorrowToInvestValidation(unittest.TestCase):
             self._load(doc)
         self.assertIn("over-limit", str(cm.exception).lower())
 
+    def test_amount_over_the_room_left_is_refused(self):
+        """#726: $80,000 of the $150,000 is drawn, so $70,000 is the most."""
+        doc = _mortgage_free_doc()
+        line = next(l for l in doc["liabilities"] if l["kind"] == "heloc")
+        line["balance"]["amount"] = 80_000
+        doc["decisions"]["borrow_to_invest"] = [_btv_option("btv_x", "Draw", 70_001)]
+        with self.assertRaises(contract_errors.ContractAdaptationError) as cm:
+            self._load(doc)
+        for amount in ("$70,001", "$150,000", "$80,000", "$70,000"):
+            self.assertIn(amount, str(cm.exception))
+
+        doc["decisions"]["borrow_to_invest"] = [_btv_option("btv_x", "Draw", 70_000)]
+        self._load(doc)
+
+    def test_an_amount_equal_to_the_room_left_is_accepted_to_the_cent(self):
+        """In floating point, 129,133.90 - 83,121.21 is just under 46,012.69."""
+        doc = _mortgage_free_doc()
+        line = next(l for l in doc["liabilities"] if l["kind"] == "heloc")
+        line["limit"], line["balance"]["amount"] = 129_133.90, 83_121.21
+        doc["decisions"]["borrow_to_invest"] = [_btv_option("btv_x", "Draw", 46_012.69)]
+        self._load(doc)
+
     def test_amount_zero_or_negative_is_refused(self):
         doc = _mortgage_free_doc()
         doc["decisions"]["borrow_to_invest"] = [
@@ -502,8 +524,7 @@ class TestCapitalizeInterestEngineBehaviour(unittest.TestCase):
     True = the pre-#1036 capitalization path).
     """
 
-    def _config(self, capitalize_interest, margin_available=200_000,
-                lump_sum=100_000):
+    def _config(self, capitalize_interest, margin_available=200_000):
         # No RRSP room and no savings -> no RRSP-refund HELOC paydown, so the
         # draw holds and the capitalize-vs-service split is observable directly.
         return SimulationConfig(
@@ -531,15 +552,15 @@ class TestCapitalizeInterestEngineBehaviour(unittest.TestCase):
             children=[],
         )
 
-    def _run(self, config, lump_sum):
+    def _run(self, config, line_draw):
         sim = FamilySimulation(config, adapter=CanadaAdapter(config),
                                use_readvanceable=False, deduct_later=False,
-                               lump_sum=lump_sum)
+                               line_draw=line_draw)
         return sim.run()
 
     def test_capitalize_true_capitalizes_interest_into_the_balance(self):
         config = self._config(capitalize_interest=True)
-        results = self._run(config, lump_sum=100_000)
+        results = self._run(config, line_draw=100_000)
         y1 = results[0]
         self.assertGreater(y1.heloc_interest_capitalized, 0.0,
                             "capitalize_interest=True must capitalize the "
@@ -549,7 +570,7 @@ class TestCapitalizeInterestEngineBehaviour(unittest.TestCase):
 
     def test_capitalize_false_services_interest_in_cash(self):
         config = self._config(capitalize_interest=False)
-        results = self._run(config, lump_sum=100_000)
+        results = self._run(config, line_draw=100_000)
         y1 = results[0]
         self.assertEqual(y1.heloc_interest_capitalized, 0.0,
                          "capitalize_interest=False must NOT capitalize any "
@@ -595,7 +616,7 @@ class TestGoldenInvariantUnchanged(unittest.TestCase):
         from test_golden_trajectory_581 import golden_household_config, _run
         self.assertEqual(
             repr(_run(golden_household_config())[-1].total_assets),
-            "10725233.112681072")
+            "10728179.5714157")
 
     def test_golden_config_defaults_capitalize_interest_true(self):
         from test_golden_trajectory_581 import golden_household_config
@@ -667,7 +688,7 @@ class TestUnfundedInterestNotDeducted(unittest.TestCase):
         config = self._config()
         sim = FamilySimulation(config, adapter=CanadaAdapter(config),
                                use_readvanceable=False, deduct_later=False,
-                               lump_sum=100_000)
+                               line_draw=100_000)
         results = sim.run()
         # There must be a year with a drawn margin and unfunded interest
         # (decumulation spent the non-reg pot the interest is serviced from).

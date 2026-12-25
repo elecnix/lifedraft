@@ -560,8 +560,76 @@ def _net_benefit_objective_active(ctx: FidelityContext) -> bool:
 
 
 register(Approximation(
+    id='fhsa_taxed_at_its_owners_rate',
+    summary=("Money left in an FHSA is taxed as if it were the owner's last income. The heir "
+             "or the estate really pays that tax, at a rate the document doesn't give"),
+    biased_figure='what the heirs receive, and the net benefit',
+    direction=Direction.UNKNOWN,
+    detail=("A surviving spouse can move an FHSA to an RRSP or a RRIF without tax, and the "
+            "estate counts that. Any other heir is taxed on its whole value, at their own "
+            "rate (\"Death and FHSAs\", Canada Revenue Agency)."),
+    issue='#774',
+    applies=lambda ctx: any(
+        'fhsa_balance' in member or 'fhsa_room_accumulated' in member
+        for member in ctx.cfg.get('family', {}).get('members', [])
+        if member.get('role') in ('primary', 'spouse')),
+))
+
+
+def _reserve_names_no_owner(ctx: FidelityContext) -> bool:
+    reserve = ctx.cfg.get('assumptions', {}).get('emergency_reserve')
+    return (reserve is not None and reserve.get('held_in') is None
+            and reserve.get('primary_share', 1.0) < 1.0)
+
+
+register(Approximation(
+    id='reserve_outside_every_account_is_shared_equally',
+    summary=("The emergency reserve is in no declared account, so half of its interest is "
+             "taxed to each adult. To name its owner, set `held_in` to one of the accounts"),
+    biased_figure='the tax on the interest of the emergency reserve',
+    direction=Direction.UNKNOWN,
+    detail=("`assumptions.emergency_reserve.held_in` is empty. The interest of a reserve in "
+            "a non-registered account is taxed to that account's owners, in their shares."),
+    issue='#777',
+    applies=_reserve_names_no_owner,
+))
+
+
+register(Approximation(
+    id='past_car_rebate_not_counted',
+    summary=("An electric car was bought before the date of the document, so its rebates "
+             "are not counted: they are taken to be in the declared balances already"),
+    biased_figure='the net benefit, if a rebate had not been paid yet on that date',
+    direction=Direction.UNDERSTATES,
+    detail=("If a rebate is still to come, declare it in `cash_flows`, with the date and "
+            "the amount expected."),
+    issue='#802',
+    applies=lambda ctx: any(car['bought_before_start']
+                            for car in ctx.cfg.get('zev_purchases', [])),
+))
+
+
+def _counts_a_car_rebate(ctx: FidelityContext) -> bool:
+    from net_benefit_legs import zev_incentive_total
+    return zev_incentive_total(ctx.cfg) > 0
+
+
+register(Approximation(
+    id='car_price_not_counted',
+    summary=("The rebates of an electric car are counted, but not the price of the car. "
+             "Declare the price in `cash_flows`, as a negative amount on its date"),
+    biased_figure='the net benefit, and what the household owns after the purchase',
+    direction=Direction.OVERSTATES,
+    detail=("`zev_purchases` only calculates the rebates. If the price is already declared "
+            "in `cash_flows`, nothing is missing."),
+    issue='#802',
+    applies=_counts_a_car_rebate,
+))
+
+
+register(Approximation(
     id='net_benefit_registered_tax_at_horizon',
-    summary=("net_benefit prices the RRSP / RRIF / spousal RRSP / LIF / LIRA balances as "
+    summary=("net_benefit prices the RRSP / RRIF / spousal RRSP / LIF / LIRA / FHSA balances as "
              "a deemed disposition AT THE PROJECTION HORIZON, via the same estate path as "
              "max_after_tax_estate: it treats the horizon as the date of death, so it does "
              "not model a pre-death drawdown that would spread that income over "
@@ -584,8 +652,7 @@ register(Approximation(
              "(4) undeclared estate elections fall back to "
              "objective._UNDECLARED_ESTATE_DEFAULTS (see "
              "'estate_elections_not_declared'); "
-             "(5) the FHSA balance is still counted at face value with no terminal tax; "
-             "(6) the leg is the estate's REGISTERED component only: on each terminal "
+             "(5) the leg is the estate's REGISTERED component only: on each terminal "
              "return the estate runs the registered income through the brackets from "
              "$0 and stacks the capital gains on top, while net_benefit prices the "
              "non-reg pot with its own marginal_rate -- so an election that shifts "

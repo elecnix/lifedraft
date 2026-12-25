@@ -251,7 +251,7 @@ class DPOptimizer(Optimizer):
         # Optimizer._run_simulation use, so a lump-sum draw feature added here
         # later cannot silently diverge from how the other two engines book
         # it (the #577 bug's exact shape: three call sites, one rule).
-        state = initial_state_for_run(config)
+        state = initial_state_for_run(config, config.line_draw(0.0))
         decision_path = []
         all_results = []
         cumulative_score = 0.0
@@ -312,7 +312,7 @@ class DPOptimizer(Optimizer):
             # simulate_year -- the pure year-step FamilySimulation folds --
             # instead of a thinner, hand-rolled call to simulate_year_pure.
             ctx = self._build_context(config, strategy, use_readvanceable, True,
-                                       0.0, state)
+                                       config.line_draw(0.0), state)
             result, new_state = simulate_year(state, year, ctx)
             # Issue #290: the household's own objective cfg, never empty.
             score = objective.evaluate([result], objective_cfg(config)) if result else 0
@@ -392,7 +392,7 @@ class DPOptimizer(Optimizer):
                 # is test_config so this candidate's deduct_later_bracket_target
                 # override is honoured exactly as before.
                 ctx = self._build_context(test_config, strategy, use_readvanceable,
-                                           test_deduct_later, 0.0, state)
+                                           test_deduct_later, test_config.line_draw(0.0), state)
                 result, new_state = simulate_year(state, year, ctx)
 
                 if self.lookahead > 0 and year < config.projection_years - 1:
@@ -452,7 +452,7 @@ class DPOptimizer(Optimizer):
 
         for yr in range(from_year, min(from_year + remaining_lookahead, config.projection_years)):
             ctx = self._build_context(config, strategy, use_readvanceable, True,
-                                       0.0, current_state)
+                                       config.line_draw(0.0), current_state)
             result, current_state = simulate_year(current_state, yr, ctx)
             if result:
                 all_results = [result]

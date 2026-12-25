@@ -79,7 +79,7 @@ def _household(projection_years=35):
         savings_rate=0.0,
     )
     sim = FamilySimulation(cfg, adapter=CanadaAdapter(cfg),
-                           use_readvanceable=True, lump_sum=cfg.margin_available)
+                           use_readvanceable=True, line_draw=cfg.margin_available)
     return cfg, sim.run()
 
 
@@ -188,7 +188,7 @@ class TestInvariantRunsInTheFold:
             opt = GridOptimizer(cfg)
             with pytest.raises(InvariantBreachedError, match='unfunded'):
                 opt._run_simulation(cfg, strategy=STRATEGY_BALANCED, use_readvanceable=True,
-                                    lump_sum=cfg.margin_available)
+                                    line_draw=cfg.margin_available)
         finally:
             rule_registry.RULES['heloc_interest_servicing'] = original
 

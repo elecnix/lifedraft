@@ -64,7 +64,7 @@ def _run(cfg_dict):
     cfg = SimulationConfig.from_dict(cfg_dict)
     return FamilySimulation(
         cfg, adapter=CanadaAdapter(cfg), use_readvanceable=False,
-        deduct_later=False, lump_sum=400_000,
+        deduct_later=False, line_draw=400_000,
     ).run()
 
 

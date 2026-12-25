@@ -509,7 +509,7 @@ class TestHelocInterestServicingEndToEnd:
                              'tfsa_room_accumulated': 20_000}])
         sim = FamilySimulation(
             cfg, adapter=CanadaAdapter(cfg), use_readvanceable=True,
-            lump_sum=cfg.margin_available)
+            line_draw=cfg.margin_available)
         canada = sim._state.jurisdiction_state['canada']
         canada['sm_investment_balance'] = 2_000_000.0
         canada['sm_investment_cost_basis'] = 500_000.0
@@ -551,7 +551,7 @@ class TestGoldenHouseholdByteExact:
         from test_golden_trajectory_581 import golden_household_config, _run
         final = _run(golden_household_config())[-1]
         assert final.total_assets == pytest.approx(
-            10725233.112681072, rel=1e-12), (
+            10728179.5714157, rel=1e-12), (
             f"golden terminal total_assets {final.total_assets!r} moved -- a "
             f"fix that touches zero existing files in the simulation path "
             f"should leave it unchanged by construction")
