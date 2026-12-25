@@ -2,13 +2,11 @@
 
 A realized capital LOSS must not evaporate: once the ``superficial_loss`` rule
 has allowed it, its includable part joins a pool that lowers the tax on later
-gains. It NEVER deducts against ordinary income: the pool's only consumer is the
-retirement drawdown's lead tax-free slice, which shelters a capital gain alone.
+gains. It NEVER deducts against ordinary income, only against a taxable gain.
 
-The pool falls by what that slice used, and by nothing else. A forced sale, the
-sale of the borrowed portfolio, a sale that pays home-equity interest, a loan
-prepayment and a property sale all pay their full tax today, so they leave the pool alone. Until each of them is given
-the pool when it prices its tax, that tax is higher than it should be (#140).
+A planned withdrawal and the emergency sale use past losses in their price, and the pool falls
+by what they used. The sale of the borrowed portfolio, a sale that pays home-equity interest, a
+loan prepayment and a property sale still pay their full tax, so they leave the pool alone (#828).
 
 Carryback is deliberately out of scope: this is a forward-only projection.
 

@@ -45,12 +45,13 @@ def run(mode, *, investments=(0, 0), pool=0.0, held=0.0, borrowed=None, born=198
 
 
 @MODES
-def test_a_forced_sale_that_pays_full_tax_leaves_the_pool(mode):
+def test_a_forced_sale_uses_the_pool_in_its_price(mode):
     sale = dict(investments=(200_000, 100_000), living_costs=60_000)
     without, with_pool = run(mode, **sale)[0], run(mode, pool=50_000, **sale)[0]
-    assert with_pool.realized_capital_gains > 30_000
-    assert with_pool.forced_liquidation_tax == without.forced_liquidation_tax > 0
-    assert with_pool.capital_loss_carryforward == 50_000
+    gain = with_pool.realized_capital_gains / 2
+    assert gain == pytest.approx(15_000, abs=0.01)
+    assert with_pool.forced_liquidation_tax == 0 < without.forced_liquidation_tax
+    assert with_pool.capital_loss_carryforward == pytest.approx(50_000 - gain)
 
 
 @MODES

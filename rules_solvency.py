@@ -356,8 +356,9 @@ def plan_sale(ws: YearWorkingState, ctx: 'RuleContext', net_need: float) -> Draw
         cg_inclusion=ctx.config.capital_gains_inclusion,
         oas_booked=ws.oas_taken_back_by_owner,
         lif_max_withdrawal=lif_room_left(ws),
-        # The losses of past years don't lower this tax yet (#140).
-        cg_loss_offset=None,
+        # What the planned withdrawal left of each adult's past losses (#828).
+        cg_loss_offset={role: loss - ws.cg_loss_offset_used.get(role, 0.0)
+                        for role, loss in ws.opening_capital_loss_carryforward.items()},
         fhsa_taxable=True,
         rrif_owners=rrif_owners(ws))
     # With nothing to sell, no OAS is taken back. What the pension alone makes
@@ -426,6 +427,8 @@ def _book_sale(ws: YearWorkingState, ctx: 'RuleContext', plan: DrawdownResult) -
     if plan.realized_loss_owner:
         record_sale_loss(ws, plan.realized_loss_owner, -plan.realized_capital_loss,
                          taken['non_reg_balance'], 'non_reg')
+    for role, used in plan.cg_loss_offset_used.items():
+        ws.cg_loss_offset_used[role] = ws.cg_loss_offset_used.get(role, 0.0) + used
     for role, income in plan.income_added.items():
         record_sale_income(ws, role, income)
     from_lif = {role: taken[key] for (kind, role), key in _LAST_RESORT_KEYS.items()

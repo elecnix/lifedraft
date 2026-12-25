@@ -308,7 +308,7 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
                          -plan.balance_deltas['non_reg_balance'], 'non_reg')
     # Issue #140: fold the draw's sheltered slice into the year's pricing
     # consumption: the `capital_loss` rule lowers the pool by this much.
-    ws.cg_loss_offset_used = plan.cg_loss_offset_used
+    ws.cg_loss_offset_used = dict(plan.cg_loss_offset_used)
 
     # Issue #825: what the draw added to each adult's income, so that the forced RRIF
     # minimum (apply_rrif_minimum, later in the fold) is taxed on top of it.
