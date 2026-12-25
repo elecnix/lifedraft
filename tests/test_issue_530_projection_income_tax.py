@@ -47,6 +47,8 @@ from test_golden_trajectory_581 import (  # noqa: E402
 
 PROVIDER = default_tax_provider()
 PROVINCE = 'quebec'
+# The Quebec abatement is 16.5% of federal tax after the credits (#350).
+WORTH_IN_QUEBEC = 1 - 0.165
 YEAR = 2026
 
 # The golden household's own two incomes, and the frozen-bracket year its
@@ -165,11 +167,12 @@ def test_engine_year_result_charges_the_full_income_tax():
 
 @pytest.mark.parametrize('income', [60_000, 100_000, 200_000])
 def test_gap_against_the_old_bracket_only_tax_is_exactly_the_credits(income):
-    """Old (brackets) minus new (brackets - credits) == the credits, to the cent.
+    """Old (brackets) minus new (brackets - credits) == 83.5% of the credits, to the cent.
 
     Both sides are computed from the SAME provider, so this is an identity:
     ``combined_before_quebec_credits`` is literally
-    ``federal_before_abatement - abatement - credits + provincial``.
+    ``(federal_before_abatement - credits) x (1 - 16.5%) + provincial`` (#350), so a
+    federal credit is worth 83.5% of its amount to a Quebec resident.
     """
     brackets_only = (
         federal_tax_before_abatement(income, YEAR, PROVINCE, PROVIDER)
@@ -179,7 +182,7 @@ def test_gap_against_the_old_bracket_only_tax_is_exactly_the_credits(income):
     credits = result['non_refundable_credits']['total']
 
     assert brackets_only - _loop_tax(income, employment=income) == pytest.approx(
-        credits, abs=0.005)
+        credits * WORTH_IN_QUEBEC, abs=0.005)
     # The personal amount is the bulk of it -- the issue's "roughly the
     # personal amount's worth of tax", stated as a share rather than a vibe.
     assert result['non_refundable_credits']['basic_personal_amount'] > (
@@ -200,9 +203,9 @@ def test_gap_against_the_combined_bracket_table_is_about_the_personal_amount(inc
     new = _loop_tax(income, employment=income)
     credits = _total_tax(income, employment=income)['non_refundable_credits']['total']
 
-    assert old - new == pytest.approx(credits, abs=5.0)
-    # The personal amount alone, in 2026 Quebec dollars: > $2,000 per adult.
-    assert new < old - 2_000
+    assert old - new == pytest.approx(credits * WORTH_IN_QUEBEC, abs=5.0)
+    # The personal amount alone, in 2026 Quebec dollars: > $1,800 per adult.
+    assert new < old - 1_800
 
 
 def test_engine_gap_is_the_credits_not_a_guess():
@@ -210,7 +213,7 @@ def test_engine_gap_is_the_credits_not_a_guess():
 
     This is the regression guard: if the loop ever goes back to the brackets
     alone, the engine's after-tax income loses the credit total and this fails
-    by ~$4,600 for a two-earner household.
+    by ~$3,800 for a two-earner household.
     """
     cfg = golden_household_config()
     cfg['household_budget'] = {'living_costs': 60_000}
@@ -227,7 +230,7 @@ def test_engine_gap_is_the_credits_not_a_guess():
 
     assert results[0].after_tax_income > brackets_only_after_tax
     assert (results[0].after_tax_income - brackets_only_after_tax
-            == pytest.approx(credits, abs=10.0))
+            == pytest.approx(credits * WORTH_IN_QUEBEC, abs=10.0))
 
 
 # ---------------------------------------------------------------------------
@@ -305,8 +308,9 @@ def test_the_fix_reaches_the_trajectory_where_the_identity_engages():
     issue #576 moves it to 10,716,126.736362115 by keeping study-year RESP
     withdrawals in the projection. Issue #639 moves it to 10,725,233.112681072:
     in retired years, the forced RRIF withdrawal now pays the OAS it takes back,
-    where investments used to be sold, with tax. The mechanism under test (the
-    corrected tax reaching the trajectory) is unchanged.
+    where investments used to be sold, with tax. Issue #350 then moves it to
+    MEASURE: a federal credit is worth 83.5% of its amount in Quebec. The mechanism
+    under test (the corrected tax reaching the trajectory) is unchanged.
     """
     cfg = golden_household_config()
     cfg['household_budget'] = {'living_costs': 60_000}

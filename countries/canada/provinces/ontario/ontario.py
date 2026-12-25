@@ -86,6 +86,12 @@ class OntarioTaxData:
             provincial_abatement=cls.ABATEMENT,
             provincial_fixed_limits=cls.FIXED_BRACKET_LIMITS,
             basic_personal_amount=cls.BASIC_PERSONAL_AMOUNT_2026,
+            # Age and pension amounts: form TD1ON 2026 and its worksheet
+            age_amount=6342,
+            age_amount_threshold=47210,
+            age_amount_reduction_rate=0.15,
+            pension_income_amount=1796,
+            pension_income_amount_indexed=True,
             # DP#20: Year-parameterized CPP/OAS data (federal amounts, same for all provinces)
             cpp_max_pensionable=74600,
             cpp_rate=0.0595,
@@ -138,6 +144,12 @@ class OntarioTaxData:
             provincial_abatement=cls.ABATEMENT,
             provincial_fixed_limits=cls.FIXED_BRACKET_LIMITS,
             basic_personal_amount=cls.BASIC_PERSONAL_AMOUNT_2025,
+            # Age and pension amounts: worksheet 5006-D, 2025, lines 58080 and 58360
+            age_amount=6223,
+            age_amount_threshold=46330,
+            age_amount_reduction_rate=0.15,
+            pension_income_amount=1762,
+            pension_income_amount_indexed=True,
             # https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
             cpp_max_pensionable=71300,   # YMPE 2025
             cpp_rate=0.0595,

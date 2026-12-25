@@ -36,7 +36,6 @@ from countries.canada.amt import (
 )
 from countries.canada.tax_calc import (
     compute_non_refundable_credits, federal_tax_before_abatement,
-    quebec_abatement_amount,
 )
 from tax_data import default_tax_provider
 
@@ -84,9 +83,10 @@ def _expected_surcharge(taxable_income, realized_gain, province='quebec', year=2
     wired fold must reproduce."""
     provider = default_tax_provider()
     gross_fed = federal_tax_before_abatement(taxable_income, year, province, provider)
-    abatement = quebec_abatement_amount(taxable_income, year, province, provider)
     nr = compute_non_refundable_credits(0, taxable_income, year, province, provider)['total']
-    federal_after_credits = max(0.0, gross_fed - abatement - nr)
+    # The order of the return (#350): the credits first, then 16.5% of what is left.
+    abatement_rate = 0.165 if province == 'quebec' else 0.0
+    federal_after_credits = max(0.0, gross_fed - nr) * (1 - abatement_rate)
     return total_tax_with_amt(
         regular_tax=federal_after_credits,
         taxable_income=taxable_income,

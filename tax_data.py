@@ -173,6 +173,12 @@ class TaxYearData:
     bpa_phaseout_end: float = 0.0      # Net income where BPA reaches minimum after phaseout (CRA year-versioned)
     bpa_minimum: float = 0.0            # Floor for BPA after phaseout
     canada_employment_amount: float = 0.0   # Canada Employment Amount (line 31260, DP#20)
+    # ── Age and pension amounts (federal lines 30100 and 31400, Ontario ON428) ──
+    age_amount: float = 0.0               # Most that an adult of 65 or more can claim
+    age_amount_threshold: float = 0.0     # Net income where the age amount starts to shrink
+    age_amount_reduction_rate: float = 0.0
+    pension_income_amount: float = 0.0    # Most that eligible pension income can claim
+    pension_income_amount_indexed: bool = False  # Ontario indexes it; the federal 2,000 is fixed
     # ── Federal dividend tax credit & capital gains parameters (DP#20, DP#27) ──
     federal_eligible_dtc_rate: float = 0.0       # Federal DTC rate on grossed-up eligible dividends
     federal_non_eligible_dtc_rate: float = 0.0   # Federal DTC rate on grossed-up non-eligible dividends
@@ -921,6 +927,13 @@ class TaxDataProvider:
             bpa_phaseout_end=round(base.bpa_phaseout_end * factor, 2) if base.bpa_phaseout_end else 0,
             bpa_minimum=round(base.bpa_minimum * factor, 2) if base.bpa_minimum else 0,
             canada_employment_amount=round(base.canada_employment_amount * factor, 2) if base.canada_employment_amount else 0,
+            age_amount=round(base.age_amount * factor, 2),
+            age_amount_threshold=round(base.age_amount_threshold * factor, 2),
+            age_amount_reduction_rate=base.age_amount_reduction_rate,
+            pension_income_amount=(
+                round(base.pension_income_amount * factor, 2)
+                if base.pension_income_amount_indexed else base.pension_income_amount),
+            pension_income_amount_indexed=base.pension_income_amount_indexed,
             federal_eligible_dtc_rate=base.federal_eligible_dtc_rate,
             federal_non_eligible_dtc_rate=base.federal_non_eligible_dtc_rate,
             federal_eligible_gross_up=base.federal_eligible_gross_up,
@@ -1119,6 +1132,11 @@ class TaxDataProvider:
             bpa_phaseout_end=data.get("bpa_phaseout_end", 0),
             bpa_minimum=data.get("bpa_minimum", 0),
             canada_employment_amount=data.get("canada_employment_amount", 0),
+            age_amount=data.get("age_amount", 0),
+            age_amount_threshold=data.get("age_amount_threshold", 0),
+            age_amount_reduction_rate=data.get("age_amount_reduction_rate", 0),
+            pension_income_amount=data.get("pension_income_amount", 0),
+            pension_income_amount_indexed=data.get("pension_income_amount_indexed", False),
             qc_solidarity_single_max=data.get("qc_solidarity_single_max", 0),
             qc_solidarity_couple_max=data.get("qc_solidarity_couple_max", 0),
             qc_solidarity_single_threshold=data.get("qc_solidarity_single_threshold", 0),

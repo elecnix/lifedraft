@@ -20,7 +20,7 @@ References:
         https://www.canada.ca/en/revenue-agency/services/tax/individuals/frequently-asked-questions-individuals-tax-years.html
     Eligible dividends (ITA s.82 gross-up 38%, s.121 federal DTC 15.0198%):
         https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/eligible-dividends.html
-    Quebec abatement (ITA s.8(1), 16.5%):
+    Quebec abatement (16.5% of federal tax after credits, return 5005-R line 44000):
         https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/tax-return/line-40500-foreign-tax-credit.html
     Canada Employment Amount (ITA s.8(1.1), line 31260):
         https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/line-31260-canada-employment-amount.html
@@ -127,24 +127,58 @@ def federal_tax_before_abatement(income: float, year: int = 2026,
 def quebec_abatement_amount(income: float, year: int = 2026,
                              province: str = "quebec",
                              provider: TaxDataProvider = None) -> float:
-    """Compute the Quebec abatement amount (16.5% of pre-abatement federal tax).
+    """The Quebec abatement of a resident who claims no federal credit.
 
-    For non-Quebec provinces, the abatement is 0.
+    With credits, use :func:`regular_federal_tax` (issue #350). DP#3: pure.
+    """
+    return quebec_abatement_on_credits(
+        federal_tax_before_abatement(income, year, province, provider), 0.0,
+        year=year, province=province, provider=provider)
 
-    DP#3: Pure function.
+
+def quebec_abatement_on_credits(gross_federal_tax: float,
+                                federal_nr_credits: float,
+                                year: int = 2026,
+                                province: str = "quebec",
+                                provider: TaxDataProvider = None) -> float:
+    """The refundable Quebec abatement: a share of BASIC federal tax (issue #350).
+
+    CRA return 5005-R, line 44000 = line 42900 x 16.5%. Line 42900 is the federal tax on
+    taxable income less the non-refundable credits (line 35000), so a credit lowers a
+    Quebec resident's federal tax by 83.5% of its amount. 0 in any other province.
+
+    DP#3: pure.
     """
     if province.lower() not in ('quebec', 'qc'):
         return 0.0
     if provider is None:
         provider = TaxDataProvider()
-    before = federal_tax_before_abatement(income, year, province, provider)
-    abatement_rate = QC_ABATEMENT
+    rate = QC_ABATEMENT
     try:
-        prov_data = provider._load_year(year, 'canada', province)
-        abatement_rate = prov_data.provincial_abatement
+        rate = provider._load_year(year, 'canada', province).provincial_abatement
     except ValueError:
         pass
-    return before * abatement_rate
+    return max(0.0, gross_federal_tax - federal_nr_credits) * rate
+
+
+def regular_federal_tax(taxable_income: float, employment_income: float,
+                        year: int = 2026, province: str = "quebec",
+                        provider: TaxDataProvider = None) -> dict:
+    """One person's federal tax, step by step in the order of the return (issue #350):
+    ``gross`` tax on the brackets, less the ``credits``, is the ``basic`` tax, less the
+    ``abatement`` is what they pay, ``after_credits``.
+
+    ``compute_total_tax`` and the minimum tax rule both use it, so the minimum is always
+    compared with the tax that the return shows. DP#3: pure.
+    """
+    gross = federal_tax_before_abatement(taxable_income, year, province, provider)
+    credits = compute_non_refundable_credits(
+        employment_income, taxable_income, year, province, provider)
+    basic = max(0.0, gross - credits['total'])
+    abatement = quebec_abatement_on_credits(
+        gross, credits['total'], year=year, province=province, provider=provider)
+    return {'gross': gross, 'credits': credits, 'basic': basic, 'abatement': abatement,
+            'after_credits': basic - abatement}
 
 
 def federal_tax(income: float, year: int = 2026,
@@ -712,8 +746,8 @@ def compute_total_tax(taxable_income: float,
 
     Steps:
     1. Compute gross federal tax (before abatement) and provincial tax
-    2. Apply abatement to get federal tax after abatement
-    3. Subtract federal non-refundable credits from federal tax only
+    2. Subtract federal non-refundable credits from federal tax only
+    3. Subtract the Quebec abatement, a share of what is left (issue #350)
     4. Combined after credits = federal_after_credits + provincial_tax
     5. Compute Quebec refundable credits and payroll contributions
     6. Net Quebec effect = solidarity credit - (QPIP + FSS)
@@ -749,23 +783,15 @@ def compute_total_tax(taxable_income: float,
     if provider is None:
         provider = TaxDataProvider()
 
-    # Step 1: Gross federal tax and provincial tax
-    gross_fed = federal_tax_before_abatement(taxable_income, year, province, provider)
-    abatement = quebec_abatement_amount(taxable_income, year, province, provider)
+    # Steps 1 to 3: federal tax after its credits and the abatement, and provincial tax
+    federal = regular_federal_tax(
+        taxable_income, employment_income, year, province, provider)
+    nr_credits = federal['credits']
+    federal_after_credits = federal['after_credits']
     if province.lower() in ('quebec', 'qc'):
         prov_tax = quebec_tax(taxable_income, year, provider)
     else:
         prov_tax = _provincial_tax(taxable_income, year, province, provider)
-
-    federal_after_abatement = gross_fed - abatement
-
-    # Step 2: Federal non-refundable credits
-    nr_credits = compute_non_refundable_credits(
-        employment_income, taxable_income, year, province, provider,
-    )
-
-    # Step 3: Credits reduce federal tax only, not provincial
-    federal_after_credits = max(0, federal_after_abatement - nr_credits['total'])
 
     # Step 4: Quebec refundable credits and contributions
     from countries.canada.provinces.quebec.quebec_credits import (
@@ -823,10 +849,10 @@ def compute_total_tax(taxable_income: float,
         'non_refundable_credits': nr_credits,
         'quebec_refundable_credits': quebec_refundable_credits,
         'breakdown': {
-            'federal_before_abatement': gross_fed,
-            'quebec_abatement': abatement,
+            'federal_before_abatement': federal['gross'],
+            'federal_basic_tax': federal['basic'],
+            'quebec_abatement': federal['abatement'],
             'provincial_tax': prov_tax,
-            'federal_after_abatement': federal_after_abatement,
             'credits_total': nr_credits['total'],
             'federal_after_credits': federal_after_credits,
             'combined_before_quebec_credits': federal_after_credits + prov_tax,

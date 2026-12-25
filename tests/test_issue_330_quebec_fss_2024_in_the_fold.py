@@ -48,7 +48,8 @@ class TestHealthServicesFundIsChargedIn2024(unittest.TestCase):
         other = (
             compute_cpp2_contribution(GROSS, year=YEAR, province='quebec')['total_self_employed']
             + quebec_qpip_premium(GROSS, is_self_employed=True, year=YEAR)
-            + canada_employment_credit(GROSS, YEAR)
+            # The credit also lowers the Quebec abatement by 16.5% of itself (#350).
+            + canada_employment_credit(GROSS, YEAR) * (1 - 0.165)
         )
         # Schedule F 2024: $60,000 is between the first cap and the second
         # threshold ($61,315), so the contribution is the $150 cap.
