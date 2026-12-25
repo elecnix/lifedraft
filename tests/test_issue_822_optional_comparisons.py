@@ -187,8 +187,8 @@ def test_a_timing_that_fails_has_no_advantage(timing, scores, paid, failed):
     assert "[tfsa]" in printed
     assert re.search(rf"Deduct {paid}: +\$500$", printed, flags=re.MULTILINE)
     assert re.search(rf"Deduct {failed}: +runs short or leaves bills unpaid$", printed, flags=re.MULTILINE)
-    assert printed.count("With this strategy, deducting") == 1
-    assert f"With this strategy, deducting {failed} isn't affordable." in printed
+    # A plan that runs short can still pay its bills, from the emergency reserve.
+    assert "afford" not in printed
     assert "Advantage" not in printed
     assert "600" not in printed
 
@@ -208,8 +208,9 @@ def test_a_difference_of_less_than_a_dollar_is_neutral(timing):
 
 def test_no_strategy_pays_with_either_timing(timing):
     printed = timing({"tfsa": (500.0, 500.0, "now", "later")})
-    assert ("No strategy tried here pays with either timing. The ranking below can include "
-            "other plans that pay.") in printed
+    assert ("With either timing, every strategy tried here runs short or leaves bills "
+            "unpaid.") in printed
+    assert "ranking below" not in printed
     assert "neutral" not in printed
     assert "Advantage" not in printed
     assert "$500" not in printed
