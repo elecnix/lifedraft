@@ -45,6 +45,7 @@ from dataclasses import dataclass, field, replace
 from typing import Callable, Dict, List, Optional, Tuple
 from copy import deepcopy
 
+from dollars import in_dollars_of, price_growth
 from simulation import SimulationConfig, YearResult, simulate_year
 from simulation_state import (
     SimState, initial_state_for_run,
@@ -383,7 +384,10 @@ class DPOptimizer(Optimizer):
                 primary = config.member_by_role('primary', {})  # #699 seam
                 primary_income = primary.get('gross_income', 120000) * (1 + config.salary_growth) ** year
                 target = primary_income - fraction * total_undeducted
-                test_config = replace(config, deduct_later_bracket_target=max(0, target))
+                # The target is in dollars of this year, and the year's step converts
+                # a declared one (issue #649): state it in the document's dollars.
+                test_config = replace(config, deduct_later_bracket_target=in_dollars_of(
+                    max(0, target), -year, price_growth(config)))
                 test_deduct_later = True
 
             try:
