@@ -577,6 +577,8 @@ _CODE_ANCHORS = {
     # Issue #796: the primary's part of the couple's one taxable account.
     'quebec_expense_limit_uses_declared_shares': (
         'rules_leverage.py', "ctx.config.taxable_account_share('primary')"),
+    'quebec_limit_leaves_out_sales': (
+        'rules_disposition.py', 'this gain would let the owner deduct interest that waits'),
     'quebec_waiting_interest_starts_at_zero': (
         'canada_state_accessors.py', "'qc_minimum_tax_carry': {},"),
     # unlabeled_dollar_basis is a config-shape gap, not a code path — it has

@@ -304,12 +304,13 @@ def test_the_spouse_has_the_same_figures_as_the_first_adult(time_step):
         quebec_extra_tax(655_000.0, 5_000.0, 10_000.0, 1_000_000.0))
 
 
-def test_the_report_names_the_interest_that_cant_be_declared():
+@pytest.mark.parametrize('name', [
+    'quebec_waiting_interest_starts_at_zero', 'quebec_limit_leaves_out_sales'])
+def test_the_report_names_these_limits(name):
     """Also for a single adult, and only in Quebec."""
     alone = {'family': {'members': [_member('primary')], 'private_loans': [_loan()]},
              'tax': {'province': 'quebec'}}
-    note = {a.id: a for a in model_fidelity.all_approximations()}[
-        'quebec_waiting_interest_starts_at_zero']
+    note = {a.id: a for a in model_fidelity.all_approximations()}[name]
 
     def applies(cfg):
         return note.applies(model_fidelity.FidelityContext(cfg=cfg))

@@ -410,6 +410,8 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ws.new_nonreg_bal += p_net
         ws.new_nonreg_acb += p_net
         total_p_net += p_net
+        # Issue #834: in Quebec, this gain would let the owner deduct interest that waits.
+        # It doesn't until one return prices the whole year (#329).
         total_tax += figures['disposition_tax']
         total_gain += figures['realized_gain']
         _record_taxable(ws, figures)

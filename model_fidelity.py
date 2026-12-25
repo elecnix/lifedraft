@@ -2034,10 +2034,24 @@ register(Approximation(
     detail=("The shares stay fixed. Money that one adult adds later doesn't change them. "
             "The interest that exceeds the limit waits for a later year. The yearly tax "
             "on the account's own income doesn't follow these shares: all of it is "
-            "taxed at the primary's rate. Gains from a sale during the year don't raise "
-            "the limit."),
+            "taxed at the primary's rate."),
     issue='#602',
     applies=_quebec_couple_that_borrows_to_invest,
+))
+
+
+register(Approximation(
+    id='quebec_limit_leaves_out_sales',
+    summary=("Quebec lets you deduct investment interest up to your investment income, and "
+             "a sale's taxable gain is part of it. The program leaves that gain out"),
+    biased_figure='Quebec tax in a year when you sell an investment or a property at a gain',
+    direction=Direction.OVERSTATES,
+    detail=("The interest keeps waiting. It lowers a later year's tax if you have enough "
+            "investment income then, or the tax at death if there is a taxable gain. In a year "
+            "when the minimum tax decides what you pay, it can end up saving more than it "
+            "should."),
+    issue='#834',
+    applies=_borrows_to_invest_in_quebec,
 ))
 
 

@@ -484,6 +484,8 @@ def _book_sale(ws: YearWorkingState, ctx: 'RuleContext', plan: DrawdownResult) -
 def _report_steps(ws: YearWorkingState, steps: List[dict]) -> None:
     """Add these steps to what the year reports."""
     ws.solvency_liquidations = ws.solvency_liquidations + steps
+    # Issue #834: in Quebec, a gain here would let the owner deduct interest that waits. It
+    # doesn't until one return prices the whole year (#329).
     ws.solvency_tax_paid += sum(step['tax'] for step in steps)
     ws.solvency_realized_loss += sum(min(0.0, step['realized_gain']) for step in steps)
 
