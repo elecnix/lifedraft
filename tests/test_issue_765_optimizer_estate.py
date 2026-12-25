@@ -9,6 +9,7 @@ household has, so when the estate starts to read a new optional block, add that 
 to ``everything()``.
 """
 
+import copy
 import json
 from pathlib import Path
 
@@ -130,20 +131,27 @@ def test_the_sale_year_counts_from_the_first_year_of_the_projection(score):
     assert from_2030(**SOLD) == pytest.approx(from_2030(), abs=0.01)
 
 
+@pytest.mark.parametrize('rollover,tax', [
+    (False, 2 * (54_345 * 0.2569 + (56_000 - 54_345) * 0.3069)),
+    (True, 54_345 * 0.2569 + (58_523 - 54_345) * 0.3069 + (108_680 - 58_523) * 0.3612
+           + (112_000 - 108_680) * 0.4112),
+], ids=['half_for_each_adult', 'all_for_the_survivor'])
 @SCORED
-def test_claimed_depreciation_is_taxed_at_death(score):
+def test_claimed_depreciation_is_taxed_at_death(score, rollover, tax):
     """In a projection of one year, 4% of the 300,000 left is claimed on top of the
-    100,000 claimed before. Death adds the 112,000 to income, half for each adult."""
-    without = household(rental())
-    del without['properties'][-1]['rental']['cca']
-    with_claims, no_claims = config(household(rental()), 1), config(without, 1)
-    saved = (FamilySimulation(with_claims).run()[-1].total_tfsa
-             - FamilySimulation(no_claims).run()[-1].total_tfsa)
-    # The combined rates of 2026: 14% federal less the 16.5% abatement, with 14% in
-    # Quebec up to 54,345 and 19% after.
+    100,000 claimed before. Death adds the 112,000 to income: half for each adult, or
+    all of it on the survivor's return when the property passes to the spouse first."""
+    # The combined rates of 2026: 14% federal up to 58,523 then 20.5%, less the 16.5%
+    # abatement, with 14% in Quebec up to 54,345, 19% up to 108,680 and 24% after.
     # https://www.canada.ca/en/revenue-agency/services/tax/individuals/frequently-asked-questions-individuals/canadian-income-tax-rates-individuals-tax-years.html
     # https://www.revenuquebec.ca/en/individuals/income-tax-rates/
-    tax = 2 * (54_345 * 0.2569 + (56_000 - 54_345) * 0.3069)
+    claiming = household(rental())
+    claiming['estate']['default_spousal_rollover'] = rollover
+    without = copy.deepcopy(claiming)
+    del without['properties'][-1]['rental']['cca']
+    with_claims, no_claims = config(claiming, 1), config(without, 1)
+    saved = (FamilySimulation(with_claims).run()[-1].total_tfsa
+             - FamilySimulation(no_claims).run()[-1].total_tfsa)
     assert score(no_claims) + saved - score(with_claims) == pytest.approx(tax, abs=1)
 
 
