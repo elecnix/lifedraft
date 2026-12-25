@@ -305,6 +305,22 @@ def test_a_landlords_terminal_loss_does_not_free_a_past_loss_already_used(mode):
 
 
 @MODES
+@pytest.mark.parametrize('recapture', [60_000.0, 110_000.0])
+def test_a_landlords_past_loss_is_used_once_when_a_recapture_hides_the_terminal_loss(mode, recapture):
+    """The recapture of a second rental is as large as the terminal loss, or larger. The withdrawal has
+    a taxable gain of 35,000, and next year's sale one of 50,000."""
+    recaptured = {**depreciated_rental(150_000.0 - recapture), 'id': 'recaptured'}
+    first, second = run(
+        mode, years=2, members=[adult('primary', pension=20_000), adult('spouse', pension=10_000)],
+        properties=[kept_rental(), depreciated_rental(210_000.0), recaptured, *rental(100_000.0, year=2027)],
+        investments=(300_000.0, 0.0), spending=117_816, past={'primary': 60_000.0})
+    used = first.capital_loss_offset_priced + second.capital_loss_offset_priced
+    assert (first.realized_capital_gains, used) == (70_000, pytest.approx(60_000))
+    assert first.capital_loss_offset_priced == pytest.approx(35_000)
+    assert second.capital_loss_carryforward == pytest.approx(0, abs=0.01)
+
+
+@MODES
 def test_the_refund_gives_back_no_more_oas_than_was_taken(mode):
     """A landlord sells a small rental, and the borrowed portfolio at a gain that a loss covers. The
     portfolio's price left the rent out and took no OAS back. With the rent, 5,370.25 would be due (#329)."""
