@@ -151,6 +151,11 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 # passes ``year_brackets``).
                 ws.sm_interest_nondrawdown_tax_saving = (
                     _current_remainder * ctx.primary_marginal_rate)
+        # Issue #834: what this lowered in Quebec's tax is known once every withdrawal of
+        # the year is. ``quebec_retired_interest`` reads these two then.
+        ws.interest_taken_off_pension = _current_in_base
+        ws.interest_taken_off_rent = min(
+            _current_remainder, max(0.0, ctx.primary_taxable_income))
         # Issue #570: the opening loss is FEDERAL-only. Value its prologue-slice
         # share on the federal brackets, after the current charge has taken its
         # own share of that income. A federal loss valued on the combined list

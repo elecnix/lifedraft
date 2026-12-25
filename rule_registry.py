@@ -592,6 +592,15 @@ class YearWorkingState:
     # their limit. Negative in a year that uses interest carried forward.
     qc_expense_limit_tax_primary: float = 0.0
     qc_expense_limit_tax_spouse: float = 0.0
+    # Issue #834: the loan interest that a retired borrower's planned withdrawal took off
+    # their pension, and off their rent.
+    interest_taken_off_pension: float = 0.0
+    interest_taken_off_rent: float = 0.0
+    # Issue #834: the income that the emergency sales added, by adult.
+    emergency_taxable_by_owner: dict = field(default_factory=dict)
+    # Issue #834: the interest above Quebec's limit that lowered Quebec's tax all the same,
+    # written by quebec_retired_interest.
+    qc_interest_above_limit: float = 0.0
     # Issue #570: the year's federal non-capital-loss settlement. ``created``
     # is the current deduction's excess over available taxable income;
     # ``deducted`` is the OPENING vintage dollars actually used this year (it

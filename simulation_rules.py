@@ -89,6 +89,7 @@ convention.
                               (medical, donations, solidarity), priced by the
                               engine's own credit rules
     rules_solvency            was it affordable, and what had to be sold
+    rules_quebec_limit        the interest that a sale's gain lets Quebec deduct
     rules_amt                 the year-end minimum-tax assessment
 
 Splitting the file moved NO rule and reordered NOTHING: ``RULE_ORDER`` below is
@@ -124,6 +125,7 @@ import rules_first_home       # noqa: F401
 import rules_growth           # noqa: F401
 import rules_leverage         # noqa: F401
 import rules_management_fee   # noqa: F401
+import rules_quebec_limit     # noqa: F401
 import rules_registered_plans  # noqa: F401
 import rules_retirement_income  # noqa: F401
 import rules_solvency         # noqa: F401
@@ -370,13 +372,12 @@ RULE_ORDER: tuple = (
     # with an empty pool and no realized capital gains/losses (the golden
     # fixture) -- the golden invariant is unchanged by construction (DP#32).
     'capital_loss',
-    # issue #710/#747: the Alternative Minimum Tax is a YEAR-END assessment over
-    # all of the year's realized income, so it runs DEAD LAST -- after solvency
-    # has run every forced liquidation (each of which can realize a capital gain
-    # the AMT base reads). It compares the minimum amount (net of 50% of credits,
-    # #747) against regular tax, books the surcharge (max(regular, AMT) -
-    # regular), recovers any carried minimum-tax credit (ITA s.120.2), and books
-    # Quebec's separate IMR for QC residents (#747). See apply_amt.
+    # Issue #834: Quebec's limit on investment expenses counts the year's taxable gains.
+    # After every sale and the losses that lower the gains, and before 'amt', which reads
+    # the interest that Quebec allowed.
+    # Issue #834: what a retired borrower's interest lowered in Quebec's tax. It needs
+    # every withdrawal and sale, and the next rule releases what still waits.
+    'quebec_retired_interest',
     'amt',
 )
 

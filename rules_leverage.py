@@ -273,7 +273,7 @@ def _sm_schedule_l_income(ctx: RuleContext, pot_balances) -> float:
 _CAPITAL_GAINS_INCLUSION = 0.5  # Schedule L line 5 / ITA s.38 inclusion rate
 
 
-def _in_quebec(ctx: RuleContext) -> bool:
+def in_quebec(ctx: RuleContext) -> bool:
     province = '' if ctx.config is None else str(ctx.config.province)
     return province.strip().lower() in ('qc', 'quebec', 'québec')
 
@@ -316,7 +316,7 @@ def _limit_spouse_private_loans(ctx: RuleContext, ws: YearWorkingState) -> bool:
     program knows is the primary's."""
     opening = ws.opening_qc_loan_carry_forward.get('spouse', 0.0)
     interest = ctx.spouse_private_loan_deduction
-    if not _in_quebec(ctx) or interest + opening <= 0:
+    if not in_quebec(ctx) or interest + opening <= 0:
         return False
     account = ws.new_nonreg_bal * ctx.config.taxable_account_share('spouse')
     _, carried, _, tax, _ = _limit_private_loan_interest(
@@ -554,7 +554,7 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ctx, settlement.prior_used, total_deductible)
 
     spouse_limited = _limit_spouse_private_loans(ctx, ws)
-    quebec = _in_quebec(ctx)
+    quebec = in_quebec(ctx)
     loan_interest = ctx.primary_private_loan_deduction if quebec else 0.0
     opening_from_loans = ws.opening_qc_loan_carry_forward.get('primary', 0.0)
     if (not sm_active and traced_deductible <= 0 and ws.management_fee_deductible <= 0
