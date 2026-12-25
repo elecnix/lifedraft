@@ -896,6 +896,9 @@ class YearWorkingState:
     # interest tax. 0.0 for a household with no taken product (DP#32).
     new_deposit_product_balance: float = 0.0
     deposit_product_rate: float = 0.0
+    # Issue #721: what a deposit would have paid of the year's gap if its term didn't keep it
+    # closed. Empty when no closed deposit was needed.
+    closed_deposit: Dict = field(default_factory=dict)
 
     # ── solvency rule (issue #679) ──
     solvency_after_tax_income: float = 0.0

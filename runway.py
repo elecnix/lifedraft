@@ -105,7 +105,7 @@ solvency verdict is what keeps this on the safe side.
 
 ## Liquidation order — reported, not re-ordered
 
-The #679 waterfall draws ``emergency_reserve -> revolving_credit -> non_reg
+The #679 waterfall draws ``emergency_reserve -> deposit -> revolving_credit -> non_reg
 -> tfsa -> registered -> lif -> fhsa``. The issue suggests ``cash -> TFSA -> non-reg ->
 credit -> RRSP``. They differ (the engine liquidates non-reg before TFSA;
 the issue would liquidate TFSA first). This module does NOT re-order the

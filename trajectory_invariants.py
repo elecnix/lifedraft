@@ -265,6 +265,7 @@ _BALANCE_FIELDS = [
     'mortgage_balance', 'heloc_balance', 'total_debt',
     'lira_balance', 'lif_balance',
     'emergency_reserve_balance',  # issue #679
+    'deposit_product_balance',  # issue #721
     'credit_facility_balance',  # issue #689
     # issue #286: the undeducted RRSP contributions carried forward in the
     # deduction ledger -- a balance of deductions owed to a later year.

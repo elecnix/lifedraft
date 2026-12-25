@@ -379,7 +379,8 @@ def summarize_solvency(results: Sequence) -> Dict:
             'runway_months_at_start': 0.0, 'reserve_months_at_first_shortfall': 0.0,
             'reserve_target_at_first_shortfall': 0.0,
             'forced_liquidation_gross_by_source': {}, 'forced_liquidation_tax': 0.0,
-            'forced_liquidation_realized_loss': 0.0, 'capital_loss_refunds': {}, 'uncovered_shortfall': 0.0,
+            'forced_liquidation_realized_loss': 0.0, 'capital_loss_refunds': {}, 'closed_deposits': {},
+            'uncovered_shortfall': 0.0,
             'credit_facility_unrepresentable': False,
             'unchecked_reason': unchecked_reason(results),
         }
@@ -430,6 +431,8 @@ def summarize_solvency(results: Sequence) -> Dict:
         # the one charged at the sale.
         'capital_loss_refunds': {r.year: r.capital_loss_refund for r in results
                                  if getattr(r, 'capital_loss_refund', 0.0) > 0},
+        # Issue #721: by year, the deposit whose term kept it from paying a gap.
+        'closed_deposits': {r.year: r.closed_deposit for r in results if getattr(r, 'closed_deposit', None)},
         'uncovered_shortfall': sum(
             max(0.0, getattr(r, 'solvency_shortfall', 0.0) - getattr(r, 'solvency_covered', 0.0))
             for r in results),

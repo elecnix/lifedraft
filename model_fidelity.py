@@ -1287,7 +1287,7 @@ register(Approximation(
     biased_figure='runway (months to insolvency after an income shock) and the tax paid to fund the gap',
     direction=Direction.UNKNOWN,
     detail=("rules_solvency.apply_solvency pays a shortfall in the order "
-            "emergency_reserve -> revolving_credit -> non_reg -> tfsa -> registered -> "
+            "emergency_reserve -> deposit -> revolving_credit -> non_reg -> tfsa -> registered -> "
             "lif -> fhsa. "
             "Reordering the shared #679 waterfall is out of scope for #758 (it would "
             "move the golden invariant and the ruin model is shared), so the runway "

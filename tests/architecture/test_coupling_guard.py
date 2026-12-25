@@ -194,8 +194,9 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      sold and bought at one price.
     #  314: #828 added withdrawal_tax_by_owner, capital_loss_refund, capital_loss_settled and
     #       property_gains_by_owner.
-    assert total_fields == 314, (
-        f"expected 314 ws fields, got {total_fields} -- the scanner missed "
+    #  315: #721 added closed_deposit.
+    assert total_fields == 315, (
+        f"expected 315 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -208,8 +209,9 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      retirement_income worked out before the year's first sales.
     #  35: #141 made superficial_loss add a denied loss to new_sm_cost_basis, when the borrowed
     #      portfolio is what bought back.
-    assert multi_module_writers == 35, (
-        f"expected 35 multi-module-writer fields, got {multi_module_writers}"
+    #  36: #721. The deposit grows in rules_growth.py, and rules_solvency.py takes money out.
+    assert multi_module_writers == 36, (
+        f"expected 36 multi-module-writer fields, got {multi_module_writers}"
     )
 
 

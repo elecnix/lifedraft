@@ -3109,6 +3109,8 @@ def simulate_year_pure(
         emergency_reserve_balance=ws.new_emergency_reserve,
         emergency_reserve_target=ws.emergency_reserve_target,
         emergency_reserve_months_covered=ws.emergency_reserve_months_covered,
+        deposit_product_balance=ws.new_deposit_product_balance,
+        closed_deposit=ws.closed_deposit,
         # Issue #689: the revolving credit facility (line_of_credit) --
         # $0/undrawn unless a real #679 shortfall reached it.
         credit_facility_balance=ws.new_credit_facility_balance,

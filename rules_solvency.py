@@ -487,7 +487,8 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     for everything already booked this year actually existed, and if it
     did not, forces a real liquidation to cover the difference, in a fixed
     order, each with its real cost (``liquidation_waterfall.py``):
-    emergency reserve -> revolving credit facility -> non-registered
+    emergency reserve -> deposit, unless its term is running (#721) -> revolving
+    credit facility -> non-registered
     (capital-gains tax, realised losses reported honestly) -> TFSA ->
     registered (fully taxable, at whatever this year's rate is -- the
     worst possible time, not a chosen one) -> LIF, up to its yearly legal
@@ -940,18 +941,33 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         0.0, ctx.config.credit_facility_limit - ws.new_credit_facility_balance)
     ws.solvency_credit_facility_unrepresentable = ctx.config.credit_facility_limit <= 0
 
+    from deposit_term import first_cashable_year
     from liquidation_waterfall import LiquidationSource, identity_cost, run_waterfall
 
+    product = ctx.config.deposit_product
+    closed_until = None
+    if product is not None:
+        opens = first_cashable_year(product, ctx.config.start_year)
+        closed_until = opens if ctx.calendar_year < opens else None
     sources = [
         # Issue #688: the reserve is drawn FIRST, and it is the POST-growth
         # sleeve (apply_emergency_reserve_growth already compounded it at its
         # own declared cash rate this year), not the Jan-1 balance.
         LiquidationSource('emergency_reserve', ws.new_emergency_reserve, identity_cost),
+        # Issue #721: its interest is taxed every year, so taking the money out costs nothing.
+        LiquidationSource('deposit', 0.0 if closed_until else ws.new_deposit_product_balance, identity_cost),
         LiquidationSource('revolving_credit', revolving_credit_available, identity_cost),
     ]
 
     result = run_waterfall(shortfall, sources)
     drawn = {step.source: step.gross_drawn for step in result.steps}
+    ws.new_deposit_product_balance -= drawn.get('deposit', 0.0)
+    if closed_until:
+        would_pay = min(shortfall - drawn.get('emergency_reserve', 0.0), ws.new_deposit_product_balance)
+        if would_pay > 0:
+            ws.closed_deposit = {
+                'label': product['label'], 'would_have_paid': would_pay, 'closed_until': closed_until,
+                'declared': 'cashable_during_term' in product}
     _report_steps(ws, [
         {'source': step.source, 'gross_drawn': step.gross_drawn,
          'net_proceeds': step.net_proceeds, 'tax': step.tax,

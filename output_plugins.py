@@ -3565,6 +3565,7 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
 # LiquidationSource.name). DP#2-adjacent: presentation text, not a rule.
 _LIQUIDATION_SOURCE_LABELS = {
     'emergency_reserve': 'Emergency reserve (cash sleeve)',
+    'deposit': 'Deposit (untaxed)',
     'revolving_credit': 'Revolving credit facility',
     'non_reg': 'Non-registered (taxable sale)',
     'tfsa': 'TFSA',
@@ -3892,6 +3893,18 @@ def _print_solvency_report(winners: List[Dict]) -> None:
             print(f"  {w['label']}: capital losses gave back ${sum(refunds.values()):,.0f} of income tax "
                   f"and OAS at the end of the year ({by_year}).")
             print('    The "Forced-sale tax" column shows what was charged at the sale, before that.')
+        closed = w['solvency'].get('closed_deposits')
+        if closed:
+            # Only the first year's amount: the same money can't pay a second gap.
+            first, *later = closed
+            deposit = closed[first]
+            print(f"  {w['label']}: the deposit {deposit['label']!r} would have paid "
+                  f"${deposit['would_have_paid']:,.0f} of what was missing in year {first}, but its term "
+                  f"keeps it closed until {deposit['closed_until']}.")
+            if later:
+                print(f"    It was also closed when money was missing in year {', '.join(map(str, later))}.")
+            if not deposit['declared']:
+                print('    If the bank lets you cash it earlier, declare cashable_during_term: true.')
     for note in (_unchecked_notes(winners, 'solvency', 'unchecked_reason')
                  + _assumed_spending_notes(winners)):
         print(f"  {note}")

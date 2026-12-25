@@ -484,7 +484,7 @@ class YearResult:
     forced_liquidation_oas_taken_back: float = 0.0  # Issue #691: OAS given back because of these sales, already out of oas_income
     forced_liquidation_realized_loss: float = 0.0  # Sum of negative realized_gain across steps (issue #679: reported honestly, never floored at 0)
     # Per-step detail: [{'source', 'gross_drawn', 'net_proceeds', 'tax', 'realized_gain'}, ...],
-    # in the order actually drawn (emergency_reserve -> revolving_credit ->
+    # in the order actually drawn (emergency_reserve -> deposit -> revolving_credit ->
     # non_reg -> tfsa -> registered -> lif -> fhsa). Empty in every solvent year.
     forced_liquidation_events: List[Dict] = field(default_factory=list)
 
@@ -501,6 +501,12 @@ class YearResult:
     # you wanted 12"); 0.0 when no reserve is declared -- a hard, stated
     # zero, never an assumed-away one (DP#32).
     emergency_reserve_months_covered: float = 0.0
+
+    # ── Deposit product (issue #721) ──
+    deposit_product_balance: float = 0.0   # End-of-year balance, after what the cash check took out
+    # {'label', 'would_have_paid', 'closed_until', 'declared'} in a year when a deposit's term kept
+    # it from paying a gap. 'declared' says whether the document answers cashable_during_term.
+    closed_deposit: Dict = field(default_factory=dict)
 
     # ── Revolving credit facility (issue #689) ──────────────────────────
     # `liabilities[kind=line_of_credit]` -- a revolving, interest-only

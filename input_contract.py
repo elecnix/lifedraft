@@ -109,6 +109,7 @@ from contract_transfers import (
     _map_gifts, _map_private_loans, _map_zev_purchases,
 )
 from contract_transaction_costs import map_transaction_costs
+from deposit_term import check_cashable
 
 
 def to_internal_config(doc: Dict) -> Dict:
@@ -401,6 +402,8 @@ def to_internal_config(doc: Dict) -> Dict:
     # trajectory is byte-identical (the companion staggered/sequence-of-returns
     # evaluation is issue #937).
     deposit_products = list(doc["decisions"].get("deposit_products", []))
+    for product in deposit_products:
+        check_cashable(product)
     if deposit_products:
         legacy["deposit_products"] = deposit_products
 
