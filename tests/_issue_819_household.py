@@ -182,6 +182,22 @@ def savers_with_a_home():
     return doc
 
 
+def savers_with_a_fully_mortgaged_home():
+    """The savers, with a home worth 12,500 and a mortgage of 10,000: 80% is already borrowed.
+
+    So a refinance to the maximum brings no money, and without that money the FHSA plan
+    leaves bills unpaid. They have two offers to renew their mortgage."""
+    doc = savers_with_a_home()
+    doc['properties'][0]['value']['amount'] = 12_500
+    doc['liabilities'] = [x for x in doc['liabilities'] if x['kind'] != 'heloc']
+    doc['decisions'].update(borrow_to_invest=[], mortgage={
+        'refinance_options': [],
+        'renewal_options': [
+            {'id': 'three', 'label': '3-year fixed', 'rate': 0.03, 'type': 'fixed', 'term_years': 3},
+            {'id': 'five', 'label': '5-year fixed', 'rate': 0.06, 'type': 'fixed', 'term_years': 5}]})
+    return doc
+
+
 def main_ranking(doc):
     """The plans of optimize.py's main ranking, in the order optimize.py returns them."""
     import optimize
