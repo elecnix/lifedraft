@@ -2,7 +2,7 @@
 """Tests for issue #653: an employment income whose ``from`` date is after the
 document's ``as_of`` was silently mapped to ``gross_income = 0.0``.
 
-``_active_employment_income`` sums only the incomes ACTIVE at ``as_of`` and
+``_snapshot_pay`` sums only the incomes ACTIVE at ``as_of`` and
 skips any income that starts later. That is correct for the flat base scalar
 -- a not-yet-started job pays nothing on the snapshot date -- but the
 projection begins at ``as_of`` and reaches that future start date within its

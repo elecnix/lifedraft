@@ -138,6 +138,17 @@ def disability_segments(doc: Dict, person_id: str) -> List[Dict[str, Any]]:
             f"declared today: the engine does not model it (issues #516, "
             f"#620)."
         )
+    # Issue #599: nothing says yet whether a disability stops a business too.
+    for inc in person.get("incomes", []):
+        if inc["kind"] == "self_employment" and (
+                inc["to"] is None or inc["to"] > start.isoformat()):
+            raise ContractAdaptationError(
+                f"decisions.disability starts on {start.isoformat()} for {person_id!r}, "
+                f"whose self-employment income {inc['id']!r} has no end before that day. "
+                f"The document can't say whether the disability stops this business, so the "
+                f"two can't be projected together. Remove the disability, or end the income "
+                f"on or before {start.isoformat()} (issue #599)."
+            )
     # duration_months >= 1 and the partial return's bounds are the schema's,
     # which to_internal_config checks on every call, swept values included.
     end = add_months(start, event["duration_months"])

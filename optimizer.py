@@ -35,6 +35,7 @@ from charge_limits import (
 )
 from scenario_overlay import apply_ltv_overlay
 from loan_prepayment import check_loan_prepayments_runnable, mortgage_lump_sums
+from member_income import with_flat_pay
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #681: the run-path charge guard, asserted by BOTH folds (this one and
@@ -832,12 +833,10 @@ class GridOptimizer(Optimizer):
 
         override: {'primary': 220000, 'spouse': 70000, 'label': 'new-job'}
         """
-        members = deepcopy(config.family_members)
-        for m in members:
-            if m.get('role') == 'primary' and 'primary' in override:
-                m['gross_income'] = override['primary']
-            if m.get('role') == 'spouse' and 'spouse' in override:
-                m['gross_income'] = override['spouse']
+        members = [
+            with_flat_pay(m, override[m['role']])
+            if m.get('role') in ('primary', 'spouse') and m['role'] in override else m
+            for m in deepcopy(config.family_members)]
         return replace(config, family_members=members)
 
 # =============================================================================

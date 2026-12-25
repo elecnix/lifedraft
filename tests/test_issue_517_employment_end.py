@@ -3,7 +3,7 @@
 ``as_of`` year was ignored, so the salary was paid until the retirement age
 whatever end date the contract declared.
 
-``contract_people._active_employment_income`` folds every employment income in
+``contract_people._snapshot_pay`` folds every employment income in
 effect on ``as_of`` into the member's undated ``gross_income`` scalar, and the
 fold paid that scalar on every year until ``retirement_age``. The income's
 ``to`` reached no reader after the ``as_of`` year. The fix is the mirror of

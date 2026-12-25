@@ -2,7 +2,7 @@
 """Tests for issue #492: an employment income that started earlier in the
 ``as_of`` calendar year was paid for all of year 0.
 
-``contract_people._active_employment_income`` folds every employment income
+``contract_people._snapshot_pay`` folds every employment income
 active at ``as_of`` into the member's undated ``gross_income`` scalar, and the
 fold applies that scalar to every day of the calendar year no dated segment
 covers. An income whose ``from`` fell in the ``as_of`` year, on or before
@@ -82,7 +82,7 @@ def _run(cfg: SimulationConfig):
 def _held(amount, **dates):
     """A job held on the snapshot date, as the loader writes it."""
     return {"id": "job", "kind": "employment", "amount": amount, "to": None,
-            "at_snapshot": "held", "paid": True, **dates}
+            "at_snapshot": "held", **dates}
 
 
 def _starts(member):

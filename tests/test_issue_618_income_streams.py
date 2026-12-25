@@ -27,7 +27,7 @@ def two_jobs():
         {**work(50_000, '2001-01-01', '2026-01-01'), 'id': 'over'}]}
     from contract_people import _income_streams
     cfg['family']['members'][0].update(
-        gross_income=70_000, incomes=_income_streams(doc_member, '2026-07-12'))
+        gross_income=78_000, incomes=_income_streams(doc_member, '2026-07-12'))
     return cfg
 
 
@@ -50,7 +50,7 @@ def test_each_income_keeps_its_dates_and_its_state_at_the_snapshot():
 def test_the_pay_follows_the_dates_of_each_job():
     paid = [r.primary_income for r in run(SimulationConfig.from_dict(two_jobs()))[:3]]
     assert paid == pytest.approx(
-        [60_000 * 59 / 365 + 70_000 * 275 / 365, 70_000, 80_000])
+        [60_000 * 59 / 365 + 70_000 * 275 / 365 + 8_000, 78_000, 88_000])
 
 
 @pytest.mark.parametrize('step', ['yearly', 'monthly'])

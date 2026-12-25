@@ -4,7 +4,7 @@ calendar year, before ``as_of``, was dropped.
 
 Year 0 of the projection is the whole ``as_of`` calendar year. Since #492 a job
 that started that year is paid from its start date. A job that ended that year
-is the mirror case: ``_is_active_employment`` reads it as inactive, so it was
+is the mirror case: the snapshot pay leaves it out, so it was
 left out of the base scalar, and no other reader took it. Its days of salary
 vanished from year-0 taxable and earned income, silently.
 
@@ -119,8 +119,7 @@ class TestEarnedIncomeAndRoom(unittest.TestCase):
             member = {"role": "primary", "birth_year": 1985, "gross_income": 0,
                       "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0}
             if ended is not None:
-                member["incomes"] = [{**job, "kind": "employment", "at_snapshot": "ended",
-                                      "paid": True} for job in ended]
+                member["incomes"] = [{**job, "kind": "employment", "at_snapshot": "ended"} for job in ended]
             cfg = SimulationConfig(
                 projection_years=1, salary_growth=0.0, house_value=0,
                 mortgage_balance=0, margin_available=0, start_year=2026,

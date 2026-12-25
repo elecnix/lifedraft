@@ -1070,7 +1070,8 @@ def _extra_adult_specs(cfg, sim_year: int, salary_growth: float, year: int, *,
             'employment_income': employment,
             'self_employment_income': self_employment,
             'tax': tax,
-            'savings': (income - tax) * cfg.savings_rate,
+            'savings': (income - tax - _self_employed_contribution_stack(
+                self_employment, cfg.province, sim_year)) * cfg.savings_rate,
         })
     return specs
 
@@ -1145,7 +1146,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         simulate_year_pure, _build_year_inputs, child_savings_for_year,
         child_gift_funding_for_year,
         child_loan_funded_for_year,
-        child_after_tax_savings_for_year,
+        child_after_tax_savings_for_year, child_year_income,
     )
     from canada_state_accessors import (
         adult_rrsp_slot, adult_tfsa_slot,
@@ -1217,8 +1218,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
 
     total_income = primary_income + spouse_income
     for ch in cfg.children:
-        if ch.get('gross_income', 0) > 0:
-            total_income += ch['gross_income'] * (1 + salary_growth) ** year
+        total_income += child_year_income(
+            ch, cfg.start_year, salary_growth, year).income
 
     # Issue #516: a tax-free benefit is money to save from, but it is not
     # income: total_income is also the CESG/QESI family-income test below.
@@ -1382,7 +1383,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # sum(child_savings) is 0 for the golden household (no child income), so
     # this leaves the adult allocation base bit-identical there.
     child_savings = child_savings_for_year(
-        cfg.children, cfg.savings_rate, salary_growth, year)
+        cfg.children, cfg.savings_rate, salary_growth, year, cfg.start_year)
     # Issue #701 Step 6: the child's income folded into total_income above is
     # GROSS, so the adult-base carve stays GROSS (fold and carve are the same
     # artifact pair -- they net to zero on the adult base, leaving it bit-
@@ -1393,7 +1394,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # contributes. tax_on_income(0)=0 keeps both figures 0 for a zero-income
     # child (incl. the golden household).
     child_savings_after_tax = child_after_tax_savings_for_year(
-        cfg.children, cfg.savings_rate, salary_growth, year, year_brackets)
+        cfg.children, cfg.savings_rate, salary_growth, year, year_brackets,
+        cfg.start_year, cfg.province)
     # Epic #841 bite 3: parent->child gifts fund the child's registered room
     # beyond the child's own income. The gift is carved out of the ADULT base
     # too (DP#18: the parent's investable dollars are REDIRECTED to the child's
@@ -2518,7 +2520,7 @@ class FamilySimulation:
             child_savings_for_year,
             child_gift_funding_for_year,
             child_loan_funded_for_year,
-            child_after_tax_savings_for_year,
+            child_after_tax_savings_for_year, child_year_income,
         )
         from canada_state_accessors import (
             adult_rrsp_slot,
@@ -2592,8 +2594,8 @@ class FamilySimulation:
 
             total_income = primary_income + spouse_income
             for ch in cfg.children:
-                if ch.get('gross_income', 0) > 0:
-                    total_income += ch['gross_income'] * (1 + salary_growth) ** year
+                total_income += child_year_income(
+                    ch, cfg.start_year, salary_growth, year).income
 
             # Issue #516: saved from, but kept out of the CESG/QESI income test.
             annual_savings = ((total_income + primary_tax_free + spouse_tax_free)
@@ -2730,7 +2732,7 @@ class FamilySimulation:
             # (allocations['_annual_savings']) -- only the ADULT contribution
             # base shrinks (DP#9: same carve the yearly path applies).
             child_savings = child_savings_for_year(
-                cfg.children, cfg.savings_rate, salary_growth, year)
+                cfg.children, cfg.savings_rate, salary_growth, year, cfg.start_year)
             # Issue #701 Step 6: the adult-base carve stays GROSS (fold + carve
             # are one artifact pair, netting to zero on the adult base); the
             # amount that LANDS in the child's accounts is the child's AFTER-TAX
@@ -2738,7 +2740,8 @@ class FamilySimulation:
             # so gift room-capping uses the after-tax figure. Both are 0 for a
             # zero-income child (the golden household). See simulate_year.
             child_savings_after_tax = child_after_tax_savings_for_year(
-                cfg.children, cfg.savings_rate, salary_growth, year, year_brackets)
+                cfg.children, cfg.savings_rate, salary_growth, year, year_brackets,
+                cfg.start_year, cfg.province)
             # Epic #841 bite 3: parent->child gifts fund the child's registered
             # room beyond the child's own income, carved out of the ADULT base
             # too (DP#18: redirected, not created; capped to the child's

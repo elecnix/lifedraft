@@ -153,7 +153,7 @@ class TestLoanFundedRoomBalanceSheet(unittest.TestCase):
         gifts = [{'id': 'l1', 'from': 'p1', 'to': 'ca',
                   'amount': 100_000, 'repayable': True}]
         prior = _initial_child_accounts(children)
-        own = child_savings_for_year(children, 0.10, 0.0, 0)
+        own = child_savings_for_year(children, 0.10, 0.0, 0, 2026)
         loan = child_loan_funded_for_year(children, gifts, own, prior)
         self.assertLessEqual(loan[0], 23_000.0 + 1e-6,
                              "the loan-funded principal cannot exceed the room")
@@ -173,7 +173,7 @@ class TestLoanFundedRoomBalanceSheet(unittest.TestCase):
             {'id': 'g1', 'from': 'p1', 'to': 'ca', 'amount': 30_000},
         ]
         prior = _initial_child_accounts(children)
-        own = child_savings_for_year(children, 0.10, 0.0, 0)
+        own = child_savings_for_year(children, 0.10, 0.0, 0, 2026)
         total = child_gift_funding_for_year(children, transfers, own, prior)
         loan = child_loan_funded_for_year(children, transfers, own, prior)
         self.assertLessEqual(loan[0], total[0] + 1e-9)
@@ -213,7 +213,7 @@ class TestAbsenceIsNoOp(unittest.TestCase):
     def test_step_without_loan_amounts_leaves_principal_zero(self):
         children = [_teen_saver()]
         prior = _initial_child_accounts(children)
-        own = child_savings_for_year(children, 0.10, 0.0, 0)
+        own = child_savings_for_year(children, 0.10, 0.0, 0, 2026)
         pcts = {'tfsa': 0.0, 'fhsa': 0.0, 'rrsp': 0.0, 'non_reg': 0.0}
         stepped = _step_child_accounts(prior, own, pcts, 0.0)[0]
         self.assertEqual(stepped['loan_funded_principal'], 0.0)

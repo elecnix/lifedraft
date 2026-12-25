@@ -130,7 +130,7 @@ class TestAfterTaxHelperMatchesTheAdultTaxSeam(unittest.TestCase):
     def test_after_tax_helper_equals_gross_minus_own_tax(self):
         children = [{'id': 'c1', 'gross_income': 25_000},
                     {'id': 'c2', 'gross_income': 0}]
-        at = child_after_tax_savings_for_year(children, 0.10, 0.0, 0, BRACKETS)
+        at = child_after_tax_savings_for_year(children, 0.10, 0.0, 0, BRACKETS, 2026, 'quebec')
         self.assertAlmostEqual(
             at[0], (25_000 - tax_on_income(25_000, BRACKETS)) * 0.10, places=9)
         self.assertEqual(at[1], 0.0)
@@ -144,9 +144,9 @@ class TestAbsenceIsNoOp(unittest.TestCase):
     def test_zero_income_child_after_tax_equals_gross(self):
         children = [{'id': 'c1', 'gross_income': 0},
                     {'id': 'c2', 'gross_income': 0}]
-        gross = child_savings_for_year(children, 0.10, 0.0, 0)
+        gross = child_savings_for_year(children, 0.10, 0.0, 0, 2026)
         after_tax = child_after_tax_savings_for_year(
-            children, 0.10, 0.0, 0, BRACKETS)
+            children, 0.10, 0.0, 0, BRACKETS, 2026, 'quebec')
         self.assertEqual(after_tax, gross,
                          msg="a zero-income child pays tax_on_income(0)==0, so "
                              "after-tax funding is byte-identical to bite 2")

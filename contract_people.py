@@ -31,6 +31,7 @@ from contract_disability import (
     disability_segments, refuse_overlap, refuse_past_retirement,
 )
 from contract_errors import ContractAdaptationError, ContractValidationError
+from member_config import self_employment_net_amount
 
 logger = logging.getLogger(__name__)
 
@@ -163,8 +164,9 @@ def _needs_adult_compute(doc: Dict, person_id: str, person: Dict) -> bool:
     The facts below are exactly the ``_map_member`` fields ``_map_child`` does
     NOT carry: a spouse pairing (=> a second couple, spousal RRSP / income
     splitting / survivor estate), decumulated retirement benefits
-    (cpp/oas/employer_pension), a future-dated employment segment (the child seam
-    keeps only today's scalar), and an independent retirement-age candidacy.
+    (cpp/oas/employer_pension), and an independent retirement-age candidacy. A
+    job that starts after the snapshot counts as one too, although a child's
+    incomes keep their dates since #599.
     Any one of them means the person needs the not-yet-built N-adult compute
     (#706 / Step 9), so the boundary refuses them LOUDLY rather than admit-and-
     drop."""
@@ -366,21 +368,8 @@ def _age_at(birth_date: Optional[str], as_of: str) -> Optional[int]:
     return a.year - b.year - ((a.month, a.day) < (b.month, b.day))
 
 
-def _is_active_employment(inc: Dict, as_of: str) -> bool:
-    """An employment income in effect on ``as_of``: the one activity test
-    shared by the base scalar and its start dates, so the two cannot drift."""
-    if inc["kind"] != "employment":
-        return False
-    if inc["from"] and inc["from"] > as_of:
-        return False
-    if inc["to"] and inc["to"] < as_of:
-        return False
-    return True
-
-
 #: Issue #600: the income kinds no reader of ``people[].incomes[]`` maps, with
-#: where the income can be declared instead. ``self_employment`` is not here:
-#: it is ignored too, and #599 is its fix.
+#: where the income can be declared instead.
 _UNMODELLED_INCOME_KINDS = {
     "rental": " Declare rent on the rented property's own rental block "
               "(properties[].rental).",
@@ -427,8 +416,7 @@ def _income_streams(person: Dict, as_of: str) -> List[Dict]:
         streams.append({
             "id": inc["id"], "kind": inc["kind"], "amount": inc["amount"],
             "expenses_annual": inc.get("expenses_annual"),
-            "from": inc["from"], "to": inc["to"], "at_snapshot": state,
-            "paid": inc["kind"] != "self_employment"})      # #599
+            "from": inc["from"], "to": inc["to"], "at_snapshot": state})
     return streams
 
 
@@ -447,9 +435,10 @@ def _refuse_unreadable_date(person_id: str, income: Dict, field: str) -> None:
         ) from exc
 
 
-def _active_employment_income(person: Dict, as_of: str) -> float:
-    return sum((inc["amount"] for inc in person.get("incomes", [])
-                if _is_active_employment(inc, as_of)), 0.0)
+def _snapshot_pay(streams: List[Dict]) -> float:
+    """The yearly pay on the snapshot date: every job, and every business net of expenses."""
+    return sum((self_employment_net_amount(i) if i["kind"] == "self_employment"
+                else i["amount"] for i in streams if i["at_snapshot"] == "held"), 0.0)
 
 
 def _owner_shares(owner) -> Dict[str, float]:
@@ -653,20 +642,20 @@ def _map_member(doc: Dict, person_id: str, role: str,
     people = _people_by_id(doc)
     p = people[person_id]
     as_of = doc["as_of"]
+    streams = _income_streams(p, as_of)
     member: Dict[str, Any] = {
         "role": role,
         # Issue #785: the person_id, so the prologue can resolve a child's
         # `transfer_to` (a person_id) to the right member.
         "id": person_id,
-        "gross_income": _active_employment_income(p, as_of),
+        "gross_income": _snapshot_pay(streams),
     }
-    streams = _income_streams(p, as_of)
     if streams:
         member["incomes"] = streams
     # Issue #516: a declared disability stops the person's pay on its own dates. An overlap
     # with a job that starts later is refused.
     disability = disability_segments(doc, person_id)
-    refuse_overlap(person_id, [i for i in streams if i["paid"] and i["at_snapshot"] == "later"],
+    refuse_overlap(person_id, [i for i in streams if i["at_snapshot"] == "later"],
                    disability)
     if disability:
         member["income_overrides"] = disability
@@ -999,14 +988,17 @@ def _tuition_transfer_to(p: Dict) -> Optional[str]:
 def _map_child(doc: Dict, person_id: str,
               registered_balances: Dict[str, Dict[str, float]]) -> Dict:
     p = _people_by_id(doc)[person_id]
+    streams = _income_streams(p, doc["as_of"])
     child: Dict[str, Any] = {
         "role": "child",
         "name": p.get("label", person_id),
         # Issue #813: the person_id, so the simulation prologue can resolve a
         # private loan's lender/borrower (person_ids) to the right child.
         "id": person_id,
-        "gross_income": _active_employment_income(p, doc["as_of"]),
+        "gross_income": _snapshot_pay(streams),
     }
+    if streams:
+        child["incomes"] = streams
     if p.get("birth_date"):
         child["birth_year"] = int(p["birth_date"][:4])
     room = p["room"]

@@ -457,7 +457,8 @@ def shock_date_from_members(members: Sequence[Dict]) -> Optional[date]:
     """
     earliest: Optional[date] = None
     for m in members or []:
-        later = [i for i in m.get('incomes', []) if i['paid'] and i['at_snapshot'] == 'later']
+        later = [i for i in m.get('incomes', [])
+                 if i['kind'] == 'employment' and i['at_snapshot'] == 'later']
         for entry in later + m.get('income_overrides', []):
             if entry.get('from') is None:
                 continue

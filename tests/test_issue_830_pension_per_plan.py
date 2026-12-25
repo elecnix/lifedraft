@@ -10,7 +10,6 @@ from datetime import date
 import pytest
 
 import input_contract
-import model_fidelity
 import simulation
 from countries.canada.adapter import CanadaAdapter
 from objective import objective_cfg
@@ -105,15 +104,12 @@ def test_a_declared_history_wins_over_the_pay(step):
 
 @STEPS
 def test_self_employment_counts_net_of_its_expenses_like_a_salary(step):
-    """The projection doesn't pay it yet (#599), but the pension already counts it."""
+    """The projection pays the same net amount as the pension counts."""
     cfg = household(step, ages=[65], income=work(
         60_000, kind='self_employment', expenses_annual=10_000))
     results = run(cfg)
-    assert results[1].primary_income == 0
+    assert results[1].primary_income == pytest.approx(50_000)
     assert pension(cfg) == pytest.approx(PENSION_AT[65], abs=0.006)
-    assert "isn't in the projected pay yet" in '\n'.join(model_fidelity.render_text(cfg))
-    assert "isn't in the projected pay yet" not in '\n'.join(
-        model_fidelity.render_text(household(step)))
 
 
 @STEPS

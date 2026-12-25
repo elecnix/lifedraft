@@ -1899,18 +1899,29 @@ register(Approximation(
 ))
 
 
-# ── Issue #599: self-employment declared on a person ────────────────────────
+# ── Issue #847: self-employment outside Quebec ──────────────────────────────
+
+def _self_employed_outside_quebec(ctx: FidelityContext) -> bool:
+    """Whether the document has a business, now or in a scenario, outside Quebec."""
+    family = ctx.cfg.get('family')
+    if family is None or ctx.cfg.get('tax', {}).get('province', 'quebec') == 'quebec':
+        return False
+    people = family['members'] + family.get('children', [])
+    scenarios = ctx.cfg.get('scenarios', {}).get('income', [])
+    return any(i['kind'] == 'self_employment' for p in people
+               for i in p.get('incomes', []) + p.get('income_overrides', [])) or any(
+        m.get('kind') == 'self_employment' for s in scenarios for m in s['members'])
+
 
 register(Approximation(
-    id='self_employment_not_paid',
-    summary=("A person's self-employment income isn't in the projected pay yet. It counts "
-             "toward their CPP or QPP pension only"),
-    biased_figure='Pay, savings, and every balance that follows from them',
-    direction=Direction.UNDERSTATES,
-    detail=("A self_employment entry in people[].incomes[] is read only for the pension. The "
-            "projection doesn't pay it, tax it or charge its contributions. A "
-            "self_employment override in decisions.income[] is paid."),
-    issue='#599',
-    applies=lambda ctx: any(not i['paid'] for m in ctx.cfg.get('family', {}).get('members', [])
-                            for i in m.get('incomes', [])),
+    id='self_employed_outside_quebec_pay_no_cpp',
+    summary=("Self-employed pay is too high outside Quebec, because no CPP contribution is "
+             "charged on it. The CPP pension does count it"),
+    biased_figure='Pay after tax, savings, and every balance that follows from them',
+    direction=Direction.OVERSTATES,
+    detail=("A self-employed person owes both shares of the CPP on net business income: "
+            "6,723.50 on 60,000 in 2026. "
+            "countries.canada.self_employed_contributions charges it in Quebec only."),
+    issue='#847',
+    applies=_self_employed_outside_quebec,
 ))

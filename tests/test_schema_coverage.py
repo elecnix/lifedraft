@@ -546,10 +546,10 @@ CONSUMED = {
     "people[].relationships[].person": ("contract_people.py", "spouse_id = r[\"person\"]"),
     "people[].incomes": ("contract_people.py", "for inc in person.get(\"incomes\", []):"),
     "people[].incomes[].id": ("contract_decisions.py", "person_income_ids = {"),
-    "people[].incomes[].kind": ("contract_people.py", "if inc[\"kind\"] != \"employment\":"),
-    "people[].incomes[].amount": ("contract_people.py", "return sum((inc[\"amount\"] for inc"),
-    "people[].incomes[].from": ("contract_people.py", "if inc[\"from\"] and inc[\"from\"] > as_of:"),
-    "people[].incomes[].to": ("contract_people.py", "if inc[\"to\"] and inc[\"to\"] < as_of:"),
+    "people[].incomes[].kind": ("contract_people.py", "if inc[\"kind\"] not in (\"employment\", \"self_employment\") or ("),
+    "people[].incomes[].amount": ("contract_people.py", "\"kind\": inc[\"kind\"], \"amount\": inc[\"amount\"],"),
+    "people[].incomes[].from": ("contract_people.py", "state = (\"later\" if inc[\"from\"] > as_of"),
+    "people[].incomes[].to": ("contract_people.py", "else \"ended\" if inc[\"to\"] and inc[\"to\"] < as_of else \"held\")"),
     # Issue #767: employment-contract terms on an employment income. The
     # consumed scalar leaves drive the recovery-date clamp / notice-segment
     # model; scope/geography/probation_end are declared contract context that

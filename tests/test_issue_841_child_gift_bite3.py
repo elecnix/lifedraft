@@ -113,7 +113,7 @@ class TestParentGiftFundsChildRegisteredRoom(unittest.TestCase):
         children = [_teen_saver()]
         gifts = [{'id': 'g1', 'from': 'p1', 'to': 'ca', 'amount': 12_000}]
         prior = _initial_child_accounts(children)
-        own = child_savings_for_year(children, 0.10, 0.0, 0)
+        own = child_savings_for_year(children, 0.10, 0.0, 0, 2026)
         gift = child_gift_funding_for_year(children, gifts, own, prior)
         pcts = {'tfsa': 0.0, 'fhsa': 0.0, 'rrsp': 0.0, 'non_reg': 0.0}
 
@@ -137,7 +137,7 @@ class TestParentGiftFundsChildRegisteredRoom(unittest.TestCase):
         children = [_teen_saver()]
         gifts = [{'id': 'g1', 'from': 'p1', 'to': 'ca', 'amount': 100_000}]
         prior = _initial_child_accounts(children)
-        own = child_savings_for_year(children, 0.10, 0.0, 0)
+        own = child_savings_for_year(children, 0.10, 0.0, 0, 2026)
         gift = child_gift_funding_for_year(children, gifts, own, prior)
         self.assertAlmostEqual(gift[0], 23_000.0 - own[0], places=6,
                                msg="the gift is capped at the child's remaining "

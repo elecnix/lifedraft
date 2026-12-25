@@ -33,6 +33,7 @@ from charge_limits import (
     refuse_refinance_over_charge,
 )
 from config_access import _dict_to_json, resolve_return_rate, set_return_rate
+from member_income import with_flat_pay
 from trajectory_invariants import InvariantBreachedError
 
 logger = logging.getLogger(__name__)
@@ -474,11 +475,10 @@ def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
 
     # Override income - only if overlay explicitly sets it (DP#18: null means no change)
     # A scenario's first amount then lasts for the whole projection, whatever its dates (#618).
-    for member in cfg['family']['members']:
-        if member['role'] == 'primary' and overlay.primary_income is not None:
-            member['gross_income'] = overlay.primary_income
-        elif member['role'] == 'spouse' and overlay.spouse_income is not None:
-            member['gross_income'] = overlay.spouse_income
+    pay = {'primary': overlay.primary_income, 'spouse': overlay.spouse_income}
+    cfg['family']['members'] = [
+        m if pay.get(m['role']) is None else with_flat_pay(m, pay[m['role']])
+        for m in cfg['family']['members']]
 
     # Override mortgage rate
     cfg['property']['mortgage_rate'] = overlay.mortgage_rate

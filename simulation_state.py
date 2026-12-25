@@ -109,10 +109,18 @@ def _initial_child_accounts(children: list) -> list:
     return accounts
 
 
+def child_year_income(child: dict, start_year: int, salary_growth: float,
+                      year: int) -> 'MemberYearIncome':
+    """A child's pay this year, read from their dated incomes like an adult's (#599)."""
+    from member_income import member_year_income
+    return member_year_income(child.get('gross_income', 0), child, start_year + year,
+                              salary_growth, year)
+
+
 def child_savings_for_year(children: list, savings_rate: float,
-                           salary_growth: float, year: int) -> list:
-    """Each child's OWN incremental savings this year: the child's OWN grown
-    gross income times the household savings rate (epic #841 bite 2, #812).
+                           salary_growth: float, year: int, start_year: int) -> list:
+    """Each child's OWN incremental savings this year: the child's OWN pay
+    of the year times the household savings rate (epic #841 bite 2, #812).
 
     Parallel to ``config.children`` by index. Uses the SAME salary-growth curve
     the prologue already applies when it adds child income to ``total_income``.
@@ -122,15 +130,14 @@ def child_savings_for_year(children: list, savings_rate: float,
     rather than being routed into the household pot twice (DP#18: money is
     redirected, never created).
     """
-    return [
-        ch.get('gross_income', 0) * (1 + salary_growth) ** year * savings_rate
-        for ch in children
-    ]
+    return [child_year_income(ch, start_year, salary_growth, year).income * savings_rate
+            for ch in children]
 
 
 def child_after_tax_savings_for_year(children: list, savings_rate: float,
                                      salary_growth: float, year: int,
-                                     brackets: list) -> list:
+                                     brackets: list, start_year: int,
+                                     province: str) -> list:
     """Each child's OWN AFTER-TAX savings this year (issue #701 Step 6 of #643).
 
     A child is a SEPARATE taxpayer: Canada has no joint filing, so a child's own
@@ -147,13 +154,21 @@ def child_after_tax_savings_for_year(children: list, savings_rate: float,
     child with no income keeps ``tax_on_income(0) == 0``, so their after-tax
     savings stay a MODELLED 0.0 (DP#32), byte-identical to bite 2 -- which is why
     the golden household (children earn 0) is unchanged.
+
+    A child's business also pays its self-employed contributions, like an adult's (#599).
+    A year of loss leaves nothing to save.
     """
+    from countries.canada.self_employed_contributions import (
+        self_employed_contribution_stack,
+    )
     from tax_calculator import tax_on_income
     out = []
     for ch in children:
-        grown = ch.get('gross_income', 0) * (1 + salary_growth) ** year
-        after_tax = grown - tax_on_income(grown, brackets)
-        out.append(after_tax * savings_rate)
+        pay = child_year_income(ch, start_year, salary_growth, year)
+        after_tax = (pay.income - tax_on_income(pay.income, brackets)
+                     - self_employed_contribution_stack(
+                         pay.self_employment, province, start_year + year))
+        out.append(max(0.0, after_tax) * savings_rate)
     return out
 
 
@@ -303,7 +318,7 @@ def child_room_accrual_for_year(children: list, calendar_year: int,
             birth_year = (start_year - age0) if age0 else 0
         age = (calendar_year - birth_year) if birth_year else 0
         tfsa_accruals.append(tfsa_annual_limit if age >= 18 else 0.0)
-        earned = ch.get('gross_income', 0) * (1 + salary_growth) ** year
+        earned = max(0.0, child_year_income(ch, start_year, salary_growth, year).earned)
         rrsp_accruals.append(min(rrsp_annual_percent * earned, rrsp_annual_limit))
     return tfsa_accruals, rrsp_accruals
 
@@ -2683,7 +2698,7 @@ def simulate_year_pure(
             prior_child_accounts,
             child_after_tax_savings_for_year(
                 config.children, config.savings_rate, config.salary_growth,
-                year, year_brackets),
+                year, year_brackets, config.start_year, config.province),
             child_allocation_pcts,
             investment_return,
             child_gift_amounts,

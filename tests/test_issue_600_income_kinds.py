@@ -22,8 +22,6 @@ SCHEMA_KINDS = json.loads(
     (ROOT / "schema" / "defs" / "people.json").read_text()
 )["$defs"]["income_kind"]["enum"]
 NOT_MODELLED = ("rental", "investment", "ei", "other")
-# Accepted and still ignored. Remove the entry with its fix.
-KNOWN_GAPS = {"self_employment": "https://github.com/elecnix/lifedraft/issues/599"}
 AMOUNT = 85_000
 
 
@@ -82,15 +80,12 @@ def test_an_ended_employment_income_passes_too(tmp_path):
 
 @pytest.mark.parametrize("kind", SCHEMA_KINDS)
 def test_every_kind_the_schema_accepts_is_paid_or_refused(kind, tmp_path):
-    """A known gap must still be ignored, so that its fix removes the entry."""
     try:
         results = _run(tmp_path, {"kind": kind})
     except ContractAdaptationError as refusal:
         assert f"kind={kind!r}" in str(refusal)
-        assert kind not in KNOWN_GAPS
     else:
-        assert (results[2027].primary_income > 0) == (kind not in KNOWN_GAPS), (
-            f"{kind}: ignored, or a listed gap ({KNOWN_GAPS.get(kind)}) closed")
+        assert results[2027].primary_income > 0
 
 
 def test_an_ei_income_override_in_a_scenario_is_not_refused(tmp_path):
