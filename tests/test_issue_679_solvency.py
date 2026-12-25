@@ -533,9 +533,10 @@ class TestReserveGrowsAtItsOwnRate(unittest.TestCase):
         return new_state.emergency_reserve_balance
 
     def test_reserve_compounds_at_its_declared_cash_rate(self):
+        """It is held outside every account, so 30% of its interest is tax (#777)."""
         self.assertAlmostEqual(
             self._grow_one_year(reserve_rate=0.03, investment_return=0.07),
-            10_000 * 1.03, places=2)
+            10_000 * (1 + 0.03 * 0.70), places=2)
 
     def test_reserve_does_not_compound_at_the_portfolio_return(self):
         """A reserve compounding at 7% is not a reserve. Same portfolio

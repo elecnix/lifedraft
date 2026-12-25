@@ -8,7 +8,8 @@ in ``canada_state_accessors.py``:
 - the key of a per-adult store, such as ``'adult_fhsa'``
 - a call to an ``adult_*_slot`` function
 - a field of ``YearWorkingState`` that holds one adult's account, by name
-- ``primary_marginal_rate`` in a rule
+- ``primary_marginal_rate`` in a rule, or in ``rule_registry.py`` by a function
+  that doesn't read ``spouse_marginal_rate`` too
 - ``_accounts``, the private list of ``OwnedAccounts``, which has a first account
 
 ``KNOWN_SITES`` lists the functions that already did one of these when the test
@@ -219,6 +220,18 @@ def _is_rule_file(path: str) -> bool:
     return os.path.basename(path).startswith('rules_')
 
 
+def _first_rate_alone(tree: ast.AST) -> Set[Tuple[str, str]]:
+    """The functions that read the first adult's rate and not the other's. What a rule
+    asks of its context is in ``rule_registry.py``, where the rate has to be read."""
+    found = set()
+    for function in ast.walk(tree):
+        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            read = {n.attr for n in ast.walk(function) if isinstance(n, ast.Attribute)}
+            if 'primary_marginal_rate' in read and 'spouse_marginal_rate' not in read:
+                found.add((function.name, '.primary_marginal_rate'))
+    return found
+
+
 def _scan() -> Set[Tuple[str, str, str]]:
     found = set()
     for path in repo_scan.iter_source_files():
@@ -226,7 +239,10 @@ def _scan() -> Set[Tuple[str, str, str]]:
             continue
         tree = repo_scan._parse(repo_scan.ROOT, path)
         assert tree is not None, f'{path} does not parse'
-        found |= {(path, function, use) for function, use in _uses(tree, _is_rule_file(path))}
+        uses = set(_uses(tree, _is_rule_file(path)))
+        if path == 'rule_registry.py':
+            uses |= _first_rate_alone(tree)
+        found |= {(path, function, use) for function, use in uses}
     return found
 
 
@@ -284,6 +300,16 @@ def f(ws, ctx, canada):
     tree = ast.parse(source)
     assert set(_uses(tree, is_rule=True)) == {('f', u) for u in uses | {'.primary_marginal_rate'}}
     assert set(_uses(tree, is_rule=False)) == {('f', u) for u in uses}
+
+
+def test_the_context_cannot_hide_the_first_adults_rate():
+    source = '''
+class RuleContext:
+    def one(self): return self.primary_marginal_rate
+    def both(self, share):
+        return share * self.primary_marginal_rate + (1 - share) * self.spouse_marginal_rate
+'''
+    assert _first_rate_alone(ast.parse(source)) == {('one', '.primary_marginal_rate')}
 
 
 def test_the_collection_offers_no_list_without_a_group():

@@ -547,6 +547,9 @@ class SimulationConfig:
     emergency_reserve_rate: Optional[float] = None
     emergency_reserve_held_in: Optional[str] = None
     emergency_reserve_instrument: Optional[str] = None
+    # The primary's part of the reserve; the spouse owns the rest. It decides whose
+    # rate taxes the interest when the reserve isn't in a registered account (#777).
+    emergency_reserve_primary_share: float = 1.0
 
     # Issue #763: closed-end consumer liabilities (car_loan, student_loan,
     # personal_loan) -- amortizing, unsecured, non-revolving debt the

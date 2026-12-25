@@ -198,7 +198,7 @@ def objective_cfg(config: SimulationConfig) -> Dict:
 
 
 # A reserve set aside in one of these is taxed at death like the rest of the account.
-_TAXED_RESERVE_HOSTS = ('rrsp', 'fhsa', 'fhsa_spouse')
+_TAXED_RESERVE_HOSTS = ('rrsp', 'rrsp_spouse', 'fhsa', 'fhsa_spouse')
 
 
 def _net_benefit_estate(results: List[YearResult], cfg: Dict):
@@ -865,7 +865,8 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     members = _couple_terminal_returns(
         registered_primary=(final.primary_rrsp + final.lif_balance + final.lira_balance
                             + (reserve if held_in == 'rrsp' else 0.0)),
-        registered_spouse=final.spouse_rrsp + final.spousal_rrsp,
+        registered_spouse=(final.spouse_rrsp + final.spousal_rrsp
+                           + (reserve if held_in == 'rrsp_spouse' else 0.0)),
         plan=plan,
         fhsa_primary=final.primary_fhsa + (reserve if held_in == 'fhsa' else 0.0),
         fhsa_spouse=final.spouse_fhsa + (reserve if held_in == 'fhsa_spouse' else 0.0),

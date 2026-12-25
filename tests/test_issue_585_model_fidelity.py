@@ -448,6 +448,8 @@ class TestCaveatVocabularyIsCoveredOrAllowlisted(unittest.TestCase):
 # (delete or change the anchored code) and this test goes red until the
 # registry entry is removed too.
 _CODE_ANCHORS = {
+    'reserve_outside_every_account_is_shared_equally': (
+        'contract_assumptions.py', 'primary_share = 1.0 if spouse_id is None else 0.5'),
     'fhsa_taxed_at_its_owners_rate': (
         'countries/canada/estate.py', 'reg_on_return = reg_carried + fhsa_carried'),
     # Issue #534: the caveat says grant room accrues only inside the
