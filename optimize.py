@@ -92,7 +92,7 @@ from decumulation import (
     summarize_drawdown_shortfall, worst_drawdown_shortfall, ranking_key,
 )
 import model_fidelity
-from ranking import ranked_by
+from ranking import format_score, ranked_by
 from datetime import date as _date
 
 import os
@@ -3402,25 +3402,30 @@ def main():
     basis = ranked_by(objective.name)
     if basis is not None:
         print(f"  {basis}")
+    score_header = '' if basis is None else f" {'Score':>16}"
+
+    def score_cell(r):
+        return '' if basis is None else f" {format_score(r['objective_score']):>16}"
+
     if n_income_scenarios > 1:
         print(f"  ({n_income_scenarios} income scenarios from decisions.income[] — see "
               f"RECOMMENDATION BY INCOME SCENARIO below)")
-        print(f"\n  {'#':<3} {'Strategy':<40} {'Income scenario':<20} {'Net':>9}")
+        print(f"\n  {'#':<3} {'Strategy':<40} {'Income scenario':<20} {'Net':>9}{score_header}")
         print(f"  {'-'*85}")
         for i, r in enumerate(results_sorted):
             name = r.get('strategy', '?')
             if r.get('deduct_later'):
                 name += " 📋"
             print(f"  {i+1:<3} {name:<40} {r.get('income_scenario_label', '?'):<20} "
-                  f"${r.get('net_benefit', 0)/1000:>7.0f}k")
+                  f"${r.get('net_benefit', 0)/1000:>7.0f}k{score_cell(r)}")
     else:
-        print(f"\n  {'#':<3} {'Strategy':<55} {'Net':>9}")
+        print(f"\n  {'#':<3} {'Strategy':<55} {'Net':>9}{score_header}")
         print(f"  {'-'*70}")
         for i, r in enumerate(results_sorted):
             name = r.get('strategy', '?')
             if r.get('deduct_later'):
                 name += " 📋"
-            print(f"  {i+1:<3} {name:<55} ${r.get('net_benefit', 0)/1000:>7.0f}k")
+            print(f"  {i+1:<3} {name:<55} ${r.get('net_benefit', 0)/1000:>7.0f}k{score_cell(r)}")
 
     # Issue #672: a household that declared its estate elections (`estate` is
     # a required schema key, so every contract-sourced run does) has told the
@@ -3495,7 +3500,7 @@ def main():
     # Pluggable output formats work without pandas (DP#8): HTML/JSON/TXT
     # and the year-by-year long-format CSV (issue #248).
     _export_reports(args, results, cfg)
-    _save_session_if_requested(args, results, raw_cfg, all_anchors)
+    _save_session_if_requested(args, results_sorted, raw_cfg, all_anchors)
 
     print()
 

@@ -46,6 +46,12 @@ def ranked_by(objective_name: str) -> Optional[str]:
     return f"Ranked by {objective_name}: a higher score is better."
 
 
+def format_score(score: float) -> str:
+    """An objective's score, without a unit: some count dollars, others years
+    or a probability."""
+    return f"{score:,.2f}"
+
+
 def rank_results(results: Sequence[Dict], objective: ObjectiveFunction) -> Ranking:
     """Order evaluated ``results`` under ``objective``.
 

@@ -49,7 +49,7 @@ from simulation_config import SimulationConfig
 from year_result import YearResult
 from objective import MAX_NET_BENEFIT, ObjectiveFunction
 from optimize import evaluate_strategy_with_simulation, resolve_objective
-from ranking import RankedRow, Ranking, rank_results, ranked_by
+from ranking import RankedRow, Ranking, format_score, rank_results, ranked_by
 from countries.canada.resp_rules import RESPCalculator
 from tax_calculator import marginal_rate
 
@@ -177,12 +177,6 @@ def _ranked_by_net_benefit(ranking: Ranking) -> bool:
     return ranking.objective.name == MAX_NET_BENEFIT.name
 
 
-def _format_score(score: float) -> str:
-    """An objective's score, without a unit: some count dollars, others years
-    or a probability."""
-    return f"{score:,.2f}"
-
-
 def _print_ranking_basis(ranking: Ranking) -> None:
     """Name the objective behind the order when it is not net benefit."""
     sentence = ranked_by(ranking.objective.name)
@@ -239,7 +233,7 @@ def _print_anchor_scores(ranking: Ranking, anchors: List[RankedRow]) -> None:
         return
     _print_ranking_basis(ranking)
     for row in anchors:
-        print(f"    #{row.rank}  score {_format_score(row.score)}  "
+        print(f"    #{row.rank}  score {format_score(row.score)}  "
               f"{row.result.get('label', '?')}")
 
 
@@ -274,7 +268,7 @@ def print_results(ranking: Ranking, title: str = "SCENARIO RESULTS", top_n: int 
         print(f"  {row.rank:<3} {label:<55} {ltv:>14.1%}  "
               f"${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  "
               f"${debt:>9,.0f}  ${rrsp:>9,.0f}  ${tfsa:>8,.0f}  ${nonreg:>8,.0f}"
-              + (f" {_format_score(row.score):>16}" if show_score else "")
+              + (f" {format_score(row.score):>16}" if show_score else "")
               + _plan_warnings(row))
     
     _print_top_plan_warning(ranking)
@@ -1313,7 +1307,7 @@ def print_scipy_report(ranking: Ranking, refused: Sequence[Dict] = ()):
     print(f"     Cash-out:                 ${opt_cash:>10,.0f}")
     print(f"     Net benefit:              ${best.result['net_benefit']:>10,.0f}")
     if not _ranked_by_net_benefit(ranking):
-        print(f"     Score:                     {_format_score(best.score):>10}")
+        print(f"     Score:                     {format_score(best.score):>10}")
     print(f"     Plan:                     {best.result['label']}")
     if 'search_converged' in best.result:
         print(f"     Convergence:              {best.result['search_converged']}")

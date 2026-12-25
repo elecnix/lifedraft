@@ -31,7 +31,7 @@ from typing import Dict, List, Optional, Any, Tuple
 
 import model_fidelity
 from decumulation import ranking_key
-from ranking import ranked_by
+from ranking import format_score, ranked_by
 from report_fields import Fields
 
 
@@ -1136,6 +1136,8 @@ class TextReport(OutputReport):
         several_jobs = any(job is not None for _, _, job in top_plans)
         job_header = f"{'Job choice':<28} " if several_jobs else ""
         hdr = f"  {'#':<3} {job_header}{'Scenario':<45} {'Loan-to-Value':>14} {'Net Benefit':>13} {'Liquid NW':>12} {'Assets':>11} {'Debt':>11}"
+        if basis is not None:
+            hdr += f" {'Score':>16}"
         lines.append(hdr)
         lines.append(f"  {'-' * (110 + len(job_header))}")
         for rank, r, job in top_plans:
@@ -1150,6 +1152,8 @@ class TextReport(OutputReport):
             assets = row.num('future_value')
             debt = row.num('total_debt')
             lqw = assets - debt
+            score = ('' if basis is None
+                     else f" {format_score(row.num('objective_score')):>16}")
             # Issue #707: a bankrupt scenario's net benefit is NOT an
             # achievable retirement -- mark it inline so a top-to-bottom
             # reader cannot draw a conclusion from the bare number.
@@ -1165,9 +1169,9 @@ class TextReport(OutputReport):
                     'out; a row flagged exhausted without one is a defect, and '
                     'this placeholder makes it visible as yr 0 rather than a '
                     'silent "None"'))
-                lines.append(f"  {rank:<3} {job_cell}{label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}  ⛔ EXHAUSTED yr {yr:.0f}")
+                lines.append(f"  {rank:<3} {job_cell}{label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}{score}  ⛔ EXHAUSTED yr {yr:.0f}")
             else:
-                lines.append(f"  {rank:<3} {job_cell}{label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}")
+                lines.append(f"  {rank:<3} {job_cell}{label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}{score}")
 
         # Year-by-year breakdown for the #1 scenario (issue #248).
         # Always shown when the data is present (DP#8: compose through data).
@@ -1382,6 +1386,7 @@ class HtmlReport(OutputReport):
                       if any(job is not None for _, _, job in top_plans) else '')
         basis = _ranking_basis(results, report=report)
         basis_line = '' if basis is None else f'\n    <p>{html_text(basis)}</p>'
+        score_header = '' if basis is None else '<th>Score</th>'
 
         return f"""<!DOCTYPE html>
 <html lang="en">
@@ -1508,10 +1513,10 @@ class HtmlReport(OutputReport):
     <h2>📈 {title}</h2>{basis_line}
     <table>
       <thead>
-        <tr><th>#</th>{job_header}<th>Scenario</th><th>Loan-to-Value</th><th>Net Benefit</th><th>Liquid NW</th><th>Assets</th><th>Debt</th><th>Decumulation</th></tr>
+        <tr><th>#</th>{job_header}<th>Scenario</th><th>Loan-to-Value</th><th>Net Benefit</th><th>Liquid NW</th><th>Assets</th><th>Debt</th>{score_header}<th>Decumulation</th></tr>
       </thead>
       <tbody>
-        {self._render_result_rows(top_plans)}
+        {self._render_result_rows(top_plans, show_score=basis is not None)}
       </tbody>
     </table>
   </div>
@@ -2090,7 +2095,8 @@ class HtmlReport(OutputReport):
         return cashflow
 
 
-    def _render_result_rows(self, top_plans: List[Tuple[int, Dict, Optional[str]]]) -> str:
+    def _render_result_rows(self, top_plans: List[Tuple[int, Dict, Optional[str]]], *,
+                            show_score: bool) -> str:
         report = self.REPORT_NAME
         rows = []
         for rank, r, job in top_plans:
@@ -2105,6 +2111,8 @@ class HtmlReport(OutputReport):
             assets = row.num('future_value')
             debt = row.num('total_debt')
             lqw = assets - debt
+            score_cell = (f"<td>{format_score(row.num('objective_score'))}</td>"
+                          if show_score else '')
             row_class = 'rank-1' if rank == 1 else ''
             # Issue #707: a bankrupt scenario is marked inline, in its own
             # cell, so the HTML reader cannot take the net benefit figure as
@@ -2135,6 +2143,7 @@ class HtmlReport(OutputReport):
                 f'<td>${lqw:,.0f}</td>'
                 f'<td>${assets:,.0f}</td>'
                 f'<td>${debt:,.0f}</td>'
+                f'{score_cell}'
                 f'{exhausted_cell}'
                 f'</tr>'
             )
@@ -2572,11 +2581,14 @@ class MarkdownReport(OutputReport):
             scenario_rows.append([
                 rank, *([] if job is None else [md_text(job)]), md_text(label),
                 f"{ltv:.1%}", f"${nb:,.0f}", f"${lqw:,.0f}",
-                f"${assets:,.0f}", f"${debt:,.0f}", decum,
+                f"${assets:,.0f}", f"${debt:,.0f}",
+                *([] if basis is None else [format_score(row.num('objective_score'))]),
+                decum,
             ])
         parts.append(_md_table(
             ["#", *job_header, "Scenario", "Loan-to-Value", "Net Benefit",
-             "Liquid NW", "Assets", "Debt", "Decumulation"],
+             "Liquid NW", "Assets", "Debt",
+             *([] if basis is None else ["Score"]), "Decumulation"],
             scenario_rows,
         ))
         parts.append("")
@@ -3040,8 +3052,9 @@ def _print_ltv_exploration(results: List[Dict]) -> None:
 def winners_by_income_scenario(results: List[Dict]) -> List[Dict]:
     """Pure logic half of the income-scenario report (issue #665): for each
     income scenario present in ``results`` (in first-seen/declaration order),
-    find the winning strategy and record whether it differs from the FIRST
-    scenario's winner (the household's base/current-income case).
+    find the winning strategy, the first one in the order of the reports (#822),
+    and record whether it differs from the FIRST scenario's winner (the
+    household's base/current-income case).
 
     Split out from ``_print_income_scenario_report`` so "does the
     recommendation change across income scenarios" is a directly testable
@@ -3061,14 +3074,11 @@ def winners_by_income_scenario(results: List[Dict]) -> List[Dict]:
     ``changed_from_base`` is always False for the first scenario itself.
     """
     scenario_ids = list(dict.fromkeys(r['income_scenario_id'] for r in results))
+    ranked = _sort_results(results, report='income-scenario report')
     winners = []
     base_strategy = None
     for sid in scenario_ids:
-        rows = [r for r in results if r['income_scenario_id'] == sid]
-        best = max(rows, key=lambda r: Fields(
-            r, report='income-scenario report',
-            where=f"income scenario {r.get('income_scenario_id')}"
-        ).num('net_benefit'))
+        best = next(r for r in ranked if r['income_scenario_id'] == sid)
         best_fields = Fields(best, report='income-scenario report',
                              where=f'income scenario {sid}')
         strategy = best_fields.text('strategy')
@@ -3080,7 +3090,7 @@ def winners_by_income_scenario(results: List[Dict]) -> List[Dict]:
         solvency = best.get('solvency', {})
         winners.append({
             'id': sid,
-            'label': rows[0]['income_scenario_label'],
+            'label': best['income_scenario_label'],
             'strategy': strategy,
             'deduct_later': best_fields.flag('deduct_later'),
             'net_benefit': best_fields.num('net_benefit'),
