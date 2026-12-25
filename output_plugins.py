@@ -271,12 +271,6 @@ class OutputReport:
 # Helper: extract common data from results
 # =============================================================================
 
-def _draw_fraction(result: Fields) -> float:
-    """How much of the room left on the line the ranked plan draws in year 0."""
-    return result.opt_num('draw_fraction', absent=0.0, reason=(
-        'a command that never sweeps the draw leaves the line undrawn, a real 0%'))
-
-
 def _sort_results(results: List[Dict], *, report: str = 'report') -> List[Dict]:
     """The plans best first, in the order of the screen: by ``ranking_key`` and the
     score of the household's own objective (#822)."""
@@ -1690,474 +1684,122 @@ class HtmlReport(OutputReport):
 
     def _render_execution_plan(self, best_result: Dict, *,
                                report: str = 'HTML report') -> str:
-        """Render year-by-year execution plan for the best scenario.
+        """The plan ranked first, year by year.
 
-        Uses role-based account labels from AllocationResult. Jurisdiction-specific
-        details (grant names, tax treatments) are rendered by strategy plugins.
-
-        Issue #483: every figure is read through the loud accessors. This section
-        still RE-DERIVES its sources-and-uses view from the contract instead of
-        reading the result's own per-year series, and it re-runs the projection
-        for the cash-flow table -- that remaining work is #226's, not this
-        issue's; what #483 fixes is that nothing here can print a silent $0 for
-        a value the contract never supplied.
+        Every figure comes from that plan's own row (issue #226). Nothing is
+        simulated or allocated here, so the card can't describe another plan.
         """
         if not best_result:
             return ""
 
-        from strategy import FamilyState, StrategyEngine
-
         result = Fields(best_result, report=report, where='#1 scenario')
-
-        # Try to get strategy from result (may have precomputed allocations).
-        # The row does not carry the allocation profile that produced it, so the
-        # plan shows the engine's 'balanced' profile -- a display-only stand-in,
-        # and the reason #226 must replace this section with the result's own
-        # year-by-year series.
-        strategy_id = result.opt_text('strategy_id', absent='balanced', reason=(
-            'a swept result row does not record the allocation profile it was '
-            'built from, so the plan shows the engine balanced profile'))
-
-        # Calculate total investable funds from config and results
-        cash_out = result.num('cash_out')
-        base = Fields(self.base_cfg, report=report, where='base_cfg')
-        prop = base.opt_mapping('property', reason=NO_PROPERTY_REASON)
-        # Issue #726: the plan invests what it draws from the line, not all of
-        # the line. The refinance uses the same room first.
-        room = max(0.0, prop.opt_num('margin_available', absent=0.0,
-                                     reason=NO_PROPERTY_REASON) - cash_out)
-        line_draw = _draw_fraction(result) * room
-        total_cash = cash_out + line_draw
-
-        # Get property details for sources & uses
-        house_value = prop.opt_num('house_value', absent=0.0,
-                                   reason=NO_PROPERTY_REASON)
-        mortgage_balance = prop.opt_num('mortgage_balance', absent=0.0,
-                                        reason=NO_PROPERTY_REASON)
-
-        # Get member data generically
-        family = base.mapping('family')
-        member_rows = family.rows('members')
-        # A household that declared no children has none (DP#16: the block
-        # auto-includes on trigger data); counting is a presence question, so
-        # it is asked as one.
-        child_rows = family.rows('children') if family.has('children') else []
-        primary = member_rows[0] if member_rows else Fields(
-            {}, report=report, where='family.members[<primary>] [not declared]')
-        spouse = member_rows[1] if len(member_rows) > 1 else Fields(
-            {}, report=report, where='family.members[<spouse>] [not declared]')
-
-        # Annual savings from the contract's declared rate (DP#13: no hardcoded
-        # default). Issue #483: the pre-fix 20% was a reporter's opinion, not the
-        # fold's -- the fold funds 0% when no rate is declared, and the plan now
-        # shows the same figure the projection used.
-        primary_income = primary.opt_num('gross_income', absent=0.0, reason=(
-            'a member whose contract maps no active employment income (a child, '
-            'or an adult out of the workforce) earns nothing this year'))
-        spouse_income = spouse.opt_num('gross_income', absent=0.0, reason=(
-            'a member whose contract maps no active employment income (a child, '
-            'or an adult out of the workforce) earns nothing this year'))
-        savings_block = base.opt_mapping('savings', reason=(
-            'the contract declares no savings rate, so the fold funds nothing '
-            'and the plan states the same 0%/yr'))
-        annual_savings = (primary_income + spouse_income) * savings_block.opt_num(
-            'rate', absent=0.0, reason=(
-                'the contract declares no savings rate, so the fold funds '
-                'nothing and the plan states the same 0%/yr'))
-
-        # Try jurisdiction-aware strategy lookup
-        try:
-            # Canada strategies are registered via DP#16 auto-inclusion
-            from countries.canada.strategies import STRATEGIES
-            strategy = STRATEGIES.get(strategy_id, STRATEGIES['balanced'])
-        except (ImportError, KeyError):
-            # Fallback: create minimal strategy from result
-            from strategy import AllocationStrategy, StrategyType
-            strategy = AllocationStrategy(
-                name=strategy_id.replace('_', ' ').title(),
-                strategy_type=StrategyType.CUSTOM,
-                rrsp_pct=0.30, spousal_rrsp_pct=0.10, tfsa_pct=0.30,
-                resp_pct=0.07, non_reg_pct=0.23,
-            )
-
-        # Compute actual year 1 allocation using fill_room. An undeclared grant
-        # is no room to fill, stated once here (contract_people.py keeps a
-        # DECLARED 0 as a real 0, which reads identically in the plan).
-        no_room_reason = ('the contract declares no contribution-room grant for '
-                          'this member and kind, so the plan shows no room to fill')
-        state = FamilyState(
-            primary_rrsp_room=primary.opt_num('rrsp_room_accumulated', absent=0.0,
-                                              reason=no_room_reason),
-            spouse_rrsp_room=spouse.opt_num('rrsp_room_accumulated', absent=0.0,
-                                            reason=no_room_reason),
-            primary_tfsa_room=primary.opt_num('tfsa_room_accumulated', absent=0.0,
-                                              reason=no_room_reason),
-            spouse_tfsa_room=spouse.opt_num('tfsa_room_accumulated', absent=0.0,
-                                            reason=no_room_reason),
-            bracket_gap=primary_income - spouse_income,
-            resp_eligible_children=len(child_rows),
-        )
-
-        engine = StrategyEngine(strategy)
-        # Issue #792: honour a declared deductible-vs-registered advance
-        # split in the sources-&-uses display, the same way the simulation
-        # does (None = today's registered-first internal optimization). Read
-        # off the property dict input_contract mapped the contract lever into.
-        declared_non_reg = self.base_cfg.get('property', {}).get(
-            'refinance_advance_deductible_non_reg')
-        initial_alloc = engine.fill_room(
-            total_cash, state,
-            deductible_non_reg_first=declared_non_reg,
-        )
-
-        return self._render_plan_template(
-            strategy=strategy,
-            primary_name=primary.opt_text('name', absent='Primary', reason=(
-                'an adult member carries no display name -- the plan labels '
-                'them by role')),
-            spouse_name=spouse.opt_text('name', absent='Spouse', reason=(
-                'an adult member carries no display name -- the plan labels '
-                'them by role')),
-            primary_rrsp_room=primary.opt_num('rrsp_room_accumulated', absent=0.0,
-                                              reason=no_room_reason),
-            spouse_rrsp_room=spouse.opt_num('rrsp_room_accumulated', absent=0.0,
-                                            reason=no_room_reason),
-            primary_tfsa_room=primary.opt_num('tfsa_room_accumulated', absent=0.0,
-                                              reason=no_room_reason),
-            spouse_tfsa_room=spouse.opt_num('tfsa_room_accumulated', absent=0.0,
-                                            reason=no_room_reason),
-            total_cash=total_cash,
-            annual_savings=annual_savings,
-            initial_alloc=initial_alloc,
-            use_sm=result.flag('readvanceable_mortgage'),
-            deduct_later=result.flag('deduct_later'),
-            yearly_cashflow=self._compute_yearly_cashflow(best_result, strategy,
-                                                         report=report),
-            house_value=house_value,
-            mortgage_balance=mortgage_balance,
-            refinance_cash=cash_out,
-            line_draw=line_draw,
-            report=report,
-        )
-
-    def _render_plan_template(self, strategy, primary_name: str, spouse_name: str,
-                            primary_rrsp_room: float, spouse_rrsp_room: float,
-                            primary_tfsa_room: float, spouse_tfsa_room: float,
-                            total_cash: float, annual_savings: float,
-                            initial_alloc, use_sm: bool, deduct_later: bool,
-                            yearly_cashflow: List[Dict] = None,
-                            house_value: float = 0, mortgage_balance: float = 0,
-                            refinance_cash: float = 0, line_draw: float = 0,
-                            *, report: str = 'HTML report') -> str:
-        """Generic plan renderer - jurisdictions can override for specific labels."""
-        sm_label = "Enabled (readvanceable mortgage)" if use_sm else "Disabled"
-        dl_label = "Spaced over years" if deduct_later else "Immediate claim"
-
-        # Sources & Uses section
-        sources_uses = f"""
-    <h3 style="margin-top: 25px; color: #0f3460;">💰 Sources & Uses of Funds</h3>
-    <table>
-      <thead><tr><th>Source</th><th>Amount</th><th>Description</th></tr></thead>
-      <tbody>
-        <tr><td>Refinance Cash-Out (80% LTV)</td><td>${refinance_cash:,.0f}</td><td>Withdraw from increased mortgage principal</td></tr>
-        <tr><td>Drawn From the Home-Equity Line</td><td>${line_draw:,.0f}</td><td>What this plan borrows from the line in year 1</td></tr>
-        <tr style="border-top: 2px solid #ddd;"><td><strong>Total Available</strong></td><td><strong>${refinance_cash + line_draw:,.0f}</strong></td><td>Ready to invest</td></tr>
-      </tbody>
-    </table>"""
-
-        # Embed lump_sum allocation info for room calculation in cashflow table
-        # (Year 1 cashflow includes annual savings, but room calculation should consider
-        #  how much lump_sum uses vs available room)
-        if yearly_cashflow:
-            for i, cf in enumerate(yearly_cashflow):
-                yearly_cashflow[i] = {
-                    **cf,
-                    'lump_sum_primary_rrsp': initial_alloc.primary_rrsp if i == 0 else 0,
-                    'lump_sum_spouse_rrsp': initial_alloc.spouse_rrsp if i == 0 else 0,
-                    'lump_sum_primary_tfsa': initial_alloc.primary_tfsa if i == 0 else 0,
-                    'lump_sum_spouse_tfsa': initial_alloc.spouse_tfsa if i == 0 else 0,
-                }
-
-        cashflow_table = self._render_yearly_cashflow_table(yearly_cashflow, {
-            'primary_rrsp_room': primary_rrsp_room,
-            'spouse_rrsp_room': spouse_rrsp_room,
-            'primary_tfsa_room': primary_tfsa_room,
-            'spouse_tfsa_room': spouse_tfsa_room,
-        }, report=report) if yearly_cashflow else ''
+        sm_label = ("Enabled (readvanceable mortgage)"
+                    if result.flag('readvanceable_mortgage') else "Disabled")
+        dl_label = ("Spaced over years" if result.flag('deduct_later')
+                    else "Immediate claim")
+        years = result.rows('year_by_year') if result.has('year_by_year') else []
 
         return f"""
   <div class="card">
     <h2>📅 Execution Plan — Year-by-Year Guide</h2>
-    <p><strong>Scenario:</strong> {html_text(strategy.name)} | Readvanceable Mortgage: {sm_label} | RRSP Deduction: {dl_label}</p>
-
-    {sources_uses}
-
-    <h3 style="margin-top: 25px; color: #0f3460;">Year 1 — Initial Allocation (Lump-Sum)</h3>
-    <table>
-      <thead><tr><th>Account</th><th>Amount</th><th>Room Used</th><th>Action</th></tr></thead>
-      <tbody>
-        <tr><td>RRSP (Primary)</td><td>${initial_alloc.primary_rrsp:,.0f}</td><td>{primary_rrsp_room:,.0f} available (used {initial_alloc.primary_rrsp/max(1,primary_rrsp_room)*100:.1f}%)</td><td>Contribute + deduct immediately</td></tr>
-        <tr><td>RRSP (Spousal)</td><td>${initial_alloc.spousal_rrsp:,.0f}</td><td>Shares primary RRSP room</td><td>For spousal income splitting</td></tr>
-        <tr><td>RRSP (Spouse)</td><td>${initial_alloc.spouse_rrsp:,.0f}</td><td>{spouse_rrsp_room:,.0f} available (used {initial_alloc.spouse_rrsp/max(1,spouse_rrsp_room)*100:.1f}%)</td><td>At spouse's lower MTR</td></tr>
-        <tr><td>TFSA (Primary)</td><td>${initial_alloc.primary_tfsa:,.0f}</td><td>{primary_tfsa_room:,.0f} available (used {initial_alloc.primary_tfsa/max(1,primary_tfsa_room)*100:.1f}%)</td><td>Grow tax-free</td></tr>
-        <tr><td>TFSA (Spouse)</td><td>${initial_alloc.spouse_tfsa:,.0f}</td><td>{spouse_tfsa_room:,.0f} available (used {initial_alloc.spouse_tfsa/max(1,spouse_tfsa_room)*100:.1f}%)</td><td>Grow tax-free</td></tr>
-        <tr><td>RESP</td><td>${initial_alloc.resp:,.0f}</td><td>For matching</td><td>Grants apply</td></tr>
-        <tr><td>Non-Reg/SM</td><td>${initial_alloc.non_reg:,.0f}</td><td>No room limit</td><td>HELOC investment</td></tr>
-        <tr style="border-top: 2px solid #ddd;"><td><strong>Total</strong></td><td><strong>${initial_alloc.total_allocated:,.0f}</strong></td><td>-</td><td>-</td></tr>
-      </tbody>
-  </table>
-
-  {cashflow_table}
+    <p><strong>Scenario:</strong> {html_text(_scenario_label(result))} | Readvanceable Mortgage: {sm_label} | RRSP Deduction: {dl_label}</p>
+    {self._render_plan_loans(result)}
+    {self._render_plan_years(years)}
   </div>
         """
 
+    def _render_plan_loans(self, result: Fields) -> str:
+        """What the plan borrows in year 1 to invest, or nothing if it borrows nothing."""
+        cash_out = result.num('cash_out')
+        drawn_cell = total_cell = "Not available"
+        if result.has('line_draw'):
+            drawn = result.num('line_draw')
+            if cash_out == 0 and drawn == 0:
+                return ""
+            drawn_cell, total_cell = f"${drawn:,.0f}", f"${cash_out + drawn:,.0f}"
+        return f"""
+    <h3 style="margin-top: 25px; color: #0f3460;">💰 Sources &amp; Uses of Funds</h3>
+    <table>
+      <thead><tr><th>Source</th><th>Amount</th><th>Description</th></tr></thead>
+      <tbody>
+        <tr><td>Refinance Cash-Out</td><td>${cash_out:,.0f}</td><td>Withdraw from increased mortgage principal</td></tr>
+        <tr><td>Drawn From the Home-Equity Line</td><td>{drawn_cell}</td><td>What this plan borrows from the line in year 1</td></tr>
+        <tr style="border-top: 2px solid #ddd;"><td><strong>Total Available</strong></td><td><strong>{total_cell}</strong></td><td>Ready to invest</td></tr>
+      </tbody>
+    </table>"""
 
-    def _render_yearly_cashflow_table(self, yearly_cashflow: List[Dict],
-                                     member_rooms: Dict, *,
-                                     report: str = 'HTML report') -> str:
-        """Render detailed yearly cash flow table with per-account breakdown.
+    def _plan_accounts(self, years: List[Fields]) -> List[Tuple[str, str, Tuple[str, ...]]]:
+        """The accounts to list, as (label, contribution, balances to add up).
 
-        Available room shows what can be contributed to each account in that year:
-        - Year 1: Initial accumulated room from config (carry-forward room)
-        - Years 2+: New annual room generated (18% of earned income for RRSP, $7k/$6k for TFSA)
-          plus any unused carry-forward room from previous years
-
-        Issue #483: every cell is read through the loud accessors. The caller
-        supplies the per-year ``lump_sum_*`` split the room arithmetic needs
-        (``_render_plan_template`` overwrites it from the year-1 allocation,
-        the single source of that fact); pre-fix those keys were absent and the
-        arithmetic and the RESP column silently used $0.
+        ``years`` are the years shown. A household without a spouse has no
+        spouse's accounts to list. If those years do have money in one, it is
+        still listed.
         """
-        if not yearly_cashflow:
-            return ""
+        from member_config import find_member_by_role  # #699 seam (DP#25: data layer)
+        accounts = [
+            ('RRSP (Primary)', 'contributions.primary_rrsp', ('primary_rrsp',)),
+            ('RRSP (Spousal)', 'contributions.spousal_rrsp', ('spousal_rrsp',)),
+            ('RRSP (Spouse)', 'contributions.spouse_rrsp', ('spouse_rrsp',)),
+            ('TFSA (Primary)', 'contributions.primary_tfsa', ('primary_tfsa',)),
+            ('TFSA (Spouse)', 'contributions.spouse_tfsa', ('spouse_tfsa',)),
+            ('FHSA', 'contributions.fhsa', ('primary_fhsa', 'spouse_fhsa')),
+            ('RESP', 'contributions.resp', ('resp_balance',)),
+            ('Non-Reg/SM', 'contributions.non_reg', ('non_reg_balance',)),
+        ]
+        if_used = {'FHSA'}
+        if find_member_by_role(self.base_cfg['family']['members'], 'spouse') is None:
+            if_used |= {'RRSP (Spousal)', 'RRSP (Spouse)', 'TFSA (Spouse)'}
+        return [
+            (label, paid, held) for label, paid, held in accounts
+            if label not in if_used or any(
+                _year_get(year, key) for year in years for key in (paid, *held))]
 
-        cashflow = [Fields(row, report=report,
-                           where=f'yearly_cashflow[{i}]')
-                    for i, row in enumerate(yearly_cashflow)]
-        rooms = Fields(member_rooms, report=report, where='member_rooms')
-        
-        # Mapping between yearly_cashflow keys and running total keys
-        key_map = {
-            'primary_rrsp': 'rrsp_primary',
-            'spousal_rrsp': 'rrsp_spousal',
-            'spouse_rrsp': 'rrsp_spouse',
-            'primary_tfsa': 'tfsa_primary',
-            'spouse_tfsa': 'tfsa_spouse',
-            'resp': 'resp',
-            'non_reg': 'non_reg',
-        }
-        
-        # Initial room from config (accumulated carried-forward room)
-        initial_primary_rrsp = rooms.num('primary_rrsp_room')
-        initial_spouse_rrsp = rooms.num('spouse_rrsp_room')
-        initial_primary_tfsa = rooms.num('primary_tfsa_room')
-        initial_spouse_tfsa = rooms.num('spouse_tfsa_room')
+    def _render_plan_years(self, years: List[Fields]) -> str:
+        """What the plan pays into each account, and what the account then holds."""
+        if not years:
+            return ("<p>This run kept no yearly results, so the plan's "
+                    "contributions and balances are not available.</p>")
 
-        # Annual room addition (based on Year 2 contributions - these represent
-        # annual room). A one-year projection has no second year to read an
-        # annual-room rate from, which is a real 0 rather than a missing field.
-        second_year = (Fields(yearly_cashflow[1], report=report,
-                              where='yearly_cashflow[1]')
-                       if len(cashflow) > 1 else Fields(
-                           {}, report=report,
-                           where='yearly_cashflow[1] [projection is one year]'))
-        annual_rrsp_primary = second_year.opt_num('rrsp_primary', absent=0.0, reason=(
-            'a one-year projection has no second year, so no annual room is '
-            'derived from it'))
-        annual_rrsp_spouse = second_year.opt_num('rrsp_spouse', absent=0.0, reason=(
-            'a one-year projection has no second year, so no annual room is '
-            'derived from it'))
-        annual_tfsa = second_year.opt_num('tfsa_primary', absent=0.0, reason=(
-            'a one-year projection has no second year, so no annual room is '
-            'derived from it'))
-        
-        # Track remaining room after each year (carry-forward)
-        remaining_rrsp_primary = initial_primary_rrsp
-        remaining_rrsp_spouse = initial_spouse_rrsp
-        remaining_tfsa_primary = initial_primary_tfsa
-        remaining_tfsa_spouse = initial_spouse_tfsa
-        
-        # Running totals track cumulative contributions (end-of-year totals)
-        running = {k: 0 for k in key_map}
-        
+        shown = years[:10]
+        accounts = self._plan_accounts(shown)
+        first_rows = "".join(
+            f"<tr><td>{label}</td><td>${_year_get(years[0], paid):,.0f}</td></tr>"
+            for label, paid, _ in accounts)
+        first_total = sum(_year_get(years[0], paid) for _, paid, _ in accounts)
+
+        title = f"Years 1-{len(shown)}" if len(shown) > 1 else "Year 1"
         year_tables = ""
-        for idx, yr in enumerate(cashflow[:10]):
-            # Every column this table shows, read once, loudly (issue #483).
-            v = {key: yr.num(key) for key in (
-                'year', 'rrsp_primary', 'rrsp_spousal', 'rrsp_spouse',
-                'tfsa_primary', 'tfsa_spouse', 'resp', 'non_reg',
-                'rrsp_tax_savings', 'readvance_interest')}
-            # Update running totals (cumulative contributions)
-            for rt_key, cf_key in key_map.items():
-                running[rt_key] += v[cf_key]
-
-            # Calculate available room for this year
-
-            if idx == 0:
-                # Year 1: show initial accumulated room (carry-forward)
-                primary_rrsp_avail = initial_primary_rrsp
-                spouse_rrsp_avail = initial_spouse_rrsp
-                primary_tfsa_avail = initial_primary_tfsa
-                spouse_tfsa_avail = initial_spouse_tfsa
-            else:
-                # Years 2+: remaining room after Year 1 lump_sum + annual room
-                # additions. Year 1's lump-sums are embedded in cashflow[0] by
-                # the producer (issue #483: they are no longer optional).
-                year1 = cashflow[0]
-                year1_lump_sum_primary = year1.num('lump_sum_primary_rrsp')
-                year1_lump_sum_spouse = year1.num('lump_sum_spouse_rrsp')
-                year1_lump_sum_tfsa_primary = year1.num('lump_sum_primary_tfsa')
-                year1_lump_sum_tfsa_spouse = year1.num('lump_sum_spouse_tfsa')
-                
-                primary_rrsp_avail = max(0, initial_primary_rrsp - year1_lump_sum_primary) + annual_rrsp_primary
-                spouse_rrsp_avail = max(0, initial_spouse_rrsp - year1_lump_sum_spouse) + annual_rrsp_spouse
-                primary_tfsa_avail = max(0, initial_primary_tfsa - year1_lump_sum_tfsa_primary) + annual_tfsa
-                spouse_tfsa_avail = max(0, initial_spouse_tfsa - year1_lump_sum_tfsa_spouse) + annual_tfsa
-            
+        for year in shown:
+            rows = "".join(
+                f"<tr><td>{label}</td><td>${_year_get(year, paid):,.0f}</td>"
+                f"<td>${sum(year.num(key) for key in held):,.0f}</td></tr>"
+                for label, paid, held in accounts)
             year_tables += f"""
     <div style="margin-bottom: 20px; border: 1px solid #ddd; padding: 15px; border-radius: 8px; background: #fafafa;">
-      <h4 style="margin-top: 0; color: #0f3460;">Year {int(v['year'])}</h4>
+      <h4 style="margin-top: 0; color: #0f3460;">Year {year.integer('year')}</h4>
       <table style="width: 100%; margin-top: 5px;">
-        <thead>
-          <tr><th>Account</th><th>Year Contribution</th><th>End Balance</th><th>Available Room</th><th>Action</th></tr>
-        </thead>
-        <tbody>
-          <tr><td>RRSP (Primary)</td><td>${v['rrsp_primary']:,.0f}</td><td>${running['primary_rrsp']:,.0f}</td><td>${primary_rrsp_avail:,.0f}</td><td>Contribute + deduct now</td></tr>
-          <tr><td>RRSP (Spousal)</td><td>${v['rrsp_spousal']:,.0f}</td><td>${running['spousal_rrsp']:,.0f}</td><td>Shares primary room</td><td>For spousal income splitting</td></tr>
-          <tr><td>RRSP (Spouse)</td><td>${v['rrsp_spouse']:,.0f}</td><td>${running['spouse_rrsp']:,.0f}</td><td>${spouse_rrsp_avail:,.0f}</td><td>At spouse's lower MTR</td></tr>
-          <tr><td>TFSA (Primary)</td><td>${v['tfsa_primary']:,.0f}</td><td>${running['primary_tfsa']:,.0f}</td><td>${primary_tfsa_avail:,.0f}</td><td>Grow tax-free</td></tr>
-          <tr><td>TFSA (Spouse)</td><td>${v['tfsa_spouse']:,.0f}</td><td>${running['spouse_tfsa']:,.0f}</td><td>${spouse_tfsa_avail:,.0f}</td><td>Grow tax-free</td></tr>
-          <tr><td>RESP</td><td>${v['resp']:,.0f}</td><td>${running['resp']:,.0f}</td><td>Grants available</td><td>CESG/QESI grants apply</td></tr>
-          <tr><td>Non-Reg/SM</td><td>${v['non_reg']:,.0f}</td><td>${running['non_reg']:,.0f}</td><td>No limit</td><td>HELOC investment</td></tr>
-        </tbody>
+        <thead><tr><th>Account</th><th>Year Contribution</th><th>End Balance</th></tr></thead>
+        <tbody>{rows}</tbody>
       </table>
       <p style="margin: 8px 0 0 0; font-size: 0.9em; color: #666;">
-        <strong>Tax Impact:</strong> RRSP tax savings ${v['rrsp_tax_savings']:,.0f} | 
-        SM interest ${v['readvance_interest']:,.0f} | 
-        Refund applied to HELOC paydown
+        <strong>Tax Impact:</strong> RRSP tax savings ${year.num('rrsp_tax_savings'):,.0f} |
+        SM interest ${year.num('readvance_interest'):,.0f}
       </p>
     </div>"""
-            
-            # Update remaining room AFTER this year's contributions
-            remaining_rrsp_primary -= v['rrsp_primary']
-            remaining_rrsp_spouse -= v['rrsp_spouse']
-            remaining_tfsa_primary -= v['tfsa_primary']
-            remaining_tfsa_spouse -= v['tfsa_spouse']
 
         return f"""
-    <h3 style="margin-top: 30px; color: #0f3460;">Years 1-10 — Annual Cash Flow Details</h3>
-    <p style="color: #666; margin-bottom: 15px;">Per-account contributions with end balances. Year 1 uses accumulated room; Years 2+ add annual room (18% of earned income).</p>
+    <h3 style="margin-top: 25px; color: #0f3460;">Year 1 — Contributions</h3>
+    <p style="color: #666; margin-bottom: 15px;">What the plan pays into each account in year 1, borrowed or not.</p>
+    <table>
+      <thead><tr><th>Account</th><th>Amount</th></tr></thead>
+      <tbody>{first_rows}
+        <tr style="border-top: 2px solid #ddd;"><td><strong>Total</strong></td><td><strong>${first_total:,.0f}</strong></td></tr>
+      </tbody>
+    </table>
+
+    <h3 style="margin-top: 30px; color: #0f3460;">{title} — Contributions and Balances</h3>
+    <p style="color: #666; margin-bottom: 15px;">What the plan pays into each account in the year, and what the account holds at the end of it. Growth, withdrawals, grants and tax refunds change the balance too.</p>
     {year_tables}"""
-
-    def _compute_yearly_cashflow(self, best_result: Dict, strategy, *,
-                                 report: str = 'HTML report') -> List[Dict]:
-        """Compute year-by-year cash flow details for the best scenario.
-
-        Runs a mini-simulation to get actual yearly contribution amounts.
-        (Replacing this re-simulation with the result's own ``year_by_year``
-        series is issue #226's; #483 only makes its reads loud.)
-        """
-        from scenario_overlay import (
-            build_overlay_config,
-            ScenarioOverlay,
-            refinance_amortization_fallback,
-        )
-        from simulation_config import SimulationConfig
-        from countries.canada.rate_model import build_rate_path
-
-        # Build overlay from best result
-        # DP#18: Only set income if explicitly provided; None means no change from base
-        # Issue #655: best_result['ltv'] is a swept exploration level, not a
-        # specific declared refinance option -- same DP#13 placeholder
-        # fallback as optimize.py's _scenario_overlay.
-        result = Fields(best_result, report=report, where='#1 scenario')
-        overlay = ScenarioOverlay(
-            label="Cash Flow Analysis",
-            cash_out=result.num('cash_out'),
-            # Absent income on the row means "no change from the base" (#655):
-            # an explicit optional, never a 0 income.
-            primary_income=result.opt_num('primary_income', absent=None, reason=(
-                'a swept row that never set a primary income means the base '
-                'income applies, not a $0 earner')),
-            spouse_income=result.opt_num('spouse_income', absent=None, reason=(
-                'a swept row that never set a spouse income means the base '
-                'income applies, not a $0 earner')),
-            # The same DP#13 placeholder optimize.py's overlay carries (#655):
-            # a swept LTV level is not a declared rate.
-            draw_fraction=_draw_fraction(result),
-            mortgage_rate=result.opt_num('mortgage_rate', absent=0.05, reason=(
-                'a swept refinance level is not a declared mortgage rate, so '
-                'the mini-projection runs at the same 5% placeholder the '
-                'overlay itself uses (#655, DP#13)')),
-            use_readvanceable=result.flag('readvanceable_mortgage'),
-            deduct_later=result.flag('deduct_later'),
-            refinance_amortization_years=refinance_amortization_fallback(self.base_cfg),
-        )
-
-        cfg = build_overlay_config(self.base_cfg, overlay)
-        temp_config = SimulationConfig.from_dict(cfg)
-
-        rate_path = build_rate_path(
-            name="cashflow",
-            initial_rate=overlay.mortgage_rate,
-            term_years=temp_config.projection_years,
-            rate_type='variable',
-            renewal_rates=[overlay.mortgage_rate],
-        )
-
-        try:
-            from simulation import FamilySimulation
-            from countries.canada.adapter import CanadaAdapter
-        except ImportError:
-            return []
-
-        adapter = CanadaAdapter(temp_config)
-        sim = FamilySimulation(
-            config=temp_config,
-            adapter=adapter,
-            strategy=strategy,
-            rate_path=rate_path,
-            use_readvanceable=overlay.use_readvanceable,
-            deduct_later=overlay.deduct_later,
-            line_draw=temp_config.line_draw(overlay.draw_fraction),
-        )
-
-        year_results = sim.run()
-
-        # Extract yearly cash flow (issue #483). The contributions map is sparse
-        # -- a year that funded nothing carries no key for that account -- which
-        # is a real $0 and is declared once here. Every column the table reads is
-        # emitted, including the year-1 lump-sum split it needs for its room
-        # arithmetic: pre-fix those keys never existed, so the table computed
-        # available room from silent zeros.
-        contribution_keys = {
-            'rrsp_primary': 'primary_rrsp',
-            'rrsp_spousal': 'spousal_rrsp',
-            'rrsp_spouse': 'spouse_rrsp',
-            'tfsa_primary': 'primary_tfsa',
-            'tfsa_spouse': 'spouse_tfsa',
-            'non_reg': 'non_reg',
-            'resp': 'resp',
-        }
-        cashflow = []
-        for yr in year_results:
-            contributions = Fields(
-                yr.contributions, report=report,
-                where=f'year {yr.year} contributions')
-            row = {
-                'year': yr.year,
-                'annual_contribution': (sum(yr.contributions.values())
-                                        if yr.contributions else 0.0),
-                'readvance_interest': yr.readvance_interest,
-                'rrsp_tax_savings': yr.rrsp_tax_savings,
-            }
-            for column, contribution_key in contribution_keys.items():
-                row[column] = contributions.opt_num(
-                    contribution_key, absent=0.0, reason=SPARSE_CONTRIBUTIONS_REASON)
-            cashflow.append(row)
-
-        return cashflow
-
 
     def _render_result_rows(self, top_plans: List[Tuple[int, Dict, Optional[str]]], *,
                             show_score: bool) -> str:

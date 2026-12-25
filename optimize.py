@@ -557,6 +557,8 @@ def evaluate_strategy_with_simulation(
         'sm_deductible_debt': final.heloc_balance,
         'readvanceable_mortgage': use_readvanceable,
         'deduct_later': deduct_later,
+        # Issue #226: what the plan drew from the home-equity line in year 0.
+        'line_draw': sim.line_draw,
         'rrsp_total_savings': total_rrsp_savings,
         'sm_10yr_savings': total_sm_savings,
         'future_value': final.total_assets,
