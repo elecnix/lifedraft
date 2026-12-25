@@ -280,14 +280,28 @@ def test_highest_score_does_not_rank_first_when_it_runs_short(compare):
     assert scores[0] == max(funded)
 
 
+def test_each_retirement_age_shows_its_first_plan_of_the_ranking(compare):
+    run = compare(**_SHORT_WINNER)
+    plans = {}
+    for row in run.json["results"]:
+        plans.setdefault(row["retirement_age"], []).append(row)
+    _shows(any(max(rows, key=lambda r: r["net_benefit"])["net_benefit"] != rows[0]["net_benefit"]
+               for rows in plans.values()),
+           "an age whose best net benefit isn't its first plan")
+    printed = re.findall(r"^ +(\d\d)  \$ *(-?[\d,]+)  ",
+                         _section(run.printed, "RETIREMENT-AGE COMPARISON"), flags=re.MULTILINE)
+    assert printed == [(str(age), f"{plans[age][0]['net_benefit']:,.0f}") for age in sorted(plans)]
+
+
 def test_printed_table_says_what_goes_wrong_in_each_plan(compare):
     run = compare(**_SHORT_AMONG_FUNDED)
     rows = run.json["results"]
     _shows(any(r["exhausted"] for r in rows), "a plan that runs short")
     _shows(not rows[0]["exhausted"] and not rows[0]["ruined"], "a winner that holds up")
-    assert run.printed.count("retirement spending runs short") == sum(
+    table = _section(run.printed + "=" * 100, "SIMULATE — ALL COMBINATIONS")
+    assert table.count("retirement spending runs short") == sum(
         r["exhausted"] for r in rows)
-    assert run.printed.count("obligations go unpaid") == sum(r["ruined"] for r in rows)
+    assert table.count("obligations go unpaid") == sum(r["ruined"] for r in rows)
     assert "The plan ranked first" not in run.printed
 
 
