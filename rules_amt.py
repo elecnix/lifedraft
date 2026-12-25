@@ -120,10 +120,8 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         total_tax_with_amt,
     )
     from countries.canada.tax_calc import (
-        compute_non_refundable_credits,
-        federal_tax_before_abatement,
-        quebec_abatement_on_credits,
         quebec_tax,
+        regular_federal_tax,
     )
 
     province = ctx.config.province
@@ -176,26 +174,16 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         _pre_loss_taxable_income)
     taxable_income = _pre_loss_taxable_income - _loss_deducted
 
-    # Regular FEDERAL tax after the Quebec abatement and federal non-refundable
-    # credits -- the figure the minimum amount is measured against (CRA T691).
+    # Regular FEDERAL tax after the federal non-refundable credits and the Quebec
+    # abatement -- the figure the minimum amount is measured against (CRA T691).
     # This is exactly the federal side of compute_total_tax; the AMT comparison
     # is federal-only, so the provincial tax and Quebec refundable credits
     # (solidarity/QPIP/FSS -- their own deliberate non-wiring, #745) are not part
     # of it and are not computed here.
-    gross_fed = federal_tax_before_abatement(taxable_income, year, province, provider)
-    nr_credits = compute_non_refundable_credits(
-        employment_income, taxable_income, year, province, provider,
-    )['total']
-    # Issue #350: the abatement is a share of BASIC federal tax, so the credits
-    # come off FIRST and the rate applies to what is left. The previous order
-    # credited each federal dollar twice -- once at full rate, and again by
-    # inflating an abatement the credit should have shrunk. This uses the same
-    # helper as compute_total_tax, so the two cannot drift apart (DP#9); they
-    # must agree, since the minimum amount is measured against this very figure.
-    abatement = quebec_abatement_on_credits(
-        gross_fed, nr_credits, year=year, province=province, provider=provider,
-    )
-    federal_after_credits = max(0.0, gross_fed - nr_credits - abatement)
+    federal = regular_federal_tax(
+        taxable_income, employment_income, year, province, provider)
+    nr_credits = federal['credits']['total']
+    federal_after_credits = federal['after_credits']
 
     # Pass the same federal non-refundable credits the regular tax is net of:
     # 50% of them reduce the minimum amount (ITA s.127.531, #747), so both sides

@@ -43,7 +43,6 @@ from trajectory_invariants import run_invariant
 from countries.canada.amt import AMTParameters, total_tax_with_amt
 from countries.canada.tax_calc import (
     compute_non_refundable_credits, federal_tax_before_abatement,
-    quebec_abatement_on_credits,
 )
 from tax_data import default_tax_provider
 
@@ -91,15 +90,10 @@ def _expected_federal_surcharge(taxable_income, realized_gain, inclusion,
     provider = default_tax_provider()
     gross_fed = federal_tax_before_abatement(taxable_income, year, province, provider)
     nr = compute_non_refundable_credits(0, taxable_income, year, province, provider)['total']
-    # Issue #350: the ablation base is BASIC federal tax, so the credits
-    # come off FIRST. This oracle used to re-spell the ordering inline
-    # (`gross - abatement - credits`), which is the very bug -- an oracle
-    # that re-implements the engine drifts with it. It now calls the same
-    # helper production does, so it can only disagree if the helper is wrong.
-    abatement = quebec_abatement_on_credits(
-        gross_fed, nr, year=year, province=province, provider=provider)
+    # The order of the return (#350): the credits first, then 16.5% of what is left.
+    abatement_rate = 0.165 if province == 'quebec' else 0.0
     return total_tax_with_amt(
-        regular_tax=max(0.0, gross_fed - nr - abatement),
+        regular_tax=max(0.0, gross_fed - nr) * (1 - abatement_rate),
         taxable_income=taxable_income,
         taxable_capital_gains=inclusion * realized_gain,
         capital_gains_inclusion=inclusion,
