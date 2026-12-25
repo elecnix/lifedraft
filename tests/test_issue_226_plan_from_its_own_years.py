@@ -470,6 +470,17 @@ def test_the_money_of_other_adults_is_said_to_be_missing(child_saves):
     assert _missing(cfg, rows) == ([_CHILDREN, _ADULTS] if child_saves else [_ADULTS])
 
 
+@pytest.mark.parametrize("kind", ["rrsp", "tfsa"])
+def test_either_account_of_another_adult_is_said_to_be_missing(kind):
+    doc = _add_accumulator_adult(_one_year())
+    doc["accounts"] = [a for a in doc["accounts"] if a["owner"] != "ac" or a["kind"] == kind]
+    cfg = input_contract.to_internal_config(doc)
+    rows = _optimize(cfg)
+    adult, = rows[0]["year_by_year"][0]["extra_adult_accounts"]
+    assert [k for k in ("rrsp", "tfsa") if adult[f"{k}_balance"] > 0] == [kind]
+    assert _missing(cfg, rows) == [_ADULTS]
+
+
 def test_another_adults_non_registered_account_is_in_the_couples_row():
     """The engine keeps one non-registered balance, whoever owns the accounts (#602)."""
     # The couple earns more than it spends and nothing grows, so nothing is sold or taxed.
