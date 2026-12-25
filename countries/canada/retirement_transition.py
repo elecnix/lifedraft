@@ -365,8 +365,8 @@ class DrawdownResult:
     # much). 0.0 when no
     # offset was supplied or the draw touched no non-reg.
     cg_loss_offset_used: float = 0.0
-    # Issue #363 PR 4: the taxable draw of each adult, under the names that the caller
-    # gave in ``incomes``. Its values sum to ``taxable_withdrawn``.
+    # Issue #363 PR 4: the taxable draw of each adult, less the past losses it used, under
+    # the names that the caller gave in ``incomes``. Its values sum to ``taxable_withdrawn``.
     taxable_by_owner: Dict[str, float] = None
     # The same amounts by kind of income, for the tax of a later sale in the year.
     income_added: Dict[str, Income] = None
@@ -462,7 +462,7 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str], canada: Dict,
         lif_max_withdrawal: what can still leave the LIFs this year (#1002). None is no
             maximum.
         cg_loss_offset: the taxable gain that past losses can shelter (#140). It covers the
-            first gains of the sale, which then add no income.
+            first gains of the sale. They still count for the OAS (#846).
         fhsa_taxable: True taxes FHSA money as its owner's income, as the law does when it
             doesn't buy a first home. The planned withdrawal still says False (#598).
         rrif_owners: whose RRSP is a RRIF by now.
@@ -497,7 +497,8 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str], canada: Dict,
 
     def sell(total):
         """``(key, owner, sold, kind, taxable, sheltered)`` for each account that a sale of
-        ``total`` reaches."""
+        ``total`` reaches. ``taxable`` is the income it adds, and ``sheltered`` the past
+        losses that it uses."""
         if total >= capacity > 0:
             total = math.inf  # Empties each account exactly, with no rounding left in the last.
         for key, owner, most in steps:
@@ -509,9 +510,17 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str], canada: Dict,
             taxable, sheltered = (sold, 0.0) if kind else (0.0, 0.0)
             if kind == 'taxable_gains':
                 gain = sold * gain_frac * cg_inclusion
-                sheltered = min(gain, max(0.0, cg_loss_offset))
-                taxable = gain - sheltered
+                # A past loss is only useful where there is income left to tax.
+                left = incomes[owner].plus('taxable_gains', gain)
+                sheltered = max(0.0, min(gain, cg_loss_offset,
+                                         left.besides_oas - left.losses_carried_forward))
+                taxable = gain
             yield key, owner, sold, kind, taxable, sheltered
+
+    def added(kind, taxable, sheltered):
+        """The whole gain is income, so it counts for the OAS. A past loss lowers only the
+        income that is taxed (#846)."""
+        return Income(losses_carried_forward=sheltered).plus(kind, taxable)
 
     def owed(after):
         """The income tax and, by adult, the OAS given back that isn't booked yet."""
@@ -524,9 +533,9 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str], canada: Dict,
 
     def cash(total):
         after = dict(incomes)
-        for _key, owner, _sold, kind, taxable, _sheltered in sell(total):
+        for _key, owner, _sold, kind, taxable, sheltered in sell(total):
             if taxable > 0:
-                after[owner] = after[owner].plus(kind, taxable)
+                after[owner] = after[owner] + added(kind, taxable, sheltered)
         tax, oas = owed(after)
         return total - (tax - tax_without) - sum(oas.values())
 
@@ -544,10 +553,11 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str], canada: Dict,
             result.realized_capital_gain += sold * gain_frac
             result.realized_capital_loss += sold * loss_frac
         if taxable > 0:
-            after[owner] = after[owner].plus(kind, taxable)
-            result.taxable_withdrawn += taxable
-            result.taxable_by_owner[owner] += taxable
-            result.income_added[owner] = result.income_added.get(owner, Income()).plus(kind, taxable)
+            more = added(kind, taxable, sheltered)
+            after[owner] += more
+            result.taxable_withdrawn += taxable - sheltered
+            result.taxable_by_owner[owner] += taxable - sheltered
+            result.income_added[owner] = result.income_added.get(owner, Income()) + more
             tax, oas = owed(after)
             result.tax_by_balance[key] = result.tax_by_balance.get(key, 0.0) + tax - tax_so_far
             tax_so_far = tax
