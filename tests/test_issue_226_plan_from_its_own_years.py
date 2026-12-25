@@ -7,6 +7,7 @@ plan's own row, so a change to the engine moves both sides together.
 All the households are invented.
 """
 import contextlib
+import copy
 import html
 import io
 import json
@@ -28,6 +29,7 @@ from objective import MAX_NET_BENEFIT
 from optimize import run_optimization
 from output_plugins import HtmlReport
 from ranking import rank_results
+from report_fields import MissingReportField
 from scenario_discovery import discover_anchors
 from scenario_overlay import ScenarioOverlay
 from simulation import FamilySimulation
@@ -45,6 +47,9 @@ _ACCOUNTS = {
     "Non-Reg/SM": ("non_reg", "non_reg_balance")}
 _NO_YEARS = "This run kept no yearly results"
 _LOANS = "Sources & Uses of Funds"
+# What the plan used to say of every household, whatever its results.
+_SAID_OF_EVERYONE = ("deduct now", "deduct immediately", "lower MTR", "HELOC investment",
+                     "Refund applied to HELOC paydown", "80% LTV")
 
 
 def _plan(page):
@@ -222,6 +227,24 @@ def test_money_paid_into_an_fhsa_is_in_the_plan(command):
         ["FHSA", _money(paid)], ["FHSA", _money(paid), held]]
 
 
+def test_a_missing_fhsa_balance_stops_the_report(command):
+    run = command("couple", "--objective", "min_after_tax_estate")
+    plan = copy.deepcopy(next(p for p in run.plans if p["strategy"] == "fhsa"))
+    del plan["year_by_year"][0]["primary_fhsa"]
+    with pytest.raises(MissingReportField) as stopped:
+        HtmlReport([plan], run.cfg).render()
+    assert stopped.value.field == "primary_fhsa"
+
+
+def test_the_plan_only_says_what_the_results_say(command):
+    """This winner spreads its RRSP deductions over the years."""
+    run = command("shipped")
+    text, _ = _plan(run.page)
+    assert run.plans[0]["deduct_later"]
+    assert "RRSP Deduction: Spaced over years" in text
+    assert [said for said in _SAID_OF_EVERYONE if said in text] == []
+
+
 # ── what the plan borrows, and rows the commands' own functions return ──────
 
 @pytest.fixture(scope="module")
@@ -293,6 +316,14 @@ def test_the_plans_name_is_shown_as_typed(household):
     rows = _optimize(household)
     rows[0]["label"] = "Rent <b>& save</b> &amp; wait"
     assert f"Scenario: {rows[0]['label']} |" in _plan(_page(household, rows))[0]
+
+
+def test_money_in_a_spouses_account_is_shown_even_without_a_spouse(command, household):
+    """The page leaves these accounts out for one adult. It must not hide money if the
+    results have some there."""
+    rows = _optimize(household)
+    assert rows[0]["year_by_year"][0]["spouse_tfsa"] > 0
+    _assert_years_are_the_rows(_page(command("one adult").cfg, rows), rows[0])
 
 
 def test_a_run_without_yearly_results_says_so(household):
