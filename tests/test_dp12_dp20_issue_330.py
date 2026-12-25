@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Issue #330: Move CPP/GIS constants to TaxDataProvider (DP#12/DP#20).
+"""Issue #330: Move CPP constants to TaxDataProvider (DP#12/DP#20).
 
-Tests that year-versioned getters work correctly for CPP_MAX_PENSIONABLE,
-CPP_MAX_BENEFIT_65, GIS_ANNUAL_MAX_SINGLE, GIS_ANNUAL_MAX_COUPLED, and
-GIS_INCOME_EXEMPTION.
+Tests that year-versioned getters work correctly for CPP_MAX_PENSIONABLE
+and CPP_MAX_BENEFIT_65. The GIS has its own module since #327.
 
 Run: uv run pytest tests/test_dp12_dp20_issue_330.py -v
 """
@@ -47,58 +46,6 @@ class TestGetCppMaxBenefit65(unittest.TestCase):
         self.assertEqual(get_cpp_max_benefit_65(2026), CPP_MAX_BENEFIT_65)
 
 
-class TestGetGisMax(unittest.TestCase):
-    """DP#12/DP#20 (issue #330): get_gis_max_single/coupled year-versioned lookup."""
-
-    def test_gis_max_single_year_in_dict(self):
-        from countries.canada.retirement import get_gis_max_single
-        self.assertEqual(get_gis_max_single(2026), 1726)
-
-    def test_gis_max_coupled_year_in_dict(self):
-        from countries.canada.retirement import get_gis_max_coupled
-        self.assertEqual(get_gis_max_coupled(2026), 10384)
-
-    def test_gis_max_single_none_returns_constant(self):
-        from countries.canada.retirement import get_gis_max_single, GIS_ANNUAL_MAX_SINGLE
-        self.assertEqual(get_gis_max_single(2026), GIS_ANNUAL_MAX_SINGLE)
-
-    def test_gis_max_coupled_none_returns_constant(self):
-        from countries.canada.retirement import get_gis_max_coupled, GIS_ANNUAL_MAX_COUPLED
-        self.assertEqual(get_gis_max_coupled(2026), GIS_ANNUAL_MAX_COUPLED)
-
-    def test_gis_max_single_projected_year(self):
-        from countries.canada.retirement import get_gis_max_single
-        val = get_gis_max_single(2030)
-        self.assertGreater(val, 0, "Should return positive value for projected years")
-
-    def test_gis_max_coupled_projected_year(self):
-        from countries.canada.retirement import get_gis_max_coupled
-        val = get_gis_max_coupled(2030)
-        self.assertGreater(val, 0, "Should return positive value for projected years")
-
-
-class TestGisFunctionUsesYearVersionedGetters(unittest.TestCase):
-    """DP#12/DP#20 (issue #330): gis_benefit uses year-versioned getters."""
-
-    def test_gis_benefit_single_2026(self):
-        from countries.canada.retirement import gis_benefit, GIS_ANNUAL_MAX_SINGLE
-        # With year=2026, should use the year-versioned data
-        result = gis_benefit(net_income=0, is_coupled=False, year=2026)
-        self.assertEqual(result['max_gis'], GIS_ANNUAL_MAX_SINGLE)
-
-    def test_gis_benefit_coupled_2026(self):
-        from countries.canada.retirement import gis_benefit, GIS_ANNUAL_MAX_COUPLED
-        result = gis_benefit(net_income=0, is_coupled=True, year=2026)
-        self.assertEqual(result['max_gis'], GIS_ANNUAL_MAX_COUPLED)
-
-    def test_gis_benefit_year_2023_smaller_than_2026(self):
-        from countries.canada.retirement import gis_benefit
-        result_2023 = gis_benefit(net_income=0, is_coupled=False, year=2023)
-        result_2026 = gis_benefit(net_income=0, is_coupled=False, year=2026)
-        # 2023 GIS should be less than 2026 (indexed)
-        self.assertLess(result_2023['max_gis'], result_2026['max_gis'])
-
-
 class TestCppBenefitUsesYearVersionedGetters(unittest.TestCase):
     """DP#12/DP#20 (issue #330): cpp_benefit uses year-versioned getters."""
 
@@ -115,20 +62,8 @@ class TestCppBenefitUsesYearVersionedGetters(unittest.TestCase):
         self.assertLess(benefit_2023, benefit_2026)
 
 
-class TestTaxDataProviderGisGetters(unittest.TestCase):
-    """DP#12/DP#20 (issue #330): TaxDataProvider has GIS/CPP getter methods."""
-
-    def test_get_gis_max_single(self):
-        from tax_data import TaxDataProvider
-        provider = TaxDataProvider()
-        val = provider.get_gis_max_single(2026)
-        self.assertEqual(val, 1726)
-
-    def test_get_gis_max_coupled(self):
-        from tax_data import TaxDataProvider
-        provider = TaxDataProvider()
-        val = provider.get_gis_max_coupled(2026)
-        self.assertEqual(val, 10384)
+class TestTaxDataProviderCppGetters(unittest.TestCase):
+    """DP#12/DP#20 (issue #330): TaxDataProvider has CPP getter methods."""
 
     def test_get_cpp_max_pensionable(self):
         from tax_data import TaxDataProvider
@@ -141,12 +76,6 @@ class TestTaxDataProviderGisGetters(unittest.TestCase):
         provider = TaxDataProvider()
         val = provider.get_cpp_max_benefit_65(2026)
         self.assertEqual(val, 18092)
-
-    def test_get_gis_income_exemption(self):
-        from tax_data import TaxDataProvider
-        provider = TaxDataProvider()
-        val = provider.get_gis_income_exemption(2026)
-        self.assertGreater(val, 0, "GIS income exemption should be positive")
 
 
 if __name__ == '__main__':

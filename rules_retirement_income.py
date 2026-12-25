@@ -110,20 +110,23 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # start_year* and index it forward at the same inflation assumption the
     # tax-data year-projection uses, so an override participates in
     # indexation instead of silently disabling it.
-    years_ahead = sim_year - start_year
-    indexation_factor = (1 + ctx.tax_indexation_rate) ** years_ahead
+    def indexation_factor(year):
+        return (1 + ctx.tax_indexation_rate) ** (year - start_year)
 
     oas_max_override = ret.get('oas_annual_max')
-    if oas_max_override is None:
-        oas_max = get_oas_annual_max(sim_year)
-    else:
-        oas_max = oas_max_override * indexation_factor
+
+    def full_oas(year):
+        if oas_max_override is None:
+            return get_oas_annual_max(year)
+        return oas_max_override * indexation_factor(year)
+
+    oas_max = full_oas(sim_year)
 
     oas_threshold_override = ret.get('oas_clawback_threshold')
     if oas_threshold_override is None:
         oas_threshold = get_oas_clawback_threshold(sim_year)
     else:
-        oas_threshold = oas_threshold_override * indexation_factor
+        oas_threshold = oas_threshold_override * indexation_factor(sim_year)
 
     drawdown_order = ret.get('drawdown_order')
     if drawdown_order is None:
@@ -185,7 +188,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     # Issue #1020 (S04 Step 1): GIS (Guaranteed Income Supplement) -- the one
     # government program whose computation lived in a helper
-    # (``countries.canada.retirement.gis_benefit``) but was never WIRED into
+    # (``countries.canada.gis.gis_benefit``) but was never WIRED into
     # the fold, so the optimizer was blind to it. Now computed here, reusing
     # the existing helper (DP#9 -- the GIS math is spelled once, in the
     # year-versioned pure function; this rule calls it).
@@ -209,14 +212,12 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # pass ``prior_gis_countable_income`` is byte-identical to before).
     gis = 0.0
     prior_countable = ctx.prior_gis_countable_income
-    if prior_countable is not None:
-        from countries.canada.retirement import gis_benefit
-        # is_coupled: a spouse member exists (the household files as a couple
-        # for GIS purposes). gis_benefit applies the coupled max + the $4k
-        # employment-income exemption + the 50% reduction on the rest.
-        is_coupled = bool(spouse)
-        gis = gis_benefit(prior_countable, is_coupled=is_coupled,
-                         year=sim_year)['gis_amount']
+    if prior_countable is not None and oas_max > 0:
+        from countries.canada.gis import GIS_MAXIMUMS, gis_benefit
+        each = gis_benefit(prior_countable, year=sim_year,
+                           spouse_on_oas=True if spouse else None,
+                           oas_growth=oas_max / full_oas(min(sim_year, max(GIS_MAXIMUMS))))
+        gis = 2 * each if spouse else each
     ws.gis_income = gis
 
     year_brackets = ctx.year_brackets if ctx.year_brackets is not None else []

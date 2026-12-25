@@ -20,8 +20,6 @@ GETTERS = [
     ("get_oas_annual_max", "oas_annual_max"),
     ("get_oas_annual_max_75plus", "oas_annual_max_75plus"),
     ("get_oas_clawback_threshold", "oas_clawback_threshold"),
-    ("get_gis_max_single", "gis_max_single"),
-    ("get_gis_max_coupled", "gis_max_coupled"),
     ("get_cpp_max_pensionable", "cpp_max_pensionable"),
     ("get_cpp_max_benefit_65", "cpp_max_benefit_65"),
 ]

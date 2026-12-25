@@ -46,7 +46,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 import simulation_state
 from countries.canada.adapter import CanadaAdapter
-from countries.canada.retirement import gis_benefit
+from countries.canada.gis import gis_benefit
 from optimizer import GridOptimizer
 from simulation import FamilySimulation, simulate_year
 from simulation_config import SimulationConfig
@@ -60,6 +60,7 @@ from test_s04_gis_maximization import _modest_gis_household
 
 
 # ── fixtures ────────────────────────────────────────────────────────────────
+
 
 def _modest_cfg(**assumptions) -> SimulationConfig:
     d = _modest_gis_household()
@@ -158,12 +159,12 @@ def test_grid_fold_matches_run_on_gis_household():
     # #811 moved both again: the primary turns 71 in 2042, and a RRIF owes no minimum in
     # the year it is set up. Before, 2,907.98 forced out in 2042 removed the GIS of
     # 2043; now 138.91 is paid that year, and nothing changes before 2042.
-    # This isn't the right GIS yet: the income it counts still includes TFSA
-    # withdrawals, until #735.
-    assert _gis_sum(run_results) == 841.09375
-    assert _gis_sum(grid_results) == 841.09375
-    assert run_results[-1].total_assets == 221053.6536158821
-    assert grid_results[-1].total_assets == 221053.6536158821
+    # #327 moved both: the GIS was 841.09375 in total with the old amounts, and the
+    # terminal assets 221,053.6536158821.
+    assert _gis_sum(run_results) == 199522.47104507763
+    assert _gis_sum(grid_results) == 199522.47104507763
+    assert run_results[-1].total_assets == 340604.05996686796
+    assert grid_results[-1].total_assets == 340604.05996686796
 
 
 def test_grid_fold_pays_gis_per_the_rule():
@@ -185,8 +186,7 @@ def test_grid_fold_pays_gis_per_the_rule():
             assert r.gis_income == 0.0, f"year {r.year}: GIS before retirement"
             continue
         cal = cfg.start_year + r.year - 1
-        expected = gis_benefit(_countable(prior), is_coupled=False,
-                               year=cal)['gis_amount']
+        expected = gis_benefit(_countable(prior), year=cal)
         assert r.gis_income == expected, (
             f"year {r.year}: grid GIS {r.gis_income!r} != rule {expected!r}")
         checked += 1
@@ -368,7 +368,7 @@ def test_carried_zero_pays_full_gis_and_none_pays_none():
     at_zero, _ = simulate_year(_with_carried(state1, 0.0), 1, ctx)
     at_none, _ = simulate_year(_with_carried(state1, None), 1, ctx)
 
-    full = gis_benefit(0.0, is_coupled=False, year=cfg.start_year + 1)['gis_amount']
+    full = gis_benefit(0.0, year=cfg.start_year + 1)
     assert full > 0
     assert at_zero.gis_income == full
     assert at_zero.gis_income > carried_real.gis_income > 0

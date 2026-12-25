@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Issue #1020 (S04 Step 1): GIS is now PAID by the simulation fold.
 
-Before #1020, ``countries.canada.retirement.gis_benefit`` was a year-versioned
+Before #1020, ``countries.canada.gis.gis_benefit`` was a year-versioned
 pure helper with its own unit tests (``test_retirement_issue_53``,
 ``test_dp12_dp20_issue_330``) but was NEVER called from the fold -- dead code.
 ``YearResult`` had no GIS field, the ``retirement_income`` rule never invoked
@@ -29,8 +29,8 @@ names, no real data):
      low retirement year -> GIS kicks in). The GIS amount is the helper's own
      output on the prior-year countable base, so the fold and the helper agree.
   2. A HIGH-income household receives ``gis_income == 0`` every year (GIS-
-     ineligible: countable income far above the single elimination threshold
-     of ~$7,452 = $4,000 exemption + $1,726 max / 0.50).
+     ineligible: its income is far above the 23,112 where the supplement of a
+     single person ended at the end of 2026).
   3. The GOLDEN household (``golden_household_config``) is GIS-ineligible and
      its terminal ``total_assets`` is byte-exact ``11456781.240301777`` -- GIS
      wiring is a no-op there (DP#32).
@@ -49,7 +49,7 @@ import unittest
 from simulation_config import SimulationConfig
 from countries.canada.adapter import CanadaAdapter
 from simulation import FamilySimulation
-from countries.canada.retirement import gis_benefit
+from countries.canada.gis import gis_benefit
 
 from test_golden_trajectory_581 import golden_household_config, _run
 
@@ -58,8 +58,8 @@ from test_golden_trajectory_581 import golden_household_config, _run
 # Set up in the 50s (birth 1971 -> age 55 in 2026). Low CPP base ($250/mo),
 # a SMALL RRSP ($25k), a modest TFSA ($45k, funds spending tax-free so the
 # taxable drawdown stays low), low spending target ($16k), modest non-reg.
-# The taxable retirement income (CPP + small RRSP drawdown) lands under the
-# single GIS elimination threshold (~$7,452), so GIS is preserved.
+# The taxable retirement income (CPP + small RRSP drawdown) lands under the income
+# where the supplement ends (23,112 at the end of 2026), so GIS is preserved.
 def _modest_gis_household() -> dict:
     return {
         'family': {
@@ -194,9 +194,7 @@ class TestGISWiredIntoFold(unittest.TestCase):
         cfg = _modest_gis_household()
         results = _run_cfg(cfg)
         # Walk year-by-year; for each retirement year with a prior year, the
-        # GIS paid should equal gis_benefit(prior_countable, is_coupled, year).
-        is_coupled = len([m for m in cfg['family']['members']
-                          if m.get('role') == 'spouse']) > 0
+        # GIS paid should equal gis_benefit(prior_countable, year).
         for i in range(1, len(results)):
             r = results[i]
             prior = results[i - 1]
@@ -205,8 +203,7 @@ class TestGISWiredIntoFold(unittest.TestCase):
             prior_countable = (prior.retirement_income + prior.employment_income
                                - prior.oas_income - prior.gis_income)
             cal = 2026 + r.year - 1
-            expected = gis_benefit(prior_countable, is_coupled=is_coupled,
-                                   year=cal)['gis_amount']
+            expected = gis_benefit(prior_countable, year=cal)
             self.assertAlmostEqual(r.gis_income, expected, places=2,
                                    msg=f"year {r.year} GIS mismatch")
 

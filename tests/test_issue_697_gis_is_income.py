@@ -52,16 +52,16 @@ def test_a_household_whose_benefits_cover_its_target_is_not_out_of_money(mode):
 
 @MODES
 def test_a_shortfall_is_what_the_benefits_leave_open(mode):
-    results = _run(mode, target=14_000, savings=0)
+    results = _run(mode, target=30_000, savings=0)
     for year in results:
-        assert year.solvency_shortfall == pytest.approx(14_000 - _income(year))
+        assert year.solvency_shortfall == pytest.approx(30_000 - _income(year))
     assert not check_cash_flow_solvency_identity(results, {"start_year": START})
 
 
 @MODES
 def test_a_changing_gis_leaves_no_shortfall_behind(mode):
     """Savings fill the gap, so the withdrawal and the benefits pay for everything."""
-    results = _run(mode, target=16_000, savings=60_000, cpp_monthly_estimated=200)
+    results = _run(mode, target=30_000, savings=200_000, cpp_monthly_estimated=200)
     assert len({round(year.gis_income) for year in results}) > 3
     for year in results:
         assert year.drawdown_income > 0

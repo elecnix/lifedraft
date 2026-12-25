@@ -143,52 +143,6 @@ def get_oas_clawback_threshold(year: int) -> float:
     return _year_versioned_lookup(
         year, "oas_clawback_threshold", "get_oas_clawback_threshold",
         "OAS clawback threshold")
-GIS_ANNUAL_MAX_SINGLE = 1726  # 2026: GIS maximum for single pensioner (source: Service Canada)
-GIS_ANNUAL_MAX_COUPLED = 10384 # 2026: GIS maximum for coupled pensioner (source: Service Canada)
-GIS_INCOME_EXEMPTION = 4000    # 2026: GIS income exemption (first $4K of other income ignored)
-
-# DP#20 deprecation: Module-level GIS constants are 2026-only values.
-# Use get_gis_max_single(year), get_gis_max_coupled(year),
-# and get_gis_income_exemption(year) for year-versioned data.
-# These constants remain as fallbacks (DP#13) but should not be used in new code.
-import warnings as _gis_warnings
-
-
-def get_gis_max_single(year: int) -> float:
-    """Get the GIS annual maximum for a single pensioner, year-versioned (DP#20, issue #330).
-
-    Uses TaxDataProvider for year-specific data with CPP_OAS_BY_YEAR
-    dict as fallback. Raises ValueError if year is unknown.
-
-    Per DP#9 and DP#20: year is required — no silent fallback to constants.
-
-    Args:
-        year: Tax year
-
-    Returns:
-        GIS annual maximum for a single pensioner.
-    """
-    return _year_versioned_lookup(
-        year, "gis_max_single", "get_gis_max_single", "GIS max single")
-
-
-def get_gis_max_coupled(year: int) -> float:
-    """Get the GIS annual maximum for a coupled pensioner, year-versioned (DP#20, issue #330).
-
-    Uses TaxDataProvider for year-specific data with CPP_OAS_BY_YEAR
-    dict as fallback. Raises ValueError if year is unknown.
-
-    Per DP#9 and DP#20: year is required — no silent fallback to constants.
-
-    Args:
-        year: Tax year
-
-    Returns:
-        GIS annual maximum for a coupled pensioner.
-    """
-    return _year_versioned_lookup(
-        year, "gis_max_coupled", "get_gis_max_coupled", "GIS max coupled")
-
 
 def get_cpp_max_pensionable(year: int) -> float:
     """Get the CPP YMPE (Year's Maximum Pensionable Earnings), year-versioned (DP#20, issue #330).
@@ -237,10 +191,10 @@ def get_cpp_max_benefit_65(year: int) -> float:
 # CPP2 began in 2024, so 2023 repeats its first ceiling and has no band:
 # https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
 CPP_OAS_BY_YEAR = {
-    2023: {"cpp_max_pensionable": 66600, "cpp2_max_pensionable": 66600, "cpp_max_benefit_65": 14010, "cpp2_max_benefit": 188, "oas_annual_max": 8083, "oas_annual_max_75plus": 8888, "oas_clawback_threshold": 83917, "gis_max_single": 1572, "gis_max_coupled": 9476},
-    2024: {"cpp_max_pensionable": 68500, "cpp2_max_pensionable": 73200, "cpp_max_benefit_65": 14448, "cpp2_max_benefit": 188, "oas_annual_max": 8291, "oas_annual_max_75plus": 9118, "oas_clawback_threshold": 87068, "gis_max_single": 1616, "gis_max_coupled": 9739},
-    2025: {"cpp_max_pensionable": 71300, "cpp2_max_pensionable": 81200, "cpp_max_benefit_65": 14448, "cpp2_max_benefit": 188, "oas_annual_max": 8381, "oas_annual_max_75plus": 9218, "oas_clawback_threshold": 90997, "gis_max_single": 1657, "gis_max_coupled": 9987},
-    2026: {"cpp_max_pensionable": 74600, "cpp2_max_pensionable": 85000, "cpp_max_benefit_65": 18092, "cpp2_max_benefit": 800, "oas_annual_max": 8908, "oas_annual_max_75plus": 9800, "oas_clawback_threshold": 95323, "gis_max_single": 1726, "gis_max_coupled": 10384},
+    2023: {"cpp_max_pensionable": 66600, "cpp2_max_pensionable": 66600, "cpp_max_benefit_65": 14010, "cpp2_max_benefit": 188, "oas_annual_max": 8083, "oas_annual_max_75plus": 8888, "oas_clawback_threshold": 83917},
+    2024: {"cpp_max_pensionable": 68500, "cpp2_max_pensionable": 73200, "cpp_max_benefit_65": 14448, "cpp2_max_benefit": 188, "oas_annual_max": 8291, "oas_annual_max_75plus": 9118, "oas_clawback_threshold": 87068},
+    2025: {"cpp_max_pensionable": 71300, "cpp2_max_pensionable": 81200, "cpp_max_benefit_65": 14448, "cpp2_max_benefit": 188, "oas_annual_max": 8381, "oas_annual_max_75plus": 9218, "oas_clawback_threshold": 90997},
+    2026: {"cpp_max_pensionable": 74600, "cpp2_max_pensionable": 85000, "cpp_max_benefit_65": 18092, "cpp2_max_benefit": 800, "oas_annual_max": 8908, "oas_annual_max_75plus": 9800, "oas_clawback_threshold": 95323},
 }
 OAS_CLAWBACK_RATE = 0.15        # 15% recovery tax on income above threshold
 
@@ -408,53 +362,6 @@ def oas_amount_for_age(age: int, year: int = None, defer_months: int = 0) -> flo
         return base_amount * increase
 
     return base_amount
-
-
-def gis_benefit(net_income: float, is_coupled: bool = False,
-                year: int = 2026) -> Dict:
-    """Calculate GIS (Guaranteed Income Supplement) benefit.
-
-    Pure function (DP#3): same inputs -> same output.
-
-    GIS provides additional benefits to low-income OAS recipients.
-    GIS is reduced by 50% of income above the exemption threshold
-    ($4,000 per year, excluding OAS itself).
-
-    DP#20: GIS amounts are year-versioned.
-    Per DP#9/DP#20: year is required (default 2026 for backward compat).
-
-    Args:
-        net_income: Annual net income (excluding OAS, but including CPP, RRIF, etc.)
-        is_coupled: Whether the recipient has a spouse/common-law partner
-        year: Tax year for year-versioned data (DP#20, default 2026)
-
-    Returns:
-        Dict with gis_amount, eligible, and income_threshold
-    """
-    if year in CPP_OAS_BY_YEAR:
-        year_data = CPP_OAS_BY_YEAR[year]
-        max_gis = year_data["gis_max_coupled"] if is_coupled else year_data["gis_max_single"]
-    else:
-        max_gis = get_gis_max_coupled(year) if is_coupled else get_gis_max_single(year)
-
-    # GIS is reduced by 50% of income above the exemption
-    countable_income = max(0, net_income - GIS_INCOME_EXEMPTION)
-    gis_reduction = countable_income * 0.50
-    gis_amount = max(0, max_gis - gis_reduction)
-    eligible = gis_amount > 0
-
-    full_elimination = GIS_INCOME_EXEMPTION + max_gis / 0.50
-
-    return {
-        'gis_amount': gis_amount,
-        'eligible': eligible,
-        'max_gis': max_gis,
-        'countable_income': countable_income,
-        'gis_reduction': gis_reduction,
-        'income_exemption': GIS_INCOME_EXEMPTION,
-        'full_elimination_threshold': full_elimination,
-        'is_coupled': is_coupled,
-    }
 
 
 def cpp2_benefit(earnings_above_ympe: float, years_contributing: int = 40,

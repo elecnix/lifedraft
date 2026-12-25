@@ -166,7 +166,6 @@ from countries.canada.retirement import (  # noqa: F401
     _get_rrif_rates,
     # DP#20/DP#12 (issue #330): year-versioned getters — prefer these over constants
     get_cpp_max_pensionable, get_cpp_max_benefit_65,
-    get_gis_max_single, get_gis_max_coupled,
 )
 
 # CPP estimator from contributory earnings history (issue #365)

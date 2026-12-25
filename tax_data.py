@@ -144,10 +144,6 @@ class TaxYearData:
     oas_annual_max: float = 0.0       # OAS maximum annual amount (DP#20)
     oas_annual_max_75plus: float = 0.0  # OAS annual amount for age 75+ (10% enhancement, DP#20)
     oas_clawback_threshold: float = 0.0  # OAS recovery threshold (DP#20)
-    # ── GIS (Guaranteed Income Supplement) maximums (DP#12/DP#20, issue #330) ──
-    gis_max_single: float = 0.0          # GIS annual maximum for single pensioner (DP#20)
-    gis_max_coupled: float = 0.0         # GIS annual maximum for coupled pensioner (DP#20)
-    gis_income_exemption: float = 0.0    # GIS income exemption (first $K ignored, DP#20)
     fhsa_limit: float = 0.0            # FHSA annual contribution limit (DP#20)
     basic_personal_amount: float = 0.0
     bpa_phaseout_threshold: float = 0.0  # Net income where BPA enhancement begins to phase out (CRA year-versioned)
@@ -578,55 +574,6 @@ class TaxDataProvider:
         if year in _OAS_FALLBACK_BY_YEAR:
             return _OAS_FALLBACK_BY_YEAR[year].get("cpp_max_benefit_65", 0)
         return 14448  # DP#13: 2024 fallback
-
-    def get_gis_max_single(self, year: int, country: str = "canada") -> float:
-        """Get the GIS annual maximum for a single pensioner (DP#12/DP#20, issue #330).
-        
-        Per DP#12 and DP#20, GIS amounts are year-versioned data from the data
-        provider, not hardcoded constants. This replaces the module-level
-        GIS_ANNUAL_MAX_SINGLE constant.
-        
-        Sources:
-            https://www.canada.ca/en/services/benefits/publicpensions/old-age-security/guaranteed-income-supplement.html
-        """
-        data = self._load_year(year, country, "federal")
-        if data.gis_max_single > 0:
-            return data.gis_max_single
-        if year in _OAS_FALLBACK_BY_YEAR:
-            return _OAS_FALLBACK_BY_YEAR[year].get("gis_max_single", 0)
-        return 1616  # DP#13: 2024 fallback
-
-    def get_gis_max_coupled(self, year: int, country: str = "canada") -> float:
-        """Get the GIS annual maximum for a coupled pensioner (DP#12/DP#20, issue #330).
-        
-        Per DP#12 and DP#20, GIS amounts are year-versioned data from the data
-        provider, not hardcoded constants. This replaces the module-level
-        GIS_ANNUAL_MAX_COUPLED constant.
-        
-        Sources:
-            https://www.canada.ca/en/services/benefits/publicpensions/old-age-security/guaranteed-income-supplement.html
-        """
-        data = self._load_year(year, country, "federal")
-        if data.gis_max_coupled > 0:
-            return data.gis_max_coupled
-        if year in _OAS_FALLBACK_BY_YEAR:
-            return _OAS_FALLBACK_BY_YEAR[year].get("gis_max_coupled", 0)
-        return 9739  # DP#13: 2024 fallback
-
-    def get_gis_income_exemption(self, year: int, country: str = "canada") -> float:
-        """Get the GIS income exemption amount (DP#12/DP#20, issue #330).
-        
-        The first $K of non-OAS income is exempt from GIS calculations.
-        Per DP#12 and DP#20, this is year-versioned data.
-        
-        Sources:
-            https://www.canada.ca/en/services/benefits/publicpensions/old-age-security/guaranteed-income-supplement.html
-        """
-        data = self._load_year(year, country, "federal")
-        if data.gis_income_exemption > 0:
-            return data.gis_income_exemption
-        return 4000  # DP#13: 2026 fallback
-
 
     def get_oas_annual_max(self, year: int, country: str = "canada") -> float:
         """Get the OAS maximum annual amount for ages 65-74 (DP#20).
@@ -1115,9 +1062,6 @@ class TaxDataProvider:
             oas_annual_max=data.get("oas_annual_max", 0),
             oas_annual_max_75plus=data.get("oas_annual_max_75plus", 0),
             oas_clawback_threshold=data.get("oas_clawback_threshold", 0),
-            gis_max_single=data.get("gis_max_single", 0),
-            gis_max_coupled=data.get("gis_max_coupled", 0),
-            gis_income_exemption=data.get("gis_income_exemption", 0),
             qpp_rate=data.get("qpp_rate", 0),
             qpp_max_benefit_65=data.get("qpp_max_benefit_65", 0),
             qpp_survivor_flat_rate=data.get("qpp_survivor_flat_rate", 0),
