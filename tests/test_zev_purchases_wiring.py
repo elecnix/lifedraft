@@ -46,6 +46,10 @@ OPEN_WINDOW_BEV = {
 }
 
 
+#: The same car, as the loader passes it on for a document written before it.
+MAPPED_BEV = {**OPEN_WINDOW_BEV, "bought_before_start": False}
+
+
 def _example_with(zev_entries):
     with open(contract_schema.EXAMPLE_PATH) as f:
         doc = json.load(f)
@@ -102,19 +106,19 @@ def test_schema_rejects_an_unknown_propulsion():
 # --------------------------------------------------------------------------
 
 def test_adapter_refuses_a_duplicate_id():
-    doc = {"zev_purchases": [OPEN_WINDOW_BEV, dict(OPEN_WINDOW_BEV)]}
+    doc = {"as_of": "2024-01-15", "zev_purchases": [OPEN_WINDOW_BEV, dict(OPEN_WINDOW_BEV)]}
     with pytest.raises(ContractAdaptationError, match="more than once"):
         contract_transfers._map_zev_purchases(doc)
 
 
 def test_adapter_refuses_a_lease_without_a_term():
-    doc = {"zev_purchases": [dict(OPEN_WINDOW_BEV, is_lease=True)]}
+    doc = {"as_of": "2024-01-15", "zev_purchases": [dict(OPEN_WINDOW_BEV, is_lease=True)]}
     with pytest.raises(ContractAdaptationError, match="lease_term_months"):
         contract_transfers._map_zev_purchases(doc)
 
 
 def test_adapter_refuses_a_phev_without_a_range():
-    doc = {"zev_purchases": [dict(OPEN_WINDOW_BEV, propulsion="phev")]}
+    doc = {"as_of": "2024-01-15", "zev_purchases": [dict(OPEN_WINDOW_BEV, propulsion="phev")]}
     with pytest.raises(ContractAdaptationError, match="electric_range_km"):
         contract_transfers._map_zev_purchases(doc)
 
@@ -122,7 +126,8 @@ def test_adapter_refuses_a_phev_without_a_range():
 def test_adapter_maps_every_field():
     entry = dict(OPEN_WINDOW_BEV, propulsion="phev", electric_range_km=60,
                  is_lease=True, lease_term_months=36)
-    mapped = contract_transfers._map_zev_purchases({"zev_purchases": [entry]})
+    mapped = contract_transfers._map_zev_purchases(
+        {"as_of": "2024-01-15", "zev_purchases": [entry]})
     assert len(mapped) == 1
     assert mapped[0]["acquisition_date"] == "2024-06-01"
     assert mapped[0]["electric_range_km"] == 60.0
@@ -139,9 +144,9 @@ def test_adapter_returns_empty_when_absent():
 # --------------------------------------------------------------------------
 
 def test_config_round_trips_the_block():
-    cfg_dict = {"zev_purchases": [OPEN_WINDOW_BEV]}
+    cfg_dict = {"zev_purchases": [MAPPED_BEV]}
     cfg = SimulationConfig.from_dict(cfg_dict)
-    assert cfg.zev_purchases == [OPEN_WINDOW_BEV]
+    assert cfg.zev_purchases == [MAPPED_BEV]
     again = SimulationConfig.from_dict(cfg.to_dict())
     assert again.zev_purchases == cfg.zev_purchases
 
@@ -186,7 +191,7 @@ def test_incentive_changes_the_objective():
     results = _minimal_results()
     without = compute_net_benefit(results, _base_cfg())
     with_ev = compute_net_benefit(
-        results, _base_cfg(zev_purchases=[OPEN_WINDOW_BEV]))
+        results, _base_cfg(zev_purchases=[MAPPED_BEV]))
 
     # 2024-06-01 in Quebec: $5,000 federal iZEV + $7,000 Roulez vert.
     assert with_ev - without == pytest.approx(12000.0, abs=0.01)
@@ -198,7 +203,7 @@ def test_non_quebec_household_gets_only_the_federal_incentive():
     from objective import compute_net_benefit
 
     results = _minimal_results()
-    cfg = _base_cfg(zev_purchases=[OPEN_WINDOW_BEV])
+    cfg = _base_cfg(zev_purchases=[MAPPED_BEV])
     cfg['tax'] = {'country': 'canada', 'province': 'ontario'}
     without = compute_net_benefit(results, _base_cfg())
     cfg_on = compute_net_benefit(results, cfg)
@@ -211,7 +216,7 @@ def test_closed_program_year_moves_nothing():
     from objective import compute_net_benefit
 
     results = _minimal_results()
-    late = dict(OPEN_WINDOW_BEV, acquisition_date="2027-06-01")
+    late = dict(MAPPED_BEV, acquisition_date="2027-06-01")
     without = compute_net_benefit(results, _base_cfg())
     with_late = compute_net_benefit(results, _base_cfg(zev_purchases=[late]))
     assert with_late == pytest.approx(without, abs=0.01)
@@ -232,8 +237,8 @@ def test_two_acquisitions_both_count():
     from objective import compute_net_benefit
 
     results = _minimal_results()
-    second = dict(OPEN_WINDOW_BEV, id="ev_b")
+    second = dict(MAPPED_BEV, id="ev_b")
     without = compute_net_benefit(results, _base_cfg())
     with_two = compute_net_benefit(
-        results, _base_cfg(zev_purchases=[OPEN_WINDOW_BEV, second]))
+        results, _base_cfg(zev_purchases=[MAPPED_BEV, second]))
     assert with_two - without == pytest.approx(24000.0, abs=0.01)
