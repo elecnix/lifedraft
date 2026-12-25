@@ -197,8 +197,12 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      added assumed_replacement_rate, written by retirement_income for the reports.
     #  297: #711 added first_home_withdrawal, written by first_home_withdrawal and read by
     #      solvency, and adult_hbp, the Home Buyers' Plans carried from year to year.
-    assert total_fields == 297, (
-        f"expected 297 ws fields, got {total_fields} -- the scanner missed "
+    #  301: #796 added opening_qc_loan_carry_forward and new_qc_loan_carry_forward (the
+    #      private loan interest above Quebec's limit, by adult), and
+    #      qc_expense_limit_tax_primary and qc_expense_limit_tax_spouse, written by
+    #      sm_interest and read by tuition_credit, credits and solvency.
+    assert total_fields == 301, (
+        f"expected 301 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -268,8 +272,10 @@ def test_seam_inventory(inventory: _Inventory):
     #  66: #601 added property_disposition -> solvency (a sale that costs more
     #      than it brings in uses forced cash, which then can't pay a shortfall).
     # 67: #711 added first_home_withdrawal -> solvency (ws.first_home_withdrawal).
-    assert len(seam_pairs) == 67, (
-        f"expected 67 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    # 70: #796 added sm_interest -> tuition_credit, credits and solvency (the Quebec tax
+    #      on private loan interest above the limit).
+    assert len(seam_pairs) == 70, (
+        f"expected 70 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 
