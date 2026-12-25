@@ -156,11 +156,17 @@ def test_the_gap_it_pays_counts_every_fhsa_owner(time_step):
         assert r.forced_withdrawal_reinvested == pytest.approx(0, abs=0.01)
 
 
+#: What the cottage's mortgage costs until the sale: 900 a month for three years. The
+#: household has no cash left, so it borrows every payment (#661).
+COTTAGE_PAYMENTS = 32_400
+
+
 def _sale_document(short, *, time_step, savings=0, home_sale_costs=None):
     """Both adults work and spend more than they earn. An early LIF is open.
 
-    In 2028 they sell a cottage for ``short`` less than its mortgage. It is not in
-    the document when ``short`` is None. ``home_sale_costs`` sells the home too.
+    In 2028 they sell a cottage for ``short`` less than what its mortgage still owes
+    after three years of payments, without interest. It is not in the document when
+    ``short`` is None. ``home_sale_costs`` sells the home too.
     """
     doc = json.loads(EXAMPLE.read_text(encoding='utf-8'))
 
@@ -198,7 +204,7 @@ def _sale_document(short, *, time_step, savings=0, home_sale_costs=None):
             'sale': {'year': 2028, 'selling_costs': None}})
         doc['liabilities'].append({
             'id': 'cottage_mortgage', 'owner': owner, 'kind': 'mortgage',
-            'balance': money(100_000 + short), 'rate': 0.045, 'rate_type': 'fixed',
+            'balance': money(100_000 + short + COTTAGE_PAYMENTS), 'rate': 0.0, 'rate_type': 'fixed',
             'amortization': {'years': 18, 'payment_monthly': 900},
             'renewal_date': '2030-09-01', 'term_start_date': '2023-09-01',
             'collateral': 'cottage'})
@@ -219,8 +225,9 @@ def _sale_year(short, **kwargs):
 def test_the_household_borrows_what_the_sale_still_owes(time_step, savings):
     """The cash that just arrived pays as much as without the sale.
 
-    The sale costs 4,000 more than it brings, and the household borrows it (#667). Older savings stay where they are, because
-    taking them would realize a gain that this step does not price.
+    The sale costs 4,000 more than it brings, and the household borrows it (#667), on
+    top of the mortgage payments. Older savings stay where they are, because taking
+    them would realize a gain that this step does not price.
     """
     kept = _sale_year(None, time_step=time_step, savings=savings)
     sold = _sale_year(4_000, time_step=time_step, savings=savings)
@@ -228,7 +235,7 @@ def test_the_household_borrows_what_the_sale_still_owes(time_step, savings):
     assert sold.forced_withdrawal_to_spending == pytest.approx(
         kept.forced_withdrawal_to_spending, abs=0.01)
     assert (sold.credit_facility_balance - kept.credit_facility_balance
-            == pytest.approx(4_000, abs=0.01))
+            == pytest.approx(COTTAGE_PAYMENTS + 4_000, abs=0.01))
     assert sold.non_reg_balance == pytest.approx(kept.non_reg_balance, abs=0.01)
     assert sold.non_reg_acb == pytest.approx(kept.non_reg_acb, abs=0.01)
 
@@ -244,7 +251,7 @@ def test_the_sale_never_overdraws_the_account(time_step, savings):
     assert 0 < cash < 10_000
     assert sold.forced_withdrawal_to_spending == pytest.approx(cash, abs=0.01)
     assert (sold.credit_facility_balance - kept.credit_facility_balance
-            == pytest.approx(10_000, abs=0.01))
+            == pytest.approx(COTTAGE_PAYMENTS + 10_000, abs=0.01))
     assert sold.non_reg_balance == pytest.approx(kept.non_reg_balance, abs=0.01)
     assert sold.non_reg_acb == pytest.approx(kept.non_reg_acb, abs=0.01)
 
