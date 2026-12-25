@@ -2678,9 +2678,21 @@ class FamilySimulation:
     
     @property
     def brackets(self):
-        """Tax brackets — lazily computed from tax_provider."""
+        """The brackets of the household's province in its start year (issue #303).
+
+        A run with frozen brackets uses them every year. The provider refuses
+        a province without data. A year before the first published one is
+        refused here, because the provider answers with that first year (#346).
+        """
         if not hasattr(self, '_lazy_brackets'):
-            self._lazy_brackets = self.tax_provider.get_combined_brackets()
+            found = self.tax_provider.get_year_data(
+                self.start_year, province=self.config.province).year
+            if found != self.start_year:
+                raise ValueError(
+                    f"No tax data for {self.config.province} in {self.start_year}: "
+                    f"the first year available is {found}.")
+            self._lazy_brackets = self.tax_provider.get_combined_brackets(
+                self.start_year, self.config.province)
         return self._lazy_brackets
     
     @property
