@@ -21,14 +21,15 @@ MEDICAL = {'credits_by_year': {2026: {'medical_expenses': 20_000.0}}}
 TUITION = {'tuition_by_year': {2026: 10_000.0}}
 
 
-def _config(province='quebec', target=0.0, **primary):
-    """An adult aged 50 who earns 60,000, and a retired spouse without income. The
-    account they draw on is all gain."""
-    return SimulationConfig.from_dict({
+def _config(province='quebec', target=0.0, bills=0.0, **primary):
+    """An adult aged 50 who earns 60,000, and a retired spouse without income, who draws
+    ``target`` from an account that is all gain. With ``bills``, the spouse is 50 too and
+    the account is sold for the first adult."""
+    config = SimulationConfig.from_dict({
         'family': {'members': [
             {'role': 'primary', 'birth_year': 1976, 'gross_income': 60_000,
              'retirement_age': 65, **primary},
-            {'role': 'spouse', 'birth_year': 1956, 'gross_income': 0,
+            {'role': 'spouse', 'birth_year': 1976 if bills else 1956, 'gross_income': 0,
              'retirement_age': 65}], 'children': []},
         'accounts': {},
         'assumptions': {'start_year': 2026, 'projection_years': 1, 'inflation': 0.02,
@@ -36,26 +37,30 @@ def _config(province='quebec', target=0.0, **primary):
         'tax': {'province': province},
         'portfolio': {'accounts': {'non_reg': {'balance': 3_000_000, 'cost_basis': 0}}},
         'retirement': {'spending_target': target}})
+    config.living_costs = bills
+    return config
 
 
 def _minimum_tax(pay, gain, carried_in=0.0, tuition_credit=0.0, **primary):
     """The minimum tax rule alone, to set the gain to the dollar."""
     ws = YearWorkingState(year=0)
     ws.drawdown_realized_capital_gain = gain
-    ws.drawdown_taxable = gain / 2
-    ws.quebec_tuition_credit_applied = tuition_credit
+    ws.drawdown_taxable_primary = gain / 2
+    ws.quebec_tuition_credit_by_owner = {'primary': tuition_credit}
     RULES['amt'](ws, _amt_ctx(
         config=_config(**primary), primary_income_pre=pay, primary_retired=False,
         primary_taxable_income=pay,
-        qc_imr_credit_opening=(AMTCredit(year=2025, amount=carried_in),) * bool(carried_in)))
+        qc_imr_credit_opening={
+            'primary': (AMTCredit(year=2025, amount=carried_in),) * bool(carried_in)}))
     return ws
 
 
 # Worked out from the form alone by someone who saw neither this code nor its figures.
 @pytest.mark.parametrize('declared,tuition_credit,extra', [
     ({}, 0.0, 9_592.98),        # 89,174.16 of minimum - 79,581.18
-    (GIFTS, 0.0, 10_071.38),    # 87,260.56 - 77,189.18; 200 x 20% + 9,800 x 24%
-    (MEDICAL, 0.0, 10_866.98),  # 87,900.16 - 77,033.18; (20,000 - 1,800) x 14%
+    # The year's income is 360,000 with half of the gain.
+    (GIFTS, 0.0, 10_105.68),    # 87,123.36 - 77,017.68; 200 x 20% + 9,800 x 25.75%
+    (MEDICAL, 0.0, 10_236.98),  # 88,530.16 - 78,293.18; (20,000 - 10,800) x 14%
     ({}, 800.0, 9_992.98),      # 88,774.16 - 78,781.18; 10,000 x 8%
 ], ids=['basic', 'gifts', 'medical', 'tuition'])
 def test_a_year_that_pays_follows_the_form(declared, tuition_credit, extra):
@@ -74,15 +79,17 @@ def test_a_year_that_recovers_follows_the_form(gain, recovered):
 
 
 @pytest.mark.parametrize('declared,credit,share', [
-    ({}, 0.0, 0.0), (GIFTS, 2_392.00, 0.8), (MEDICAL, 2_548.00, 0.5),
+    ({}, 0.0, 0.0), (GIFTS, 2_563.50, 0.8), (MEDICAL, None, 0.5),
     (TUITION, 800.00, 0.5),
     # Refundable: it is no part of line 399.
     ({'credits_by_year': {2026: {'solidarity': 1_000.0}}}, 0.0, 0.0),
 ], ids=['basic', 'gifts', 'medical', 'tuition', 'solidarity'])
 def test_the_projection_counts_each_credit_at_its_share(declared, credit, share):
-    year = FamilySimulation(_config(target=500_000.0, **declared)).run()[0]
+    year = FamilySimulation(_config(bills=500_000.0, **declared)).run()[0]
     gain = year.realized_capital_gains
     assert gain > 500_000, "the scenario sells at a gain"
+    if credit is None:  # 14% of the expenses above 3% of the year's income
+        credit = 0.14 * (20_000 - 0.03 * (60_000 + gain / 2))
     minimum = (0.19 * (60_000 + gain - 183_680) - 0.5 * BASIC_CREDIT - share * credit)
     regular = quebec_tax(60_000 + gain / 2, 2026) - BASIC_CREDIT - credit
     assert year.qc_imr_surcharge == pytest.approx(minimum - regular, abs=0.01)

@@ -61,9 +61,10 @@ def _amt_ctx(**over):
         retiree_marginal_rate=0.0, drawdown_bracket_target=None,
         drawdown_other_taxable_income=0.0,
         primary_income_pre=0.0, spouse_income_pre=0.0,
-        primary_retired=True, spouse_retired=True,
+        primary_retired=True, spouse_retired=False,
     )
     base.update(over)
+    base.setdefault('primary_taxable_income', base['primary_income_pre'])
     return RuleContext(**base)
 
 
@@ -74,7 +75,7 @@ class TestCarryForwardRecoversAmtPaid:
     def test_paying_year_books_a_credit_and_recovers_nothing(self):
         ws = YearWorkingState(year=0)
         ws.drawdown_realized_capital_gain = 1_600_000.0
-        ws.drawdown_taxable = 0.5 * 1_600_000.0
+        ws.drawdown_taxable_primary = 0.5 * 1_600_000.0
         ws.new_nonreg_bal = 3_000_000.0
         ws.new_nonreg_acb = 3_000_000.0
 
@@ -84,7 +85,7 @@ class TestCarryForwardRecoversAmtPaid:
         assert ws.amt_surcharge > 0                       # AMT bit
         assert ws.amt_credit_recovered == 0.0             # nothing to recover yet
         # the surcharge is booked as a fresh 2026 credit to carry forward
-        closing = ws.amt_credit_closing
+        closing = ws.amt_credit_closing['primary']
         assert [(c.year, round(c.amount, 2)) for c in closing] == \
             [(2026, round(ws.amt_surcharge, 2))]
 
@@ -92,7 +93,7 @@ class TestCarryForwardRecoversAmtPaid:
         # A later year: no gain, but a $400k salary makes regular federal tax
         # exceed the (no-gain) minimum amount -> recoverable room. The carried
         # $30k credit is recovered up to that room and refunded to the pot.
-        opening = (AMTCredit(2026, 30_000.0),)
+        opening = {'primary': (AMTCredit(2026, 30_000.0),)}
         ws = YearWorkingState(year=3)
         ws.new_nonreg_bal = 100_000.0
         ws.new_nonreg_acb = 100_000.0
@@ -108,12 +109,12 @@ class TestCarryForwardRecoversAmtPaid:
         assert ws.new_nonreg_bal == pytest.approx(100_000.0 + ws.amt_credit_recovered)
         assert ws.new_nonreg_acb == pytest.approx(100_000.0 + ws.amt_credit_recovered)
         # closing balance = opening minus what was recovered
-        remaining = sum(c.amount for c in ws.amt_credit_closing)
+        remaining = sum(c.amount for c in ws.amt_credit_closing['primary'])
         assert remaining == pytest.approx(30_000.0 - ws.amt_credit_recovered)
 
     def test_recovery_is_capped_by_the_carried_balance(self):
         # Huge room but only a $5k credit -> at most $5k comes back.
-        opening = (AMTCredit(2026, 5_000.0),)
+        opening = {'primary': (AMTCredit(2026, 5_000.0),)}
         ws = YearWorkingState(year=3)
         ws.new_nonreg_bal = 100_000.0
         ws.new_nonreg_acb = 100_000.0
@@ -121,7 +122,7 @@ class TestCarryForwardRecoversAmtPaid:
             calendar_year=2029, amt_credit_opening=opening,
             primary_retired=False, primary_income_pre=1_000_000.0))
         assert ws.amt_credit_recovered == pytest.approx(5_000.0)
-        assert ws.amt_credit_closing == ()
+        assert ws.amt_credit_closing['primary'] == ()
 
 
 # ---------------------------------------------------------------------------
@@ -145,7 +146,7 @@ class TestCreditThreadsThroughFoldState:
                 any_retired=True, retirement_spending_target=1_200_000,
             ),
         )
-        buckets = next_state.jurisdiction_state['canada']['amt_credit_buckets']
+        buckets = next_state.jurisdiction_state['canada']['amt_credit_buckets']['primary']
         assert buckets, "the AMT paid this year must be carried forward as a credit"
         assert buckets[0].year == 2026
         assert buckets[0].amount > 0
@@ -164,7 +165,7 @@ class TestCreditThreadsThroughFoldState:
                 primary_marginal_rate=0.45, calendar_year=2026,
             ),
         )
-        assert next_state.jurisdiction_state['canada']['amt_credit_buckets'] == []
+        assert next_state.jurisdiction_state['canada']['amt_credit_buckets'] == {}
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +175,7 @@ class TestQuebecIMRIsAssessed:
     def test_quebec_resident_owes_a_separate_imr_surcharge(self):
         ws = YearWorkingState(year=0)
         ws.drawdown_realized_capital_gain = 1_600_000.0
-        ws.drawdown_taxable = 0.5 * 1_600_000.0
+        ws.drawdown_taxable_primary = 0.5 * 1_600_000.0
         ws.new_nonreg_bal = 3_000_000.0
         ws.new_nonreg_acb = 3_000_000.0
 
@@ -189,7 +190,7 @@ class TestQuebecIMRIsAssessed:
         cfg.province = 'ontario'
         ws = YearWorkingState(year=0)
         ws.drawdown_realized_capital_gain = 1_600_000.0
-        ws.drawdown_taxable = 0.5 * 1_600_000.0
+        ws.drawdown_taxable_primary = 0.5 * 1_600_000.0
         ws.new_nonreg_bal = 3_000_000.0
         ws.new_nonreg_acb = 3_000_000.0
 

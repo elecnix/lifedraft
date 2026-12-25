@@ -5,42 +5,186 @@ in ``RULE_ORDER`` -- it is an assessment over ALL of the year's realized income,
 so it must follow ``solvency``, whose forced liquidations can each realize a
 capital gain the AMT base reads.
 
-One module per government program (DP#10).
+One module per government program (DP#10). Canada has no joint return, so each
+adult is assessed on their own income (issue #610).
 
 Split out of ``simulation_rules.py``.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Dict, Tuple
+
 from rule_registry import RuleContext, YearWorkingState, rule
 
+ADULTS = ('primary', 'spouse')
 
-def _quebec_credits(ws: YearWorkingState, ctx: RuleContext, tax_year: int) -> tuple:
-    """The household's Quebec non-refundable credits for its minimum tax: all but
-    gifts, then gifts (TP-776.42, Work Chart 7, issue #812).
+
+def _income_before_deductions(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
+    """This adult's income for the whole year, before the loan interest and the losses of
+    other years, which the minimum tax adds back in part.
+
+    Unlike ``rules_solvency.taxable_income_so_far``, it counts OAS after its repayment,
+    and the rent and loan interest that a retired adult still receives."""
+    if role == 'primary':
+        start = ctx.primary_taxable_income
+        # The drawdown takes the interest off its own copy of this pension, so the whole
+        # amount is what the spouse's leaves of the couple's.
+        pension = (ws.cpp_income + ws.pension_income
+                   - ws.drawdown_other_taxable_income_spouse)
+        oas = ws.drawdown_oas_gross_primary
+        # The pot that servicing the line and prepaying the loan sold is the first adult's.
+        planned = (ws.drawdown_taxable_primary + ws.heloc_servicing_taxable
+                   + ws.loan_prepayment_taxable)
+    else:
+        start = ctx.spouse_taxable_income
+        pension = ws.drawdown_other_taxable_income_spouse
+        oas = ws.drawdown_oas_gross_spouse
+        planned = ws.drawdown_taxable_spouse
+    # ``sale_taxable_by_owner`` holds the emergency sales too, so ``solvency_taxable`` isn't
+    # added.
+    return max(0.0, start - ws.rrsp_deducted_by_owner.get(role, 0.0) + pension
+               + oas - ws.oas_taken_back_by_owner.get(role, 0.0) + planned
+               + ws.forced_taxable_by_owner.get(role, 0.0)
+               + ws.sale_taxable_by_owner.get(role, 0.0))
+
+
+def _gains(ws: YearWorkingState, ctx: RuleContext, role: str) -> Tuple[float, float]:
+    """This adult's whole gain on investments, then the taxed half of the gain on their
+    share of a sold property.
+
+    Each gain goes to the adult whose income already holds its taxed half. The program
+    keeps one non-registered account for the couple and counts it as the first adult's
+    (issue #602), but the planned withdrawal is taxed to the only retired adult."""
+    planned = ws.drawdown_realized_capital_gain - ws.sm_unwind_realized_gain
+    only_spouse_retired = ctx.spouse_retired and not ctx.primary_retired
+    investments = planned if only_spouse_retired == (role == 'spouse') else 0.0
+    if role == 'primary':
+        investments += (ws.sm_unwind_realized_gain + ws.solvency_realized_gain
+                        + ws.heloc_servicing_realized_gain
+                        + ws.loan_prepayment_realized_gain)
+    return investments, ws.property_gain_by_owner.get(role, 0.0)
+
+
+@dataclass(frozen=True)
+class _Assessment:
+    """One adult's two minimum taxes. A surcharge is owed this year. The room is how much
+    of a credit carried in can come back."""
+    income: float
+    federal: float
+    federal_room: float
+    quebec: float
+    quebec_room: float
+
+
+def _quebec_credits(ws: YearWorkingState, ctx: RuleContext, tax_year: int, role: str,
+                    income: Dict[str, float]) -> tuple:
+    """An adult's Quebec non-refundable credits for the minimum tax: all but gifts, then
+    gifts (TP-776.42, Work Chart 7, issue #812). ``income`` gives both adults' incomes:
+    the medical threshold is on their sum (issue #821).
 
     ``quebec_tax`` is the tax on the brackets alone, so the basic credit is taken off
-    here, once, like the federal one: the rule adds the adults' incomes together. When
-    #325 puts that credit in the regular Quebec tax, it must leave this function.
-    The credit for age, living alone and retirement income isn't counted yet (#329).
+    here, like the federal one. When #325 puts that credit in the regular Quebec tax, it
+    must leave this function. The credit for age, living alone and retirement income
+    isn't counted yet (#329).
     """
     from rules_credits import quebec_declared_credits
 
-    config = ctx.config
-    provider = config.tax_schedule.provider
+    provider = ctx.config.tax_schedule.provider
     data = provider.get_year_data(tax_year, province='quebec')
-    others = (data.basic_personal_amount * data.qc_non_refundable_credit_rate
-              + ws.quebec_tuition_credit_applied)
-    gifts = 0.0
-    family_income = ctx.primary_taxable_income + ctx.spouse_taxable_income
-    for role, income in (('primary', ctx.primary_taxable_income),
-                         ('spouse', ctx.spouse_taxable_income)):
-        medical, given = quebec_declared_credits(
-            config.member_by_role(role, {}), income, family_income, ctx.calendar_year,
-            provider)
-        others += medical
-        gifts += given
-    return others, gifts
+    medical, gifts = quebec_declared_credits(
+        ctx.config.member_by_role(role, {}), income[role], sum(income.values()),
+        ctx.calendar_year, provider)
+    return (data.basic_personal_amount * data.qc_non_refundable_credit_rate
+            + ws.quebec_tuition_credit_by_owner.get(role, 0.0) + medical), gifts
+
+
+def _assess(ws: YearWorkingState, ctx: RuleContext, role: str,
+            before_deductions: Dict[str, float]) -> _Assessment:
+    """Compare the regular and the minimum taxes of one adult (issue #610)."""
+    from countries.canada.amt import (
+        AMTParameters,
+        QuebecIMRParameters,
+        compute_quebec_imr,
+        total_tax_with_amt,
+    )
+    from countries.canada.tax_calc import (
+        compute_non_refundable_credits,
+        federal_tax_before_abatement,
+        quebec_tax,
+    )
+
+    province = ctx.config.province
+    # Issue #806: the tables are the household's own, at its inflation rate, and the
+    # start year's when it freezes its brackets.
+    schedule = ctx.config.tax_schedule
+    provider = schedule.provider
+    tax_year = schedule.tax_year(ctx.calendar_year)
+    # The minimum tax modelled here is a change of law from 2024, which a freeze
+    # doesn't undo: a run frozen at 2023 uses 2024's exemption beside 2023's brackets.
+    minimum_tax_year = max(tax_year, 2024)
+
+    income = before_deductions[role]
+    gain, property_gain = _gains(ws, ctx, role)
+    # The borrowing and the losses it left are the first adult's, as everywhere else.
+    # Interest lowers the income, as far as it goes, then the losses of other years
+    # (#570). Only what was really deducted comes back in the minimum tax, for half.
+    # Quebec allows its own amount of interest, limited to investment income.
+    interest = quebec_interest = loss = 0.0
+    if role == 'primary':
+        interest = min(max(0.0, ws.sm_interest_deduction), income)
+        quebec_interest = min(max(0.0, ws.qc_deductible), income)
+        loss = min(max(0.0, ws.federal_non_capital_loss_deducted), income - interest)
+    taxable_income = income - interest - loss
+
+    retired, pay = ((ctx.primary_retired, ctx.primary_income_pre) if role == 'primary'
+                    else (ctx.spouse_retired, ctx.spouse_income_pre))
+    # BASIC federal tax: after the non-refundable credits, before the Quebec abatement --
+    # the figure the minimum amount is measured against (CRA T691, Part 2, line 7,
+    # issue #641). Quebec's refundable credits aren't part of it (#745).
+    credits = compute_non_refundable_credits(
+        0.0 if retired else pay, taxable_income, tax_year, province, provider)['total']
+    basic_federal_tax = max(0.0, federal_tax_before_abatement(
+        taxable_income, tax_year, province, provider) - credits)
+    # A Quebec resident gets the abatement on whichever of the two is higher (T691,
+    # Part 6), so only this share of any difference is paid, and only it comes back.
+    share_paid = 1.0 - provider.get_year_data(
+        tax_year, province=province).provincial_abatement
+    inclusion = ctx.config.capital_gains_inclusion
+    tax = total_tax_with_amt(
+        regular_tax=basic_federal_tax,
+        taxable_income=taxable_income,
+        # Issue #1082: the declared inclusion rate, as for every sale of investments.
+        taxable_capital_gains=inclusion * gain,
+        capital_gains_inclusion=inclusion,
+        untaxed_property_gain=property_gain,
+        carrying_charges=interest,
+        non_capital_loss_deducted=loss,
+        nonrefundable_credits=credits,
+        params=AMTParameters.for_year(minimum_tax_year, provider),
+    )
+
+    quebec = quebec_room = 0.0
+    if province in ('quebec', 'qc'):
+        others, gifts = _quebec_credits(ws, ctx, tax_year, role, before_deductions)
+        more_income = interest - quebec_interest
+        regular = max(0.0, quebec_tax(taxable_income + more_income, tax_year, provider)
+                      - others - gifts)
+        imr = compute_quebec_imr(
+            regular_qc_tax=regular,
+            adjusted_income=tax['adjusted_income'] + 0.5 * more_income,
+            params=QuebecIMRParameters.for_year(minimum_tax_year, provider),
+            nonrefundable_credits=others,
+            gift_credits=gifts,
+        )
+        quebec = imr['imr_surcharge']
+        quebec_room = max(0.0, regular - imr['imr_minimum'])
+    return _Assessment(
+        income=taxable_income,
+        federal=share_paid * tax['amt_surcharge'],
+        federal_room=share_paid * max(0.0, basic_federal_tax - tax['minimum_amount']),
+        quebec=quebec, quebec_room=quebec_room)
 
 
 @rule('amt')
@@ -100,10 +244,8 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     Reads: ``drawdown_realized_capital_gain`` + ``solvency_realized_gain`` (the
     year's 100%-inclusion realized gain, #754), ``sm_interest_deduction`` (the
     year's booked s.20(1)(c) deductions, half added back -- #142),
-    ``drawdown_taxable`` / ``heloc_servicing_taxable`` /
-    ``loan_prepayment_taxable`` / ``solvency_taxable`` /
-    ``lif_withdrawal`` / government retirement income (already on ws), this
-    year's grown employment income off ``ctx``, and the opening minimum-tax
+    each adult's part of the year's withdrawals and sales, their pension and OAS
+    (already on ws), their taxable income so far off ``ctx``, and the opening minimum-tax
     credit balances (``ctx.amt_credit_opening`` / ``ctx.qc_imr_credit_opening``).
     Writes: ``amt_surcharge`` / ``qc_imr_surcharge`` / ``amt_taxable_income``,
     the recovered-credit and closing-balance fields, and charges the NET tax
@@ -118,21 +260,17 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     household: opening balance empty and 0 realized gain every year, so the
     fast no-op below fires unconditionally and the invariant is unmoved).
     """
-    realized_gain = (ws.drawdown_realized_capital_gain
-                    + ws.solvency_realized_gain
-                    + ws.heloc_servicing_realized_gain
-                    + ws.loan_prepayment_realized_gain)
-    # Issue #823: the taxed half of a sold property's gain, without the exempt part of a
-    # home. The sale taxes half whatever inclusion rate is declared (#809).
-    property_gain = sum(ws.property_gain_by_owner.values())
-    # Fast no-op: with no realized gain AND no minimum-tax credit carried in,
-    # neither a new minimum-tax assessment nor a recovery is possible (a year
-    # with no gain has AMTI == regular taxable income, so the minimum cannot
-    # exceed regular tax; with no opening credit there is nothing to recover).
-    # The golden household hits this every one of its 46 years (DP#32).
-    if realized_gain <= 0 and property_gain <= 0 and ws.sm_interest_deduction <= 0 \
+    from countries.canada.amt import carry_forward_amt_credit
+
+    gains = {role: _gains(ws, ctx, role) for role in ADULTS}
+    # Fast no-op: with no gain, no deduction that the minimum tax adds back and no credit
+    # carried in, neither a new charge nor a recovery is possible. The golden household
+    # hits this every one of its 46 years.
+    if not any(gain > 0 or property_gain > 0 for gain, property_gain in gains.values()) \
+            and ws.sm_interest_deduction <= 0 \
             and ws.federal_non_capital_loss_deducted <= 0 \
-            and not ctx.amt_credit_opening and not ctx.qc_imr_credit_opening:
+            and not any(ctx.amt_credit_opening.values()) \
+            and not any(ctx.qc_imr_credit_opening.values()):
         return False
 
     # AMT parameters are year-versioned and only defined for a real tax year;
@@ -140,177 +278,35 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # INDEX here (0, 1, ...), which is not a tax year. The live run always
     # supplies the absolute calendar year (start_year + year). A run that starts
     # in 2023 has no minimum tax that year: the regime before 2024 isn't modelled.
-    if ctx.calendar_year < 2024:
+    year = ctx.calendar_year
+    if year < 2024:
         return False
 
-    from countries.canada.amt import (
-        AMTParameters,
-        QuebecIMRParameters,
-        carry_forward_amt_credit,
-        compute_quebec_imr,
-        total_tax_with_amt,
-    )
-    from countries.canada.tax_calc import (
-        compute_non_refundable_credits,
-        federal_tax_before_abatement,
-        quebec_tax,
-    )
+    income = {role: _income_before_deductions(ws, ctx, role) for role in ADULTS}
+    adults = {role: _assess(ws, ctx, role, income) for role in ADULTS}
 
-    province = ctx.config.province
-    # Issue #806: the tables are the household's own, at its inflation rate, and the
-    # start year's when it freezes its brackets. The carry-forward below still counts
-    # calendar years.
-    year = ctx.calendar_year
-    schedule = ctx.config.tax_schedule
-    provider = schedule.provider
-    tax_year = schedule.tax_year(year)
-    # The minimum tax modelled here is a change of law from 2024, which a freeze
-    # doesn't undo: a run frozen at 2023 uses 2024's exemption beside 2023's brackets.
-    minimum_tax_year = max(tax_year, 2024)
+    # A credit comes back only against the tax of the adult who paid it, for 7 years
+    # (ITA s.120.2). This year's own charge becomes a credit further down, once it is
+    # known how much of it was paid (#609).
+    def recovered(opening, room: str) -> float:
+        return sum(carry_forward_amt_credit(
+            opening.get(role, ()), year, 0.0, getattr(adult, room))[0]
+            for role, adult in adults.items())
 
-    # This year's ordinary taxable income: actual employment income (grown, and
-    # pre-net of deductions -- a conservative overstatement that RAISES regular
-    # tax and so can only SHRINK the surcharge, never fabricate one) plus every
-    # taxable retirement component. A RETIRED member earns no salary this year,
-    # so their (still-populated) pre-retirement grown income is excluded -- else
-    # a retiree realizing a large gain would have regular tax computed as if the
-    # salary were still coming in, wrongly suppressing the very AMT the gain owes.
-    # The taxable (50%-included) slice of the drawdown's realized gain already
-    # lives inside drawdown_taxable (#754), so it is NOT re-added. The HELOC
-    # servicing sale, the loan prepayment sale (#513) and the emergency sales (#556)
-    # publish theirs apart.
-    employment_income = 0.0
-    if not ctx.primary_retired:
-        employment_income += ctx.primary_income_pre
-    if not ctx.spouse_retired:
-        employment_income += ctx.spouse_income_pre
-    taxable_income = (
-        employment_income
-        + ws.drawdown_taxable
-        + ws.heloc_servicing_taxable
-        + ws.loan_prepayment_taxable
-        + ws.solvency_taxable
-        + property_gain
-        + ws.lif_withdrawal
-        + ws.cpp_income
-        + ws.oas_income
-        + ws.pension_income
-    )
-    # The regular-inclusion slice of the realized gain -- already in
-    # taxable_income -- that total_tax_with_amt grosses up to the AMT's 100%
-    # inclusion (s.127.52(1)(d)). Issue #1082: the inclusion rate is the
-    # household's declared assumption (ctx.config.capital_gains_inclusion),
-    # the same one every other disposition in the fold prices with -- not a
-    # hardcoded 0.5 that diverges silently if the input declares otherwise.
-    inclusion = ctx.config.capital_gains_inclusion
-    taxable_capital_gains = inclusion * realized_gain
-
-    # Issue #610: the loan interest lowers the income, as far as the income goes. Only
-    # what was really deducted comes back in the minimum tax, for half. Quebec allows
-    # its own amount, limited to investment income.
-    interest = min(max(0.0, ws.sm_interest_deduction), taxable_income)
-    quebec_interest = min(max(0.0, ws.qc_deductible), taxable_income)
-    taxable_income -= interest
-
-    # Issue #570: an s.111(1)(a) non-capital-loss carryover is a DEDUCTION from
-    # regular taxable income, not merely a preference-item add-back. Remove only
-    # the loss dollars the income can actually absorb, then hand that SAME
-    # clamped amount to the AMT helper, which adds back the statutory half
-    # (s.127.52(1)(i)). Leaving the full loss in the AMT argument would add back
-    # half of dollars that never reduced income.
-    _pre_loss_taxable_income = taxable_income
-    _loss_deducted = min(
-        max(0.0, ws.federal_non_capital_loss_deducted),
-        _pre_loss_taxable_income)
-    taxable_income = _pre_loss_taxable_income - _loss_deducted
-
-    # BASIC federal tax: after the non-refundable credits, before the Quebec
-    # abatement -- the figure the minimum amount is measured against (CRA T691,
-    # Part 2, line 7, issue #641).
-    # The comparison is federal-only, so the provincial tax and Quebec refundable credits
-    # (solidarity/QPIP/FSS -- their own deliberate non-wiring, #745) are not part
-    # of it and are not computed here.
-    gross_fed = federal_tax_before_abatement(taxable_income, tax_year, province, provider)
-    nr_credits = compute_non_refundable_credits(
-        employment_income, taxable_income, tax_year, province, provider,
-    )['total']
-    basic_federal_tax = max(0.0, gross_fed - nr_credits)
-    # A Quebec resident gets the abatement on whichever of the two is higher (T691,
-    # Part 6), so only this share of any difference is paid, and only it comes back.
-    share_paid = 1.0 - provider.get_year_data(
-        tax_year, province=province).provincial_abatement
-
-    # Pass the same federal non-refundable credits the regular tax is net of:
-    # 50% of them reduce the minimum amount (ITA s.127.531, #747), so both sides
-    # of the max(regular, minimum) comparison carry the credits.
-    tax = total_tax_with_amt(
-        regular_tax=basic_federal_tax,
-        taxable_income=taxable_income,
-        taxable_capital_gains=taxable_capital_gains,
-        capital_gains_inclusion=inclusion,
-        untaxed_property_gain=property_gain,
-        # Issue #142: half of the interest and management fees deducted this year
-        # returns to the minimum tax base (s.127.52(1)(j)(ii)).
-        carrying_charges=interest,
-        # Issue #570: s.111(1)(a) non-capital-loss carryovers deducted this
-        # year are only HALF added back to the AMT base (s.127.52(1)(i)).
-        # Omitting them would compute a minimum tax as if the prior-year loss
-        # had never been deducted. 0.0 for a household with no such loss.
-        non_capital_loss_deducted=_loss_deducted,
-        nonrefundable_credits=nr_credits,
-        params=AMTParameters.for_year(minimum_tax_year, provider),
-    )
-    surcharge = share_paid * tax['amt_surcharge']
-    ws.amt_taxable_income = taxable_income
-    ws.amt_surcharge = surcharge
-
-    # ── Federal 7-year carry-forward (ITA s.120.2, #747) ──
-    # Recover a carried credit in a year regular tax exceeds the minimum amount,
-    # up to that excess. This year's own surcharge is booked as a credit
-    # further down, once it is known how much of it was paid (#609).
-    fed_room = share_paid * max(0.0, basic_federal_tax - tax['minimum_amount'])
-    fed_recovered, _ = carry_forward_amt_credit(
-        ctx.amt_credit_opening, year, 0.0, fed_room,
-    )
-    ws.amt_credit_recovered = fed_recovered
-
-    # ── Quebec impôt minimum de remplacement (TP-776.42, #747) ──
-    # A separate provincial minimum tax (19%, own exemption), measured against
-    # regular Quebec provincial tax, with its own 7-year carry-forward. Booked
-    # on ws.qc_imr_surcharge, kept apart from the federal amt_surcharge because
-    # they are two distinct taxes. The Quebec non-refundable credits come off the
-    # regular tax in full and off the minimum in part (issue #812).
-    qc_surcharge = 0.0
-    qc_recovered = 0.0
-    qc_room = 0.0
-    if province in ('quebec', 'qc'):
-        credits, gifts = _quebec_credits(ws, ctx, tax_year)
-        more_income = interest - quebec_interest
-        regular_qc = max(0.0, quebec_tax(taxable_income + more_income, tax_year, provider)
-                         - credits - gifts)
-        imr = compute_quebec_imr(
-            regular_qc_tax=regular_qc,
-            adjusted_income=tax['adjusted_income'] + 0.5 * more_income,
-            params=QuebecIMRParameters.for_year(minimum_tax_year, provider),
-            nonrefundable_credits=credits,
-            gift_credits=gifts,
-        )
-        qc_surcharge = imr['imr_surcharge']
-        qc_room = max(0.0, regular_qc - imr['imr_minimum'])
-        qc_recovered, _ = carry_forward_amt_credit(
-            ctx.qc_imr_credit_opening, year, 0.0, qc_room,
-        )
-    ws.qc_imr_surcharge = qc_surcharge
-    ws.qc_imr_credit_recovered = qc_recovered
+    ws.amt_taxable_income = sum(a.income for a in adults.values())
+    ws.amt_surcharge = sum(a.federal for a in adults.values())
+    ws.qc_imr_surcharge = sum(a.quebec for a in adults.values())
+    ws.amt_credit_recovered = recovered(ctx.amt_credit_opening, 'federal_room')
+    ws.qc_imr_credit_recovered = recovered(ctx.qc_imr_credit_opening, 'quebec_room')
 
     # ── Net cash effect on the non-registered pot ──
     # New minimum-tax surcharges (federal + QC) are charged to the non-reg pot
     # whose disposition triggered them; recovered credits are a genuine tax
     # refund credited BACK to it. Net them so a year that only recovers (a later
     # low-minimum year) restores cash, and a year that only pays draws it.
-    new_charge = surcharge + qc_surcharge
-    recovered = fed_recovered + qc_recovered
-    net_charge = new_charge - recovered
+    new_charge = ws.amt_surcharge + ws.qc_imr_surcharge
+    came_back = ws.amt_credit_recovered + ws.qc_imr_credit_recovered
+    net_charge = new_charge - came_back
     # Issue #1082: surface the assessed net charge and whatever slice of it the
     # non-reg pot cannot fund. A household realizing a large gain while its
     # non-reg pot is already drained (the #1043 servicing rule empties it
@@ -337,16 +333,18 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     # ── Credits carried out ──
     # Only tax that was paid comes back later (#609). Credits recovered this
-    # year count as payment. One charge covers both taxes, so when it is paid
-    # in part, each tax's credit is its surcharge times the share paid.
+    # year count as payment. One charge covers every adult's taxes, so when it is paid
+    # in part, each credit is its surcharge times the share paid.
     paid_share = 1.0 if not ws.amt_unfunded else 1.0 - ws.amt_unfunded / new_charge
-    ws.amt_credit_closing = tuple(carry_forward_amt_credit(
-        ctx.amt_credit_opening, year, surcharge * paid_share, fed_room,
-    )[1])
-    ws.qc_imr_credit_closing = (
-        tuple(carry_forward_amt_credit(
-            ctx.qc_imr_credit_opening, year, qc_surcharge * paid_share, qc_room,
-        )[1])
-        if province in ('quebec', 'qc') else tuple(ctx.qc_imr_credit_opening))
 
-    return surcharge > 0 or qc_surcharge > 0 or recovered > 0
+    def carried_out(opening, charge: str, room: str) -> Dict[str, tuple]:
+        return {role: tuple(carry_forward_amt_credit(
+            opening.get(role, ()), year, getattr(adult, charge) * paid_share,
+            getattr(adult, room))[1]) for role, adult in adults.items()}
+
+    ws.amt_credit_closing = carried_out(ctx.amt_credit_opening, 'federal', 'federal_room')
+    ws.qc_imr_credit_closing = (
+        carried_out(ctx.qc_imr_credit_opening, 'quebec', 'quebec_room')
+        if ctx.config.province in ('quebec', 'qc') else ctx.qc_imr_credit_opening)
+
+    return new_charge > 0 or came_back > 0

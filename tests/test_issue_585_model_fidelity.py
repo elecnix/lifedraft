@@ -454,6 +454,8 @@ _CODE_ANCHORS = {
         'countries/canada/resp_rules.py', 'def grant_room_accrued('),
     'quebec_minimum_tax_without_age_credit': (
         'rules_amt.py', 'def _quebec_credits('),
+    'minimum_tax_on_a_shared_account': (
+        'rules_amt.py', 'def _gains('),
     'ontario_bracket_limit_stops': (
         'tax_data.py', 'base.provincial_fixed_limits'),
     'terminal_wealth_is_pretax': (

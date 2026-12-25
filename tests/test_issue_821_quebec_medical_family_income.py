@@ -62,13 +62,15 @@ def test_another_province_keeps_the_income_of_the_person():
         2_548.00, abs=0.01)
 
 
-def test_the_minimum_tax_counts_the_same_credit():
-    """All of the credit comes off the regular tax and half of it off the minimum, so the
-    extra tax rises by half of 2,170."""
+def test_the_minimum_tax_counts_the_credit_on_the_whole_income():
+    """With half of the gain, the couple's income is 450,000, so the credit is 14% x
+    (20,000 - 13,500) = 910. All of it comes off the regular tax and half of it off the
+    minimum, so the extra tax rises by 455. The credit granted earlier in the year still
+    leaves the gain out (#821)."""
     extra = []
     for medical in ((20_000, 0), (0, 0)):
         ws = YearWorkingState(year=0)
-        ws.drawdown_realized_capital_gain, ws.drawdown_taxable = 600_000.0, 300_000.0
+        ws.drawdown_realized_capital_gain, ws.drawdown_taxable_primary = 600_000.0, 300_000.0
         RULES['amt'](ws, _amt_ctx(
             config=_config((60_000, 90_000), medical),
             primary_income_pre=60_000.0, primary_taxable_income=60_000.0,
@@ -76,4 +78,4 @@ def test_the_minimum_tax_counts_the_same_credit():
             primary_retired=False, spouse_retired=False))
         extra.append(ws.qc_imr_surcharge)
     assert extra[1] > 0.0, "the scenario owes the minimum tax"
-    assert extra[0] - extra[1] == pytest.approx(1_085.00, abs=0.01)
+    assert extra[0] - extra[1] == pytest.approx(455.00, abs=0.01)

@@ -171,14 +171,14 @@ def _default_canada_state() -> dict:
         'qc_carry_forward': 0.0,
 
         # Issue #747: minimum-tax credit carry-forward balances (ITA s.120.2;
-        # Revenu Québec TP-776.42). Each a list of AMTCredit (frozen year+amount)
+        # Revenu Québec TP-776.42). For each adult (#610), the AMTCredits (frozen year+amount)
         # -- AMT / Quebec-IMR paid in excess of regular tax, recoverable against
         # regular tax in a later year and expiring after 7 years. The `amt` rule
         # reads the opening balance off ctx and writes the closing balance back
         # here (both empty for a household that never pays a minimum tax -- the
         # golden household -- so this is inert, DP#32).
-        'amt_credit_buckets': [],
-        'qc_imr_credit_buckets': [],
+        'amt_credit_buckets': {},
+        'qc_imr_credit_buckets': {},
 
         # Issue #277: the CLOSING year's GIS-countable income (everything the
         # household received except OAS and GIS, CRA's GIS income test), which

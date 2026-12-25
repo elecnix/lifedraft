@@ -338,7 +338,7 @@ def test_amt_noop_gate_includes_carrying_charges():
 
     config = SimulationConfig()
     ws = YearWorkingState()
-    ws.drawdown_taxable = 100000.0
+    ws.drawdown_taxable_primary = 100000.0
     ws.sm_interest_deduction = 10000.0
     assert not apply_amt(ws, _ctx(config))  # no surcharge, but assessed
     assert ws.amt_taxable_income == 90000.0
@@ -357,7 +357,7 @@ def test_amt_half_add_back_raises_the_surcharge():
         config = SimulationConfig()
         ws = YearWorkingState()
         ws.drawdown_realized_capital_gain = 500000.0
-        ws.drawdown_taxable = 250000.0  # the 50%-included regular slice
+        ws.drawdown_taxable_primary = 250000.0  # the 50%-included regular slice
         ws.sm_interest_deduction = deduction
         apply_amt(ws, _ctx(config))
         return ws.amt_surcharge

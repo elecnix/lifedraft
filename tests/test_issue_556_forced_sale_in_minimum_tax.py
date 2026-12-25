@@ -43,8 +43,8 @@ def one_year(mode, *, savings, cost, living_costs, credit=0.0, lira=None, **pers
     config.non_reg_yield_rate = 0.0
     simulation = FamilySimulation(config, adapter=CanadaAdapter(config))
     if credit:
-        simulation._state.jurisdiction_state['canada']['amt_credit_buckets'] = [
-            AMTCredit(year=2025, amount=credit)]
+        simulation._state.jurisdiction_state['canada']['amt_credit_buckets'] = {
+            'primary': (AMTCredit(year=2025, amount=credit),)}
     return simulation.run()[0]
 
 

@@ -764,14 +764,10 @@ def apply_heloc_interest_servicing(ws: YearWorkingState, ctx: RuleContext) -> bo
         return False
 
     # The household's already-recognized taxable income this year: employment
-    # (accumulation) + CPP/pension + the drawdown's taxable slice (retirement).
-    # This is the SAME base sm_unwind stacks on (``drawdown_other_taxable_income
-    # + drawdown_taxable``), extended with employment income for the
-    # accumulation phase where this rule fires (sm_unwind runs in retirement,
-    # where employment is zero and the two expressions coincide). One spelling
-    # of the stacking base for both legs.
+    # (accumulation) + CPP/pension (retirement). The planned withdrawal comes later in
+    # the year, so none of it is counted here.
     other_income = (ctx.primary_taxable_income + ctx.spouse_taxable_income
-                    + ws.drawdown_other_taxable_income + ws.drawdown_taxable)
+                    + ws.drawdown_other_taxable_income)
 
     def _service_from_pot(fmv_before: float, acb_before: float,
                           net_need: float):

@@ -16,7 +16,7 @@ GAIN = 600_000.0
 def _assess(interest=0.0, quebec=None, *, pay=150_000.0, gain=GAIN, loss=0.0):
     ws = YearWorkingState(year=0)
     ws.drawdown_realized_capital_gain = gain
-    ws.drawdown_taxable = gain / 2
+    ws.drawdown_taxable_primary = gain / 2
     ws.sm_interest_deduction = interest
     ws.qc_deductible = interest if quebec is None else quebec
     ws.federal_non_capital_loss_deducted = loss

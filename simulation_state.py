@@ -2438,8 +2438,8 @@ def simulate_year_pure(
     ctx = RuleContext.from_year_inputs(
         inputs,
         year=year,
-        amt_credit_opening=tuple(_opening_canada.get('amt_credit_buckets', ())),
-        qc_imr_credit_opening=tuple(_opening_canada.get('qc_imr_credit_buckets', ())),
+        amt_credit_opening=_opening_canada.get('amt_credit_buckets', {}),
+        qc_imr_credit_opening=_opening_canada.get('qc_imr_credit_buckets', {}),
         prior_gis_countable_income=_carried_gis_countable_income(_opening_canada, year),
     )
     # epic #795 bite 1: seed ws with the retirement OUTPUT kwargs (defaults
@@ -2721,8 +2721,8 @@ def simulate_year_pure(
     # year's expiry, recovery and booking) to ws; carry them into next year's
     # state (ITA s.120.2 / TP-776.42). Empty in, empty out for the golden
     # household (its fast no-op leaves the ws defaults untouched).
-    new_canada['amt_credit_buckets'] = list(ws.amt_credit_closing)
-    new_canada['qc_imr_credit_buckets'] = list(ws.qc_imr_credit_closing)
+    new_canada['amt_credit_buckets'] = dict(ws.amt_credit_closing)
+    new_canada['qc_imr_credit_buckets'] = dict(ws.qc_imr_credit_closing)
 
     # ── Retirement income totals (issue #294) ──
     # epic #795 bite 1: read the government-income components off ws (the
@@ -2940,7 +2940,8 @@ def simulate_year_pure(
         qc_imr_surcharge=ws.qc_imr_surcharge,
         amt_credit_recovered=ws.amt_credit_recovered,
         qc_imr_credit_recovered=ws.qc_imr_credit_recovered,
-        amt_credit_balance=sum(c.amount for c in ws.amt_credit_closing),
+        amt_credit_balance=sum(
+            c.amount for held in ws.amt_credit_closing.values() for c in held),
         # Issue #1082: the assessed net minimum-tax charge and the slice of it
         # the non-reg pot could not fund -- reported, never absorbed (DP#32).
         amt_net_charge=ws.amt_net_charge,

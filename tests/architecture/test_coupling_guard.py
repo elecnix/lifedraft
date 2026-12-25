@@ -43,28 +43,6 @@ guard asserts the producer precedes the consumer in ``RULE_ORDER``:
   appearing before any consumer is sufficient.  The first-writer /
   last-reader check is the strongest sound test that avoids false positives on
   legitimate multi-writer incremental feeds.
-
-### The one known read-before-write (DP#32, not a violation)
-
-``heloc_interest_servicing`` (pos 19) reads ``ws.drawdown_taxable`` before any
-writer (writers at 26/27/28).  This is a **legitimate** read of the field's
-default ``0.0``: in the accumulation phase no drawdown has fired, so the tax
-base is correctly 0.0.  The comment on the rule explicitly says "the
-accumulation phase where this rule fires."  The multi-writer check does NOT
-flag this because the first writer (26) still precedes the last pure consumer
-of the field (34) -- the seam from ``retirement_drawdown`` to ``amt`` is what
-matters, not the zero-default read that happens to fire first.
-
-If this read were genuinely broken (the consumer needed the writer's value),
-the multi-writer check would still catch it: the first writer (26) would need
-to precede the last reader (19) -- 26 > 19 -- which it doesn't, so the check
-would fire.  The fact that it doesn't fire here is the check saying "no
-pure consumer reads this field before all writers have run" -- i.e., the
-zero-default read is not the value any *consumer* depends on.
-
-This is not an allowlist entry: it is the natural consequence of checking
-first-writer / last-reader for multi-writer fields, which is the correct
-invariant for incremental feeds.  No exception list is needed.
 """
 
 from __future__ import annotations
@@ -201,8 +179,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      oas_taken_back_by_owner (retirement_drawdown, rrif_minimum and solvency)
     #      and solvency_oas_taken_back (solvency, for the reports).
     #  301: #556 added solvency_taxable, written by solvency for the minimum tax.
-    assert total_fields == 301, (
-        f"expected 301 ws fields, got {total_fields} -- the scanner missed "
+    #  302: #812 added quebec_tuition_credit_by_owner (tuition_credit), read by amt.
+    #  303: #823 added property_gain_by_owner (property_disposition), read by amt.
+    assert total_fields == 303, (
+        f"expected 303 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -276,8 +256,13 @@ def test_seam_inventory(inventory: _Inventory):
     #      solvency (the interest deducted) and heloc_interest_servicing -> solvency
     #      (the gain sold to pay interest). It lowers oas_income, so solvency becomes
     #      the last writer before amt, and rrif_minimum -> amt goes away.
-    assert len(seam_pairs) == 68, (
-        f"expected 68 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  69: #812 added tuition_credit -> amt (Quebec's part of the tuition credit).
+    #  71: #610 taxes each adult apart, so amt reads each one's withdrawals and
+    #      deductions: retirement_drawdown -> amt, rrif_minimum -> amt and
+    #      rrsp_deduction -> amt. The LIF minimum is in rrif_minimum's amounts by
+    #      adult, so lira_lif -> amt goes away.
+    assert len(seam_pairs) == 71, (
+        f"expected 71 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

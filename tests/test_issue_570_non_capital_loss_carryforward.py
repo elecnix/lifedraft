@@ -521,7 +521,8 @@ class TestLaterRulesSeeTheFederalLoss:
         captured = {}
 
         def fake_total_tax_with_amt(**kwargs):
-            captured.update(kwargs)
+            if not captured:  # the first adult, who has the loss
+                captured.update(kwargs)
             return {
                 "amt_surcharge": 0.0, "minimum_amount": 0.0,
                 "adjusted_income": kwargs["taxable_income"],
@@ -530,7 +531,7 @@ class TestLaterRulesSeeTheFederalLoss:
         monkeypatch.setattr(
             amt_module, "total_tax_with_amt", fake_total_tax_with_amt)
         ws = YearWorkingState()
-        ws.drawdown_taxable = 100_000.0
+        ws.drawdown_taxable_primary = 100_000.0
         ws.federal_non_capital_loss_deducted = 3_290.0
         apply_amt(ws, _ctx(SimulationConfig(), retired=True))
 
@@ -550,7 +551,8 @@ class TestLaterRulesSeeTheFederalLoss:
         captured = {}
 
         def fake_total_tax_with_amt(**kwargs):
-            captured.update(kwargs)
+            if not captured:  # the first adult, who has the loss
+                captured.update(kwargs)
             return {
                 "amt_surcharge": 0.0, "minimum_amount": 0.0,
                 "adjusted_income": kwargs["taxable_income"],
@@ -559,7 +561,7 @@ class TestLaterRulesSeeTheFederalLoss:
         monkeypatch.setattr(
             amt_module, "total_tax_with_amt", fake_total_tax_with_amt)
         ws = YearWorkingState()
-        ws.drawdown_taxable = 400_000.0
+        ws.drawdown_taxable_primary = 400_000.0
         ws.federal_non_capital_loss_deducted = 1_000_000.0
         apply_amt(ws, _ctx(SimulationConfig(), retired=True))
 

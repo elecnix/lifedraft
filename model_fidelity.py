@@ -1921,6 +1921,23 @@ register(Approximation(
 ))
 
 
+register(Approximation(
+    id='minimum_tax_on_a_shared_account',
+    summary=("A couple's non-registered investments count as one adult's in the minimum "
+             "tax, so a couple who own them together can be charged too much of it"),
+    biased_figure='the federal and Quebec minimum taxes of a year with a large capital gain',
+    direction=Direction.OVERSTATES,
+    detail=("The program keeps one non-registered account for the couple. Its gains, and "
+            "those of investments bought with borrowed money, go to the first adult, "
+            "or to the second when only they are retired and the sale is a planned "
+            "withdrawal (rules_amt._gains). Two owners would each have their own exemption, "
+            "so a gain that owes this tax on one return can owe none on two. A sold "
+            "property isn't affected: its gain follows the shares declared for it."),
+    issue='#602',
+    applies=lambda ctx: len(_adult_rrsp_members(ctx.cfg)) == 2,
+))
+
+
 def _year_ontario_limit_stops(ctx: FidelityContext) -> Optional[int]:
     """First projected year in which Ontario's indexed bracket limit reaches 150,000."""
     from simulation_config import SimulationConfig

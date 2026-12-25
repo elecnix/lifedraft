@@ -140,7 +140,8 @@ def test_explicit_fields_come_from_the_call_not_the_inputs():
 def test_explicit_none_prior_gis_countable_survives():
     """None ("no prior year") is passed through, not replaced."""
     ctx = RuleContext.from_year_inputs(
-        _sentinel_inputs(), year=0, prior_gis_countable_income=None)
+        _sentinel_inputs(), year=0, prior_gis_countable_income=None,
+        amt_credit_opening={}, qc_imr_credit_opening={})
     assert ctx.prior_gis_countable_income is None
 
 
@@ -148,7 +149,8 @@ def test_prior_gis_countable_income_is_required():
     """Issue #277: no default. A caller that forgets the prior year's carried
     GIS-countable income must fail, not silently pay no GIS (DP#32)."""
     with pytest.raises(TypeError, match="prior_gis_countable_income"):
-        RuleContext.from_year_inputs(_sentinel_inputs(), year=7)
+        RuleContext.from_year_inputs(_sentinel_inputs(), year=7, amt_credit_opening={},
+                                     qc_imr_credit_opening={})
 
 
 def test_calendar_year_none_falls_back_to_the_index():
@@ -156,7 +158,8 @@ def test_calendar_year_none_falls_back_to_the_index():
     values = {f.name: f"<{f.name}>" for f in dataclasses.fields(YearInputs)}
     values["calendar_year"] = None
     ctx = RuleContext.from_year_inputs(YearInputs(**values), year=42,
-                                       prior_gis_countable_income=None)
+                                       prior_gis_countable_income=None,
+                                       amt_credit_opening={}, qc_imr_credit_opening={})
     assert ctx.calendar_year == 42
 
 
@@ -167,11 +170,13 @@ def test_projection_refuses_a_missing_input_field_loudly():
     del shared["living_costs"]
     with pytest.raises(AttributeError, match="living_costs"):
         RuleContext.from_year_inputs(types.SimpleNamespace(**shared), year=0,
-                                     prior_gis_countable_income=None)
+                                     prior_gis_countable_income=None,
+                                     amt_credit_opening={}, qc_imr_credit_opening={})
 
 
 def test_rule_context_stays_frozen():
     ctx = RuleContext.from_year_inputs(_sentinel_inputs(), year=7,
-                                       prior_gis_countable_income=None)
+                                       prior_gis_countable_income=None,
+                                       amt_credit_opening={}, qc_imr_credit_opening={})
     with pytest.raises(dataclasses.FrozenInstanceError):
         ctx.living_costs = 1.0

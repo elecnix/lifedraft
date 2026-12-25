@@ -25,12 +25,12 @@ def _assess(province, pay, gain=0.0, credit=0.0):
     """The rule on one 2025 return. ``credit`` is a minimum tax paid in 2024."""
     ws = YearWorkingState(year=0)
     ws.drawdown_realized_capital_gain = gain
-    ws.drawdown_taxable = 0.5 * gain
+    ws.drawdown_taxable_primary = 0.5 * gain
     ws.new_nonreg_bal = ws.new_nonreg_acb = 1_000_000.0
     RULES['amt'](ws, _amt_ctx(
         config=_config(province), calendar_year=2025, primary_income_pre=pay,
         primary_retired=False,
-        amt_credit_opening=(AMTCredit(2024, credit),) if credit else ()))
+        amt_credit_opening={'primary': (AMTCredit(2024, credit),) * bool(credit)}))
     return ws
 
 
@@ -49,6 +49,7 @@ def _cycle(province, pay=90_000.0):
             config=config, investment_return=0.0, calendar_year=2025 + year,
             primary_marginal_rate=0.5, retiree_marginal_rate=0.5,
             primary_income_pre=0.0 if selling else pay,
+            primary_taxable_income=0.0 if selling else pay,
             any_retired=selling,
             drawdown_net_target=450_000.0 if selling else 0.0,
             drawdown_order=['non_reg'],
@@ -70,7 +71,7 @@ def test_one_person_matches_the_2025_form(province, extra):
     assert paid == pytest.approx(extra, abs=0.01)
     back = _assess(province, pay=250_000.0, credit=paid)
     assert back.amt_credit_recovered == pytest.approx(extra, abs=0.01)
-    assert back.amt_credit_closing == ()
+    assert back.amt_credit_closing['primary'] == ()
 
 
 @pytest.mark.parametrize('province', ['quebec', 'ontario'])

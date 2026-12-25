@@ -192,9 +192,10 @@ def _amt_ctx(**over):
         retiree_marginal_rate=0.0, drawdown_bracket_target=None,
         drawdown_other_taxable_income=0.0,
         primary_income_pre=0.0, spouse_income_pre=0.0,
-        primary_retired=True, spouse_retired=True,
+        primary_retired=True, spouse_retired=False,
     )
     base.update(over)
+    base.setdefault('primary_taxable_income', base['primary_income_pre'])
     return RuleContext(**base)
 
 
@@ -206,7 +207,7 @@ class TestSurchargeFloorsAcb:
         # the ACB, so the rule floors ACB to the reduced balance.
         ws = YearWorkingState(year=0)
         ws.drawdown_realized_capital_gain = 1_600_000.0
-        ws.drawdown_taxable = 0.5 * 1_600_000.0   # the regular 50%-included slice
+        ws.drawdown_taxable_primary = 0.5 * 1_600_000.0   # the regular 50%-included slice
         ws.new_nonreg_bal = 250_000.0
         ws.new_nonreg_acb = 240_000.0
 

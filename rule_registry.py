@@ -195,8 +195,8 @@ class RuleContext:
     # each a tuple of ``AMTCredit`` (frozen year+amount). Empty for any household
     # that has never paid a minimum tax -- e.g. the golden household -- which is
     # exactly why the ``amt`` rule can stay a strict no-op for it (DP#32).
-    amt_credit_opening: tuple = ()
-    qc_imr_credit_opening: tuple = ()
+    amt_credit_opening: Dict[str, tuple] = field(default_factory=dict)
+    qc_imr_credit_opening: Dict[str, tuple] = field(default_factory=dict)
     # ── epic #795 bite 3 (DP#26): inputs for the registered `tuition_credit`
     # rule, which computes the federal (+ QC provincial) tuition tax credit
     # -- own-credit application with carry-forward (#784) + inter-member /
@@ -245,8 +245,8 @@ class RuleContext:
     @classmethod
     def from_year_inputs(cls, inputs: "YearInputs", *, year: int,
                          prior_gis_countable_income: Optional[float],
-                         amt_credit_opening: tuple = (),
-                         qc_imr_credit_opening: tuple = ()) -> "RuleContext":
+                         amt_credit_opening: Dict[str, tuple],
+                         qc_imr_credit_opening: Dict[str, tuple]) -> "RuleContext":
         """Derive this context from one ``YearInputs`` (issue #231 slice 2).
 
         Every field except ``RULE_CONTEXT_EXPLICIT_FIELDS`` is projected from
@@ -991,8 +991,8 @@ class YearWorkingState:
     qc_imr_surcharge: float = 0.0
     amt_credit_recovered: float = 0.0
     qc_imr_credit_recovered: float = 0.0
-    amt_credit_closing: tuple = ()
-    qc_imr_credit_closing: tuple = ()
+    amt_credit_closing: Dict[str, tuple] = field(default_factory=dict)
+    qc_imr_credit_closing: Dict[str, tuple] = field(default_factory=dict)
     # Issue #1082: the NET minimum-tax charge actually assessed this year
     # (new surcharges minus recovered credits, floored at 0 -- a net refund is
     # not a charge) and the slice of it the household could NOT fund from the
@@ -1028,7 +1028,7 @@ class YearWorkingState:
     tuition_credit_applied_spouse: float = 0.0
     # Quebec's part of the adults' own tuition credits used this year, which its
     # minimum tax counts (issue #812). A transferred credit is federal only.
-    quebec_tuition_credit_applied: float = 0.0
+    quebec_tuition_credit_by_owner: Dict[str, float] = field(default_factory=dict)
     # The END-of-year unused-credit remainder carried to the next year
     # (per-member / per-child; #784/#785). Written to jurisdiction_state by the
     # epilogue and surfaced on YearResult by build_year_result.

@@ -138,8 +138,10 @@ def apply_tuition_credit(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # part of it was carried from a year with other rates.
         qc_rate = tax_provider.get_year_data(
             sim_year, 'canada', 'quebec').qc_tuition_credit_rate
-        ws.quebec_tuition_credit_applied = (primary_applied + spouse_applied) * (
-            qc_rate / _tuition_tax_credit(1.0, sim_year, tax_provider, province=province))
+        quebec_part = qc_rate / _tuition_tax_credit(
+            1.0, sim_year, tax_provider, province=province)
+        ws.quebec_tuition_credit_by_owner = {
+            'primary': primary_applied * quebec_part, 'spouse': spouse_applied * quebec_part}
 
     # ── Transfers to a supporting spouse/parent (issue #785, ITA s.118.8) ──
     # The transfer happens AFTER own-tax application and BEFORE carry-forward:

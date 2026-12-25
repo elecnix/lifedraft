@@ -24,7 +24,7 @@ def _gain_year(pot):
     account to pay the minimum tax from."""
     ws = YearWorkingState(year=0)
     ws.drawdown_realized_capital_gain = GAIN
-    ws.drawdown_taxable = 0.5 * GAIN
+    ws.drawdown_taxable_primary = 0.5 * GAIN
     ws.new_nonreg_bal = ws.new_nonreg_acb = pot
     RULES['amt'](ws, _amt_ctx(primary_income_pre=60_000.0,
                               primary_retired=False))
@@ -44,8 +44,8 @@ def _recovery_year(gain_year):
 
 
 def _credits(ws):
-    return (sum(c.amount for c in ws.amt_credit_closing),
-            sum(c.amount for c in ws.qc_imr_credit_closing))
+    return (sum(c.amount for held in ws.amt_credit_closing.values() for c in held),
+            sum(c.amount for held in ws.qc_imr_credit_closing.values() for c in held))
 
 
 def test_an_unpaid_minimum_tax_never_adds_money():
@@ -73,13 +73,13 @@ def test_no_money_appears_across_two_engine_years():
         drawdown_net_target=2_000_000.0, drawdown_order=['non_reg'],
         any_retired=True, retirement_spending_target=2_000_000.0))
     assert first.amt_unfunded > 0.0, "the scenario leaves tax unpaid"
-    assert state.jurisdiction_state['canada']['amt_credit_buckets'] == []
-    assert state.jurisdiction_state['canada']['qc_imr_credit_buckets'] == []
+    assert state.jurisdiction_state['canada']['amt_credit_buckets'] == {'primary': (), 'spouse': ()}
+    assert state.jurisdiction_state['canada']['qc_imr_credit_buckets'] == {'primary': (), 'spouse': ()}
     assert _pay_year(state).non_reg_balance == 0.0
 
     # The control: that year of pay does turn a carried credit into money.
-    state.jurisdiction_state['canada']['amt_credit_buckets'] = [
-        AMTCredit(year=2026, amount=5_000.0)]
+    state.jurisdiction_state['canada']['amt_credit_buckets'] = {
+        'primary': (AMTCredit(year=2026, amount=5_000.0),)}
     assert _pay_year(state).non_reg_balance == pytest.approx(5_000.0)
 
 
@@ -94,7 +94,8 @@ def _pay_year(state):
     _, closing = simulate_year_pure(state=state, year=1, inputs=_build_year_inputs(
         allocations={'_primary_income': 250_000.0, '_annual_savings': 0},
         config=working, investment_return=0.0, calendar_year=2027,
-        primary_marginal_rate=0.53, primary_income_pre=250_000.0))
+        primary_marginal_rate=0.53, primary_income_pre=250_000.0,
+        primary_taxable_income=250_000.0))
     return closing
 
 
@@ -107,10 +108,10 @@ def test_credit_recovered_this_year_counts_as_payment(monkeypatch):
         lambda **_: {'imr_surcharge': 0.0, 'imr_minimum': 0.0})
     ws = YearWorkingState(year=0)
     ws.drawdown_realized_capital_gain = GAIN
-    ws.drawdown_taxable = 0.5 * GAIN
+    ws.drawdown_taxable_primary = 0.5 * GAIN
     RULES['amt'](ws, _amt_ctx(
         primary_income_pre=60_000.0, primary_retired=False,
-        qc_imr_credit_opening=(AMTCredit(year=2025, amount=4_000.0),)))
+        qc_imr_credit_opening={'primary': (AMTCredit(year=2025, amount=4_000.0),)}))
     assert ws.qc_imr_credit_recovered == pytest.approx(4_000.0)
     assert ws.amt_unfunded > 0.0
     assert _credits(ws)[0] == pytest.approx(4_000.0)
