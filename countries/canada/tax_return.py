@@ -26,11 +26,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Dict, List, NamedTuple, Optional, Sequence
+from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from countries.canada.provinces.ontario.ontario_credits import ontario_surtax
 from countries.canada.provinces.quebec.quebec_credits import (
-    QC_RETIREMENT_INCOME_FACTOR, quebec_family_age_credit,
+    QC_RETIREMENT_INCOME_FACTOR, family_age_credit,
 )
 from countries.canada.retirement import get_oas_clawback_threshold, oas_given_back
 from countries.canada.tax_calc import _tax_on_brackets, basic_personal_amount_credit
@@ -93,6 +93,16 @@ class _Totals(NamedTuple):
     @property
     def net_after_repayment(self) -> float:
         return self.net - self.oas_repaid
+
+
+class _OwnPart(NamedTuple):
+    """What an adult's return owes to their own income alone."""
+    federal: _Totals
+    provincial: _Totals
+    federal_gross: float
+    federal_credits: float
+    provincial_gross: float
+    provincial_credits: Optional[float]   # None in Quebec, where the couple shares a part
 
 
 def _refuse_negative(role: str, adult: Adult, income: Income) -> None:
@@ -176,19 +186,19 @@ def _credits(adult: Adult, income: Income, totals: _Totals, data: TaxYearData,
 
 
 def _quebec_shares(adults: Sequence[Adult], incomes: Sequence[Income],
-                   totals: Sequence[_Totals], needs: Sequence[float], year: int,
-                   provider: TaxDataProvider) -> List[float]:
+                   totals: Sequence[_Totals], needs: Sequence[float],
+                   data: TaxYearData) -> List[float]:
     """Each adult's share of the household's age and retirement credit (Schedule B, part B).
 
     A couple splits it as they like, so it goes where tax is left to pay (``needs``): the
     first adult up to their need, then the second. What nobody needs stays with the first.
     Someone who works adds their net income to the reduction, and uses a share like anyone.
     """
-    pool = quebec_family_age_credit(
+    pool = family_age_credit(
         sum(t.net_after_repayment for t in totals),
         [(a.age, a.lives_alone is True, i.employer_pension + i.rrif_or_lif)
          for a, i in zip(adults, incomes)],
-        year, provider)
+        data)
     shares = []
     for need in needs:
         shares.append(min(pool, need))
@@ -213,6 +223,13 @@ class TaxReturn:
     # The year's records, looked up once: a sale's search asks for the tax many times.
     _federal: TaxYearData = field(init=False, repr=False, compare=False)
     _regional: TaxYearData = field(init=False, repr=False, compare=False)
+    # What this return has already worked out. A search asks again for the same incomes, or
+    # changes those of one adult only. The keys are whole ``Income`` tuples, so they hold
+    # every field, one added later included.
+    _answers: Dict[Tuple[Income, ...], Dict[str, ReturnLines]] = field(
+        default_factory=dict, init=False, repr=False, compare=False)
+    _own_parts: Dict[Tuple[str, Income], _OwnPart] = field(
+        default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         if not 1 <= len(self.adults) <= 2:
@@ -243,48 +260,65 @@ class TaxReturn:
         if incomes.keys() != self.adults.keys():
             raise ValueError(f"incomes of {sorted(incomes)} for a return of "
                              f"{sorted(self.adults)}")
-        adults = list(self.adults.values())
-        income = [incomes[role] for role in self.adults]
-        for role, a, i in zip(self.adults, adults, income):
-            _refuse_negative(role, a, i)
-        year, provider = self.year, self.provider
-        federal, regional = self._federal, self._regional
-        quebec = self.province == 'quebec'
+        key = tuple([incomes[role] for role in self.adults])
+        if key not in self._answers:
+            self._answers[key] = self._work_out(key)
+        return dict(self._answers[key])
 
-        totals = [_federal_totals(i, self.oas_threshold) for i in income]
-        provincial = ([_quebec_totals(a, i, t.oas_repaid)
-                       for a, i, t in zip(adults, income, totals)] if quebec else totals)
-        gross = [_tax_on_brackets(t.taxable, regional.provincial_brackets) for t in provincial]
+    def _own_part(self, role: str, income: Income) -> _OwnPart:
+        if (role, income) not in self._own_parts:
+            self._own_parts[role, income] = self._work_out_own_part(role, income)
+        return self._own_parts[role, income]
+
+    def _work_out_own_part(self, role: str, income: Income) -> _OwnPart:
+        adult, federal, regional = self.adults[role], self._federal, self._regional
+        _refuse_negative(role, adult, income)
+        totals = _federal_totals(income, self.oas_threshold)
+        lowest = federal.federal_brackets[0].rate
+        federal_credits = (_credits(adult, income, totals, federal, lowest)
+                           + lowest * min(income.pay, federal.canada_employment_amount))
+        if self.province == 'quebec':
+            provincial, provincial_credits = _quebec_totals(adult, income, totals.oas_repaid), None
+        else:
+            provincial = totals
+            provincial_credits = _credits(adult, income, totals, regional,
+                                          regional.provincial_brackets[0].rate)
+        return _OwnPart(totals, provincial,
+                        _tax_on_brackets(totals.taxable, federal.federal_brackets),
+                        federal_credits,
+                        _tax_on_brackets(provincial.taxable, regional.provincial_brackets),
+                        provincial_credits)
+
+    def _work_out(self, incomes: Tuple[Income, ...]) -> Dict[str, ReturnLines]:
+        regional = self._regional
+        quebec = self.province == 'quebec'
+        parts = [self._own_part(role, income) for role, income in zip(self.adults, incomes)]
         if quebec:
             basic = regional.basic_personal_amount * regional.qc_non_refundable_credit_rate
-            needs = [max(0.0, g - basic) for g in gross]
+            needs = [max(0.0, part.provincial_gross - basic) for part in parts]
             credits = [basic + share for share in _quebec_shares(
-                adults, income, provincial, needs, year, provider)]
+                list(self.adults.values()), incomes, [part.provincial for part in parts],
+                needs, regional)]
         else:
-            rate = regional.provincial_brackets[0].rate
-            credits = [_credits(a, i, t, regional, rate)
-                       for a, i, t in zip(adults, income, totals)]
+            credits = [part.provincial_credits for part in parts]
 
-        lowest = federal.federal_brackets[0].rate
         returns = {}
-        for role, a, i, t, prov, prov_gross, prov_credits in zip(
-                self.adults, adults, income, totals, provincial, gross, credits):
-            fed_gross = _tax_on_brackets(t.taxable, federal.federal_brackets)
-            fed_credits = (_credits(a, i, t, federal, lowest)
-                           + lowest * min(i.pay, federal.canada_employment_amount))
-            basic_tax = max(0.0, fed_gross - fed_credits)
+        for role, part, prov_credits in zip(self.adults, parts, credits):
+            fed, prov = part.federal, part.provincial
+            basic_tax = max(0.0, part.federal_gross - part.federal_credits)
             abatement = regional.provincial_abatement * basic_tax
-            prov_tax = max(0.0, prov_gross - prov_credits)
+            prov_tax = max(0.0, part.provincial_gross - prov_credits)
             if not quebec:
-                prov_tax += ontario_surtax(prov_tax, year, provider)
+                prov_tax += ontario_surtax(prov_tax, self.year, self.provider)
             returns[role] = ReturnLines(
-                net_income=t.net, oas_repaid=t.oas_repaid, taxable_income=t.taxable,
+                net_income=fed.net, oas_repaid=fed.oas_repaid, taxable_income=fed.taxable,
                 quebec_net_income=prov.net if quebec else None,
                 quebec_taxable_income=prov.taxable if quebec else None,
-                federal_tax_before_credits=fed_gross, federal_credits=fed_credits,
+                federal_tax_before_credits=part.federal_gross,
+                federal_credits=part.federal_credits,
                 abatement=abatement, federal_tax=basic_tax - abatement,
-                provincial_tax_before_credits=prov_gross, provincial_credits=prov_credits,
-                provincial_tax=prov_tax,
-                unused_federal_credits=max(0.0, fed_credits - fed_gross),
-                unused_provincial_credits=max(0.0, prov_credits - prov_gross))
+                provincial_tax_before_credits=part.provincial_gross,
+                provincial_credits=prov_credits, provincial_tax=prov_tax,
+                unused_federal_credits=max(0.0, part.federal_credits - part.federal_gross),
+                unused_provincial_credits=max(0.0, prov_credits - part.provincial_gross))
         return returns

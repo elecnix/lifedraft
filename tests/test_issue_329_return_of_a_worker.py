@@ -106,7 +106,11 @@ def test_random_workers_owe_todays_tax_less_what_325_leaves_out():
             incomes[role] = Income(interest_paid=paid, **_split(rng, total))
             taxable[role] = total - paid
             seen['interest'] += paid > 0
-        lines = TaxReturn(year, province, adults, schedule.provider).lines(incomes)
+        tax = TaxReturn(year, province, adults, schedule.provider)
+        role = rng.choice(list(adults))
+        tax.lines({**incomes, role: incomes[role].plus('rrsp', rng.uniform(1, 50_000))})
+        lines = tax.lines(incomes)  # the other adult's part is remembered
+        assert lines == TaxReturn(year, province, adults, schedule.provider).lines(incomes)
         for role, got in lines.items():
             i = incomes[role]
             today = compute_total_tax(
@@ -208,6 +212,57 @@ def test_todays_tax_counts_the_new_kinds_of_income(kind):
     today = BracketTax(2026, [{'min': 0, 'max': 0, 'rate': 0.4}])
     assert today({'a': Income(**{kind: 1_000})})['a'].income_tax == 400
     assert today({'a': Income(**{kind: 1_000}, other_deductions=250)})['a'].income_tax == 300
+
+
+# --- What one return remembers ------------------------------------------------------------
+
+def _return_of(province):
+    interest = {'quebec_interest_allowed': 1_000.0}
+    return TaxReturn(2026, province, {'primary': Adult(70, **interest), 'spouse': Adult(50, **interest)})
+
+
+#: Every kind of income at once, so that a change of any field changes the tax.
+_BEFORE = {'primary': Income(*[9_000.0 + n for n in range(len(Income._fields))]),
+           'spouse': Income(*[7_000.0 + n for n in range(len(Income._fields))])}
+
+
+@pytest.mark.parametrize('province', ['quebec', 'ontario'])
+@pytest.mark.parametrize('role', ['primary', 'spouse'])
+@pytest.mark.parametrize('name', Income._fields)
+def test_a_change_of_any_field_gives_the_answer_of_a_fresh_return(name, role, province):
+    """``_fields`` holds a kind of income added later too."""
+    used = _return_of(province)
+    before = used.lines(_BEFORE)
+    for change in (1e-9, 0.01, 5_000.0):
+        after = {**_BEFORE, role: _BEFORE[role]._replace(
+            **{name: getattr(_BEFORE[role], name) + change})}
+        assert used.lines(after) == _return_of(province).lines(after)
+    assert used.lines(after) != before
+    assert used.lines(_BEFORE) == before == _return_of(province).lines(_BEFORE)
+
+
+def test_a_caller_cannot_change_what_a_return_remembers():
+    tax = _return_of('quebec')
+    first = tax.lines(_BEFORE)
+    expected = dict(first)
+    first.clear()
+    assert tax.lines(_BEFORE) == expected
+
+
+def test_two_adults_with_the_same_income_keep_their_own_returns():
+    """70 and 50 years old: only the first one has the age amount."""
+    same = Income(rrsp=40_000.0)
+    lines = _return_of('ontario').lines({'primary': same, 'spouse': same})
+    assert lines['primary'].federal_credits - lines['spouse'].federal_credits == pytest.approx(
+        0.14 * 9_208)
+
+
+def test_a_return_remembers_nothing_from_another_one():
+    one = TaxReturn(2026, 'quebec', {'a': Adult(50)})
+    one.lines({'a': Income(pay=50_000.0)})
+    other = TaxReturn(2025, 'quebec', {'a': Adult(50)})
+    assert other._answers == {} and other._own_parts == {}
+    assert other.lines({'a': Income(pay=50_000.0)}) != one.lines({'a': Income(pay=50_000.0)})
 
 
 def test_the_incomes_must_be_those_of_the_adults():

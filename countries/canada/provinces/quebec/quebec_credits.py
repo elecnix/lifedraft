@@ -507,7 +507,12 @@ def quebec_family_age_credit(
 
     Returns the credit, already converted at the Quebec rate. DP#3: pure.
     """
-    data = _get_quebec_data(year, provider)
+    return family_age_credit(family_income, people, _get_quebec_data(year, provider))
+
+
+def family_age_credit(family_income: float, people: Sequence[Tuple[int, bool, float]],
+                      data: TaxYearData) -> float:
+    """``quebec_family_age_credit`` for a caller that already holds the year's record."""
     amount = 0.0
     for age, lives_alone, retirement_income in people:
         if age >= 65:
