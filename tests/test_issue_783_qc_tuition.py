@@ -70,9 +70,10 @@ class TestTuitionCreditComputesFederalPlusQC(unittest.TestCase):
         p = _provider()
         fed_lowest = p._load_year(2026, 'canada', 'federal').federal_brackets[0].rate
         credit = tuition_tax_credit(10_000, 2026, p, province='quebec')
-        self.assertAlmostEqual(credit, 10_000 * (fed_lowest + 0.08))
-        # With the 2026 data (federal lowest 14%), that is 1400 + 800 = 2200.
-        self.assertAlmostEqual(credit, 2200.0)
+        self.assertAlmostEqual(credit, 10_000 * (fed_lowest * 0.835 + 0.08))
+        # With the 2026 data (federal lowest 14%, less 16.5% of it for the lower
+        # abatement, issue #348), that is 1169 + 800 = 1969.
+        self.assertAlmostEqual(credit, 1969.0)
 
     def test_qc_alias_accepted(self):
         p = _provider()
@@ -98,7 +99,7 @@ class TestTuitionCreditComputesFederalPlusQC(unittest.TestCase):
         p = _provider()
         p._fallbacks['canada:quebec:2026'].qc_tuition_credit_rate = 0.20
         self.assertAlmostEqual(tuition_tax_credit(10_000, 2026, p, province='quebec'),
-                               10_000 * (0.14 + 0.20))  # fed lowest 14% + patched 20%
+                               10_000 * (0.14 * 0.835 + 0.20))  # fed 14% abated + patched 20%
 
     def test_no_qc_data_yields_zero_provincial_credit(self):
         """DP#32: a provider with no Quebec tax data must yield a $0 QC
@@ -108,10 +109,11 @@ class TestTuitionCreditComputesFederalPlusQC(unittest.TestCase):
         p = TaxDataProvider(auto_register=False)  # no data registered
         credit = tuition_tax_credit(10_000, 2026, p, province='quebec')
         # Federal falls back to the 0.15 placeholder; QC has no data -> 0.
-        self.assertAlmostEqual(credit, 10_000 * 0.15)
-        # And the QC portion alone is 0 (the federal-only call equals it):
-        self.assertAlmostEqual(credit,
-                               tuition_tax_credit(10_000, 2026, p, province='ontario'))
+        # The federal part is worth 83.5% to a Quebec resident (issue #348).
+        self.assertAlmostEqual(credit, 10_000 * 0.15 * 0.835)
+        # And the QC portion alone is 0 (the federal-only call, abated, equals it):
+        self.assertAlmostEqual(credit, 0.835 * tuition_tax_credit(
+            10_000, 2026, p, province='ontario'))
 
 
 class TestQCTuitionCreditIsAppliedEndToEnd(unittest.TestCase):
@@ -143,7 +145,7 @@ class TestQCTuitionCreditIsAppliedEndToEnd(unittest.TestCase):
         no_tuition = self._run(self._cfg(0, 'quebec'))[0]
         with_tuition = self._run(self._cfg(10_000, 'quebec'))[0]
         delta = with_tuition.after_tax_income - no_tuition.after_tax_income
-        self.assertAlmostEqual(delta, 10_000 * (self._fed_lowest() + 0.08),
+        self.assertAlmostEqual(delta, 10_000 * (self._fed_lowest() * 0.835 + 0.08),
                                places=2,
                                msg="a QC student's after-tax income must rise by "
                                    "federal + QC (8%) provincial tuition credit")
@@ -156,14 +158,15 @@ class TestQCTuitionCreditIsAppliedEndToEnd(unittest.TestCase):
                                msg="an ON student gets the federal credit only")
 
     def test_quebec_credit_is_larger_than_ontario_by_the_qc_portion(self):
-        """The headline: a QC student is credited MORE than an ON student by
-        exactly the QC provincial portion (8% of tuition)."""
+        """The headline: a QC student is credited MORE than an ON student by the
+        QC provincial portion (8% of tuition), less the 16.5% of the federal
+        credit that the lower abatement takes back (issue #348)."""
         qc_delta = (self._run(self._cfg(10_000, 'quebec'))[0].after_tax_income
                     - self._run(self._cfg(0, 'quebec'))[0].after_tax_income)
         on_delta = (self._run(self._cfg(10_000, 'ontario'))[0].after_tax_income
                     - self._run(self._cfg(0, 'ontario'))[0].after_tax_income)
         self.assertGreater(qc_delta, on_delta)
-        self.assertAlmostEqual(qc_delta - on_delta, 10_000 * 0.08, places=2,
+        self.assertAlmostEqual(qc_delta - 0.835 * on_delta, 10_000 * 0.08, places=2,
                                msg="the QC-vs-ON difference is the 8% QC provincial credit")
 
     def test_zero_tuition_means_zero_applied_credit(self):

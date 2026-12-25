@@ -161,6 +161,18 @@ def quebec_abatement_on_credits(gross_federal_tax: float,
     return max(0.0, gross_federal_tax - federal_nr_credits) * rate
 
 
+def federal_credit_value(credit: float, year: int, province: str,
+                         provider: TaxDataProvider) -> float:
+    """What a federal non-refundable credit saves (issues #348 and #801).
+
+    A Quebec resident loses the abatement on the tax that the credit removes.
+    The value is the full credit in any other province.
+
+    DP#3: pure.
+    """
+    return credit - quebec_abatement_on_credits(credit, 0.0, year, province, provider)
+
+
 def regular_federal_tax(taxable_income: float, employment_income: float,
                         year: int = 2026, province: str = "quebec",
                         provider: TaxDataProvider = None) -> dict:
@@ -252,7 +264,9 @@ def tuition_tax_credit(tuition: float,
     Federal portion (ITA s.118.5, line 32000): ``tuition × federal
     lowest_rate`` (15% in 2026). The rate is the federal lowest bracket rate,
     sourced from TaxDataProvider (DP#12/DP#20) via ``_load_fed_data`` -- it
-    is NOT a hardcoded constant.
+    is NOT a hardcoded constant. With a Quebec ``province``, it is what the
+    credit saves there (``federal_credit_value``, issue #348). With None, it is
+    the credit itself, as on the federal return.
 
     Quebec provincial portion (TP-1 Schedule T, line 45, issue #783): when
     ``province`` is ``'quebec'``/``'qc'``, ``tuition × qc_tuition_credit_rate``
@@ -289,6 +303,8 @@ def tuition_tax_credit(tuition: float,
     except (ValueError, IndexError):
         lowest_rate = 0.15  # DP#13: round fallback (matches _load_fed_data's own)
     credit = tuition * lowest_rate
+    if province is not None:
+        credit = federal_credit_value(credit, year, province, provider)
     # Issue #783: Quebec PROVINCIAL tuition credit (TP-1 Schedule T, 8%). Only
     # for a Quebec resident -- a non-QC student gets the federal credit only.
     if province is not None and province.lower() in ('quebec', 'qc'):

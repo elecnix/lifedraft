@@ -156,13 +156,13 @@ class TestTuitionCreditWiring(unittest.TestCase):
         # Issue #783: the credit now INCLUDES the Quebec PROVINCIAL tuition
         # credit (TP-1 Schedule T, 8%) alongside the federal one. The fixture
         # is Quebec-resident (tax.province='qc'), so the credit is
-        # federal(14% x tuition) + QC(8% x tuition) = 22% x $10,000 = $2,200
-        # (the federal 14% is the sourced lowest bracket rate; the QC 8% is the
+        # federal(14% x 0.835 x tuition, issue #348) + QC(8% x tuition)
+        # = 19.69% x $10,000 = $1,969 (the federal 14% is the sourced lowest bracket rate; the QC 8% is the
         # sourced qc_tuition_credit_rate). The credit is subtracted from the
         # spouse's year-0 tax (floored at 0); after_tax_income rises by it.
         rate = tuition_tax_credit(10_000, start_year, province='qc') / 10_000
         expected_credit = 10_000 * rate
-        self.assertAlmostEqual(expected_credit, 2_200.0, places=2)
+        self.assertAlmostEqual(expected_credit, 1_969.0, places=2)
         self.assertAlmostEqual(
             with_credit[0].after_tax_income - base[0].after_tax_income,
             expected_credit, places=2)
@@ -205,13 +205,13 @@ class TestTuitionCreditWiring(unittest.TestCase):
         # The credit is wired symmetrically into BOTH time steps (DP#9): the
         # monthly fold must reduce the studying member's tax by exactly the
         # same credit the yearly path does -- one mechanism, not a parallel one.
-        # Issue #783: the credit is federal(14%) + QC(8%) = 22% of tuition for
-        # this Quebec-resident fixture, so $10,000 -> $2,200 in both paths.
+        # Issue #783: the credit is federal(14% x 0.835) + QC(8%) = 19.69% of tuition
+        # for this Quebec-resident fixture, so $10,000 -> $1,969 in both paths.
         start_year = 2026
         base = self._run_monthly(None)
         with_credit = self._run_monthly({start_year: 10_000})
         rate = tuition_tax_credit(10_000, start_year, province='qc') / 10_000
-        self.assertAlmostEqual(rate, 0.22, places=4)
+        self.assertAlmostEqual(rate, 0.1969, places=4)
         self.assertAlmostEqual(
             with_credit[0].after_tax_income - base[0].after_tax_income,
             10_000 * rate, places=2)
@@ -301,7 +301,7 @@ class TestTuitionByYearMapping(unittest.TestCase):
         qc_credit = _ttc(4000, 2026, province='quebec')
         fed_only = _ttc(4000, 2026, province='ontario')
         self.assertGreater(qc_credit, fed_only)
-        self.assertAlmostEqual(qc_credit - fed_only, 4000 * 0.08,  # the 8% QC portion
+        self.assertAlmostEqual(qc_credit - 0.835 * fed_only, 4000 * 0.08,  # the 8% QC portion
                                places=4)
 
     def test_non_quebec_tuition_emits_no_provincial_warning(self):

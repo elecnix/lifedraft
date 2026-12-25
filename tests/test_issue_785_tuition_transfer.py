@@ -42,30 +42,31 @@ class TestChildTuitionTransfer(unittest.TestCase):
         return FamilySimulation(cfg, adapter=CanadaAdapter(cfg)).run()
 
     def test_child_transfers_to_parent_reducing_parents_tax(self):
-        # $30,000 tuition: federal credit = 30000 × 0.14 = 4200. Transfer cap
-        # = 5000 × 0.14 = 700. The child has no own tax, so the full credit
-        # (4200) is available; 700 transfers to the parent; 3500 carries forward.
+        # $30,000 tuition: federal credit = 30000 × 0.14 × 0.835 = 3507 (the credit
+        # also lowers Quebec's abatement, issue #348). Transfer cap = 5000 × 0.14
+        # × 0.835 = 584.50. The child has no own tax, so the full credit (3507) is
+        # available; 584.50 transfers to the parent; 2922.50 carries forward.
         r = self._run([{'name': 'child_a', 'birth_year': 2005, 'gross_income': 0,
                         'tuition_by_year': {2026: 30_000},
                         'tuition_transfer_to': 'p1'}])
         # Without the child (no transfer):
         r2 = self._run([])
         benefit = r[0].after_tax_income - r2[0].after_tax_income
-        self.assertAlmostEqual(benefit, 700.0, places=2,
-                               msg="the transfer credit ($700 = 5000×0.14) "
+        self.assertAlmostEqual(benefit, 584.5, places=2,
+                               msg="the transfer credit ($584.50 = 5000×0.14×0.835) "
                                    "must reduce the parent's tax")
 
     def test_excess_above_5000_carries_forward(self):
-        # $30,000 tuition: credit 4200, transfer 700, carry-forward 3500.
-        # Year 2 (no new tuition): the 3500 carry-forward transfers again
-        # (up to 700 cap), reducing the parent's tax a second time.
+        # $30,000 tuition: credit 3507, transfer 584.50, carry-forward 2922.50.
+        # Year 2 (no new tuition): the 2922.50 carry-forward transfers again
+        # (up to 584.50 cap), reducing the parent's tax a second time.
         r = self._run([{'name': 'child_a', 'birth_year': 2005, 'gross_income': 0,
                         'tuition_by_year': {2026: 30_000},
                         'tuition_transfer_to': 'p1'}], years=2)
         r2 = self._run([], years=2)
         y1_benefit = r[1].after_tax_income - r2[1].after_tax_income
-        self.assertAlmostEqual(y1_benefit, 700.0, places=2,
-                               msg="year-2: 3500 carry-forward transfers 700 "
+        self.assertAlmostEqual(y1_benefit, 584.5, places=2,
+                               msg="year-2: 2922.50 carry-forward transfers 584.50 "
                                    "(the cap) again, reducing tax a second time")
 
     def test_no_supporter_carries_forward_no_silent_loss(self):
@@ -138,9 +139,9 @@ class TestTaxedMemberTransfer(unittest.TestCase):
                                    "-> result is identical with or without transfer_to")
 
     def test_student_with_excess_transfers_remainder_to_supporter(self):
-        # Low-income student ($15k) with $50k tuition: credit $11,000; own
-        # tax ~$3,853; remainder ~$7,147; transfer cap $700 -> transfers $700
-        # to the primary (the supporter). The primary's tax drops by 700.
+        # Low-income student ($15k) with $50k tuition: far more
+        # credit than own tax; transfer cap $584.50 -> transfers $584.50 to the
+        # primary (the supporter), whose tax drops by it.
         from simulation_config import SimulationConfig
         from countries.canada.adapter import CanadaAdapter
         from simulation import FamilySimulation
@@ -173,9 +174,9 @@ class TestTaxedMemberTransfer(unittest.TestCase):
             children=[])
         r2 = FamilySimulation(cfg2, adapter=CanadaAdapter(cfg2)).run()
         transfer = r[0].after_tax_income - r2[0].after_tax_income
-        self.assertAlmostEqual(transfer, 700.0, places=2,
+        self.assertAlmostEqual(transfer, 584.5, places=2,
                                msg="the student's unused remainder transfers "
-                                   "$700 (5000×0.14) to the primary")
+                                   "$584.50 (5000×0.14×0.835) to the primary")
 
 
 class TestTransferBranchCoverage(unittest.TestCase):
@@ -202,8 +203,8 @@ class TestTransferBranchCoverage(unittest.TestCase):
     def test_child_transfers_to_spouse_not_primary(self):
         # A child transfers to the SPOUSE (p2), not the primary. Exercises the
         # _supporter_tax spouse-id branch and the to_spouse dispatch in the
-        # children loop. $30k tuition -> credit 4200 -> transfer cap 700 ->
-        # 700 reduces the spouse's tax; 3500 carries forward.
+        # children loop. $30k tuition -> credit 3507 -> transfer cap 584.50
+        # -> 584.50 reduces the spouse's tax; 2922.50 carries forward.
         members = [
             {'role': 'primary', 'birth_year': 1980, 'gross_income': 20_000,
              'id': 'p1', 'rrsp_room_accumulated': 0, 'tfsa_room_accumulated': 0},
@@ -217,15 +218,15 @@ class TestTransferBranchCoverage(unittest.TestCase):
                         'tuition_by_year': {2026: 30_000}}]
         r2 = self._run(self._cfg(family_members=members, children=children_no))
         benefit = r[0].after_tax_income - r2[0].after_tax_income
-        self.assertAlmostEqual(benefit, 700.0, places=2,
-                               msg="child->spouse transfer: 700 reduces the "
+        self.assertAlmostEqual(benefit, 584.5, places=2,
+                               msg="child->spouse transfer: 584.50 reduces the "
                                    "spouse's (higher-earner's) tax")
 
     def test_primary_member_transfers_remainder_to_spouse(self):
         # The PRIMARY declares tuition_transfer_to (to the spouse). Exercises
         # the taxed-member PRIMARY transfer branch. Low-income primary ($15k)
-        # with $50k tuition: own tax ~$3853, credit ~$11,000, remainder ~$7,147
-        # -> transfer cap 700 -> 700 reduces the spouse's tax.
+        # with $50k tuition: far more credit than own tax
+        # -> transfer cap 584.50 -> 584.50 reduces the spouse's tax.
         members = [
             {'role': 'primary', 'birth_year': 1980, 'gross_income': 15_000,
              'id': 'p1', 'rrsp_room_accumulated': 0, 'tfsa_room_accumulated': 0,
@@ -238,8 +239,8 @@ class TestTransferBranchCoverage(unittest.TestCase):
                       members[1]]
         r2 = self._run(self._cfg(family_members=members_no, children=children))
         transfer = r[0].after_tax_income - r2[0].after_tax_income
-        self.assertAlmostEqual(transfer, 700.0, places=2,
-                               msg="primary's unused remainder transfers 700 "
+        self.assertAlmostEqual(transfer, 584.5, places=2,
+                               msg="primary's unused remainder transfers 584.50 "
                                    "to the spouse")
 
     def test_child_transfer_applies_in_monthly_time_step(self):
@@ -266,11 +267,11 @@ class TestTransferBranchCoverage(unittest.TestCase):
                                        time_step='yearly'))
         benefit_yearly = r_yearly[0].after_tax_income - self._run(self._cfg(
             family_members=members, children=children_no, time_step='yearly'))[0].after_tax_income
-        self.assertAlmostEqual(benefit_monthly, 700.0, places=2,
+        self.assertAlmostEqual(benefit_monthly, 584.5, places=2,
                                msg="monthly fold: child->parent transfer lands")
         self.assertAlmostEqual(benefit_monthly, benefit_yearly, places=2,
                                msg="the transfer is time-step-agnostic: monthly "
-                                   "and yearly folds credit the same 700")
+                                   "and yearly folds credit the same 584.50")
 
     def test_transfer_to_a_non_supporter_carries_forward_no_phantom_refund(self):
         # Defensive path (#785, DP#32): a child designates a transfer target

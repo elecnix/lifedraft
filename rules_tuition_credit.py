@@ -99,6 +99,7 @@ def apply_tuition_credit(ws: YearWorkingState, ctx: RuleContext) -> bool:
     seeded 0.0 / [] defaults).
     """
     from countries.canada import tuition_tax_credit as _tuition_tax_credit
+    from countries.canada.tax_calc import federal_credit_value
 
     config = ctx.config
     members = config.family_members
@@ -139,11 +140,16 @@ def apply_tuition_credit(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # SAME transfer mechanism: a TAXED member transfers their unused credit
     # (the new_cf above, i.e. what remained after applying to own tax); a
     # CHILD transfers their FULL credit (no own tax). Both capped at the
-    # credit on $5,000 of tuition (federal only, province=None) and floored at
+    # credit on $5,000 of tuition (federal only, at its value in the
+    # household's province, issue #348) and floored at
     # the supporter's REMAINING tax (tax after their own credit, before the
     # transfer) -- non-refundable, no phantom refund.
-    transfer_cap = _tuition_tax_credit(
-        _FEDERAL_TUITION_TRANSFER_LIMIT, sim_year, tax_provider, province=None)
+    def _federal_credit(tuition: float) -> float:
+        return federal_credit_value(
+            _tuition_tax_credit(tuition, sim_year, tax_provider, province=None),
+            sim_year, province, tax_provider)
+
+    transfer_cap = _federal_credit(_FEDERAL_TUITION_TRANSFER_LIMIT)
 
     primary_id = primary_member.get('id', '')
     spouse_id = spouse_member.get('id', '')
@@ -196,8 +202,7 @@ def apply_tuition_credit(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # Federal credit on the child's tuition (federal only for transfer).
         # 0 when no new tuition this year, but the carry-forward from prior
         # years is still available for transfer (#784).
-        child_credit = _tuition_tax_credit(
-            child_tuition, sim_year, tax_provider, province=None) if child_tuition else 0.0
+        child_credit = _federal_credit(child_tuition) if child_tuition else 0.0
         available = child_credit + child_cfs[i]
         if available <= 0.0:
             new_child_cfs[i] = 0.0
