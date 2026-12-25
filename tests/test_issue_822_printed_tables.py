@@ -74,13 +74,18 @@ def test_a_refinance_level_follows_the_household_s_objective(capsys):
     assert format_score(best["objective_score"]) in row[0]
 
 
-def test_a_refinance_level_breaks_a_tie_as_the_main_ranking_does(capsys):
-    """Equal scores leave the higher net benefit first. The plans are the engine's, and the
-    equal scores are made up."""
+def _tied(plans):
+    """The engine's plans that pay, with equal made-up scores, the lowest net benefit first.
+    The last one is the plan to show."""
     tied = {"objective_score": 1.0, "objective_name": MAX_PROBABILITY_SUCCESS.name}
-    plans = [{**r, **tied} for r in _without_refinance() if not r["ruined"]]
-    plans.sort(key=lambda r: r["net_benefit"])
+    plans = sorted(({**r, **tied} for r in plans if not r["ruined"]),
+                   key=lambda r: r["net_benefit"])
     assert plans[0]["net_benefit"] < plans[-1]["net_benefit"]
+    return plans
+
+
+def test_a_refinance_level_breaks_a_tie_as_the_main_ranking_does(capsys):
+    plans = _tied(_without_refinance())
     printed = _printed(capsys, output_plugins._print_ltv_exploration, plans)
     assert _line(printed, _LEVEL)[1] == plans[-1]["strategy"]
 
@@ -208,12 +213,19 @@ def test_an_amount_borrowed_to_invest_shows_the_plan_that_pays(capsys):
     assert _line(printed, r"^  \d +No draw \(baseline\) +— +(\w+) ")[1] == best["strategy"]
 
 
+def test_an_amount_borrowed_to_invest_breaks_a_tie_as_the_main_ranking_does(capsys):
+    plans = _tied(r for r in _explored("borrow_to_invest")
+                  if r["borrow_to_invest_id"] == "no_draw")
+    printed = _printed(capsys, output_plugins._print_borrow_to_invest_report, plans)
+    assert _line(printed, r"^  1 +No draw \(baseline\) +— +(\w+) ")[1] == plans[-1]["strategy"]
+
+
 @pytest.mark.parametrize("report, plans", [
     pytest.param(output_plugins._print_property_funding_report,
                  lambda: [_funding("Cash", "tfsa", 500_000.0, 500_000.0)], id="ways to pay"),
     pytest.param(output_plugins._print_borrow_to_invest_report,
                  lambda: _explored("borrow_to_invest"), id="amounts to borrow")])
-def test_the_line_under_the_table_says_what_makes_row_1_the_best(capsys, report, plans):
+def test_the_line_under_the_table_gives_the_order_of_the_plans(capsys, report, plans):
     printed = " ".join(_printed(capsys, report, plans()).split())
-    assert ("Row 1 is the best under the objective. A plan that runs short or leaves bills "
-            "unpaid comes after the others.") in printed
+    assert ("Ordered by the objective, but plans that run short come after the others, and plans "
+            "with known unpaid bills come last, the smallest total first.") in printed
