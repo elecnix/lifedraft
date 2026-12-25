@@ -16,12 +16,12 @@ def check_cashable(product: Dict) -> None:
                 f"never ends and the steps after it never start. Give it a duration, or make it the last step "
                 f"(issue #721).")
     for number, step in enumerate(product['rate_schedule'], 1):
-        for field, unit, most in (('duration_years', 'years', 100), ('duration_days', 'days', 36_500)):
+        for field, unit, most in (('duration_years', 'years', 100), ('duration_days', 'days', 36_525)):
             if field in step and step[field] > most:
                 raise ValueError(
                     f"deposit product {product['id']!r}: step {number} of its rate_schedule lasts {step[field]} "
-                    f"{unit}, and a step can't last more than 100 years (36,500 days). Check its duration "
-                    f"(issue #721).")
+                    f"{unit}, and a step can't last more than 100 years (36,525 days). Check its duration, "
+                    f"or leave it out if the last step has no end (issue #721).")
     has_term = any('duration_days' in step or 'duration_years' in step for step in product['rate_schedule'])
     if product.get('cashable_during_term') is False and not has_term:
         raise ValueError(
@@ -47,7 +47,7 @@ def first_cashable_year(product: Dict, start_year: int) -> int:
     for step in product['rate_schedule']:
         if 'duration_years' in step:
             part, whole = math.modf(step['duration_years'])
-            if (end.month, end.day) == (2, 29):
+            if whole and (end.month, end.day) == (2, 29):
                 end -= timedelta(days=1)
             end = end.replace(year=end.year + int(whole))
             days += part * 365

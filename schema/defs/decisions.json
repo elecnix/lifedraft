@@ -252,8 +252,8 @@
       "required": ["rate"],
       "properties": {
         "rate": { "$ref": "#/$defs/percent0to1", "description": "The interest rate paid during this step (e.g. 0.03 for a teaser, 0.015 for a base rate)." },
-        "duration_days": { "type": "number", "exclusiveMinimum": 0, "description": "How long this step lasts, in days from funding (e.g. 730 for a 730-day teaser). Mutually exclusive with duration_years. Only the final step may omit both, which makes it open-ended (the ongoing rate held to the horizon)." },
-        "duration_years": { "type": "number", "exclusiveMinimum": 0, "description": "How long this step lasts, in years from funding. Mutually exclusive with duration_days. Only the final step may omit both, which makes it open-ended." }
+        "duration_days": { "type": "number", "exclusiveMinimum": 0, "description": "How long this step lasts, in days from funding (e.g. 730 for a 730-day teaser). At most 36,525. Mutually exclusive with duration_years. Only the final step may omit both, which makes it open-ended (the ongoing rate held to the horizon)." },
+        "duration_years": { "type": "number", "exclusiveMinimum": 0, "description": "How long this step lasts, in years from funding. At most 100. Mutually exclusive with duration_days. Only the final step may omit both, which makes it open-ended." }
       },
       "description": "One step of a deposit product's interest schedule (issue #936). The rate reader walks the steps by elapsed time since funding; a step with no duration is open-ended."
     },

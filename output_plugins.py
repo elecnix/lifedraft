@@ -3934,7 +3934,7 @@ def _print_solvency_report(winners: List[Dict]) -> None:
                   f"exhausted EVERY source and the household is still short.")
         if s.get('credit_facility_unrepresentable'):
             # Issue #689. An honest understatement beats a silent one.
-            print(f"     ⚠️  RESILIENCE UNDERSTATED (issue #689): the waterfall's second step -- a "
+            print(f"     ⚠️  RESILIENCE UNDERSTATED (issue #689): the waterfall's credit step -- a "
                   f"revolving, unsecured credit")
             print(f"        facility (a line of credit) -- CANNOT be declared in the input contract "
                   f"today, so it was drawn as $0.")

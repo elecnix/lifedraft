@@ -156,7 +156,7 @@ def months_covered(reserve_balance: float, annual_living_costs: float,
 
 def identity_cost(gross: float) -> Tuple[float, float, float]:
     """A dollar-for-dollar source: no tax, no realized gain/loss. Used for
-    the emergency reserve (already after-tax cash), the revolving credit
+    the emergency reserve and a deposit (already after-tax cash), the revolving credit
     facility (borrowed cash is not a taxable event), and TFSA withdrawals
     (tax-free by statute)."""
     return gross, 0.0, 0.0

@@ -141,7 +141,13 @@ def test_a_retired_household_isnt_out_of_money_with_a_full_deposit(mode):
     ([{'rate': 0.05, 'duration_years': 1.5}, {'rate': 0.04, 'duration_years': 1.5}], {}, 2029),
     ([{'rate': 0.05, 'duration_days': 182.5}, {'rate': 0.04, 'duration_days': 182.5}], {}, 2027),
     ([{'rate': 0.05, 'duration_years': 0.5}, {'rate': 0.04, 'duration_days': 183}], {}, 2028),
+    ([{'rate': 0.05, 'duration_years': 1.1}, {'rate': 0.04, 'duration_years': 0.9}], {}, 2028),
+    (OPEN, {'cashable_during_term': True}, 2026),
     # 789 days end on 29 February 2028.
+    ([{'rate': 0.05, 'duration_days': 789}, {'rate': 0.04, 'duration_years': 0.5}, {'rate': 0.04, 'duration_days': 125}],
+     {}, 2030),
+    ([{'rate': 0.05, 'duration_days': 789}, {'rate': 0.04, 'duration_years': 1}, {'rate': 0.04, 'duration_days': 307}],
+     {}, 2030),
     ([{'rate': 0.05, 'duration_days': 789}, {'rate': 0.04, 'duration_years': 1}], {}, 2030),
     (TERM, {'cashable_during_term': False}, 2028),
     (TERM, {'cashable_during_term': True}, 2026),
@@ -180,16 +186,16 @@ def test_a_term_in_years_can_be_declared_closed():
 
 
 @pytest.mark.parametrize('duration, said', [
-    ({'duration_years': 101}, '101 years'), ({'duration_days': 36_501}, '36501 days')])
+    ({'duration_years': 101}, '101 years'), ({'duration_days': 36_526}, '36526 days')])
 def test_a_step_longer_than_a_century_is_refused(duration, said):
-    product = deposit([{'rate': 0.05, **duration}])
+    product = deposit([{'rate': 0.05, 'duration_years': 1}, {'rate': 0.05, **duration}])
     with pytest.raises(ValueError, match=re.escape(
-            f"deposit product 'savings': step 1 of its rate_schedule lasts {said}, and a step can't last more than "
-            f"100 years (36,500 days). Check its duration (issue #721).")):
+            f"deposit product 'savings': step 2 of its rate_schedule lasts {said}, and a step can't last more than "
+            f"100 years (36,525 days). Check its duration, or leave it out if the last step has no end (issue #721).")):
         input_contract.to_internal_config(document(product))
 
 
-@pytest.mark.parametrize('duration', [{'duration_years': 100}, {'duration_days': 36_500}])
+@pytest.mark.parametrize('duration', [{'duration_years': 100}, {'duration_days': 36_525}])
 def test_a_step_of_a_century_is_accepted(duration):
     product = deposit([{'rate': 0.05, **duration}])
     assert input_contract.to_internal_config(document(product))['deposit_products'] == [product]

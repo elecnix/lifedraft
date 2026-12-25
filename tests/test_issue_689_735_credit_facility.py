@@ -17,7 +17,7 @@ charging its cost (interest on a fully-drawn balance) while denying its
 benefit (standby liquidity in a #679 shortfall, which can only ever find
 room there if the room was never spent).
 
-Together: the #679 liquidation waterfall's second rung (emergency reserve ->
+Together: the #679 liquidation waterfall's credit rung (emergency reserve -> deposit ->
 revolving credit facility -> non-registered -> TFSA -> registered) was
 permanently empty -- partly because the facility couldn't be declared,
 partly because any facility that WAS declared was already spent.

@@ -792,7 +792,7 @@ class TestReserveTargetIsSweepable(unittest.TestCase):
 
 # ============================================================================
 # 5. Issue #689: a revolving credit facility is UNREPRESENTABLE in the
-# contract, so the waterfall's second step is structurally empty -- and the
+# contract, so the waterfall's credit step is structurally empty -- and the
 # report must SAY SO rather than quietly reporting a pessimistic number as
 # if it were the truth.
 # ============================================================================

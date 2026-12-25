@@ -505,7 +505,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     proves nothing. The budget term is absent, never coerced from a missing input
     (DP#32), and an absent budget never reads as a solvent household.
 
-    **Issue #689 closed the representability gap** (the waterfall's second
+    **Issue #689 closed the representability gap** (the waterfall's credit
     step used to be structurally $0: ``personal_loan`` forbade a ``limit``
     and required an ``amortization``; ``heloc`` required collateral -- a
     revolving, unsecured, interest-only credit facility could not be written
