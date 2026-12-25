@@ -49,7 +49,7 @@ from simulation_config import SimulationConfig
 from year_result import YearResult
 from objective import MAX_NET_BENEFIT, ObjectiveFunction
 from optimize import evaluate_strategy_with_simulation, resolve_objective
-from ranking import RankedRow, Ranking, rank_results
+from ranking import RankedRow, Ranking, rank_results, ranked_by
 from countries.canada.resp_rules import RESPCalculator
 from tax_calculator import marginal_rate
 
@@ -185,8 +185,9 @@ def _format_score(score: float) -> str:
 
 def _print_ranking_basis(ranking: Ranking) -> None:
     """Name the objective behind the order when it is not net benefit."""
-    if not _ranked_by_net_benefit(ranking):
-        print(f"  Ranked by {ranking.objective.name}: a higher score is better.")
+    sentence = ranked_by(ranking.objective.name)
+    if sentence is not None:
+        print(f"  {sentence}")
 
 
 def _solvency_verdict(result: Dict) -> str:

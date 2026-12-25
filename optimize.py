@@ -92,6 +92,7 @@ from decumulation import (
     summarize_drawdown_shortfall, worst_drawdown_shortfall, ranking_key,
 )
 import model_fidelity
+from ranking import ranked_by
 from datetime import date as _date
 
 import os
@@ -893,7 +894,8 @@ def _print_estate_ranking(results_sorted: List[Dict], results: List[Dict]) -> No
     ranks, it doesn't choose; the two objectives answer different questions
     and the user picks which one matters to them). As in that table, a plan that
     runs short or leaves bills unpaid comes after the others, whatever it leaves
-    (#822).
+    (#822). ``results_sorted`` is that table's order, and its rows name the
+    household's objective.
 
     ``net_benefit`` prices the registered balances and the SM sleeve through
     the estate path (#290/#1034), so the registered rollover elections move
@@ -932,7 +934,9 @@ def _print_estate_ranking(results_sorted: List[Dict], results: List[Dict]) -> No
                           and top_net.get('deduct_later') == top_estate.get('deduct_later'))
         if not same_strategy:
             print(f"\n  ⚠️  THE TWO OBJECTIVES DISAGREE on the top strategy:")
-            print(f"      net_benefit ranks first:          {top_net.get('strategy', '?')}"
+            name = top_net['objective_name']
+            ranked_on = 'net_benefit' if name == MAX_NET_BENEFIT.name else name
+            print(f"      {ranked_on + ' ranks first:':<33} {top_net.get('strategy', '?')}"
                   f"{' 📋' if top_net.get('deduct_later') else ''}")
             print(f"      max_after_tax_estate ranks first: {top_estate.get('strategy', '?')}"
                   f"{' 📋' if top_estate.get('deduct_later') else ''}")
@@ -3395,6 +3399,9 @@ def main():
         key=lambda r: ranking_key(r, r.get('objective_score', r.get('net_benefit', 0))),
         reverse=True)
     _print_headline_basis(cfg, ltv_max)
+    basis = ranked_by(objective.name)
+    if basis is not None:
+        print(f"  {basis}")
     if n_income_scenarios > 1:
         print(f"  ({n_income_scenarios} income scenarios from decisions.income[] — see "
               f"RECOMMENDATION BY INCOME SCENARIO below)")
@@ -3483,7 +3490,7 @@ def main():
 
     # ── Export ── (DP#15: output files go to ~/.cache, not repo root)
     if args.export_csv:
-        _export_ranked_csv(results, ltv_results)
+        _export_ranked_csv(results_sorted, ltv_results)
 
     # Pluggable output formats work without pandas (DP#8): HTML/JSON/TXT
     # and the year-by-year long-format CSV (issue #248).
@@ -3493,8 +3500,10 @@ def main():
     print()
 
 
-def _export_ranked_csv(results: List[Dict], ltv_results: Optional[List[Dict]]) -> None:
+def _export_ranked_csv(ranked: List[Dict], ltv_results: Optional[List[Dict]]) -> None:
     """Write the flat ranked-summary CSV(s) requested via ``--export-csv``.
+
+    ``strategy_results.csv`` keeps the order of ``ranked``, which is the screen's (#822).
 
     Issue #367: pandas is an optional runtime dependency (see pyproject.toml)
     used *only* here — the ranked-strategies table and every other output
@@ -3516,7 +3525,7 @@ def _export_ranked_csv(results: List[Dict], ltv_results: Optional[List[Dict]]) -
 
     from output_paths import output_path
 
-    df = pd.DataFrame(results).sort_values('net_benefit', ascending=False)
+    df = pd.DataFrame(ranked)
     csv_path = output_path("strategy_results.csv")
     # Drop the nested per-year series column from the flat summary CSV;
     # it is exported separately as a tidy long-format file (issue #248).

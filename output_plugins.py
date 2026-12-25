@@ -30,6 +30,8 @@ from html import escape
 from typing import Dict, List, Optional, Any, Tuple
 
 import model_fidelity
+from decumulation import ranking_key
+from ranking import ranked_by
 from report_fields import Fields
 
 
@@ -276,6 +278,8 @@ def _draw_fraction(result: Fields) -> float:
 
 
 def _sort_results(results: List[Dict], *, report: str = 'report') -> List[Dict]:
+    """The plans best first, in the order of the screen: by ``ranking_key`` and the
+    score of the household's own objective (#822)."""
     # Issue #707: a trajectory that exhausted its assets before the horizon
     # sorts below one that did not -- a bankrupt plan is not comparable on
     # terminal net worth and must not be crowned the winner. The score
@@ -283,12 +287,12 @@ def _sort_results(results: List[Dict], *, report: str = 'report') -> List[Dict]:
     # Issue #483: the score is a DISPLAYED number, so a row that never carried
     # ``net_benefit`` now stops the report instead of ranking as $0 -- a
     # fabricated zero used to place such a row last and print it as a real
-    # result.
-    from decumulation import ranking_key
+    # result. Issue #822: neither does net benefit stand in for a missing score.
     scored = []
     for i, row in enumerate(results):
         fields = Fields(row, report=report, where=f'results[{i}]')
-        scored.append((ranking_key(row, fields.num('net_benefit')), i, row))
+        fields.num('net_benefit')
+        scored.append((ranking_key(row, fields.num('objective_score')), i, row))
     # Stable, like the pre-#483 ``sorted(..., reverse=True)``: equal scores keep
     # their input order (``(score, -i)`` descending == ``i`` ascending).
     scored.sort(key=lambda t: (t[0], -t[1]), reverse=True)
@@ -975,6 +979,13 @@ def _objective_name(results: List[Dict], *,
     return row.text('objective_name') if row.has('objective_name') else None
 
 
+def _ranking_basis(results: List[Dict], *, report: str) -> Optional[str]:
+    """The line beside the ranked table that names its objective. None under net
+    benefit, or when the rows don't name one."""
+    name = _objective_name(results, report=report)
+    return None if name is None else ranked_by(name)
+
+
 def _model_fidelity_text_lines(cfg: Dict, objective_name: Optional[str] = None) -> List[str]:
     """Shared TXT/HTML-plaintext rendering of the model-fidelity section
     (issue #585 / DP#32): units disclosure + any active approximations."""
@@ -1119,6 +1130,9 @@ class TextReport(OutputReport):
         # Top results
         title, top_plans = _top_plans(results)
         lines.append(f"\n  📈 {title[0]}{title[1:].lower()}:")
+        basis = _ranking_basis(results, report=report)
+        if basis is not None:
+            lines.append(f"  {basis}")
         several_jobs = any(job is not None for _, _, job in top_plans)
         job_header = f"{'Job choice':<28} " if several_jobs else ""
         hdr = f"  {'#':<3} {job_header}{'Scenario':<45} {'Loan-to-Value':>14} {'Net Benefit':>13} {'Liquid NW':>12} {'Assets':>11} {'Debt':>11}"
@@ -1366,7 +1380,9 @@ class HtmlReport(OutputReport):
         title, top_plans = _top_plans(results)
         job_header = ('<th>Job choice</th>'
                       if any(job is not None for _, _, job in top_plans) else '')
-        
+        basis = _ranking_basis(results, report=report)
+        basis_line = '' if basis is None else f'\n    <p>{html_text(basis)}</p>'
+
         return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1489,7 +1505,7 @@ class HtmlReport(OutputReport):
   {self._render_execution_plan(results[0] if results else {}, report=report)}
 
   <div class="card">
-    <h2>📈 {title}</h2>
+    <h2>📈 {title}</h2>{basis_line}
     <table>
       <thead>
         <tr><th>#</th>{job_header}<th>Scenario</th><th>Loan-to-Value</th><th>Net Benefit</th><th>Liquid NW</th><th>Assets</th><th>Debt</th><th>Decumulation</th></tr>
@@ -2522,6 +2538,9 @@ class MarkdownReport(OutputReport):
         title, top_plans = _top_plans(results)
         parts.append(f"## {title}")
         parts.append("")
+        basis = _ranking_basis(results, report=report)
+        if basis is not None:
+            parts.extend([md_text(basis), ""])
         job_header = (["Job choice"]
                       if any(job is not None for _, _, job in top_plans) else [])
         scenario_rows = []
@@ -3842,22 +3861,14 @@ def _objective_name_for_results(results: List[Dict]) -> Optional[str]:
     """The objective the ranked results were scored on, for the model_fidelity
     caveat's objective-sensitive predicates (issue #585).
 
-    Issue #232 slice 3: moved here from optimize.py with the console reports.
-    Deliberately NOT the module's ``_objective_name`` above -- that one names
-    the objective off the top row of ``_sort_results`` (which drops exhausted
-    trajectories, #707), while this names it off the max-net-benefit row. The
-    two agree whenever every row carries the run's one ``objective_name`` and
-    nothing was exhausted; unifying them would change which row names the
-    objective for an exhausted run -- a behaviour change, not a relocation.
+    Every row of a run carries the run's one ``objective_name``, so the first one
+    names it.
     """
     if not results:
         return None
-    best = max(results, key=lambda r: Fields(
-        r, report='console report',
-        where=f"result {r.get('label')}").num('net_benefit'))
     # Explicit: `.get()` already returns None when absent; no `or None`
     # (DP#32 -- a present falsy objective name would be clobbered by `or`).
-    return best.get('objective_name')
+    return results[0].get('objective_name')
 
 
 def _print_solvency_report(winners: List[Dict]) -> None:

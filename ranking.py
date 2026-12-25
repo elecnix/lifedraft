@@ -10,10 +10,10 @@ it runs no simulation and formats no output.
 import math
 from dataclasses import dataclass
 from numbers import Real
-from typing import Dict, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 from decumulation import UnrankableRowError, ranking_key
-from objective import ObjectiveFunction
+from objective import MAX_NET_BENEFIT, ObjectiveFunction
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,14 @@ class Ranking:
     """Scenarios best first, with the objective that ordered them."""
     objective: ObjectiveFunction
     rows: Tuple[RankedRow, ...]
+
+
+def ranked_by(objective_name: str) -> Optional[str]:
+    """The sentence that names what ordered a table of plans, or None for net
+    benefit, which has its own column there."""
+    if objective_name == MAX_NET_BENEFIT.name:
+        return None
+    return f"Ranked by {objective_name}: a higher score is better."
 
 
 def rank_results(results: Sequence[Dict], objective: ObjectiveFunction) -> Ranking:
