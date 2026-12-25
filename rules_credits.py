@@ -169,12 +169,11 @@ def apply_credits(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """Issue #525: apply the credits each taxed member declared, using the
     engine's own credit rules.
 
-    Runs immediately after ``tuition_credit`` and immediately before
-    ``solvency`` (its sole consumer): it depends only on the prologue-passed
-    per-adult taxable income and pre-credit tax, the member data and the tax
-    provider -- nothing any account rule writes -- and ``apply_solvency`` reads
-    the reduction it writes to ``ws`` so the cash-flow identity counts the
-    POST-credit after-tax income.
+    Runs immediately after ``tuition_credit``: it depends only on the
+    prologue-passed per-adult taxable income and pre-credit tax, the member data
+    and the tax provider -- nothing any account rule writes. ``retirement_income``
+    counts the reduction before anything is withdrawn (#715), and
+    ``apply_solvency`` counts it in the year's cash.
 
     A household that declares no ``credits`` block (the golden fixture and
     every pre-#525 document) is a strict no-op: every member's entry is ``{}``,

@@ -792,7 +792,7 @@ class YearWorkingState:
     interest_in_pension_base: float = 0.0
     #: The OAS that sales took back and paid for out of their proceeds (#787).
     oas_paid_by_sales: float = 0.0
-    #: What pensions and pay leave once the year's spending is paid.
+    #: What pensions, pay, rent and credits leave once the year's spending is paid.
     pension_left_over: float = 0.0
     any_retired: bool = False
     retirement_spending_target: float = 0.0

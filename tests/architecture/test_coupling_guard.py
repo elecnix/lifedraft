@@ -205,8 +205,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  34: #787 made retirement_drawdown correct forced_rrif_after_tax, which
     #      retirement_income worked out before the year's first sales.
     #  33: #508 removed forced_rrif_after_tax.
-    assert multi_module_writers == 33, (
-        f"expected 33 multi-module-writer fields, got {multi_module_writers}"
+    #  34: #715 made retirement_drawdown and rrif_minimum write pension_left_over too, when
+    #      loan interest lowers the tax on rent.
+    assert multi_module_writers == 34, (
+        f"expected 34 multi-module-writer fields, got {multi_module_writers}"
     )
 
 
@@ -281,8 +283,9 @@ def test_seam_inventory(inventory: _Inventory):
     #  67: #508 swaps rrif_minimum and retirement_drawdown. The minimum now gives the drawdown
     #      its target, and solvency what it paid. It also deducts the interest, so
     #      sm_interest -> retirement_drawdown becomes sm_interest -> rrif_minimum.
-    assert len(seam_pairs) == 67, (
-        f"expected 67 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    # 69: #715 runs tuition_credit and credits before retirement_income, which reads both.
+    assert len(seam_pairs) == 69, (
+        f"expected 69 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

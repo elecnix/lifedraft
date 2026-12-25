@@ -1,9 +1,9 @@
 """The ``tuition_credit`` rule: ITA s.118.5 / s.118.61 / s.118.8, and Quebec's.
 
 Own-credit application with carry-forward (#784) plus inter-member and child
-transfers (#785, capped at the credit on $5,000 of tuition). Runs immediately
-before ``solvency`` -- its sole consumer, which counts the POST-credit
-after-tax income as ``available`` in the cash-flow identity.
+transfers (#785, capped at the credit on $5,000 of tuition). Runs first in the
+year: ``credits`` reads the tax that it leaves, ``retirement_income`` counts it before
+anything is withdrawn (#715), and ``solvency`` counts it as ``available``.
 
 One module per government program (DP#10).
 

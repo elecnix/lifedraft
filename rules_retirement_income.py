@@ -115,9 +115,6 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if not any_retired:
         return False
 
-    primary_income = ctx.primary_income_pre
-    spouse_income = ctx.spouse_income_pre
-
     # Year-versioned OAS figures, with explicit input.retirement overrides.
     # Issue #592: `0` is a value ("this household gets no OAS"), not an
     # absent key -- `or` treats it as falsy and silently reinstates the
@@ -159,10 +156,6 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # correct here. Read once and threaded to apply_retirement_drawdown via
     # ws.liquidate_to_target; absent => the configured order runs unchanged.
     liquidate_to_target = bool(ret.get('liquidate_to_target', False))
-
-    # Stop employment income for retired members (no salary, no growth).
-    new_primary = 0.0 if p_retired else primary_income
-    new_spouse = 0.0 if s_retired else spouse_income
 
     # Issue #363 PR 4: keep the PER-MEMBER government income, not just the
     # household sums. A retired member's cpp/oas/pension seeds THAT spouse's own
@@ -263,18 +256,18 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     target_net = retirement_spending_target(
         pre_net, net_replacement_rate, spending_target)
     eff_retirement_spending_target = target_net
-    # Net income already covered by government benefits + any remaining
-    # employment pay (CPP/OAS/pension are received net of further tax here;
-    # remaining employment income is netted by its own marginal tax).
+    # Net income already covered by government benefits + pay, rent and credits
+    # after tax (CPP/OAS/pension are received net of further tax here).
     # Issue #1020: GIS is non-taxable cash, so it covers spending
     # dollar-for-dollar and reduces the discretionary drawdown shortfall --
     # the whole point of the preservation maneuver (GIS replaces registered
     # drawdown that would have been taxed + clawed back GIS).
     covered_net = cpp + oas + pension + gis
-    covered_net += (new_primary + new_spouse) - (
-        tax_on_income(new_primary, year_brackets)
-        + tax_on_income(new_spouse, year_brackets)
-    )
+    # Issue #715: pay, rent and credits are the amount that the yearly cash check counts.
+    # It is negative when a rental or a loan between spouses costs more than it brings in.
+    covered_net += (ctx.after_tax_income
+                    + ws.tuition_credit_applied_primary + ws.tuition_credit_applied_spouse
+                    + ws.credits_applied_primary + ws.credits_applied_spouse)
     net_shortfall = max(0.0, target_net - covered_net)
     # DEPRECATED flat rate (#579). No sale is priced with it any more (#787).
     draw_rate = marginal_rate(cpp + pension + net_shortfall, year_brackets)
@@ -403,7 +396,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.drawdown_bracket_fill_base_spouse = bracket_fill_base_spouse
     ws.employer_pension_by_owner = {'primary': ri_p.pension, 'spouse': ri_s.pension}
 
-    # What is left to find once pensions and pay are counted. ``rrif_minimum`` pays what it can
+    # What is left to find once pensions, pay, rent and credits are counted. ``rrif_minimum`` pays what it can
     # of it, then ``retirement_drawdown`` withdraws the rest (#508).
     ws.drawdown_net_target = max(0.0, target_net - covered_net)
     ws.pension_left_over = max(0.0, covered_net - target_net)

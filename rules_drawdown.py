@@ -65,11 +65,10 @@ def _deduct_the_interest(ws: YearWorkingState, ctx: RuleContext) -> None:
     # Known limits, NOT fixed here: (a) the PRELIMINARY OAS clawback
     # ``member_retirement_income`` books in ``retirement_income`` (BEFORE
     # ``sm_interest`` in RULE_ORDER) on the un-reduced CPP+pension base, so it
-    # does not see this deduction; (b) ``drawdown_net_target`` was sized in
-    # ``retirement_income`` against the un-reduced base, so only the
-    # tax it saves on a forced minimum lowers the shortfall (#508); (c) the QC-CAPPED slice (``qc_deductible``) and its
+    # does not see this deduction, so ``drawdown_net_target`` doesn't either;
+    # (b) the QC-CAPPED slice (``qc_deductible``) and its
     # carry-forward are still worth $0 once the primary retires -- the
-    # provincial cap's release is #1035, out of scope here; (d) the leveraged
+    # provincial cap's release is #1035, out of scope here; (c) the leveraged
     # portfolio's DISTRIBUTED income still never ENTERS the base (the deferred
     # income-flowing half).
     if ctx.primary_retired and (
@@ -168,6 +167,13 @@ def _deduct_the_interest(ws: YearWorkingState, ctx: RuleContext) -> None:
                 ws.federal_non_capital_loss_nondrawdown_tax_saving = (
                     deduction_value(_prior_slice_income, _prior_remainder,
                                     federal))
+        # Issue #715: the yearly cash check counts both savings, so they pay for spending
+        # before anything is withdrawn, like the rent that they come from.
+        saved = (ws.sm_interest_nondrawdown_tax_saving
+                 + ws.federal_non_capital_loss_nondrawdown_tax_saving)
+        used = min(saved, ws.drawdown_net_target)
+        ws.drawdown_net_target -= used
+        ws.pension_left_over += saved - used
 
 
 @rule('retirement_drawdown')

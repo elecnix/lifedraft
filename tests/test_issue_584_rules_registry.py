@@ -135,8 +135,12 @@ EXPECTED_RULE_NAMES = frozenset({
 #      because it is paid out of the non-reg and SM balances, which must be
 #      final before it draws on them.
 EXPECTED_RULE_ORDER = (
-    # epic #795 bite 1: the retirement transition runs FIRST -- it depends
-    # only on member data + pre-retirement income + year-brackets (not on
+    # Issue #715: the credits run first, because what they add to the year's cash lowers
+    # what a retired household withdraws. They read nothing that a later rule computes.
+    'tuition_credit',
+    'credits',
+    # epic #795 bite 1: the retirement transition runs next -- it depends
+    # only on member data, pay, rent, credits and year-brackets (not on
     # any account balance), and retirement_drawdown / rrif_minimum / solvency
     # read its outputs off YearWorkingState later in the order.
     'retirement_income',
@@ -218,19 +222,6 @@ EXPECTED_RULE_ORDER = (
     # income; proceeds inject post-growth) and before 'solvency' (the
     # invested non-reg is on the balance sheet the waterfall reads).
     'property_disposition',
-    # epic #795 bite 3: the tuition tax credit runs immediately before
-    # 'solvency' (its sole consumer) -- it writes the per-member tax
-    # reduction to YearWorkingState, which apply_solvency adds to
-    # `available` so the cash-flow identity counts the POST-credit
-    # after-tax income. Was inline in the fold's prologue (two spellings).
-    'tuition_credit',
-    # issue #525: the credits a real return carries (medical expenses,
-    # donations, the Quebec solidarity credit), priced by the engine's own
-    # credit rules. Sits after 'tuition_credit' (both reduce the same
-    # per-member tax_before; the non-refundable floor is taken against what
-    # tuition left) and before 'solvency' (its sole consumer). A strict no-op
-    # for a household that declares no credits block (the golden path).
-    'credits',
     'solvency',
     # issue #141: ITA s.53(1)(c) superficial-loss anti-avoidance. Runs AFTER
     # 'solvency' (whose forced-liquidation waterfall is one of the two

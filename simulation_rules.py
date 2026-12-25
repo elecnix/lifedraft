@@ -169,13 +169,21 @@ import rules_tuition_credit   # noqa: F401
 # this year's cash flow, and it may itself further reduce the very balances
 # those rules just produced to fund a shortfall.
 RULE_ORDER: tuple = (
+    # The credits come first, because what they add to the year's cash lowers what a
+    # retired household withdraws (#715). They read the declarations, the tax on pay and
+    # rent, and last year's unused tuition, never anything that a later rule of the year
+    # computes; tests/test_issue_715_withdrawal.py fails if that changes.
+    # 'tuition_credit' (epic #795 bite 3) goes before 'credits' (#525): both reduce the
+    # same tax, and the second is limited to what the first left.
+    'tuition_credit',
+    'credits',
     # epic #795 bite 1 (DP#26): the retirement transition (CPP/OAS/pension
     # onset, employment-income stop, drawdown-net-target sizing) used to be
     # computed inline in the fold's prologue (two spellings: simulate_year
     # and _run_monthly). It is now a registered rule that writes its outputs
     # to YearWorkingState; retirement_drawdown / rrif_minimum / solvency
-    # read them off `ws`. Runs FIRST: it depends only on member data +
-    # pre-retirement income + year-brackets (not on any account balance),
+    # read them off `ws`. It depends only on member data, pay, rent, the two
+    # credit rules above and year-brackets (not on any account balance),
     # and every consumer runs later in the order.
     'retirement_income',
     'contributions',
@@ -310,30 +318,6 @@ RULE_ORDER: tuple = (
     # Absence-safe (DP#32): a household with no sale (the golden fixture) ->
     # strict no-op -> the golden invariant is unchanged by construction.
     'property_disposition',
-    # epic #795 bite 3 (DP#26): the federal (+ QC provincial) tuition tax
-    # credit -- own-credit application with carry-forward (#784) + inter-
-    # member / child transfers (#785) -- used to be computed inline in the
-    # fold's prologue (two spellings: simulate_year and _run_monthly). It is
-    # now a registered rule that writes the per-member tax reduction to
-    # YearWorkingState; apply_solvency (next) reads it so the cash-flow
-    # identity counts the POST-credit after-tax income as `available`, and
-    # the epilogue / build_year_result surface the new carry-forwards. Runs
-    # immediately before 'solvency' (its sole consumer) and after every
-    # account-growth / drawdown rule: it depends only on the prologue-passed
-    # pre-credit tax + the opening carry-forwards + member/child data, not on
-    # any account balance a rule writes, so its position is free above
-    # 'solvency'; it is placed here to sit beside the rule that reads it.
-    'tuition_credit',
-    # Issue #525: the credits a real return carries (medical expenses,
-    # donations, the Quebec solidarity credit), priced by the engine's own
-    # credit rules. Runs immediately after 'tuition_credit' -- both reduce the
-    # same per-member ``tax_before``, and the non-refundable floor here is
-    # taken against what tuition left -- and immediately before 'solvency',
-    # its sole consumer, which adds the reduction to `available` so the
-    # cash-flow identity counts the POST-credit after-tax income. A strict
-    # no-op for a household that declares no credits block (the golden path,
-    # DP#32).
-    'credits',
     'solvency',
     # Issue #141: ITA s.53(1)(c) superficial-loss anti-avoidance. Runs AFTER
     # 'solvency' (whose forced-liquidation waterfall is one of the two
