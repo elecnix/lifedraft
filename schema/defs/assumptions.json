@@ -24,7 +24,7 @@
         "mean": { "$ref": "#/$defs/rate" },
         "sigma": { "type": "number", "minimum": 0 },
         "seed": { "type": "integer" },
-        "n_years": { "type": "integer", "minimum": 1, "description": "How many yearly returns to draw. A number below the plan's length is refused (issue #866)." },
+        "n_years": { "type": "integer", "minimum": 1, "description": "How many yearly returns to draw. A number below the plan's length is refused. A mean_reverting model may leave it out, and then gets one return per year of the plan (issue #866)." },
         "long_term_mean": { "$ref": "#/$defs/rate" },
         "reversion_speed": { "type": "number", "minimum": 0, "maximum": 1 },
         "volatility": { "type": "number", "minimum": 0 },

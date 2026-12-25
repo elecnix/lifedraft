@@ -273,7 +273,7 @@ STOCHASTIC = {"type": "stochastic", "mean": 0.05, "sigma": 0.1, "seed": 7, "n_ye
     # The declared mean, not the model's random draw for the first year.
     (STOCHASTIC, 0.05),
     ({"type": "mean_reverting", "long_term_mean": 0.05, "reversion_speed": 0.3,
-      "volatility": 0.02, "initial": 0.09, "seed": 7}, 0.05),
+      "volatility": 0.02, "initial": 0.09, "seed": 7, "n_years": 40}, 0.05),
     # The mean of the declared path over the 12 projected years.
     ({"type": "variable", "rates": [0.02] * 6, "fallback": 0.06}, 0.04),
     ({"type": "stressed", "baseline_rate": 0.0, "crash_year": 2,

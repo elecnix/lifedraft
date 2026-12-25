@@ -81,7 +81,7 @@ from contract_accounts import _map_account_overrides, _map_non_reg_cash, map_acc
 from contract_assumptions import (
     apply_rate_path_reconciliation, apply_spending_reconciliation,
     map_assumptions, map_emergency_reserve, map_household_budget,
-    map_retirement, refuse_years_outside_the_plan,
+    map_retirement, map_return_model,
 )
 from contract_decisions import (
     map_borrow_to_invest, map_contribution_strategies, map_declared_objective,
@@ -171,8 +171,8 @@ def to_internal_config(doc: Dict) -> Dict:
     else:
         projection_years = 100
 
-    refuse_years_outside_the_plan(doc["assumptions"]["return_model"], start_year,
-                                  projection_years)
+    return_model = map_return_model(doc["assumptions"]["return_model"], start_year,
+                                    projection_years)
 
     principal = _find_property(doc, "principal")
     mortgage, heloc, credit_facility = resolve_liability_facilities(doc, principal)
@@ -329,8 +329,7 @@ def to_internal_config(doc: Dict) -> Dict:
         legacy["portfolio"] = portfolio_cfg
     if retirement_out:
         legacy["retirement"] = retirement_out
-    if "return_model" in assumptions:
-        legacy["return_model"] = assumptions["return_model"]
+    legacy["return_model"] = return_model
     if lira_cfg:
         legacy["lira"] = lira_cfg
     if lsif_cfg:

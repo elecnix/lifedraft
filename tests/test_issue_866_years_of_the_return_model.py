@@ -13,6 +13,10 @@ import pytest
 import input_contract
 import sweep
 from contract_errors import ContractAdaptationError
+from countries.canada.adapter import CanadaAdapter
+from return_model import ReturnModel
+from simulation import FamilySimulation
+from simulation_config import SimulationConfig
 
 EXAMPLE = (Path(__file__).resolve().parent.parent
            / "examples" / "lifedraft" / "single-run-two-adult" / "input.json")
@@ -24,15 +28,16 @@ REVERTING = {"type": "mean_reverting", "long_term_mean": 0.05,
              "seed": 7, "n_years": 50}
 
 
-def household(return_model: dict) -> dict:
+def household(return_model: dict, until_age: int = 95) -> dict:
     doc = json.loads(EXAMPLE.read_text())
     doc["assumptions"]["return_model"] = return_model
+    doc["decisions"]["horizon"]["until_age"] = until_age
     return doc
 
 
-def load(return_model: dict, tmp_path: Path) -> dict:
+def load(return_model: dict, tmp_path: Path, until_age: int = 95) -> dict:
     path = tmp_path / "household.json"
-    path.write_text(json.dumps(household(return_model)))
+    path.write_text(json.dumps(household(return_model, until_age)))
     return input_contract.load_and_map(str(path))
 
 
@@ -93,3 +98,54 @@ def test_a_sweep_of_the_plans_length_checks_the_return_model(
     with pytest.raises(ContractAdaptationError, match=message):
         sweep.run_axis_sweep(household(return_model),
                              "decisions.horizon.until_age", [until_age])
+
+
+# ── A mean-reverting model may leave out its number of returns ────────────
+
+LEFT_OUT = {key: value for key, value in REVERTING.items() if key != "n_years"}
+
+
+def simulate(return_model: dict, tmp_path: Path, until_age: int):
+    config = SimulationConfig.from_dict(load(return_model, tmp_path, until_age))
+    simulation = FamilySimulation(config, adapter=CanadaAdapter(config))
+    return simulation, simulation.run()
+
+
+def test_a_long_plan_draws_a_return_for_each_of_its_years(tmp_path):
+    simulation, years = simulate(LEFT_OUT, tmp_path, until_age=105)
+    assert len(years) == 60
+    last_ten = [simulation.return_model.return_for_year(y) for y in range(50, 60)]
+    assert LEFT_OUT["long_term_mean"] not in last_ten
+    assert len(set(last_ten)) == 10
+
+
+@pytest.mark.parametrize("until_age, length", [(95, 50), (75, 30)])
+def test_a_plan_of_fifty_years_or_less_keeps_its_result(until_age, length, tmp_path):
+    """The engine drew 50 returns before. The first ones don't depend on how
+    many are drawn."""
+    _, left_out = simulate(LEFT_OUT, tmp_path, until_age)
+    _, fifty = simulate({**LEFT_OUT, "n_years": 50}, tmp_path, until_age)
+    assert len(left_out) == length
+    assert [y.total_assets for y in left_out] == [y.total_assets for y in fifty]
+
+
+def test_a_sweep_that_lengthens_the_plan_draws_more_returns(monkeypatch):
+    drawn = []
+
+    def record(internal, **_):
+        drawn.append(internal["return_model"]["n_years"])
+        raise StopIteration
+
+    monkeypatch.setattr(sweep, "_anchor_identity", lambda doc, objective: None)
+    monkeypatch.setattr(sweep, "run_optimization", record)
+    doc = household(LEFT_OUT)
+    for until_age in (95, 105):
+        with pytest.raises(StopIteration):
+            sweep.run_axis_sweep(doc, "decisions.horizon.until_age", [until_age])
+    assert drawn == [50, 60]
+    assert "n_years" not in doc["assumptions"]["return_model"]
+
+
+def test_the_engine_has_no_number_of_its_own():
+    with pytest.raises(ValueError, match="does not declare n_years$"):
+        ReturnModel.from_dict(LEFT_OUT)

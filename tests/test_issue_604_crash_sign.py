@@ -39,7 +39,7 @@ def _stressed(**declared) -> dict:
 
 MEAN_REVERTING = {"type": "mean_reverting", "long_term_mean": 0.03,
                   "reversion_speed": 0.3, "volatility": 0.0, "initial": 0.03,
-                  "seed": 7}
+                  "seed": 7, "n_years": 50}
 
 
 def test_a_declared_crash_is_a_loss(tmp_path):
@@ -103,7 +103,8 @@ COMPLETE = {
     "variable": {"rates": [0.02], "fallback": 0.04},
     "stochastic": {"mean": 0.05, "sigma": 0.1, "seed": 7, "n_years": 10},
     "mean_reverting": {"long_term_mean": 0.03, "reversion_speed": 0.3,
-                       "volatility": 0.02, "initial": 0.03, "seed": 7},
+                       "volatility": 0.02, "initial": 0.03, "seed": 7,
+                       "n_years": 10},
     "stressed": {"baseline_rate": 0.06, "crash_year": 2, "crash_pct": 0.4,
                  "recovery_years": 3},
 }
@@ -141,7 +142,7 @@ def test_a_helper_fills_no_missing_value(kind, key):
 @pytest.mark.parametrize("kind", COMPLETE)
 def test_zero_is_a_declared_value(kind):
     zeros = {k: ([] if k == "rates" else 0) for k in COMPLETE[kind]}
-    if kind == "stochastic":
+    if "n_years" in zeros:
         zeros["n_years"] = 1
     model = ReturnModel(type=kind, **_fields(kind, zeros))
     assert model.return_for_year(0) == 0
@@ -233,8 +234,3 @@ def test_monte_carlo_optimizer_samples_a_fixed_model_as_before(monkeypatch):
             deduct_later_options=[False])
 
     assert drawn == [(0.07, 0.15)] * 2
-
-
-def test_a_mean_reverting_model_runs_fifty_years_unless_said():
-    assert ReturnModel(type="mean_reverting",
-                       **COMPLETE["mean_reverting"]).n_years == 50

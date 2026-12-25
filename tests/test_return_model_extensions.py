@@ -123,6 +123,7 @@ class TestFromDict:
             'volatility': 0.03,
             'initial': 0.07,
             'seed': 42,
+            'n_years': 50,
         })
         assert isinstance(model, ReturnModel)
         assert model.type == 'mean_reverting'

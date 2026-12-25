@@ -100,9 +100,9 @@ class TestMeanRevertingReturn(unittest.TestCase):
     def test_reproducible_with_same_seed(self):
         """DP#23: same seed → same sequence."""
         m1 = MeanRevertingReturn(long_term_mean=0.07, reversion_speed=0.3,
-                                volatility=0.02, initial=0.07, seed=42)
+                                volatility=0.02, initial=0.07, seed=42, n_years=50)
         m2 = MeanRevertingReturn(long_term_mean=0.07, reversion_speed=0.3,
-                                volatility=0.02, initial=0.07, seed=42)
+                                volatility=0.02, initial=0.07, seed=42, n_years=50)
         for y in range(20):
             self.assertAlmostEqual(m1.return_for_year(y), m2.return_for_year(y))
 
@@ -142,7 +142,7 @@ class TestFromDict(unittest.TestCase):
         m = ReturnModel.from_dict({
             'type': 'mean_reverting', 'long_term_mean': 0.06,
             'reversion_speed': 0.3, 'volatility': 0.02, 'initial': 0.06,
-            'seed': 50})
+            'seed': 50, 'n_years': 50})
         self.assertEqual(m.type, 'mean_reverting')
 
     def test_unknown_type_raises(self):

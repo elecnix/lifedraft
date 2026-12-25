@@ -156,11 +156,13 @@ def map_assumptions(doc: Dict, start_year: int) -> tuple:
     return assumptions_cfg, resp_account_settings
 
 
-def refuse_years_outside_the_plan(return_model: Dict, start_year: int,
-                                  years: int) -> None:
-    """Refuse a crash after the end of the plan, or fewer random returns than
-    the plan has years (issue #866). The engine would earn the baseline rate or
-    the mean in those years, without a word."""
+def map_return_model(return_model: Dict, start_year: int, years: int) -> Dict:
+    """The declared return model, fitted to the plan's years (issue #866).
+
+    Refuses a crash after the end of the plan, or fewer random returns than the
+    plan has years: the engine would earn the baseline rate or the mean in those
+    years, without a word. A mean-reverting model that leaves out ``n_years``
+    draws one return for each year of the plan."""
     where = "assumptions/return_model"
     kind = return_model["type"]
     if kind == "stressed" and return_model["crash_year"] >= years:
@@ -177,6 +179,9 @@ def refuse_years_outside_the_plan(return_model: Dict, start_year: int,
         raise ContractAdaptationError(
             f"{where}/n_years: {return_model['n_years']} is shorter than the plan: "
             f"at least {years} years are needed.")
+    if kind == "mean_reverting":
+        return {"n_years": years, **return_model}
+    return return_model
 
 
 def apply_rate_path_reconciliation(assumptions_cfg: Dict[str, Any], assumptions: Dict,

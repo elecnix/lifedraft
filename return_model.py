@@ -93,10 +93,6 @@ class ReturnModel:
             raise ValueError(
                 f"return_model of type {self.type!r} does not declare "
                 f"{', '.join(missing)}")
-        # The schema leaves a mean-reverting horizon optional.
-        if self.type == "mean_reverting" and self.n_years is None:
-            self.n_years = 50
-
         if self.type == "stressed" and not 0 <= self.crash_pct < 1:
             raise ValueError(
                 "crash_pct is the size of the market fall, from 0 to 1 with 1 "
@@ -166,18 +162,17 @@ class ReturnModel:
         values = {key: data.get(key) for key in _REQUIRED_KEYS[rtype]}
         if rtype == "stressed":
             values["rate"] = values.pop("baseline_rate")
-        if rtype == "mean_reverting":
-            values["n_years"] = data.get("n_years")
         return cls(type=rtype, **values)
 
 
-# What schema/defs/assumptions.json requires of each return model type.
+# What the engine needs of each return model type. The schema requires the same,
+# except a mean-reverting ``n_years``, which the loader fills in (issue #866).
 _REQUIRED_KEYS = {
     "fixed": ("rate",),
     "variable": ("rates", "fallback"),
     "stochastic": ("mean", "sigma", "seed", "n_years"),
     "mean_reverting": ("long_term_mean", "reversion_speed", "volatility",
-                       "initial", "seed"),
+                       "initial", "seed", "n_years"),
     "stressed": ("baseline_rate", "crash_year", "crash_pct", "recovery_years"),
 }
 
@@ -279,7 +274,7 @@ def MeanRevertingReturn(long_term_mean: float = None,
                         reversion_speed: float = None,
                         volatility: float = None, initial: float = None,
                         seed: int = None, n_years: int = None) -> ReturnModel:
-    """Create a mean-reverting return model (50 years unless said)."""
+    """Create a mean-reverting return model."""
     return ReturnModel(type="mean_reverting", long_term_mean=long_term_mean,
                         reversion_speed=reversion_speed, volatility=volatility,
                         initial=initial, seed=seed, n_years=n_years,
