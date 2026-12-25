@@ -2,8 +2,8 @@
   "engine_entry": "input_contract.load_and_map -> SimulationConfig.from_dict -> FamilySimulation(config, adapter=CanadaAdapter(config)).run()",
   "mode": "simulate",
   "projection": {
-    "full_report_bytes": 398983,
-    "full_report_digest": "sha256:9d3a29e7a1550512666fb8a04df26a0745810d21651cca1d5addace5f4cd85d5",
+    "full_report_bytes": 401483,
+    "full_report_digest": "sha256:c113469abc14a40ba63a058e0c00a1c62fa0c844d67c958569a87a2840a10cd9",
     "function": "tools/examples.py::project_simulation",
     "series_columns": [
       "year",
@@ -1182,6 +1182,7 @@
     "deduction_advantage_vs_now": 0.0,
     "deployment_lag_cost": 0.0,
     "deployment_schedule_cost": 0.0,
+    "deposit_product_balance": 0.0,
     "drawdown_income": 179863.26202474895,
     "drawdown_net_delivered": 0.0,
     "drawdown_net_target": 0.0,
