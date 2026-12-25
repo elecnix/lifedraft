@@ -2533,14 +2533,14 @@ def _same_score(a: Dict, b: Dict, objective: ObjectiveFunction) -> bool:
 
 
 def _print_deduct_timing(timing: Dict, rrsp_room: float) -> None:
-    """Print what ``simulated_deduct_timing`` found. An advantage is shown only between two
-    plans that pay, because an amount from a plan that can't pay means nothing (#822)."""
+    """Print what ``simulated_deduct_timing`` found. An advantage is shown only when neither
+    plan runs short or leaves bills unpaid: the amount of such a plan means nothing (#822)."""
     title = f"\n  🎯 RRSP DEDUCTION TIMING (Room: ${rrsp_room:,.0f}) — simulated"
     if not timing['now_pays'] and not timing['later_pays']:
         print(title)
         # The ranking also tries other withdrawal orders, FHSA shares and job choices.
-        print("     No strategy tried here pays with either timing. "
-              "The ranking below can include other plans that pay.")
+        print("     With either timing, every strategy tried here runs short or leaves bills "
+              "unpaid.")
         return
 
     basis = ranked_by(timing['objective_name'])
@@ -2555,12 +2555,10 @@ def _print_deduct_timing(timing: Dict, rrsp_room: float) -> None:
         print(f"     {basis}")
     print(f"     Deduct now:   {amount(timing['deduct_now'], timing['now_pays'])}")
     print(f"     Deduct later: {amount(timing['deduct_later'], timing['later_pays'])}")
+    if not (timing['now_pays'] and timing['later_pays']):
+        return
     advantage = timing['advantage_later']
-    if not timing['now_pays']:
-        print("     With this strategy, deducting now isn't affordable.")
-    elif not timing['later_pays']:
-        print("     With this strategy, deducting later isn't affordable.")
-    elif timing['neutral']:
+    if timing['neutral']:
         print("     Deduct timing is neutral for this strategy.")
     elif advantage > 0:
         print(f"     Advantage of deduct later: {amount(advantage)}")
