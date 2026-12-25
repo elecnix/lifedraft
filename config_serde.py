@@ -94,6 +94,7 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
         appreciation_rate=prop.get('appreciation_rate'),
         mortgage_balance=prop.get('mortgage_balance', 0),
         home_debt_of_others=prop.get('home_debt_of_others', []),
+        home_share=prop.get('home_share', 1.0),
         mortgage_rate=prop.get('mortgage_rate', 0.05),
         # Issue #1075: absence-safe -- .get(key, 0.0) with a real 0
         # default: a household with no deductible tranche keeps 0.0
@@ -350,6 +351,7 @@ def config_to_dict(config: 'SimulationConfig') -> Dict:
             'mortgage_balance': config.mortgage_balance,
             **({'home_debt_of_others': config.home_debt_of_others}
                if config.home_debt_of_others else {}),
+            **({'home_share': config.home_share} if config.home_share < 1 else {}),
             'mortgage_rate': config.mortgage_rate,
             # Issue #1075 (DP#24/DP#32): only re-emit when declared --
             # 0.0 round-trips to 'absent' (no deductible tranche), the

@@ -192,7 +192,10 @@ def objective_cfg(config: SimulationConfig) -> Dict:
         'family': {'members': config.family_members},
         'property': {'house_value': config.house_value,
                      'appreciation_rate': config.appreciation_rate,
-                     'principal_sale': config.principal_sale},
+                     'principal_sale': config.principal_sale,
+                     # Left out without another owner, as in the document (#768).
+                     **({'home_share': config.home_share}
+                        if config.home_share < 1 else {})},
         'properties': config.properties,
         'tax': {'province': config.province, 'start_year': config.start_year},
         'estate': config.estate_data,
@@ -674,7 +677,8 @@ def _recapture_at_death(prop: Dict, value: float, final: YearResult) -> float:
 
 
 def _properties_at_death(final: YearResult, cfg: Dict, start_year: int,
-                         terminal_cal_year: int, house_value: float) -> Tuple:
+                         terminal_cal_year: int, house_value: float,
+                         home_share: float) -> Tuple:
     """The home, and each cottage and rental owned at the end, for the estate plan.
 
     The cottages and rentals are the entries of the yearly balance sheet, in the
@@ -695,7 +699,8 @@ def _properties_at_death(final: YearResult, cfg: Dict, start_year: int,
         home_fraction = sum(gain['taxable_fraction'] for gain in home['property_gains']
                             if gain['is_principal'])
     at_death = [_PropertyAtDeath(
-        id='home', value=house_value, cost=home['principal_residence_acb'],
+        id='home', value=house_value,
+        cost=home['principal_residence_acb'] * home_share,
         primary_fraction=home['property_primary_share'],
         taxable_fraction=home_fraction, is_home=True)]
     for prop in cfg.get('properties', []):
@@ -735,7 +740,9 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     # `_estate_block`'s own contract.
     estate_cfg = cfg.get('estate')
     estate_cfg = {} if estate_cfg is None else estate_cfg
-    house_value = prop.get('house_value', 0.0)
+    # The couple's share of the home (#768). The debts are already at its share (#696).
+    home_share = prop.get('home_share', 1.0)
+    house_value = prop.get('house_value', 0.0) * home_share
     # The terminal calendar year -- the fold's actual last year (DP#1: store
     # the date, derive the year). Read from `assumptions.start_year` (where
     # `to_internal_config` puts it), NOT `_terminal_calendar_year` (which
@@ -813,12 +820,14 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     # is netted once via house_equity above, so only the *remaining* debt
     # (HELOC / readvanced HELOC) is passed as compute_estate's `debts` --
     # passing total_debt there too would subtract the mortgage a second time.
-    other_debt = max(0.0, final.total_debt - mortgage)
+    # A mortgage larger than the couple's share of the home leaves a debt too (#768).
+    other_debt = (max(0.0, final.total_debt - mortgage)
+                  + max(0.0, mortgage - house_value))
 
     # The home's value is the one the simulation uses for its borrowing limits (an
     # overlay can move it), not the one the estate block recorded.
     plan = plan_from_config(cfg, _properties_at_death(
-        final, cfg, sim_start, terminal_cal_year, house_value))
+        final, cfg, sim_start, terminal_cal_year, house_value, home_share))
 
     # #705: compute_estate now sums the deemed-disposition tax over a per-member
     # LIST of terminal returns, not two hardcoded scalars. For the two-adult

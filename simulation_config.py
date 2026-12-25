@@ -239,6 +239,9 @@ class SimulationConfig:
     # each year end. The couple never pays it. It only counts in the limits on
     # borrowing. Empty when the couple owes everything.
     home_debt_of_others: List[float] = field(default_factory=list)
+    # Issue #768: the couple's share of the home. ``house_value`` is the whole home,
+    # which is what a lender looks at.
+    home_share: float = 1.0
 
     # issue #664: the LTV ceiling of the ONE registered charge against the
     # property -- mortgage balance + drawn/limit revolving HELOC must fit

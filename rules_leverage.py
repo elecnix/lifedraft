@@ -26,7 +26,7 @@ from charge_limits import (
     charge_room_for_readvance,
     ReadvanceableWithoutPropertyError,
 )
-from home_debt import owed_by_others
+from home_debt import owed_by_others, room_on_own_share
 from tax_data import default_tax_provider
 
 from rule_registry import RuleContext, YearWorkingState, rule
@@ -129,10 +129,29 @@ def apply_borrowing_purpose(ws: YearWorkingState, ctx: RuleContext) -> bool:
     )
     return True
 
-def _others_owe_at_year_end(ctx: RuleContext) -> float:
-    """What others owe on the home uses the same charge as the couple's debts (#696)."""
-    return owed_by_others(ctx.config.home_debt_of_others,
-                          ctx.calendar_year - ctx.config.start_year + 1)
+def _room_on_the_home(ws: YearWorkingState, ctx: RuleContext,
+                      drawn_revolving: float) -> float:
+    """What the couple can still borrow against the home this year.
+
+    The lender lends on the home's value of the year (#963), less all that is owed on
+    it, whoever owes it (#696). The couple also stays within its own share of the home
+    (#768). The lower limit applies.
+    """
+    config = ctx.config
+    value = _principal_value_for_year(config, ctx.calendar_year)
+    others = owed_by_others(config.home_debt_of_others,
+                            ctx.calendar_year - config.start_year + 1)
+    return min(
+        charge_room_for_readvance(
+            house_value=value,
+            mortgage_balance=ws.new_mortgage_balance + others,
+            drawn_revolving=drawn_revolving,
+            charge_ltv_limit=config.charge_ltv_limit,
+            heloc_ltv_limit=config.heloc_ltv_limit),
+        room_on_own_share(
+            house_value=value, home_share=config.home_share,
+            charge_ltv_limit=config.charge_ltv_limit,
+            owed=ws.new_mortgage_balance + drawn_revolving))
 
 
 @rule('sm_readvance')
@@ -198,19 +217,7 @@ def apply_sm_readvance(ws: YearWorkingState, ctx: RuleContext) -> bool:
             "never stated (DP#32)."
         )
 
-    readvance_room = charge_room_for_readvance(
-        # Issue #963 (epic #956 bite F): the charge is registered against the
-        # principal's APPRECIATED value this year, not the static `house_value`
-        # -- a home that has grown has more collateral to re-borrow against
-        # (mirrors Bite A's appreciated equity for a non-principal property).
-        # Absence-safe: `_principal_value_for_year` returns the static
-        # `house_value` when no rate is declared, byte-identical to today.
-        house_value=_principal_value_for_year(ctx.config, ctx.calendar_year),
-        mortgage_balance=ws.new_mortgage_balance + _others_owe_at_year_end(ctx),
-        drawn_revolving=new_sm_heloc + ws.new_heloc_balance,
-        charge_ltv_limit=ctx.config.charge_ltv_limit,
-        heloc_ltv_limit=ctx.config.heloc_ltv_limit,
-    )
+    readvance_room = _room_on_the_home(ws, ctx, new_sm_heloc + ws.new_heloc_balance)
     readvanced = min(ws.principal_paid, readvance_room)
     ws.readvance_room = readvance_room
     ws.readvance_blocked = max(0.0, ws.principal_paid - readvanced) if ctx.use_readvanceable else 0.0
@@ -747,17 +754,8 @@ def apply_margin_heloc_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Room left under the shared charge, priced against the OTHER claims on
     # it: the amortizing mortgage, plus the already-drawn revolving balances
     # (this margin, and any SM-readvanced line carried in from last year).
-    room = charge_room_for_readvance(
-        # Issue #963 (epic #956 bite F): the charge is registered against the
-        # principal's APPRECIATED value this year, not the static `house_value`
-        # (mirrors the SM readvance rule above). Absence-safe: returns the
-        # static `house_value` when no rate is declared, byte-identical today.
-        house_value=_principal_value_for_year(ctx.config, ctx.calendar_year),
-        mortgage_balance=ws.new_mortgage_balance + _others_owe_at_year_end(ctx),
-        drawn_revolving=ws.opening_heloc_balance + ws.opening_readvance_heloc_balance,
-        charge_ltv_limit=ctx.config.charge_ltv_limit,
-        heloc_ltv_limit=ctx.config.heloc_ltv_limit,
-    )
+    room = _room_on_the_home(
+        ws, ctx, ws.opening_heloc_balance + ws.opening_readvance_heloc_balance)
     capitalized = min(margin_heloc_interest, room)
     # Issue #1036: honour liabilities[kind=heloc].capitalize_interest. When
     # False, the household pays the drawn-margin interest in CASH -- none of

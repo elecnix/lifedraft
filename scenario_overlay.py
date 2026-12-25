@@ -434,6 +434,8 @@ def _other_claims_on_the_charge(prop: dict) -> dict:
         'secured_credit_limit': (prop['credit_facility_limit']
                                  if prop.get('credit_facility_secured') else 0.0),
         'charge_ltv_limit': prop.get('charge_ltv_limit', OSFI_B20_CHARGE_LTV_MAX),
+        'owed_by_others': owed_by_others(prop.get('home_debt_of_others', [])),
+        'home_share': prop.get('home_share', 1.0),
     }
 
 
@@ -553,7 +555,6 @@ def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
             house_value=house_value,
             mortgage=orig_mortgage + cash_out,
             room=cfg['property'].get('margin_available', 0.0),
-            owed_by_others=owed_by_others(cfg['property'].get('home_debt_of_others', [])),
             **_other_claims_on_the_charge(cfg['property']),
         )
 
@@ -778,6 +779,7 @@ def apply_ltv_overlay(config: 'SimulationConfig', ltv: float,
         drawn=overlaid.heloc_opening_balance,
         room=overlaid.margin_available,
         owed_by_others=others,
+        home_share=config.home_share,
         secured_credit_limit=(overlaid.credit_facility_limit
                               if overlaid.credit_facility_secured else 0.0),
         charge_ltv_limit=overlaid.charge_ltv_limit,

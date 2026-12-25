@@ -543,6 +543,8 @@ _CODE_ANCHORS = {
     # site that records the disclosure; delete it and the caveat can never fire.
     'mer_mixed_pot_zero_fee_unmodeled': (
         'contract_accounts.py', 'mer_mixed_pot.append('),
+    # Issue #768: new borrowing stays within the couple's share of the home.
+    'home_owned_with_others': ('home_debt.py', 'house_value * home_share * charge_ltv_limit'),
     # Issue #696: only the couple's share of a debt is counted.
     'debts_owed_by_others': ('contract_debt_shares.py', 'share = sum(part for person, part'),
     # Issue #137 (finding #4): the multi-option bleed -- the lag is a single

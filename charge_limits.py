@@ -138,7 +138,8 @@ def refuse_refinance_over_charge(*, cash_out: float, house_value: float,
                                  mortgage: float, drawn: float, room: float,
                                  secured_credit_limit: float,
                                  charge_ltv_limit: float,
-                                 owed_by_others: float) -> None:
+                                 owed_by_others: float,
+                                 home_share: float) -> None:
     """Refuse a refinance when the charge can't secure everything the household
     could then owe against its home (#657).
 
@@ -153,10 +154,20 @@ def refuse_refinance_over_charge(*, cash_out: float, house_value: float,
             secures, as when the document is loaded; 0 without one.
         charge_ltv_limit: the charge, as a fraction of ``house_value``.
         owed_by_others: what people outside the couple owe on the home (#696).
+        home_share: the couple's share of the home (#768).
 
     Raises:
-        ChargeLimitExceededError: they add up to more than the charge.
+        ChargeLimitExceededError: they add up to more than the charge, or the
+            couple's own part to more than its share of the home allows.
     """
+    own_limit = charge_limit(house_value * home_share, charge_ltv_limit)
+    own_debt = mortgage + drawn + room + secured_credit_limit
+    if home_share < 1 and own_debt > own_limit + _CHARGE_TOLERANCE:
+        raise ChargeLimitExceededError(
+            f"A ${cash_out:,.0f} cash-out brings what the couple could owe on the home to "
+            f"${own_debt:,.0f}. That is more than ${own_limit:,.0f}, {charge_ltv_limit:.0%} "
+            f"of the couple's own share of the home. This limit is our assumption, not a "
+            f"legal rule.")
     limit = charge_limit(house_value, charge_ltv_limit)
     secured = mortgage + drawn + room + secured_credit_limit + owed_by_others
     if secured <= limit + _CHARGE_TOLERANCE:
@@ -174,7 +185,8 @@ def refuse_refinance_over_charge(*, cash_out: float, house_value: float,
 
 
 def highest_refinance_ltv(*, ltv_max: float, house_value: float, drawn: float,
-                          secured_credit_limit: float, charge_ltv_limit: float) -> float:
+                          secured_credit_limit: float, charge_ltv_limit: float,
+                          owed_by_others: float, home_share: float) -> float:
     """The largest loan-to-value a refinance can reach without breaking
     ``refuse_refinance_over_charge`` (#657): ``ltv_max``, or what the charge has
     left once the other debts have their share of it, when that is less.
@@ -184,7 +196,11 @@ def highest_refinance_ltv(*, ltv_max: float, house_value: float, drawn: float,
     """
     if house_value <= 0:
         return 0.0
-    left = charge_limit(house_value, charge_ltv_limit) - drawn - secured_credit_limit
+    limit = charge_limit(house_value, charge_ltv_limit)
+    if home_share < 1:
+        # The loan-to-value counts what others owe, but this limit doesn't (#768).
+        limit = min(limit, limit * home_share + owed_by_others)
+    left = limit - drawn - secured_credit_limit
     if left >= house_value * ltv_max - _CHARGE_TOLERANCE:
         # Compared in dollars: dividing back can land just under ``ltv_max``.
         return ltv_max

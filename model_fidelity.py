@@ -1963,3 +1963,26 @@ register(Approximation(
     applies=lambda ctx: bool(_debts_owed_by_others(ctx)),
     findings=_describe_debts_owed_by_others,
 ))
+
+
+# ── Issue #768: a home that the couple owns with someone else ─────────────
+
+def _share_of_the_home(ctx: FidelityContext) -> float:
+    return ctx.cfg.get('property', {}).get('home_share', 1.0)
+
+
+register(Approximation(
+    id='home_owned_with_others',
+    summary="Your home counts only for the share your document gives the couple",
+    biased_figure='what you can borrow against the home',
+    direction=Direction.UNDERSTATES,
+    detail=("New borrowing stays within the lender's limit on the whole home, and within "
+            "the same percentage of the couple's own share, less what the couple owes on "
+            "the home. The second limit (home_debt.py) is our assumption, not a legal rule. "
+            "A line of credit that it lowers at the start doesn't grow again as the "
+            "mortgage is repaid."),
+    issue='#768',
+    applies=lambda ctx: _share_of_the_home(ctx) < 1,
+    findings=lambda ctx: [f"Counts {100 * _share_of_the_home(ctx):.4g}% of the home: your "
+                          f"document says that others own the rest."],
+))

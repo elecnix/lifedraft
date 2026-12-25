@@ -207,6 +207,7 @@ def run_path_ctx(config) -> Dict[str, Any]:
     return {
         'start_year': config.start_year,
         'house_value': config.house_value,
+        'home_share': config.home_share,
         'charge_ltv_limit': config.charge_ltv_limit,
         'heloc_ltv_limit': config.heloc_ltv_limit,
         # Issue #689: whether the declared credit facility (if any) is
@@ -974,18 +975,19 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
         return []
     province = ctx.get('tax_province', 'quebec')
     tol = ctx.get('tolerance', 1.0)
+    home_share = ctx.get('home_share', 1.0)  # the couple's (#768)
 
     from objective import compute_after_tax_estate
 
     violations = []
     for i, r in enumerate(results):
         cfg = {
-            'property': {'house_value': house_value},
+            'property': {'house_value': house_value, 'home_share': home_share},
             'tax': {'province': province, 'year': start_year + i},
             'assumptions': assumptions,
         }
         est = compute_after_tax_estate([r], cfg)
-        pretax_balance_sheet = r.total_assets - r.total_debt + house_value
+        pretax_balance_sheet = r.total_assets - r.total_debt + house_value * home_share
         if est.net_estate > pretax_balance_sheet + tol:
             violations.append(Violation(
                 start_year + i,

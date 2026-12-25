@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError, ImpossibleDatesError
 from contract_people import _owner_shares
+from home_debt import room_on_own_share
 
 
 def _map_principal_sale(principal: Optional[Dict], mortgage: Optional[Dict],
@@ -151,6 +152,36 @@ def _map_principal_sale(principal: Optional[Dict], mortgage: Optional[Dict],
     return sale_entry
 
 
+def _couples_share(home: Optional[Dict], primary_id: str,
+                   spouse_id: Optional[str]) -> float:
+    """The couple's share of its home: 1 when nobody else owns a part (#768)."""
+    if home is None:
+        return 1.0
+    shares = _owner_shares(home["owner"])
+    couple = (primary_id, spouse_id)
+    if not any(share > 0 for person, share in shares.items() if person not in couple):
+        return 1.0
+    return sum(share for person, share in shares.items() if person in couple)
+
+
+def _keep_the_lines_within_the_share(prop_cfg: Dict[str, Any]) -> None:
+    """The home's lines lend only what the couple's own share still allows (#768).
+
+    The home-equity line comes first, then the separate line of credit.
+    """
+    from charge_limits import OSFI_B20_CHARGE_LTV_MAX
+    room = room_on_own_share(
+        house_value=prop_cfg["house_value"], home_share=prop_cfg["home_share"],
+        charge_ltv_limit=OSFI_B20_CHARGE_LTV_MAX,
+        owed=(prop_cfg.get("mortgage_balance", 0.0)
+              + prop_cfg.get("heloc_opening_balance", 0.0)))
+    if "margin_available" in prop_cfg:
+        prop_cfg["margin_available"] = min(prop_cfg["margin_available"], room)
+        room -= prop_cfg["margin_available"]
+    if prop_cfg.get("credit_facility_secured", False):
+        prop_cfg["credit_facility_limit"] = min(prop_cfg["credit_facility_limit"], room)
+
+
 def map_property_config(principal: Optional[Dict], mortgage: Optional[Dict],
                         heloc: Optional[Dict], credit_facility: Optional[Dict],
                         primary_id: str, spouse_id: Optional[str],
@@ -197,6 +228,9 @@ def map_property_config(principal: Optional[Dict], mortgage: Optional[Dict],
         appreciation_rate = principal.get("appreciation_rate")
         if appreciation_rate is not None:
             prop_cfg["appreciation_rate"] = appreciation_rate
+    home_share = _couples_share(principal, primary_id, spouse_id)
+    if home_share < 1:
+        prop_cfg["home_share"] = home_share
     if mortgage:
         prop_cfg["mortgage_balance"] = mortgage["balance"]["amount"]
         prop_cfg["mortgage_rate"] = mortgage["rate"]
@@ -494,4 +528,6 @@ def map_property_config(principal: Optional[Dict], mortgage: Optional[Dict],
         prop_cfg["credit_facility_rate"] = credit_facility["rate"]
         prop_cfg["credit_facility_rate_type"] = credit_facility["rate_type"]
         prop_cfg["credit_facility_secured"] = credit_facility_secured_here
+    if home_share < 1:
+        _keep_the_lines_within_the_share(prop_cfg)
     return prop_cfg
