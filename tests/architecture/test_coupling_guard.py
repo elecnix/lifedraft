@@ -195,8 +195,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      read by borrowing_purpose.
     #  297: #857 added tfsa_withdrawn_by_owner, written by retirement_drawdown and solvency. The
     #      carried state adds it to next year's TFSA room.
-    assert total_fields == 297, (
-        f"expected 297 ws fields, got {total_fields} -- the scanner missed "
+    #  299: #869 added rrsp_refund_on_rent and rrsp_tax_saved_on_sales, written by the two rules
+    #      that claim a retired adult's deductions.
+    assert total_fields == 299, (
+        f"expected 299 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -284,8 +286,14 @@ def test_seam_inventory(inventory: _Inventory):
     #  67: #508 swaps rrif_minimum and retirement_drawdown. The minimum now gives the drawdown
     #      its target, and solvency what it paid. It also deducts the interest, so
     #      sm_interest -> retirement_drawdown becomes sm_interest -> rrif_minimum.
-    assert len(seam_pairs) == 67, (
-        f"expected 67 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  75: #869. A retired adult's deductions leave rrsp_deduction, which no longer reads their
+    #      pensions (retirement_income -> rrsp_deduction goes away). rrsp_deduction_in_retirement
+    #      reads retirement_income, rrsp_ledger and sm_interest, and feeds the refund and the two
+    #      property sales, which start above the rent that is left. rrsp_deduction_on_sales reads
+    #      rrsp_ledger. Both compare waiting with one claim against pay, whose income only
+    #      rrsp_deduction writes.
+    assert len(seam_pairs) == 75, (
+        f"expected 75 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 
@@ -432,28 +440,40 @@ _REFUND_AFTER_CONTRIBUTIONS = (
     ("contributions", "p_rrsp_actual", "rrsp_ledger"),
     ("rrsp_ledger", "new_ledger", "rrsp_deduction"),
     ("rrsp_deduction", "rrsp_deduction_savings", "rrsp_refund_heloc_paydown"),
+    ("rrsp_deduction_in_retirement", "rrsp_refund_on_rent", "rrsp_refund_heloc_paydown"),
 )
 
 
 #: What each sale's tax starts from, by the rule that writes it (#691, #787). The scan can't
 #: see these reads: they are in rules_drawdown.income_so_far, outside the rules' own files.
 _INCOME_BEFORE_A_SALE = {
-    'heloc_interest_servicing': ('retirement_income', 'rrsp_deduction'),
+    'heloc_interest_servicing': ('retirement_income', 'rrsp_ledger', 'rrsp_deduction'),
+    # What waits lowers the rent first, so that no sale counts the same deduction (#869).
+    'rrsp_deduction_in_retirement': ('retirement_income', 'rrsp_ledger', 'sm_interest',
+                                     'heloc_interest_servicing'),
     'principal_disposition': ('retirement_income', 'rrsp_deduction', 'sm_interest',
-                              'heloc_interest_servicing'),
+                              'heloc_interest_servicing', 'rrsp_deduction_in_retirement'),
     'loan_prepayment': ('retirement_income', 'rrsp_deduction', 'sm_interest',
-                        'heloc_interest_servicing', 'principal_disposition'),
+                        'heloc_interest_servicing', 'principal_disposition',
+                        'rrsp_deduction_in_retirement'),
     'rrif_minimum': ('retirement_income', 'sm_interest', 'heloc_interest_servicing',
-                     'principal_disposition', 'loan_prepayment'),
+                     'principal_disposition', 'loan_prepayment', 'rrsp_deduction_in_retirement'),
     'retirement_drawdown': ('retirement_income', 'heloc_interest_servicing',
-                            'principal_disposition', 'loan_prepayment', 'rrif_minimum'),
+                            'principal_disposition', 'loan_prepayment', 'rrif_minimum',
+                            'rrsp_deduction_in_retirement'),
     'sm_unwind': ('rrsp_deduction', 'sm_interest', 'loan_prepayment', 'retirement_drawdown',
-                  'rrif_minimum'),
+                  'rrif_minimum', 'rrsp_deduction_in_retirement'),
     'property_disposition': ('rrsp_deduction', 'sm_interest', 'loan_prepayment',
-                             'retirement_drawdown', 'rrif_minimum', 'sm_unwind'),
+                             'retirement_drawdown', 'rrif_minimum', 'sm_unwind',
+                             'rrsp_deduction_in_retirement'),
     'solvency': ('rrsp_deduction', 'sm_interest', 'heloc_interest_servicing',
                  'principal_disposition', 'loan_prepayment', 'retirement_drawdown',
-                 'rrif_minimum', 'sm_unwind', 'property_disposition'),
+                 'rrif_minimum', 'sm_unwind', 'property_disposition',
+                 'rrsp_deduction_in_retirement'),
+    # Not a sale: it records what they all deducted.
+    'rrsp_deduction_on_sales': ('heloc_interest_servicing', 'principal_disposition',
+                                'loan_prepayment', 'rrif_minimum', 'retirement_drawdown',
+                                'sm_unwind', 'property_disposition', 'solvency'),
 }
 
 

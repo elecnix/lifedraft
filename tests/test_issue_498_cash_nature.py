@@ -124,7 +124,7 @@ def test_golden_unchanged_without_a_cash_account():
 
     golden = golden_household_config()
     assert SimulationConfig.from_dict(copy.deepcopy(golden)).account_non_reg_cash == {}
-    assert _golden_run(golden)[-1].total_assets == 10728179.5714157
+    assert _golden_run(golden)[-1].total_assets == 10727703.52010393
 
 
 def test_declared_invested_nature_is_byte_identical_to_absent(tmp_path):

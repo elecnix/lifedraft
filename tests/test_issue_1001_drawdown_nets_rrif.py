@@ -230,7 +230,7 @@ def test_golden_terminal_rose_above_pre_fix_value():
         f"#1001 should RAISE the golden terminal above the #1001-OFF value "
         f"(the bug lowered wealth); got #1001-ON={terminal_1001_on!r}, "
         f"#1001-OFF={terminal_1001_off!r}")
-    # Re-pin to the exact new value (last moved by #648).
-    assert terminal_1001_on == pytest.approx(10728179.5714157), (
-        f"golden terminal re-pin: expected 10728179.5714157, "
+    # Re-pin to the exact new value (last moved by #869).
+    assert terminal_1001_on == pytest.approx(10727703.52010393), (
+        f"golden terminal re-pin: expected 10727703.52010393, "
         f"got {terminal_1001_on!r}")

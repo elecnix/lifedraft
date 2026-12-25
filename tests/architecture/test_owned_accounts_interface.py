@@ -66,6 +66,7 @@ NOT_ONE_ACCOUNT = {
     'resp_aip_rrsp_transfer', 'rrsp_deduction_savings', 'rrsp_deduction_carried_forward',
     'rrsp_deduction_base', 'rrsp_refund', 'forced_lif_by_owner', 'lif_drawn_by_owner',
     'rrsp_deducted_by_owner', 'tfsa_withdrawn_by_owner',
+    'rrsp_refund_on_rent', 'rrsp_tax_saved_on_sales',
 }
 
 # These do hold one adult's figure. The scan reads names, not types, and
@@ -89,8 +90,6 @@ KNOWN_SITES: Dict[str, Dict[str, str]] = {
             'adult_rrsp_slot() adult_tfsa_slot()',
     },
     'rules_contributions.py': {
-        '_deduction_base':
-            '.opening_rrsp_balance .opening_spousal_rrsp_balance .opening_spouse_rrsp_balance',
         'apply_contribution_room':
             '.new_rrsp_room .new_spouse_rrsp_room .new_tfsa_p_room .new_tfsa_sp_room',
         'apply_contributions':

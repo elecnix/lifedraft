@@ -2991,7 +2991,8 @@ def simulate_year_pure(
         bracket_gap=primary_marginal_rate - spouse_marginal_rate,
         # Issue #286: ONE source for the refund -- the ledger's capped
         # bracket-fill claim, on both the deduct-now and deduct-later paths.
-        rrsp_tax_savings=ws.rrsp_deduction_savings + ws.spouse_deduction_savings,
+        rrsp_tax_savings=(ws.rrsp_deduction_savings + ws.spouse_deduction_savings
+                          + ws.rrsp_refund_on_rent + ws.rrsp_tax_saved_on_sales),
         rrsp_deduction_carried_forward=ws.rrsp_deduction_carried_forward,
         deduction_claims=ws.deduction_claims,
         deduction_advantage_vs_now=ws.deduction_advantage_vs_now,

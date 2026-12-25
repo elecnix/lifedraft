@@ -5,11 +5,12 @@ all. It knows nothing about a sale. ``smallest_sale`` finds the sale, by compari
 couple's tax with it and without it. So a new tax rule changes the first and not the second.
 """
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from operator import add
 from typing import Callable, Dict, List, NamedTuple, Optional, Protocol, Tuple
 
 from countries.canada.retirement import oas_given_back
+from rrsp_ledger import lowest_taxed_floor
 from tax_calculator import tax_on_income
 
 
@@ -25,6 +26,8 @@ class Income(NamedTuple):
     rrif_or_lif: float = 0.0
     taxable_gains: float = 0.0
     other: float = 0.0
+    #: A retired owner's rent and loan interest. The year has already taxed it.
+    rent: float = 0.0
     #: Lowers net income, so it also protects OAS.
     interest_paid: float = 0.0
     #: Lowers taxable income only.
@@ -40,7 +43,13 @@ class Income(NamedTuple):
     def besides_oas(self) -> float:
         """Net income without OAS."""
         return max(0.0, self.pay + self.qpp_cpp + self.employer_pension + self.rrsp
-                   + self.rrif_or_lif + self.taxable_gains + self.other - self.interest_paid)
+                   + self.rrif_or_lif + self.taxable_gains + self.other + self.rent
+                   - self.interest_paid)
+
+    @property
+    def sold(self) -> float:
+        """The taxable part of the year's withdrawals and sales."""
+        return max(0.0, self.rrsp + self.rrif_or_lif + self.taxable_gains + self.other)
 
 
 class Tax(NamedTuple):
@@ -67,17 +76,31 @@ class CoupleTax(Protocol):
 class BracketTax:
     """Today's tax: each adult's income through the year's brackets, plus the OAS recovery.
 
-    OAS counts toward its own recovery and isn't taxed here."""
+    OAS counts toward its own recovery and isn't taxed here.
+
+    ``waiting`` is what each retired adult contributed to an RRSP and hasn't deducted yet. It
+    lowers the tax of their withdrawals and sales, and of nothing else: pensions aren't taxed
+    yet (#329), so a deduction against them would return tax that nobody paid (#869)."""
     year: int
     brackets: List[Dict]
     oas_threshold: Optional[float] = None
     most_cash_per_dollar: float = 1.0
+    waiting: Dict[str, float] = field(default_factory=dict)
 
     def __call__(self, incomes: Dict[str, Income]) -> Dict[str, Tax]:
-        return {who: self._one(income) for who, income in incomes.items()}
+        return {who: self._one(income, self.deducted(who, income))
+                for who, income in incomes.items()}
 
-    def _one(self, income: Income) -> Tax:
-        net = income.besides_oas
+    def deducted(self, who: str, income: Income) -> float:
+        """How much of what waits ``income`` uses. The rest stays for a later year."""
+        if who not in self.waiting:
+            return 0.0
+        taxed = income.besides_oas - income.losses_carried_forward
+        return min(self.waiting[who], income.sold,
+                   max(0.0, taxed - lowest_taxed_floor(self.brackets)))
+
+    def _one(self, income: Income, deduction: float) -> Tax:
+        net = income.besides_oas - deduction
         given_back = 0.0
         if income.oas > 0.0 and self.oas_threshold is not None:
             given_back = oas_given_back(income.oas, net + income.oas, self.oas_threshold)

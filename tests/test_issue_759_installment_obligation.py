@@ -350,7 +350,7 @@ class TestAbsenceIsNoOp(unittest.TestCase):
     use it (DP#32). The golden household declares no installment plan, so its
     terminal total_assets must be the committed invariant."""
 
-    GOLDEN = 10728179.5714157
+    GOLDEN = 10727703.52010393
 
     def test_golden_invariant_unchanged(self):
         """Method: ran the golden_household_config() fixture through _run and

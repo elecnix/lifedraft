@@ -405,8 +405,8 @@ def income_so_far(ws: YearWorkingState, ctx: RuleContext, role: str) -> 'Income'
     sold for them.
 
     What this leaves out, as the planned withdrawal does: a retired adult's rent, loan
-    interest received and RRSP deductions, and Quebec's limit on the interest that a
-    borrower deducts."""
+    interest received, and Quebec's limit on the interest that a borrower deducts. A
+    retired adult's waiting RRSP deductions come off when the sale is taxed (``BracketTax``)."""
     income = pension_and_sales(ws, role)
     if not (ctx.primary_retired if role == 'primary' else ctx.spouse_retired):
         # The first adult is the one who deducts the interest.

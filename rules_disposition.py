@@ -115,14 +115,17 @@ def _taxes_on_a_property(couple_tax: 'CoupleTax', incomes: Dict[str, 'Income'],
              for role, tax in taxes.items()})
 
 
-def _with_rent(ctx: RuleContext, role: str, income: 'Income', interest: float) -> 'Income':
+def _with_rent(ws: YearWorkingState, ctx: RuleContext, role: str, income: 'Income',
+               interest: float) -> 'Income':
     """A retired owner's rent and loan interest, which their other sales leave out (#329).
-    ``interest`` is what they deduct, and their pensions may have absorbed part of it."""
+    ``interest`` is what they deduct, and their pensions may have absorbed part of it. The
+    RRSP deductions already claimed against the rent are off it too (#869)."""
     retired, taxable = ((ctx.primary_retired, ctx.primary_taxable_income) if role == 'primary'
                         else (ctx.spouse_retired, ctx.spouse_taxable_income))
     if not retired:
         return income
-    return income.plus('other', max(0.0, taxable - (interest - income.interest_paid)))
+    return income.plus('rent', max(0.0, taxable - (interest - income.interest_paid)
+                                   - ws.rrsp_deducted_by_owner.get(role, 0.0)))
 
 
 def _cca_income_by_owner(prop: Dict[str, Any], p_gross: float,
@@ -287,7 +290,7 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     total_gain = 0.0
     for prop in props_in_sale_year:
         # A second property sold this year is taxed on top of the first one.
-        incomes = {role: _with_rent(ctx, role, income_so_far(ws, ctx, role), interest)
+        incomes = {role: _with_rent(ws, ctx, role, income_so_far(ws, ctx, role), interest)
                    for role, interest in deducted.items()}
         figures = _property_disposition_for(
             prop, cal_year, config.start_year, couple_tax, incomes,
@@ -513,7 +516,7 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         couple_tax = tax_of_the_year(ws, ctx)
         deducted = {'primary': ws.sm_interest_deduction, 'spouse': 0.0}
         incomes = {role: _with_rent(
-            ctx, role, income_before_the_withdrawal(ws, ctx, role, interest), interest)
+            ws, ctx, role, income_before_the_withdrawal(ws, ctx, role, interest), interest)
             for role, interest in deducted.items()}
 
     figures = _principal_disposition_for(

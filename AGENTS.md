@@ -120,7 +120,12 @@ count, not just the named lines.)
 
 ### The golden invariant
 
-The 46-year golden household's terminal `total_assets` is **`10725233.112681072`** (moved by #648,
+The 46-year golden household's terminal `total_assets` is **`10727703.52010393`** (moved by #869:
+a deduction that still waits when an adult retires lowers the tax on what they sell, where it used to
+refund tax on a pension that the engine never taxed. The household deducts the same 6,524.77 and saves
+the same 1,676.21. Two refunds no longer reach a TFSA, and three emergency sales cost less in the
+taxable account, which grows more slowly after tax. That leaves 382.60 less at the end. It previously read
+`10725233.112681072`, moved by #648,
 which runs the yearly cash check every year instead of only when a budget or a dated bill started
 it. The golden household declares no budget, so two costs were paid by nobody once it retired: in
 years 16 to 20, what income left of its $31,678 mortgage payment, and from year 22 on, the part of

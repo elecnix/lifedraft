@@ -48,6 +48,10 @@ def current_bracket_floor(income: float, brackets: list) -> float:
 # magnitudes.
 SPLIT_EPSILON = 1e-6
 
+#: Whose contributions each adult deducts: what the first adult puts in a spousal RRSP is
+#: the first adult's deduction.
+DEDUCTED_BY = {'primary': ('primary', 'spousal'), 'spouse': ('spouse',)}
+
 
 def _is_claimable(entry: dict, year: int, roles: tuple) -> bool:
     """An undeducted entry of ``roles`` that may be claimed in ``year``.
@@ -151,6 +155,43 @@ class RRSPListLedger:
         return sum(e['amount'] for e in self._entries
                    if _is_claimable(e, year, roles))
 
+    def _mark_claimed(self, entry: dict, amount: float, year: int, rate: float):
+        """Mark ``amount`` of ``entry`` as deducted in ``year``. The rest stays undeducted."""
+        if amount < entry['amount']:
+            entry['amount'] -= amount
+            entry = {**entry, 'amount': amount}
+            self._entries.append(entry)
+        entry.update(deducted=True, deduction_year=year, deduction_marginal_rate=rate)
+
+    def _scheduled_for(self, year: int, roles: tuple) -> list:
+        return [e for e in self._entries if not e['deducted'] and e['role'] in roles
+                and e.get('claim_in') == year]
+
+    def waiting(self, year: int, roles: tuple) -> float:
+        """What ``roles`` can still deduct in ``year``, with what was scheduled for it."""
+        return self.scheduled(year, roles) + self._claimable_for(year, roles)
+
+    def claim(self, year: int, amount: float, savings: float, roles: tuple) -> list:
+        """Claim ``amount``, which saved ``savings`` in tax: what was scheduled for ``year``
+        first, then the oldest contributions. Returns the claims, as the other paths do."""
+        rate = savings / amount if amount else 0.0
+        claims = []
+        for entry in self._scheduled_for(year, roles) + [
+                e for e in self._entries if _is_claimable(e, year, roles)]:
+            if amount <= SPLIT_EPSILON:
+                break
+            part = min(amount, entry['amount'])
+            if entry['amount'] - part <= SPLIT_EPSILON:
+                part = entry['amount']
+            amount -= part
+            claims.append({'year': entry['year'], 'amount': part, 'rate': rate})
+            self._mark_claimed(entry, part, year, rate)
+        return claims
+
+    def scheduled(self, year: int, roles: tuple) -> float:
+        """What the household fixed for ``year`` and that isn't claimed yet (#495)."""
+        return sum(e['amount'] for e in self._scheduled_for(year, roles))
+
     def _claim_down_to(self, year: int, income: float, floor: float,
                        brackets: list, roles: tuple) -> dict:
         """Claim ``roles``' undeducted contributions, oldest first, until
@@ -206,18 +247,7 @@ class RRSPListLedger:
             amount_claimed += claim_from
             claims.append({'year': entry['year'], 'amount': claim_from,
                            'rate': slice_rate})
-            if claim_from < entry['amount']:
-                entry['amount'] -= claim_from
-                self.add_contribution(year=entry['year'], amount=claim_from,
-                                      role=entry['role'],
-                                      claimable_from=entry.get('claimable_from'))
-                self._entries[-1]['deducted'] = True
-                self._entries[-1]['deduction_year'] = year
-                self._entries[-1]['deduction_marginal_rate'] = slice_rate
-            else:
-                entry['deducted'] = True
-                entry['deduction_year'] = year
-                entry['deduction_marginal_rate'] = slice_rate
+            self._mark_claimed(entry, claim_from, year, slice_rate)
 
         # Issue #488: an entry deferred past this year by the contributor's
         # own election is not "carried forward by the cap" -- it was never

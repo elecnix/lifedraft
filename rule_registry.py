@@ -493,6 +493,11 @@ class YearWorkingState:
     # ── rrsp_deduction rule ──
     rrsp_deduction_savings: float = 0.0
     spouse_deduction_savings: float = 0.0
+    # Issue #869, for retired adults: the refund for what they deducted from rent and loan
+    # interest, and the tax that a deduction took off the year's sales. The sales already
+    # cost less, so the second is reported and never paid.
+    rrsp_refund_on_rent: float = 0.0
+    rrsp_tax_saved_on_sales: float = 0.0
     deduction_claims: list = field(default_factory=list)
     # Issue #286: the undeducted amount the useful-deduction cap left in the
     # ledger at year end (carried forward to a later year, never lost).

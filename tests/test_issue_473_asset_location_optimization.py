@@ -118,7 +118,7 @@ class TestAbsenceIsNoOp:
         assert recommend_asset_location(cfg) is None
 
     def test_golden_invariant_unchanged(self):
-        assert _run(golden_household_config())[-1].total_assets == 10728179.5714157
+        assert _run(golden_household_config())[-1].total_assets == 10727703.52010393
 
 
 class TestDegenerateArrangementsAreNoOps:

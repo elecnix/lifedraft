@@ -551,7 +551,7 @@ class TestGoldenHouseholdByteExact:
         from test_golden_trajectory_581 import golden_household_config, _run
         final = _run(golden_household_config())[-1]
         assert final.total_assets == pytest.approx(
-            10728179.5714157, rel=1e-12), (
+            10727703.52010393, rel=1e-12), (
             f"golden terminal total_assets {final.total_assets!r} moved -- a "
             f"fix that touches zero existing files in the simulation path "
             f"should leave it unchanged by construction")

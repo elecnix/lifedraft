@@ -90,6 +90,7 @@ EXPECTED_RULE_NAMES = frozenset({
     'heloc_interest_servicing',    # issue #681: interest the charge can't absorb is PAID IN CASH from non-reg/SM
     'management_fee',              # issue #142: s.20(1)(e) management-fee charge on declared pots -- non-reg slice pools into sm_interest's s.20(1)(c) deduction, so it runs BEFORE sm_interest; total cash fee charged via solvency's spending_outflow
     'sm_interest',                 # issue #1036 D4/N2: SM HELOC interest + QC-carry-forward-limited deduction -- runs AFTER heloc_interest_servicing so the drawn-margin (Leg 3) deduction EXCLUDES heloc_interest_unfunded (interest neither paid nor payable; a deduction requires paid-or-payable)
+    'rrsp_deduction_in_retirement', # issue #869: a retired adult deducts what still waits from their rent and loan interest, before any sale stacks on them
     'principal_disposition',        # issue #956 bite E: a declared mid-horizon SALE of the PRINCIPAL residence settles in its sale year (net proceeds invested post-growth, gain taxed + PRE-apportioned ≈ 0 for a fully-designated home, secured debt discharged, conservation identity on net_assets Δnet_assets = V - selling_costs - T)
     'rrsp_refund_heloc_paydown',   # apply RRSP refund to HELOC paydown
     'loan_prepayment',             # issue #513: declared prepayments of HELOC / consumer-loan principal, funded from savings
@@ -102,6 +103,7 @@ EXPECTED_RULE_NAMES = frozenset({
     'tuition_credit',              # epic #795 bite 3: federal (+ QC) tuition tax credit (own credit + #784 carry-forward + #785 transfers) -- was inline in the fold's prologue
     'credits',                     # issue #525: the credits a real return carries (medical expenses, donations, Quebec solidarity) priced by the engine's own credit rules; was unrepresentable in the contract
     'solvency',                    # issue #679: cash-flow identity + forced-liquidation waterfall
+    'rrsp_deduction_on_sales',     # issue #869: a retired adult deducts what still waits from the withdrawals and sales the year taxed -- runs once 'solvency' has made the last of them
     'superficial_loss',            # issue #141: ITA s.53(1)(c) deny a loss whose household repurchase lands in the annualized window + defer the denial into the repurchased pot's ACB under s.53(1)(f)
     'capital_loss',                # issue #140: settle the year's signed net capital position against the capital-loss carry-forward pool (same-year offset + carry-forward; never against ordinary income)
     'amt',                         # issue #710: year-end Alternative Minimum Tax assessment (max(regular, AMT)) over the year's realized capital gains
@@ -188,6 +190,8 @@ EXPECTED_RULE_ORDER = (
     # it reads nothing any growth rule writes.
     'management_fee',
     'sm_interest',
+    # issue #869: before any sale, because a sale is taxed on top of the rent.
+    'rrsp_deduction_in_retirement',
     # issue #956 bite E: a declared mid-horizon SALE of the PRINCIPAL residence
     # settles in its sale year -- the home + its mortgage + any HELOC/SM
     # secured against it leave the balance sheet, net proceeds invested into
@@ -232,6 +236,8 @@ EXPECTED_RULE_ORDER = (
     # for a household that declares no credits block (the golden path).
     'credits',
     'solvency',
+    # issue #869: after the last sale of the year, which 'solvency' makes.
+    'rrsp_deduction_on_sales',
     # issue #141: ITA s.53(1)(c) superficial-loss anti-avoidance. Runs AFTER
     # 'solvency' (whose forced-liquidation waterfall is one of the two
     # security-disposition paths whose signed realized figure can carry a
@@ -1128,6 +1134,12 @@ def test_every_rule_fires_somewhere_in_representative_households():
                 primary_tax_before=30_000.0, primary_taxable_income=130_000.0,
             ),
         )
+    _merge(fired)
+
+    # ── Issue #869: a retired adult who earns rent, with 15,000 never deducted. ──
+    from test_issue_869_waiting_deductions import first_year, let, waits
+    with trace_firing() as fired:
+        first_year('yearly', [waits(15_000)], properties=[let(40_000)])
     _merge(fired)
 
     never_fired = sorted(name for name, fired in fired_ever.items() if not fired)
