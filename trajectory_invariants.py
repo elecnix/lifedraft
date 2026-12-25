@@ -564,7 +564,9 @@ def check_non_reg_grows(results, ctx):
 
     Restricted to years with no retirement drawdown (``drawdown_taxable ==
     0``) so the check is not confounded by forced-RRIF reinvestment, which
-    is not separately exposed on ``YearResult``. Requires
+    is not separately exposed on ``YearResult``. What the solvency waterfall sold
+    from the account, tax included, is added back (#648): a sale to pay a bill is not
+    missing growth. Requires
     ``ctx['gross_return'] > 0``; a no-op otherwise.
     """
     if ctx.get('gross_return', 0) <= 0:
@@ -576,12 +578,15 @@ def check_non_reg_grows(results, ctx):
     for i, r in enumerate(results):
         if prev is not None and prev.non_reg_balance > tol and r.drawdown_taxable == 0:
             contribution = r.contributions.get('non_reg', 0)
-            expected_floor = prev.non_reg_balance + contribution
+            sold = sum(event['gross_drawn'] for event in r.forced_liquidation_events
+                       if event['source'] == 'non_reg')
+            expected_floor = prev.non_reg_balance + contribution - sold
             if r.non_reg_balance <= expected_floor + tol:
                 violations.append(Violation(
                     start_year + i,
                     f'non_reg_balance did not grow beyond its contribution '
                     f'(prior {prev.non_reg_balance:.2f} + contribution {contribution:.2f} '
+                    f'- forced sales {sold:.2f} '
                     f'= {expected_floor:.2f})',
                     r.non_reg_balance))
         prev = r
@@ -767,8 +772,8 @@ def check_drawdown_shortfall_surfaced(results, ctx):
     identity (``apply_solvency``, #679) subsequently drew the rest is NOT a
     false positive here: the solvency system surfaces its own shortfall
     (``solvency_shortfall``/``ruined``), and the decumulation field
-    correctly stays 0 (the drawdown itself did not run out). Such a year is
-    skipped via ``solvency_engaged`` -- the final balances are post-solvency,
+    stays 0 when that sale can pay the whole gap. Such a year is
+    skipped via ``solvency_drew`` -- the final balances are post-solvency,
     so they cannot tell us whether the DRAWDOWN exhausted, and we refuse to
     guess (DP#32).
 
@@ -823,11 +828,11 @@ def check_drawdown_shortfall_surfaced(results, ctx):
         # invariant flags) OR the solvency waterfall drew the rest afterwards
         # (in which case final balances cannot tell us whether the drawdown
         # exhausted, and we skip rather than guess).
-        solvency_engaged = (
+        solvency_drew = (
             getattr(r, 'solvency_shortfall', 0.0) > tol
             or bool(getattr(r, 'forced_liquidation_events', None))
             or getattr(r, 'ruined', False))
-        if solvency_engaged:
+        if solvency_drew:
             continue
         remaining = (
             getattr(r, 'total_rrsp', 0.0) + getattr(r, 'total_tfsa', 0.0)
@@ -1092,10 +1097,6 @@ def check_contributions_booked_or_refused(results, ctx):
     gap that no ``rrsp_contribution_refused_*`` field reports is money that left
     the household and reached no account, which is how #584 lost savings.
 
-    ``contributions_total`` exists only in a year the solvency rule ran
-    (``solvency_engaged``); in any other year it is an uncomputed zero, so the
-    check skips the year rather than read that zero as a booking.
-
     One limit: the check compares dollars, not ceilings. A contribution above the
     RESP ceiling is booked, so it passes.
     """
@@ -1103,8 +1104,6 @@ def check_contributions_booked_or_refused(results, ctx):
     start_year = ctx.get('start_year', 0)
     violations = []
     for i, r in enumerate(results):
-        if not r.solvency_engaged:
-            continue
         allocated = sum(r.contributions.values())
         refused = (r.rrsp_contribution_refused_own
                    + r.rrsp_contribution_refused_spousal
@@ -1212,14 +1211,14 @@ def check_cash_flow_solvency_identity(results, ctx):
     """The forced-liquidation waterfall must actually close the gap it
     computed, and the ``ruined`` flag must agree with whether it did.
 
-    Skips the years that rules_solvency.apply_solvency didn't check. In every
-    other year, with or without living costs (#625), this checks, purely from
+    In every year (#648), this checks, purely from
     ``YearResult``'s own reported fields (no re-derivation of contributions
     from allocations, which would duplicate ``apply_solvency``'s own
     arithmetic rather than independently checking its output):
 
-      1. ``solvency_shortfall`` is never negative (it is defined as
-         ``max(0, required - available)`` by construction).
+      1. ``solvency_shortfall`` is never negative (it is ``max(0, required -
+         available)``, plus the OAS that a sale made someone give back and
+         couldn't replace, #691).
       2. The waterfall never reports covering MORE than the shortfall it
          was asked to close.
       3. ``ruined`` is True if and only if the waterfall's ``covered``
@@ -1242,8 +1241,6 @@ def check_cash_flow_solvency_identity(results, ctx):
         # one that ran it and found the household solvent -- and this invariant
         # would then pass by reading its own default back (DP#32). If a caller
         # hands this check a result type without these fields, it must crash.
-        if not r.solvency_engaged:
-            continue
         year = start_year + i
         shortfall = r.solvency_shortfall
         covered = r.solvency_covered

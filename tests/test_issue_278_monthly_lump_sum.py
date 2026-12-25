@@ -180,7 +180,6 @@ def test_cash_invested_in_the_resp_is_not_a_cash_shortfall(cash):
     for time_step in ('yearly', 'monthly'):
         first = _child_run(time_step, cash=cash, living_costs=living_costs)[0]
         assert first.contributions['resp'] > 100.0, "non-vacuity"
-        assert first.solvency_engaged
         assert first.solvency_shortfall == pytest.approx(0.0), time_step
 
 

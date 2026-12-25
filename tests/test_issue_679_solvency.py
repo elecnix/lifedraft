@@ -49,7 +49,11 @@ from simulation_state import (
     simulate_year_pure, _build_year_inputs,
 )
 from canada_state_accessors import adult_tfsa_slot
+from tax_data import default_tax_provider
 from trajectory_invariants import assert_invariant, run_invariant
+
+# The live run always passes the year's tax table, so a year built by hand needs one too.
+BRACKETS = default_tax_provider().get_combined_brackets(2026, 'quebec')
 
 
 def _mort_data(balance, payment=18_000, principal=6_000):
@@ -246,20 +250,16 @@ class TestSolvencyThresholdBothSides(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                config=cfg, investment_return=0.0, primary_marginal_rate=0.30,
+                config=cfg, investment_return=0.0, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 living_costs=living_costs, after_tax_income=after_tax_income,
             ),
         )
 
-    def test_module_off_when_living_costs_not_supplied(self):
-        """DP#16: living_costs<=0 means the household's own budget was
-        never supplied -- the check does not run at all, regardless of how
-        large a gap there would otherwise be."""
+    def test_a_mortgage_payment_is_owed_without_living_costs(self):
+        """#648: the payment of 18,000 less the income of 1, with no budget."""
         result, _ = self._run(living_costs=0.0, after_tax_income=1.0)
-        self.assertEqual(result.solvency_shortfall, 0.0)
-        self.assertEqual(result.forced_liquidation_events, [])
-        self.assertFalse(result.ruined)
+        self.assertAlmostEqual(result.solvency_shortfall, 18_000 - 1)
 
     def test_just_affordable_no_liquidation_fires(self):
         """available == required + $1 of slack: solvent, nothing drawn."""
@@ -356,11 +356,8 @@ def _run_income_collapse_trajectory(collapse_year: int, n_years: int = 4,
     line of credit that step is about.
 
     ``living_costs`` defaults to ``RUIN_LIVING_COSTS`` (a declared budget).
-    Passing 0.0 runs the genuinely un-engaged case: no budget AND no
-    third-party obligation, so apply_solvency's narrowed gate (#195) never
-    fires the identity. Per the DP#16 no-op control
-    (test_issue_195_solvency_outflow_gate), an explicit zero budget is
-    byte-identical to an absent one.
+    Passing 0.0 leaves the living costs unknown, because the config declares
+    none. The check still runs (#648), but a clean result proves nothing.
     """
     if living_costs is None:
         living_costs = RUIN_LIVING_COSTS
@@ -387,7 +384,7 @@ def _run_income_collapse_trajectory(collapse_year: int, n_years: int = 4,
             year=year,
             inputs=_build_year_inputs(
                 allocations=allocations, config=cfg, investment_return=0.05,
-                primary_marginal_rate=0.30, mortgage_data=mort,
+                primary_marginal_rate=0.30, year_brackets=BRACKETS, mortgage_data=mort,
                 living_costs=living_costs, after_tax_income=after_tax_income,
             ),
         )
@@ -523,7 +520,7 @@ class TestReserveGrowsAtItsOwnRate(unittest.TestCase):
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
                 config=cfg, investment_return=investment_return,
-                primary_marginal_rate=0.30,
+                primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 # Comfortably solvent -- nothing is drawn, so the ONLY thing that
                 # moves the reserve this year is its own growth.
@@ -565,7 +562,7 @@ class TestReserveGrowsAtItsOwnRate(unittest.TestCase):
                 year=0,
                 inputs=_build_year_inputs(
                     allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                    config=cfg, investment_return=0.07, primary_marginal_rate=0.30,
+                    config=cfg, investment_return=0.07, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                     mortgage_data=_mort_data(cfg.mortgage_balance)
                 ),
             )
@@ -673,7 +670,7 @@ class TestReserveIsDrawnFirst(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                config=cfg, investment_return=0.0, primary_marginal_rate=0.30,
+                config=cfg, investment_return=0.0, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 living_costs=54_000, after_tax_income=28_000,
             ),
@@ -706,7 +703,7 @@ class TestReserveIsDrawnFirst(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                config=cfg, investment_return=0.0, primary_marginal_rate=0.30,
+                config=cfg, investment_return=0.0, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 living_costs=54_000, after_tax_income=28_000,
             ),
@@ -761,7 +758,7 @@ class TestReserveTargetIsSweepable(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                config=cfg, investment_return=0.08, primary_marginal_rate=0.30,
+                config=cfg, investment_return=0.08, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 living_costs=60_000, after_tax_income=200_000
             ),
         )   # solvent: nothing drawn
@@ -833,7 +830,7 @@ class TestCreditFacilityGapIsDisclosed(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                config=cfg, investment_return=0.0, primary_marginal_rate=0.30,
+                config=cfg, investment_return=0.0, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 living_costs=54_000, after_tax_income=28_000,
             ),
@@ -880,7 +877,7 @@ class TestBorrowedMoneyIsAnInflowNotJustAnOutflow(unittest.TestCase):
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 150_000, '_annual_savings': 200_000,
                               'non_reg': 200_000},
-                config=cfg, investment_return=0.0, primary_marginal_rate=0.40,
+                config=cfg, investment_return=0.0, primary_marginal_rate=0.40, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 living_costs=60_000, after_tax_income=100_000,
                 borrowed_investment=borrowed_investment,
@@ -920,7 +917,7 @@ class TestBorrowedMoneyIsAnInflowNotJustAnOutflow(unittest.TestCase):
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 100_000,
                               'non_reg': 100_000},
-                config=cfg, investment_return=0.0, primary_marginal_rate=0.30,
+                config=cfg, investment_return=0.0, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 # EI-level income: cannot cover living costs + the mortgage, even
                 # though the whole $100k contribution is borrowed.
@@ -955,10 +952,9 @@ class TestSolvencySummaryFold(unittest.TestCase):
 
     def test_an_unengaged_run_is_reported_as_UNCHECKED_not_as_safe(self):
         """DP#32, and the most dangerous falsehood this report could tell.
-        A household that never declared its living costs -- and declared no
-        third-party obligation the #195 narrowed gate would charge -- has
-        not been found solvent: the gate never fired, the identity never
-        ran. `engaged=False` is what forces the caller to say so instead of
+        A household that never declared its living costs has not been found
+        solvent: the check only covered the bills it knew (#648).
+        `engaged=False` is what forces the caller to say so instead of
         printing a reassuring '0 shortfalls'.
         """
         results = _run_income_collapse_trajectory(
@@ -968,7 +964,7 @@ class TestSolvencySummaryFold(unittest.TestCase):
 
     def test_the_fold_reads_the_stamp_not_the_living_costs_scalar(self):
         """#195 (DP#11): engagement is the engine's own per-year stamp
-        (``YearResult.solvency_engaged``, set by apply_solvency's gate) --
+        (``YearResult.living_costs_known``, set by apply_solvency) --
         the fold must never re-infer it from output scalars. Rewriting
         ``r.living_costs`` after the run cannot un-run the identity, so it
         must not flip the verdict (the old predicate let it).

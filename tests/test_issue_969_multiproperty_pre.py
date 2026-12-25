@@ -454,7 +454,7 @@ class GoldenInvariantIsByteExact(unittest.TestCase):
         from test_golden_trajectory_581 import golden_household_config, _run
         self.assertEqual(
             _run(golden_household_config())[-1].total_assets,
-            11621510.459504452)
+            10725233.112681072)
 
 
 if __name__ == "__main__":

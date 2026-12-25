@@ -237,6 +237,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     rrsp_deduction_savings = 0.0
     spouse_deduction_savings = 0.0
     deduction_claims = []
+    deducted = {'primary': 0.0, 'spouse': 0.0}
     carried_forward = 0.0
     deduct_later_staggered_total = ws.opening_deduct_later_staggered_total
     deduct_later_first_claim_income = ws.opening_deduct_later_first_claim_income
@@ -260,6 +261,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
         else:
             rrsp_deduction_savings += sched['savings']
         deduction_claims += sched['claims']
+        deducted[role] += sched['amount']
 
     # The spouse's OWN contributions are never staggered (deduct_later is the
     # primary's election): they are claimed now, capped at what still reduces
@@ -270,6 +272,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
             brackets=brackets, roles=spouse_roles)
         spouse_deduction_savings += s['savings']
         deduction_claims += s['claims']
+        deducted['spouse'] += s['amount']
         carried_forward += s['carried_forward']
 
     if _has_undeducted(ws.new_ledger, ws.year, primary_roles):
@@ -280,6 +283,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 brackets=brackets, roles=primary_roles)
             rrsp_deduction_savings += p['savings']
             deduction_claims = p['claims'] + deduction_claims
+            deducted['primary'] += p['amount']
             carried_forward += p['carried_forward']
         else:
             # Issue #546: stagger the primary/spousal claim toward the bracket
@@ -294,6 +298,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
             )
             rrsp_deduction_savings += claim['savings']
             deduction_claims = claim['claims'] + deduction_claims
+            deducted['primary'] += claim['amount']
             if claim['amount'] > 0:
                 deduct_later_staggered_total += claim['savings']
                 if deduct_later_total_deducted == 0:
@@ -313,6 +318,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.rrsp_deduction_savings = rrsp_deduction_savings
     ws.spouse_deduction_savings = spouse_deduction_savings
     ws.deduction_claims = deduction_claims
+    ws.rrsp_deducted_by_owner = deducted
     ws.rrsp_deduction_carried_forward = carried_forward
     ws.deduct_later_staggered_total = deduct_later_staggered_total
     ws.deduct_later_first_claim_income = deduct_later_first_claim_income

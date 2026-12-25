@@ -172,16 +172,15 @@ class TestDrawdownStrandsResidualWealth:
         assert lif_terminal < lif_peak * 0.5, (
             f"LIF terminal {lif_terminal:.0f} not meaningfully drawn down "
             f"from peak {lif_peak:.0f} -- liquidate_to_target did not liquidate")
-        # Die-with-zero: the liquidate path spends the LIF down rather than
-        # stranding it, so the terminal is far below the OFF-path terminal
-        # (which strands ~$1.25M of LIF). Assert against the OFF run, not a
-        # hardcoded constant, so the test stays correct if the golden fixture
-        # or return model shifts.
-        rs_off = _run(_config_with_lira_and_target(liquidate=False))
-        assert rs[-1].total_assets < rs_off[-1].total_assets * 0.25, (
-            f"ON terminal {rs[-1].total_assets:.0f} not meaningfully below OFF "
-            f"terminal {rs_off[-1].total_assets:.0f} -- the LIF was not spent "
+        # Die-with-zero: next to nothing is left of what the LIF once held. The OFF
+        # run can't serve as the comparison: the yearly cash check sells its LIF to
+        # pay the spending target (#648).
+        assert rs[-1].total_assets < lif_peak * 0.01, (
+            f"terminal {rs[-1].total_assets:.0f} -- the LIF was not spent "
             f"down to near-zero (die-with-zero not achieved)")
+        assert not any(e['source'] == 'lif' for r in rs
+                       for e in r.forced_liquidation_events), (
+            "the drawdown spends this LIF, not the yearly cash check")
 
     def test_liquidate_keeps_the_golden_household_byte_identical(self):
         """DP#32: absent/unused => byte-identical. The unmodified golden household

@@ -488,7 +488,7 @@ class TestRunwaySection(unittest.TestCase):
             stress_begins_months=6.0, interpolated=True,
             method='linear interpolation between year 1 and year 2',
             first_ruin_year=2, relies_on_credit_facility=True,
-            drew_registered=True).to_dict()
+            taxed_accounts_drawn=('registered',)).to_dict()
         survives = RunwayResult(
             engaged=True, runway_months=None, survives_horizon_months=240.0,
             method='survives the simulated horizon').to_dict()

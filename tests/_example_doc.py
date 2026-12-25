@@ -64,6 +64,29 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLE_PATH = REPO_ROOT / "schema" / "example.json"
 
 
+def keep_only_a_tfsa(doc: Dict, amount: float) -> None:
+    """Leave the couple their pay and one TFSA, in place.
+
+    Nothing is saved, earned on savings or owed, so the most they can pay in a year
+    is their after-tax pay and ``amount``. That can be worked out by hand."""
+    adults = {"p1", "p2"}
+    doc["people"] = [p for p in doc["people"] if p["id"] in adults]
+    for person in doc["people"]:
+        person["relationships"] = [r for r in person["relationships"] if r["person"] in adults]
+        for income in person["incomes"]:
+            income["employer_rrsp_match"] = None
+    tfsa = next(a for a in doc["accounts"] if a["id"] == "p1_tfsa")
+    tfsa.update(balance={**tfsa["balance"], "amount": amount}, holdings=[])
+    doc["accounts"] = [tfsa]
+    doc.update(liabilities=[], properties=[], gifts=[], private_loans=[], transaction_costs=[])
+    doc["estate"].update(life_insurance=[], rollover_overrides=[])
+    doc.pop("household_budget", None)
+    beliefs = doc["assumptions"]
+    beliefs["mortality"] = [m for m in beliefs["mortality"] if m["person"] in adults]
+    beliefs.update(savings_rate=0.0, return_model={"type": "fixed", "rate": 0.0})
+    beliefs.pop("emergency_reserve", None)
+
+
 def minimal_example() -> Dict:
     """The shipped example, trimmed to the two-generation sub-family the
     adapter maps, with EVERY optional illustrative block stripped so a test

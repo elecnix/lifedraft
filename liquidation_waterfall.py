@@ -17,10 +17,14 @@ was only reachable on the assumption that the shortfall never happened.
 `RULE_ORDER`) computes the year's cash-flow identity
 (`after_tax_income + drawdowns >= debt_service + living_costs +
 contributions`) and, when it fails, calls `run_waterfall` here to fund the
-difference from real sources, IN ORDER, each with its real cost:
+difference from the emergency reserve and the credit facility. What is still
+missing comes from the couple's savings, which `rules_solvency.sell_for_cash`
+sells with the planned withdrawal's own calculation (issue #691). The whole
+order, each with its real cost:
 emergency reserve -> revolving credit facility -> non-registered
 (capital-gains tax, realised honestly) -> TFSA -> registered (fully
-taxable). The order and the cost are the answer the household needs -- this
+taxable) -> LIF, up to its yearly legal maximum, and FHSA (both fully taxable,
+issue #720). The order and the cost are the answer the household needs -- this
 module makes both explicit and auditable rather than assuming the shortfall
 resolves itself.
 
@@ -28,9 +32,8 @@ DP#25/DP#3: this module is jurisdiction-agnostic and holds no state. It
 knows nothing about RRSPs, TFSAs, or Canadian tax law -- it folds over an
 ordered list of `LiquidationSource` objects the caller supplies, each
 carrying its own available balance and a pure `cost_fn` that prices a gross
-draw. `simulation_rules.apply_solvency` is the one place that builds the
-Canada-specific pools (non-reg ACB-aware capital gains, RRSP ordinary
-income) and hands them to `run_waterfall` as data (DP#8).
+draw. `rules_solvency.apply_solvency` hands it the reserve and the credit
+facility as data (DP#8).
 
 ## What this does NOT model
 
@@ -101,6 +104,10 @@ class LiquidationSource:
     name: str
     available: float
     cost_fn: CostFn
+
+
+# The sources whose withdrawal is taxed as income, in the order they are sold.
+TAXED_SOURCES = ('registered', 'lif', 'fhsa')
 
 
 # ── Emergency reserve sizing (issue #688) ───────────────────────────────────
@@ -264,39 +271,52 @@ def solvency_of(r):
 def unchecked_reason(results: Sequence) -> Optional[str]:
     """Issue #625: what the checks of a trajectory left out, or None.
 
-    A clean verdict needs every year checked with its living costs known. Without
-    them, only a bad result means something, because the costs left out could only
-    make it worse. So the reason also travels beside a ruin, and a shortfall found
-    on the way is part of it. Nothing after the first ruin can move it, so the years
-    after it are not looked at. An empty projection was not checked either."""
+    A clean verdict needs the living costs of every year. Without them, only a bad
+    result means something, because the costs left out could only make it worse. So
+    the reason also travels beside a ruin, and a shortfall found on the way is part
+    of it. Nothing after the first ruin can move it, so the years after it are not
+    looked at. An empty projection was not checked either."""
     if not results:
         return "there is no projection to check."
-    years = f"{len(results)} projection years"
     ruin = next((i for i, r in enumerate(results)
                  if getattr(r, 'ruined', False)), None)
     if ruin is not None:
         results = results[:ruin + 1]
-        years = f"the {len(results)} projection years up to the ruin"
-    ran = [r for r in results if getattr(r, 'solvency_engaged', False)]
-    if any(r.living_costs_known is False for r in ran):
-        reason = ("living costs are not declared "
-                  "(`household_budget.annual_living_costs`), so only the dated "
-                  "expenses, purchases and property costs were checked.")
-    elif len(ran) < len(results):
-        missing = ("no declared working-life costs above zero "
-                   "(`household_budget.annual_living_costs`) and no dated expense, purchase or property cost.")
-        reason = f"there was nothing to check: the projection years have {missing}"
-        if ran:
-            reason = (f"{len(results) - len(ran)} of {years} "
-                      f"were not checked: they have {missing}")
-    else:
+    unknown = [r for r in results if not r.living_costs_known]
+    if not unknown:
         return None
-    short = next((r for r in ran if r.solvency_shortfall > 0 and not r.ruined), None)
+    if any(r.living_costs > 0 for r in unknown):
+        # Only a retired year has a budget and still doesn't know its living costs.
+        missing = ("the household is retired without a spending target "
+                   "(`assumptions.retirement.spending_target`), and the declared budget "
+                   "only covers working years")
+    else:
+        missing = ("living costs are not declared (`household_budget.annual_living_costs`, "
+                   "or `assumptions.retirement.spending_target` once retired)")
+    reason = (f"in {len(unknown)} of {len(results)} projection years, {missing}, so only "
+              "debt payments, contributions, fees, dated expenses, purchases and property "
+              "costs were checked.")
+    short = next((r for r in results if r.solvency_shortfall > 0 and not r.ruined), None)
     if short is not None:
         reason += (f" In projection year {short.year}, the bills that were checked "
                    f"exceeded the income by ${short.solvency_shortfall:,.0f}, and savings or "
                    f"credit covered it.")
     return reason
+
+
+def assumed_spending(results: Sequence, start_year: int) -> Optional[str]:
+    """Issue #648: the sentence that names a retirement spending nobody declared, or
+    None. It is the same beside a good and a bad verdict, in every report.
+
+    None too when the money runs out before anyone retires: that verdict doesn't
+    rest on the assumption."""
+    first = next((r for r in results if r.ruined or r.any_retired), None)
+    if first is None or first.assumed_replacement_rate is None:
+        return None
+    return (f"Retirement spending is an assumption: {first.assumed_replacement_rate:.0%} of "
+            f"the net income before retirement, or ${first.retirement_spending_target:,.0f} "
+            f"a year in {start_year + first.year - 1}, the first retired year. To use your "
+            "own amount, declare `assumptions.retirement.spending_target`.")
 
 
 def summarize_solvency(results: Sequence) -> Dict:
@@ -322,18 +342,14 @@ def summarize_solvency(results: Sequence) -> Dict:
     ``simulation_config`` (DP#25: dependencies point inward -- the waterfall
     is the inner layer here, and it must not reach back out to the config).
 
-    ``engaged`` is True when the verdict can be read: every year was checked with
-    its living costs known, or a year is ruined (issue #625). Otherwise
+    ``engaged`` is True when the verdict can be read: the living costs of every
+    year were known, or a year is ruined (issue #625). Otherwise
     ``unchecked_reason`` says what is missing; beside a ruin, it means that the
-    costs left out would make the money run out sooner. The identity RUNS in a year when
-    the household supplied ``household_budget.annual_living_costs`` OR
-    declared a real third-party obligation (#696 purchase, #1010 carrying
-    costs, #760 dated expense segments, #625 dated expenses) that #195's gate charges
-    unconditionally. The fact is read from the engine's own per-year stamp
-    (``YearResult.solvency_engaged``, set by apply_solvency's gate itself) --
-    the fold never re-infers engagement from output scalars (DP#11). When it
-    is False, every zero below is an
-    ABSENCE, not a measurement of safety. A caller
+    costs left out would make the money run out sooner. The identity runs
+    every year (#648); each year says whether its living costs were known
+    (``YearResult.living_costs_known``, stamped by apply_solvency), and the fold never
+    re-infers it from output scalars (DP#11). When it is False, every zero below is
+    an ABSENCE, not a measurement of safety. A caller
     that prints "0 shortfall years" for an un-engaged run would be reporting
     the most dangerous falsehood this codebase exists to prevent (DP#32), so
     the flag is returned first and the caller must branch on it.
@@ -351,7 +367,7 @@ def summarize_solvency(results: Sequence) -> Dict:
 
     So these fields are NOT the drawdown summary's ``exhausted`` /
     ``total_unmet`` (``decumulation.summarize_drawdown_shortfall``), which count
-    only unfunded retirement SPENDING once every drawable account is empty. A
+    only unfunded retirement SPENDING that selling what is left can't pay. A
     year ruined by a non-spending outflow while the spending target was met is
     ``ruined`` and not ``exhausted``, by design; see that function's docstring
     for the converse. Ruin is the signal for "can the household pay for this

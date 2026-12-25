@@ -1002,7 +1002,11 @@ def apply_sm_unwind(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # The taxable slice of the SM disposition is the realized capital gain at
     # the capital-gains inclusion rate (mirroring the non-reg drawdown's
     # ``taxable_withdrawn`` = cg_inclusion x realized gain).
-    ws.drawdown_taxable += unwind.realized_gain * ctx.config.capital_gains_inclusion
+    taxable = unwind.realized_gain * ctx.config.capital_gains_inclusion
+    ws.drawdown_taxable += taxable
+    # Issue #691: an emergency sale later this year is taxed on top of it.
+    ws.sale_taxable_by_owner['primary'] = taxable + (
+        ws.sale_taxable_by_owner['primary'] if 'primary' in ws.sale_taxable_by_owner else 0.0)
     ws.drawdown_realized_capital_gain += unwind.realized_gain
     ws.sm_unwind_proceeds = unwind.gross_sold
     ws.sm_unwind_tax = unwind.tax

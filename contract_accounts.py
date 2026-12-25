@@ -162,7 +162,7 @@ def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
     read.
 
     Returns ``{'return_overrides': {kind: {override_balance, weighted_rate_sum}},
-    'locked': {kind: [{balance, unlock_age, owner_birth_year}]},
+    'locked': {kind: [{balance, unlock_age, owner_birth_year, owner}]},
     'mer_drag': {kind: {mer_rate}},
     'management_fee_rate': {kind: {management_fee_rate}}}``.
 
@@ -360,7 +360,7 @@ def _map_account_overrides(doc: Dict) -> Dict[str, Any]:
                 )
             locked.setdefault(kind, []).append(
                 {"balance": amount, "unlock_age": unlock_age,
-                 "owner_birth_year": owner_birth_year})
+                 "owner_birth_year": owner_birth_year, "owner": owner_id})
     # Issue #136: collapse the intermediate collection into the final
     # {mer_rate: float} structure the growth rule reads. mer_rate is
     # weighted_mer_sum / kind_total (the opening pot total of ALL accounts of

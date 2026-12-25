@@ -2230,8 +2230,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             # under a shock when a split is declared (see apply_solvency).
             income_shock_active=income_shock_active,
             # Issue #679: cfg.living_costs is None when household_budget was
-            # never supplied (DP#32 explicit-absence test, not `or`) -- 0.0 is
-            # the solvency rule's own "not engaged" sentinel (DP#16).
+            # never supplied (DP#32 explicit-absence test, not `or`) -- 0.0 then
+            # charges no living cost, and the rule reads the config's None to say so.
             living_costs=cfg.living_costs if cfg.living_costs is not None else 0.0,
             after_tax_income=after_tax_income,
             # epic #795 bite 3: inputs for the registered tuition_credit rule --

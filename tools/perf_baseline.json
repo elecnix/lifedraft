@@ -3094,7 +3094,7 @@
     "tests/test_issue_679_solvency.py::TestSolvencyThresholdBothSides::test_full_ruin_when_every_source_is_exhausted": 0.012195,
     "tests/test_issue_679_solvency.py::TestSolvencyThresholdBothSides::test_just_affordable_no_liquidation_fires": 0.022176,
     "tests/test_issue_679_solvency.py::TestSolvencyThresholdBothSides::test_just_not_affordable_waterfall_covers_it": 0.015649,
-    "tests/test_issue_679_solvency.py::TestSolvencyThresholdBothSides::test_module_off_when_living_costs_not_supplied": 0.015329,
+    "tests/test_issue_679_solvency.py::TestSolvencyThresholdBothSides::test_a_mortgage_payment_is_owed_without_living_costs": 0.015329,
     "tests/test_issue_679_solvency.py::TestSolvencyThresholdBothSides::test_realized_loss_reported_honestly": 0.018751,
     "tests/test_issue_679_solvency.py::TestSolvencyThresholdBothSides::test_waterfall_order_touches_every_pool_in_the_issue_679_order": 0.014671,
     "tests/test_issue_681_charge_bounded_readvance.py::TestBreachIsLoudAndSurfaced::test_infeasible_scenario_carries_a_reason_not_a_bare_minus_inf": 0.123387,

@@ -22,7 +22,11 @@ from countries.canada.locked_in_account import LIFFund
 
 
 def _make_config(projection_years):
-    """Quebec household, primary born 1979 (turns 71 in 2050), CRI/LIRA present."""
+    """Quebec household, primary born 1979 (turns 71 in 2050), CRI/LIRA present.
+
+    It only serves the conversion year. It declares no CPP and no spending target, and
+    its one asset is the LIRA, locked until the conversion: the yearly cash check finds
+    it out of money in years 19 to 24 (#648)."""
     return SimulationConfig(
         projection_years=projection_years,
         investment_return=0.07,
@@ -64,7 +68,10 @@ class TestLongHorizonConversionFires(unittest.TestCase):
         self.assertEqual(conv.lira_balance, 0)
         self.assertGreater(conv.lif_balance, 0)
         # The money stays invested, so it earns the year's 7% (#671).
-        self.assertAlmostEqual(conv.lif_balance, prior.lira_balance * 1.07, delta=1.0)
+        # The yearly cash check then sells part of it to pay for the year (#648).
+        sold = sum(e['gross_drawn'] for e in conv.forced_liquidation_events
+                   if e['source'] == 'lif')
+        self.assertAlmostEqual(conv.lif_balance + sold, prior.lira_balance * 1.07, delta=1.0)
 
     def test_lira_stays_zero_after_conversion(self):
         """Once converted, LIRA does not reappear."""

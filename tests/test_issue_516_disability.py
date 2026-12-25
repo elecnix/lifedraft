@@ -386,12 +386,17 @@ class TestSweepRows(unittest.TestCase):
             self.assertTrue(row["disability_self_funded_runway_engaged"])
 
     def test_a_ruin_of_one_run_is_read_beside_an_unchecked_one(self):
-        """#625: without a budget only a ruin is a result, and each run has its own."""
+        """#625: without a budget only a ruin is a result, and each run has its own.
+
+        In 2033 the couple can pay 180,103 without the benefit, and 227,576 with it.
+        The bill of 200,000 falls between the two: only the first is ruined."""
         import sweep
+        from _example_doc import keep_only_a_tfsa
         doc = _doc(coverage=_coverage(), event=_event(duration_months=114))
-        doc["household_budget"] = {"annual_living_costs": None}
+        keep_only_a_tfsa(doc, 100_000)
+        doc["decisions"]["horizon"]["until_age"] = 59  # the year before they retire
         doc["cash_flows"] = [{
-            "id": "bill", "owner": None, "date": "2033-03-01", "amount": -1_100_000,
+            "id": "bill", "owner": None, "date": "2033-03-01", "amount": -200_000,
             "tax_treatment": "tax_free", "description": "round test amount"}]
         row, = sweep.run_axis_sweep(doc, "assumptions.salary_growth", [0.02])
         self.assertTrue(row["disability_self_funded_runway_engaged"])

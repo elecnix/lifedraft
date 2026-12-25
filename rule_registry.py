@@ -23,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional
 
+from owned_accounts import Kind, single_account_owners
 from simulation_config import SimulationConfig
 
 if TYPE_CHECKING:  # the fold's input bundle; runtime import would point outward (DP#25)
@@ -141,9 +142,8 @@ class RuleContext:
     # Issue #679: the household's own measured working-phase living-cost
     # budget and this year's after-tax employment income. Default 0.0
     # preserves pre-existing behaviour exactly for every caller that does
-    # not supply them -- see apply_solvency's docstring for why
-    # living_costs<=0 is this module's "not engaged" state, not a DP#32
-    # zero-as-fallback trap.
+    # not supply them. An undeclared budget arrives here as 0.0; the config's
+    # None is what tells it from a declared 0 (issue #648).
     living_costs: float = 0.0
     after_tax_income: float = 0.0
     # Issue #679: this year's contributions that were funded by BORROWING, not
@@ -337,6 +337,8 @@ class YearWorkingState:
     opening_fhsa_room: float = 0.0
     opening_fhsa_lifetime_used: float = 0.0
     opening_fhsa_lifetime_limit: float = 0.0
+    # Issue #720: who owns the FHSA and the LIF that have fields of their own.
+    single_account_owners: Dict[Kind, str] = field(default_factory=dict)
     # Issue #586: the FHSA entries of the owners after the first, by adult id.
     opening_further_fhsa: dict = field(default_factory=dict)
     opening_qc_carry_forward: float = 0.0
@@ -485,6 +487,8 @@ class YearWorkingState:
     deduct_later_first_claim_income: float = 0.0
     deduct_later_total_deducted: float = 0.0
     deduction_advantage_vs_now: float = 0.0
+    # Issue #691: the RRSP deductions claimed this year, for each adult.
+    rrsp_deducted_by_owner: Dict[str, float] = field(default_factory=dict)
     # Issue #488: see YearResult.rrsp_deduction_base (None = not recorded).
     rrsp_deduction_base: object = None
 
@@ -521,6 +525,10 @@ class YearWorkingState:
     # 0.0 when there is no LIF activity this year (no LIF, or the conversion-year
     # branch that takes no forced minimum) -- a hard zero, not a fallback (DP#32).
     lif_maximum_withdrawal: float = 0.0
+    # Issue #720: what the retirement drawdown took from the LIF on top of the
+    # forced minimum. The yearly cash check may take only what the maximum
+    # leaves after both.
+    lif_drawn_by_owner: Dict[str, float] = field(default_factory=dict)
     new_lira_balance: float = 0.0
     new_lif_balance: float = 0.0
     new_lif_birth_year: int = 0
@@ -807,10 +815,10 @@ class YearWorkingState:
     # forced-liquidation gain below) into YearResult.realized_capital_gains so
     # the year-end AMT assessment (#710) has a real realized-gain base.
     drawdown_realized_capital_gain: float = 0.0
-    # Issue #707: NET spending gap left unfunded because every drawable
-    # account was exhausted (target - delivered, only when target > 0 and
-    # post-drawdown drawable balance ~0). Set in apply_retirement_drawdown;
-    # threaded onto YearResult.drawdown_shortfall.
+    # Issue #707: the NET spending that the planned withdrawals didn't pay, in a year
+    # when what is left can't pay it either. Set in
+    # rules_drawdown._settle_rrif_spending_slice; threaded onto
+    # YearResult.drawdown_shortfall.
     drawdown_shortfall: float = 0.0
     spend_draw_primary_rrsp: float = 0.0
     spend_draw_spouse_rrsp: float = 0.0
@@ -848,6 +856,12 @@ class YearWorkingState:
     # draw fired, which correctly stacks the forced slice on CPP/pension alone.
     drawdown_taxable_primary: float = 0.0
     drawdown_taxable_spouse: float = 0.0
+    # Issue #691: what else an emergency sale must know for each adult. The taxable
+    # part of the forced RRIF and LIF minimums, and of a sold property, and the OAS
+    # recovery tax already booked this year.
+    forced_taxable_by_owner: Dict[str, float] = field(default_factory=dict)
+    sale_taxable_by_owner: Dict[str, float] = field(default_factory=dict)
+    oas_taken_back_by_owner: Dict[str, float] = field(default_factory=dict)
 
     # ── emergency_reserve_growth rule (issue #688) ──
     new_emergency_reserve: float = 0.0
@@ -864,15 +878,8 @@ class YearWorkingState:
     # ── solvency rule (issue #679) ──
     solvency_after_tax_income: float = 0.0
     solvency_living_costs: float = 0.0
-    # Issue #195: True in exactly the years apply_solvency's narrowed gate
-    # DECIDED to run the cash-flow identity (declared budget OR a real
-    # third-party obligation) -- the engine's own "the identity ran" fact,
-    # stamped once where that decision is made, so the reporting fold
-    # (liquidation_waterfall.summarize_solvency) reads it instead of
-    # re-inferring engagement from output scalars (DP#11). False in every
-    # no-op year: a fresh from_state() resets it each year.
-    solvency_engaged: bool = False
-    living_costs_known: Optional[bool] = None  # Issue #625: see YearResult
+    living_costs_known: bool = False  # Issue #625: see YearResult
+    assumed_replacement_rate: Optional[float] = None  # Issue #648: see YearResult
     solvency_debt_service: float = 0.0
     solvency_contributions: float = 0.0
     # Issue #761: the spending figure actually charged in the identity's
@@ -889,6 +896,8 @@ class YearWorkingState:
     solvency_shortfall: float = 0.0
     solvency_covered: float = 0.0
     solvency_tax_paid: float = 0.0
+    # Issue #691: the OAS that the emergency sales made the adults give back.
+    solvency_oas_taken_back: float = 0.0
     solvency_realized_loss: float = 0.0
     # Issue #754: the realized capital gain crystallized
     # by a FORCED non-reg liquidation in the solvency waterfall this year --
@@ -900,6 +909,9 @@ class YearWorkingState:
     # not the gain with the loss floored away). The negative side is still
     # reported separately in ``solvency_realized_loss``.
     solvency_realized_gain: float = 0.0
+    # Issue #556: what the emergency sales add to the year's taxable income, from
+    # any account. ``sell_for_cash`` adds to it, and apply_amt counts it.
+    solvency_taxable: float = 0.0
     solvency_liquidations: list = field(default_factory=list)
     solvency_credit_facility_unrepresentable: bool = False
     solvency_ruined: bool = False
@@ -1201,6 +1213,7 @@ class YearWorkingState:
         # owner's FHSA/LIRA/LIF (slot 0) from the per-adult store. The further owners'
         # FHSAs are carried whole and stepped by the same ``fhsa`` rule (#586).
         fhsa0 = adult_fhsa_slot(canada, 0)
+        ws.single_account_owners = single_account_owners(state)
         ws.opening_fhsa_balance = fhsa0['balance']
         ws.opening_fhsa_room = fhsa0['room']
         ws.opening_fhsa_lifetime_used = fhsa0['lifetime_used']

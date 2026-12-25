@@ -41,7 +41,7 @@ from canada_state_accessors import (
 # ultralytics -> yaml), breaking collection -- the no-prefix form is the one
 # every other sibling-importing test in this repo uses.
 from test_issue_679_solvency import (
-    _reserve_config, _run_income_collapse_trajectory,
+    BRACKETS, _reserve_config, _run_income_collapse_trajectory,
 )
 
 
@@ -189,7 +189,7 @@ class TestRuinAndStressBeginsAreDistinctEndpoints(unittest.TestCase):
                 year=year,
                 inputs=_build_year_inputs(
                     allocations=allocations, config=cfg,
-                    investment_return=0.0, primary_marginal_rate=0.30,
+                    investment_return=0.0, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                     mortgage_data=mort, living_costs=RUIN_LIVING_COSTS,
                     after_tax_income=after_tax,
                 ),
@@ -623,7 +623,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
         return {'income_scenario_label': label,
                 'runway': {'engaged': engaged, 'runway_months': runway_months,
                            'relies_on_credit_facility': False,
-                           'drew_registered': False}}
+                           'taxed_accounts_drawn': []}}
 
     def test_worst_runway_picks_the_shortest_finite_runway(self):
         from runway import worst_runway_summary
@@ -702,7 +702,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
                         'interpolated': False, 'first_ruin_year': None,
                         'first_shortfall_year': None,
                         'relies_on_credit_facility': False,
-                        'drew_registered': False, 'unengaged_reason': None}},
+                        'taxed_accounts_drawn': [], 'unengaged_reason': None}},
             {'label': 'Job loss', 'net_benefit': 800_000, 'ltv': 0.0,
              'future_value': 1_800_000, 'total_debt': 500_000,
              'cash_out': 0.0, 'readvanceable_mortgage': False,
@@ -716,7 +716,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
                         'interpolated': True, 'first_ruin_year': 4,
                         'first_shortfall_year': 2,
                         'relies_on_credit_facility': False,
-                        'drew_registered': True, 'unengaged_reason': None}},
+                        'taxed_accounts_drawn': ['registered'], 'unengaged_reason': None}},
         ]
 
     def test_text_report_renders_runway_section(self):
@@ -801,7 +801,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
                                'interpolated': True, 'first_ruin_year': 2,
                                'first_shortfall_year': 1,
                                'relies_on_credit_facility': True,
-                               'drew_registered': False, 'unengaged_reason': None}}]
+                               'taxed_accounts_drawn': [], 'unengaged_reason': None}}]
         html = HtmlReport(results, cfg, 't').render()
         self.assertIn('leans on an unsecured credit line', html)
 
@@ -929,7 +929,7 @@ class TestOptimizeRunwayConsoleAndSweep(unittest.TestCase):
                                'interpolated': True, 'first_ruin_year': 2,
                                'first_shortfall_year': 1,
                                'relies_on_credit_facility': True,
-                               'drew_registered': False, 'unengaged_reason': None}}]
+                               'taxed_accounts_drawn': [], 'unengaged_reason': None}}]
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             _print_runway_report(winners)
@@ -1042,7 +1042,7 @@ class TestSolvencyRetirementBranch(unittest.TestCase):
                 allocations={'_primary_income': 0,
                                                    '_annual_savings': 0},
                 config=cfg, investment_return=0.0,
-                primary_marginal_rate=0.30, mortgage_data=mort,
+                primary_marginal_rate=0.30, year_brackets=BRACKETS, mortgage_data=mort,
                 living_costs=80_000, after_tax_income=0.0,
                 cpp_income=15_000, oas_income=10_000, pension_income=5_000,
                 drawdown_net_target=60_000, retiree_marginal_rate=0.20,
@@ -1081,7 +1081,7 @@ class TestSolvencyRetirementBranch(unittest.TestCase):
                 allocations={'_primary_income': 0,
                                                    '_annual_savings': 0},
                 config=cfg, investment_return=0.0,
-                primary_marginal_rate=0.30, mortgage_data=mort,
+                primary_marginal_rate=0.30, year_brackets=BRACKETS, mortgage_data=mort,
                 living_costs=RUIN_LIVING_COSTS, after_tax_income=RUIN_AFTER_TAX_EI,
                 # working life: any_retired=False (default), no drawdown.
             ),
@@ -1137,7 +1137,7 @@ class TestRetirementDrawdownFromLiraAndFhsa(unittest.TestCase):
                 calendar_year=2025,
                 allocations={'_primary_income': 0, '_annual_savings': 0},
                 config=cfg, investment_return=0.06,
-                primary_marginal_rate=0.30, retiree_marginal_rate=0.30,
+                primary_marginal_rate=0.30, year_brackets=BRACKETS, retiree_marginal_rate=0.30,
                 # LIRA first (fully taxable, exhausts), then FHSA (tax-free) --
                 # so a target above the LIRA's after-tax capacity spills into the
                 # FHSA branch.

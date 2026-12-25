@@ -232,13 +232,12 @@ def test_an_expense_is_charged_without_a_declared_budget(household, mode):
     """Like a purchase (#195): the bill is owed whether or not there is a budget."""
     before = household(mode, tight=False)[YEAR]
     after = household(mode, tight=False, flows=[_flow(-250_000)])[YEAR]
-    assert not before.solvency_engaged
-    assert after.solvency_engaged
+    assert before.solvency_spending_outflow == 0.0
     assert after.solvency_spending_outflow == pytest.approx(250_000)
     assert after.solvency_shortfall == pytest.approx(
         250_000 + after.debt_service - after.after_tax_income, abs=0.01)
     received = household(mode, tight=False, flows=[_flow(15_000)])[YEAR]
-    assert not received.solvency_engaged
+    assert received.solvency_spending_outflow == 0.0
 
 
 def _worth(r):

@@ -54,6 +54,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
 # Sibling-import the #679 fixture helpers (the repo's no-`tests.`-prefix
 # convention -- see test_issue_761_discretionary_living_costs.py).
 from test_issue_679_solvency import (
+    BRACKETS,
     RUIN_AFTER_TAX_EI,
     RUIN_AFTER_TAX_WORKING,
     RUIN_LIVING_COSTS,
@@ -105,7 +106,7 @@ def _one_year(*, expense_segments, calendar_year=2026,
         inputs=_build_year_inputs(
             calendar_year=calendar_year,
             allocations=allocations, config=cfg, investment_return=0.05,
-            primary_marginal_rate=0.30, mortgage_data=mort,
+            primary_marginal_rate=0.30, year_brackets=BRACKETS, mortgage_data=mort,
             living_costs=living_costs, after_tax_income=after_tax_income,
             income_shock_active=income_shock_active,
         ),
@@ -345,7 +346,7 @@ class TestGoldenInvariantUnmoved(unittest.TestCase):
             terminal = _run(golden_household_config())[-1].total_assets
         finally:
             logging.disable(logging.NOTSET)
-        self.assertEqual(terminal, 11621510.459504452)
+        self.assertEqual(terminal, 10725233.112681072)
 
 
 if __name__ == "__main__":

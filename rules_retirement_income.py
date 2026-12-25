@@ -336,6 +336,9 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # `living_costs` (which double-counts spending the drawdown funds).
     ws.any_retired = any_retired
     ws.retirement_spending_target = eff_retirement_spending_target
+    if (any_retired and target_net > 0 and 'net_replacement_rate' not in ret
+            and (spending_target is None or spending_target <= 0)):
+        ws.assumed_replacement_rate = DEFAULT_NET_REPLACEMENT_RATE
     ws.retiree_marginal_rate = draw_rate
     ws.drawdown_bracket_target = bracket_fill_target
     # Issue #1033 round-2 NEW-1: record whether the target was an EXPLICIT

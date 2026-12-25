@@ -385,8 +385,8 @@ def _row(doc: Dict, axis: str, path_group: List[str], value: Any,
 
     * ``<prefix>_exhausted`` / ``<prefix>_first_shortfall_year`` /
       ``<prefix>_shortfall_years``: did the retirement SPENDING target go
-      unfunded once every drawable account was empty (including the forced-RRIF
-      slice netted out of the target that never arrived)?
+      unfunded, with too little left to sell to pay for it (including the
+      forced-RRIF slice netted out of the target that never arrived)?
     * ``<prefix>_ruined`` / ``<prefix>_first_ruin_year``: did any year leave a
       must-pay outflow -- spending, debt service, contributions, purchases,
       carrying costs, dated expenses, fees -- that the whole liquidation
@@ -508,8 +508,8 @@ def _candidate_fields(prefix: str, result: Optional[Dict], identity=None) -> Dic
 # (``decumulation.summarize_drawdown_shortfall``) and the solvency summary
 # (``liquidation_waterfall.summarize_solvency``) both name their engagement flag
 # ``engaged``, so the solvency one is published as ``solvency_engaged``.
-# ``<prefix>_solvency_engaged`` False means that a year went unchecked or its
-# living costs are unknown (#625): ``<prefix>_ruined`` False is then "not checked", not
+# ``<prefix>_solvency_engaged`` False means that the living costs of
+# a year are unknown (#625): ``<prefix>_ruined`` False is then "not checked", not
 # "solvent" (DP#32), and the table prints it as such (#499).
 _DRAWDOWN_FIELDS = (
     ("engaged", "engaged", False),

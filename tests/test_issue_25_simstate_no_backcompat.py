@@ -319,6 +319,7 @@ class TestSimulateYearPureUsesJurisdictionState(unittest.TestCase):
             0,
             inputs=_build_year_inputs(
                 allocs, cfg, investment_return=0.07,
+                after_tax_income=120000,
                 mortgage_data={'end_balance': 190000, 'total_payment': 14000,
                               'total_interest': 10000, 'total_principal': 10000},
             ),
@@ -342,6 +343,7 @@ class TestSimulateYearPureUsesJurisdictionState(unittest.TestCase):
             0,
             inputs=_build_year_inputs(
                 allocs, cfg, investment_return=0.07,
+                after_tax_income=120000,
                 mortgage_data={'end_balance': 190000, 'total_payment': 14000,
                               'total_interest': 10000, 'total_principal': 10000},
             ),

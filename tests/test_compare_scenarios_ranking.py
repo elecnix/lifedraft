@@ -47,7 +47,7 @@ _INCOME = "max_after_tax_income"
 _INCOME_FIRST = {"until_age": 62, "spending": 150_000, "objective": _INCOME}
 # Plans that retire early score the most retirement income and then run short of
 # it; the plans that retire at 65 or later never do.
-_SHORT_WINNER = {"until_age": 88, "spending": 180_000, "objective": _INCOME}
+_SHORT_WINNER = {"until_age": 88, "spending": 190_000, "objective": _INCOME}
 # With a home-equity line and no declared objective, some plans that run short
 # keep a larger net benefit than plans that do not.
 _SHORT_AMONG_FUNDED = {"until_age": 85, "spending": 190_000, "heloc": True}
@@ -159,11 +159,18 @@ def compare(tmp_path_factory):
     return run
 
 
-def _score_from_exported_years(objective_name, row):
-    """The objective applied to the per-year series the command exported: the
-    score the row should have been ranked by, whatever the row claims."""
-    years = [SimpleNamespace(**year) for year in row["year_by_year"]]
-    return OBJECTIVES[objective_name].evaluate(years, {})
+def _income_from_exported_years(row):
+    """The retirement income in the per-year series the command exported: the
+    score the row should have been ranked by, whatever the row claims.
+
+    Added up here, not by the program's own function, so that a mistake there
+    fails these tests (issue #731: debt payments are not income)."""
+    return sum(
+        year["after_tax_income"] + year["drawdown_net_delivered"]
+        - year["mortgage_payment"] - year["second_property_mortgage_payment"]
+        - year["consumer_loan_payment"] - year["installment_payment"]
+        - year["heloc_servicing_funded"]
+        for year in row["year_by_year"] if year["any_retired"])
 
 
 def _shows(condition, what):
@@ -185,10 +192,10 @@ def _section(printed, title, rule="=" * 100):
 def test_declared_objective_orders_every_export(compare):
     run = compare(**_INCOME_FIRST)
     rows = run.json["results"]
-    scores = [_score_from_exported_years(_INCOME, r) for r in rows]
+    scores = [_income_from_exported_years(r) for r in rows]
     best = rows[scores.index(max(scores))]
     by_net_benefit = max(rows, key=lambda r: r["net_benefit"])
-    _shows(_score_from_exported_years(_INCOME, by_net_benefit) < max(scores),
+    _shows(_income_from_exported_years(by_net_benefit) < max(scores),
            "an income winner other than the net-benefit winner")
 
     assert rows[0]["label"] == best["label"]
@@ -204,7 +211,7 @@ def test_exports_name_the_objective_and_show_its_score(compare):
     assert {r["objective"] for r in run.csv} == {_INCOME}
     for exported, row in zip(run.csv, run.json["results"]):
         assert float(exported["objective_score"]) == pytest.approx(
-            _score_from_exported_years(_INCOME, row))
+            _income_from_exported_years(row))
 
 
 def test_printed_table_names_the_objective_and_shows_its_score(compare):
@@ -247,7 +254,7 @@ def test_plans_that_run_short_rank_below_every_plan_that_does_not(compare):
 def test_highest_score_does_not_rank_first_when_it_runs_short(compare):
     run = compare(**_SHORT_WINNER)
     rows = run.json["results"]
-    scores = [_score_from_exported_years(_INCOME, r) for r in rows]
+    scores = [_income_from_exported_years(r) for r in rows]
     _shows(rows[scores.index(max(scores))]["exhausted"],
            "a highest score that runs short")
     _shows(not all(r["exhausted"] or r["ruined"] for r in rows), "a plan that holds up")
@@ -318,9 +325,9 @@ def test_follow_up_analyses_start_from_the_ranked_top_three(compare):
     run = compare("--sensitivity", "--mortgage-sensitivity", "--mc", "3",
                   **_SHORT_WINNER)
     _shows(any(r["exhausted"] for r in run.json["results"]), "a plan that runs short")
-    funded = sorted((_score_from_exported_years(_INCOME, r) for r in run.json["results"]
+    funded = sorted((_income_from_exported_years(r) for r in run.json["results"]
                      if not r["exhausted"]), reverse=True)
-    assert [_score_from_exported_years(_INCOME, r)
+    assert [_income_from_exported_years(r)
             for r in run.json["results"][:3]] == funded[:3]
     top3 = [r["label"] for r in run.json["results"][:3]]
 

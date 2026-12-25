@@ -191,10 +191,18 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      forced_withdrawal_reinvested, written by rrif_minimum for the yearly
     #      check on forced cash.
     #  294: #625 added living_costs_known, written by solvency for the reports.
-    #  295: #812 added quebec_tuition_credit_applied, written by tuition_credit and
-    #      read by amt.
-    assert total_fields == 295, (
-        f"expected 295 ws fields, got {total_fields} -- the scanner missed "
+    #  295: #720 added lif_drawn_by_owner, written by retirement_drawdown. Solvency
+    #      reads it through owned_accounts.lif_room_left, which this scan doesn't see.
+    #  295: #648 removed solvency_engaged, because the check runs every year, and
+    #      added assumed_replacement_rate, written by retirement_income for the reports.
+    #  300: #691 taxes an emergency sale on its owner's income. It added
+    #      rrsp_deducted_by_owner (written by rrsp_deduction), forced_taxable_by_owner
+    #      (rrif_minimum), sale_taxable_by_owner (the sales of the year),
+    #      oas_taken_back_by_owner (retirement_drawdown, rrif_minimum and solvency)
+    #      and solvency_oas_taken_back (solvency, for the reports).
+    #  301: #556 added solvency_taxable, written by solvency for the minimum tax.
+    assert total_fields == 301, (
+        f"expected 301 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -263,9 +271,13 @@ def test_seam_inventory(inventory: _Inventory):
     #      the RRIF minimum: taxed, spent or reinvested).
     #  66: #601 added property_disposition -> solvency (a sale that costs more
     #      than it brings in uses forced cash, which then can't pay a shortfall).
-    # 67: #812 added tuition_credit -> amt, for Quebec's minimum tax.
-    assert len(seam_pairs) == 67, (
-        f"expected 67 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  68: #691. An emergency sale starts from what the year already taxed, which
+    #      adds rrsp_deduction -> solvency (the deductions claimed), sm_interest ->
+    #      solvency (the interest deducted) and heloc_interest_servicing -> solvency
+    #      (the gain sold to pay interest). It lowers oas_income, so solvency becomes
+    #      the last writer before amt, and rrif_minimum -> amt goes away.
+    assert len(seam_pairs) == 68, (
+        f"expected 68 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

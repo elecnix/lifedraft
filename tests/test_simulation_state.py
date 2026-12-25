@@ -33,6 +33,10 @@ from canada_state_accessors import (
 )
 
 from simulation import SimulationConfig, YearResult
+from tax_data import default_tax_provider
+
+# The live run always passes the year's tax table, so a year built by hand needs one too.
+BRACKETS = default_tax_provider().get_combined_brackets(2026, 'quebec')
 
 
 def _make_config():
@@ -203,14 +207,14 @@ class TestSimulateYearPure(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                allocs, cfg, investment_return=0.07, mortgage_data=mort
+                allocs, cfg, year_brackets=BRACKETS, investment_return=0.07, mortgage_data=mort
             ),
         )
         r2, s2 = simulate_year_pure(
             state,
             0,
             inputs=_build_year_inputs(
-                allocs, cfg, investment_return=0.07, mortgage_data=mort
+                allocs, cfg, year_brackets=BRACKETS, investment_return=0.07, mortgage_data=mort
             ),
         )
         
@@ -226,7 +230,7 @@ class TestSimulateYearPure(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                _base_allocs(), cfg, investment_return=0.07, mortgage_data=_mort_data(state)
+                _base_allocs(), cfg, year_brackets=BRACKETS, investment_return=0.07, mortgage_data=_mort_data(state)
             ),
         )
         
@@ -253,7 +257,7 @@ class TestStateForking(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                _base_allocs(), cfg, investment_return=0.07, 
+                _base_allocs(), cfg, year_brackets=BRACKETS, investment_return=0.07, 
                                             mortgage_data=_mort_data(state)
             ),
         )
@@ -261,7 +265,7 @@ class TestStateForking(unittest.TestCase):
             forked,
             0,
             inputs=_build_year_inputs(
-                _base_allocs(), cfg, investment_return=0.07,
+                _base_allocs(), cfg, year_brackets=BRACKETS, investment_return=0.07,
                                              mortgage_data=_mort_data(forked, principal=5000)
             ),
         )
@@ -323,7 +327,7 @@ class TestHelocTracing(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                allocs, cfg, investment_return=0.07, mortgage_data=_mort_data(state)
+                allocs, cfg, year_brackets=BRACKETS, investment_return=0.07, mortgage_data=_mort_data(state)
             ),
         )
         
@@ -345,7 +349,7 @@ class TestSmithManoeuvre(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                allocs, cfg, investment_return=0.07, use_readvanceable=True,
+                allocs, cfg, year_brackets=BRACKETS, investment_return=0.07, use_readvanceable=True,
                 mortgage_data=mort, mortgage_rate=0.05, heloc_rate=0.055,
             ),
         )
@@ -362,7 +366,7 @@ class TestSmithManoeuvre(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                allocs, cfg, investment_return=0.07, use_readvanceable=False
+                allocs, cfg, year_brackets=BRACKETS, investment_return=0.07, use_readvanceable=False
             ),
         )
 
@@ -378,7 +382,7 @@ class TestSmithManoeuvre(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                allocs, cfg, investment_return=0.07, use_readvanceable=True,
+                allocs, cfg, year_brackets=BRACKETS, investment_return=0.07, use_readvanceable=True,
                 mortgage_data=mort, mortgage_rate=0.05, heloc_rate=0.055,
             ),
         )
@@ -419,7 +423,7 @@ class TestMultiYearFold(unittest.TestCase):
                 state,
                 year,
                 inputs=_build_year_inputs(
-                    allocs, cfg, investment_return=0.07,
+                    allocs, cfg, year_brackets=BRACKETS, investment_return=0.07,
                     mortgage_rate=0.05, mortgage_data=_mort_data(state),
                 ),
             )
@@ -440,7 +444,7 @@ class TestMultiYearFold(unittest.TestCase):
                 state,
                 year,
                 inputs=_build_year_inputs(
-                    allocs, cfg, investment_return=0.07,
+                    allocs, cfg, year_brackets=BRACKETS, investment_return=0.07,
                     mortgage_rate=0.05, mortgage_data=_mort_data(state),
                 ),
             )
@@ -538,7 +542,7 @@ class TestFHSASimulation(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                allocs, _make_config(), investment_return=0.07,
+                allocs, _make_config(), investment_return=0.07, after_tax_income=120000,
                 fhsa_contribution=8000,
                 mortgage_data=_mort_data(state),
             ),
@@ -553,7 +557,7 @@ class TestFHSASimulation(unittest.TestCase):
             0,
             inputs=_build_year_inputs(
                 {'_primary_income': 120000, '_primary_taxable_income': 120000, '_spouse_income': 50000, '_spouse_taxable_income': 50000},
-                _make_config(), investment_return=0.07, fhsa_contribution=8000, mortgage_data=_mort_data(state),
+                _make_config(), year_brackets=BRACKETS, investment_return=0.07, fhsa_contribution=8000, mortgage_data=_mort_data(state),
             ),
         )
         self.assertAlmostEqual(_cf(new_state, 'fhsa_room'), 0)
@@ -565,7 +569,7 @@ class TestFHSASimulation(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                allocs, _make_config(), investment_return=0.07,
+                allocs, _make_config(), year_brackets=BRACKETS, investment_return=0.07,
                 fhsa_contribution=8000,
                 mortgage_data=_mort_data(state),
             ),
@@ -631,7 +635,7 @@ class TestFHSASimulation(unittest.TestCase):
             0,
             inputs=_build_year_inputs(
                 {'_primary_income': 120000, '_primary_taxable_income': 120000, '_spouse_income': 50000, '_spouse_taxable_income': 50000},
-                _make_config(), investment_return=0.07, fhsa_contribution=8000, fhsa_annual_limit=8000,
+                _make_config(), year_brackets=BRACKETS, investment_return=0.07, fhsa_contribution=8000, fhsa_annual_limit=8000,
                 mortgage_data=_mort_data(state),
             ),
         )
@@ -644,7 +648,7 @@ class TestFHSASimulation(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                allocs, _make_config(), investment_return=0.07,
+                allocs, _make_config(), investment_return=0.07, after_tax_income=120000,
                 fhsa_contribution=8000,
                 mortgage_data=_mort_data(state),
             ),
@@ -672,7 +676,7 @@ class TestFHSASimulation(unittest.TestCase):
             0,
             inputs=_build_year_inputs(
                 {'_primary_income': 120000, '_primary_taxable_income': 120000, '_spouse_income': 50000, '_spouse_taxable_income': 50000},
-                _make_config(), investment_return=0.07, fhsa_contribution=8000, mortgage_data=_mort_data(state),
+                _make_config(), year_brackets=BRACKETS, investment_return=0.07, fhsa_contribution=8000, mortgage_data=_mort_data(state),
             ),
         )
         self.assertEqual(_cf(state, 'fhsa_room'), original_room)
@@ -699,7 +703,7 @@ class TestFHSASimulation(unittest.TestCase):
             0,
             inputs=_build_year_inputs(
                 {'_primary_income': 120000, '_primary_taxable_income': 120000, '_spouse_income': 50000, '_spouse_taxable_income': 50000},
-                _make_config(), investment_return=0.07, fhsa_contribution=5000, fhsa_annual_limit=8000,
+                _make_config(), year_brackets=BRACKETS, investment_return=0.07, fhsa_contribution=5000, fhsa_annual_limit=8000,
                 mortgage_data=_mort_data(state),
             ),
         )
@@ -712,7 +716,7 @@ class TestFHSASimulation(unittest.TestCase):
             0,
             inputs=_build_year_inputs(
                 {'_primary_income': 120000, '_primary_taxable_income': 120000, '_spouse_income': 50000, '_spouse_taxable_income': 50000},
-                _make_config(), investment_return=0.07, fhsa_contribution=8000, mortgage_data=_mort_data(state),
+                _make_config(), investment_return=0.07, after_tax_income=120000, fhsa_contribution=8000, mortgage_data=_mort_data(state),
             ),
         )
         self.assertAlmostEqual(_cf(new_state, 'fhsa_lifetime_used'), 40000)
@@ -725,7 +729,7 @@ class TestFHSASimulation(unittest.TestCase):
             0,
             inputs=_build_year_inputs(
                 {'_primary_income': 120000, '_primary_taxable_income': 120000, '_spouse_income': 50000, '_spouse_taxable_income': 50000},
-                _make_config(), investment_return=0.07, fhsa_contribution=8000, mortgage_data=_mort_data(state),
+                _make_config(), year_brackets=BRACKETS, investment_return=0.07, fhsa_contribution=8000, mortgage_data=_mort_data(state),
             ),
         )
         self.assertLessEqual(_cf(new_state, 'fhsa_lifetime_used'), _cf(new_state, 'fhsa_lifetime_limit'))
@@ -737,7 +741,7 @@ class TestFHSASimulation(unittest.TestCase):
             state,
             0,
             inputs=_build_year_inputs(
-                allocs, _make_config(), investment_return=0.07,
+                allocs, _make_config(), investment_return=0.07, after_tax_income=120000,
                 fhsa_contribution=8000,
                 mortgage_data=_mort_data(state),
             ),
@@ -881,7 +885,7 @@ class TestInvestmentReturnRequired(unittest.TestCase):
             0,
             inputs=_build_year_inputs(
                 allocs, cfg,
-                investment_return=0.07,
+                year_brackets=BRACKETS, investment_return=0.07,
                 mortgage_data=_mort_data(state),
             ),
         )
@@ -896,7 +900,7 @@ class TestInvestmentReturnRequired(unittest.TestCase):
             0,
             inputs=_build_year_inputs(
                 allocs, cfg,
-                investment_return=0.0,
+                year_brackets=BRACKETS, investment_return=0.0,
                 mortgage_data=_mort_data(state),
             ),
         )
@@ -911,7 +915,7 @@ class TestInvestmentReturnRequired(unittest.TestCase):
             0,
             inputs=_build_year_inputs(
                 allocs, cfg,
-                investment_return=-0.10,
+                year_brackets=BRACKETS, investment_return=-0.10,
                 mortgage_data=_mort_data(state),
             ),
         )

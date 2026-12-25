@@ -1073,8 +1073,20 @@ def family_balance_sheet(results: List[YearResult], cfg: Dict) -> Dict:
 # return-model path (monte_carlo_optimizer.py, which this effort wires but does
 # not duplicate). No new drawdown math, no new return model.
 
+def _debt_payments(r: YearResult) -> float:
+    """What the household paid on its debts this year (issue #731).
+
+    Interest that was added to a debt isn't in here, because nobody paid it this
+    year. Neither is a declared prepayment: like a purchase in cash, it moves
+    savings into the home."""
+    return (r.mortgage_payment + r.second_property_mortgage_payment
+            + r.consumer_loan_payment + r.installment_payment
+            + r.heloc_servicing_funded)
+
+
 def _after_tax_income(results: List[YearResult], cfg: Dict) -> float:
-    """Total AFTER-TAX retirement income delivered across the projection.
+    """Total AFTER-TAX retirement income delivered across the projection, less
+    what the household pays on its debts (issue #731).
 
     Issue #728 (DP#22): "rank strategies by after-tax retirement income /
     drawdown." This consumes the drawdown machinery's outputs read-only -- it
@@ -1090,7 +1102,11 @@ def _after_tax_income(results: List[YearResult], cfg: Dict) -> float:
         Equal to the target within tolerance unless every drawable account ran
         out, in which case it is short by ``drawdown_shortfall``.
 
-    Both are summed ONLY over retired years (``any_retired`` is True), so a
+    Neither has the debt payments taken off, whoever pays them, so they are
+    subtracted here once: money that repays a loan can't be spent. What a credit
+    line lends to make a payment is not income, and isn't added.
+
+    All of it is summed ONLY over retired years (``any_retired`` is True), so a
     pre-retirement horizon honestly returns 0.0 -- the plan produced no
     retirement income because nobody retired, not because the drawdown failed.
     This is the after-tax retirement income / drawdown the existing machinery
@@ -1107,7 +1123,8 @@ def _after_tax_income(results: List[YearResult], cfg: Dict) -> float:
     total = 0.0
     for r in results:
         if r.any_retired:
-            total += r.after_tax_income + r.drawdown_net_delivered
+            total += (r.after_tax_income + r.drawdown_net_delivered
+                      - _debt_payments(r))
     return total
 
 
@@ -1117,23 +1134,16 @@ _SUCCESS_TOL = 1e-6
 
 
 def _probability_success(results: List[YearResult], cfg: Dict) -> float:
-    """Per-path success indicator: 1.0 if the plan met every declared target
-    across the horizon, 0.0 otherwise.
+    """Per-path success indicator: 1.0 if the plan paid for every declared
+    target across the horizon, 0.0 otherwise.
 
-    Issue #728 (DP#22): "probability the plan meets its targets." A plan year
-    FAILS its targets if either shortfall fired:
+    Issue #728 (DP#22): "probability the plan meets its targets." A year fails
+    when something stays UNPAID, not when savings or credit had to pay it.
 
-      - ``drawdown_shortfall`` (> 0): the retirement drawdown could not fund
-        the declared ``drawdown_net_target`` spending need because every
-        drawable account was exhausted (issue #707). A year with no drawdown
-        requested (``drawdown_net_target`` ≈ 0) has ``drawdown_shortfall`` ≈ 0
-        and is NOT a failure -- the household declared no spending need that
-        year.
-      - ``solvency_shortfall`` (> 0): the cash-flow identity
-        ``after_tax_income + drawdown_net_delivered >= debt_service +
-        living_costs + contributions`` was breached (issue #679). A year the
-        solvency rule did not run (no living costs and no other bill to check
-        -- DP#16) has ``solvency_shortfall`` ≈ 0 and is NOT a failure.
+    The cash check looks at every bill of every year, the spending target of a
+    retired year included (issues #679, #648). The year fails when
+    ``solvency_covered`` is less than ``solvency_shortfall``. Without a declared
+    budget, a working year fails only on the bills that are known.
 
     The plan SUCCEEDS iff NO year failed. This is a per-path binary -- the
     deterministic GridOptimizer scores a scenario 1.0 or 0.0, and
@@ -1143,16 +1153,14 @@ def _probability_success(results: List[YearResult], cfg: Dict) -> float:
     the return model's distribution. Reproducible per DP#23 because the MC
     seeds are reproducible (monte_carlo_optimizer.py ``seed_base + idx``).
 
-    A household that declared NO targets (no spending need, no living-cost
-    budget) trivially succeeds on every path -> P(success) = 1.0 for every
-    strategy. That is the honest answer: the absence of a target is not a
-    target the plan can miss (DP#32), and ranking such a household by
-    ``max_probability_success`` will tie every strategy at 1.0 -- which is
-    exactly what "you declared no targets" means. Use ``max_after_tax_income``
-    or ``max_net_benefit`` to rank a target-less household.
+    A household that declared no spending need and no living-cost budget fails
+    only when its debt payments, contributions or dated bills exceed its income.
+    If they never do, every strategy ties at 1.0, and that says nothing about
+    living costs. Use ``max_after_tax_income`` or ``max_net_benefit`` to rank it.
     """
     for r in results:
-        if r.drawdown_shortfall > _SUCCESS_TOL or r.solvency_shortfall > _SUCCESS_TOL:
+        unpaid = r.solvency_shortfall - r.solvency_covered
+        if unpaid > _SUCCESS_TOL:
             return 0.0
     return 1.0
 
@@ -1426,9 +1434,9 @@ MAX_AFTER_TAX_INCOME = ObjectiveFunction(
     fn=_after_tax_income,
     description=(
         "Maximize total AFTER-TAX retirement income delivered across the "
-        "projection (issue #728, DP#22). Sums ``after_tax_income + "
-        "drawdown_net_delivered`` over retired years only (``any_retired``), "
-        "consuming the retirement drawdown machinery's net (after-tax) outputs "
+        "projection, less the payments made on debts (issues #728/#731, DP#22). "
+        "Sums ``after_tax_income + drawdown_net_delivered`` less those payments "
+        "over retired years only (``any_retired``), consuming the retirement drawdown machinery's net (after-tax) outputs "
         "read-only -- it does NOT re-derive or re-tax the drawdown. A "
         "pre-retirement horizon returns 0.0 (nobody retired, not a drawdown "
         "failure). Distinct from max_net_benefit (terminal wealth) and "
@@ -1442,16 +1450,14 @@ MAX_PROBABILITY_SUCCESS = ObjectiveFunction(
     fn=_probability_success,
     description=(
         "Maximize the probability the plan meets its targets (issue #728, "
-        "DP#22/DP#29). Per-path score is 1.0 if NO year had a "
-        "``drawdown_shortfall`` (retirement spending unmet, #707) or "
-        "``solvency_shortfall`` (cash-flow identity breached, #679), else "
-        "0.0. Deterministic (single-path) optimizers score a scenario 1.0 / "
+        "DP#22/DP#29). Per-path score is 1.0 if no year left a bill or the "
+        "retirement spending target unpaid, else 0.0. A gap that savings or "
+        "credit covered is paid. Deterministic (single-path) optimizers score a scenario 1.0 / "
         "0.0; MonteCarloOptimizer aggregates the N per-path indicators into "
         "P(success) under the return model (reproducible seeds, DP#23). A "
-        "household that declared no targets trivially succeeds on every path "
-        "(P=1.0 for all strategies) -- the honest answer to 'you declared no "
-        "targets'; rank such a household by max_after_tax_income or "
-        "max_net_benefit instead."
+        "household that declared no spending fails only on its known bills, "
+        "so its strategies can tie at P=1.0; rank such a household by "
+        "max_after_tax_income or max_net_benefit instead."
     ),
     rank_from_distribution=_p_success_from_distribution,
 )

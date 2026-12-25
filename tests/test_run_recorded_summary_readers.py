@@ -39,7 +39,7 @@ RECORDINGS = {
     },
     'runway': {
         'engaged': True, 'runway_months': 41,
-        'relies_on_credit_facility': False, 'drew_registered': True,
+        'relies_on_credit_facility': False, 'taxed_accounts_drawn': ['registered'],
         'scenario_label': 'refi-80',
     },
     'rrsp_contribution_refused': {

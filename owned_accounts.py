@@ -294,6 +294,54 @@ class OwnedAccounts:
                              'group: pass it to from_state')
 
 
+# ── Inside a year ────────────────────────────────────────────────────────────
+#
+# While a year is computed, the rules keep one FHSA and one LIF in fields of their
+# own. These functions give them back their owners (issue #720).
+
+def single_account_owners(state) -> Dict[Kind, str]:
+    """Who owns the FHSA and the LIF that a year keeps in fields of their own. It is
+    the first owner in each store: the spouse, when only they have one."""
+    canada = state.jurisdiction_state.get('canada')
+    if not isinstance(canada, dict):
+        return {}
+    stores = {Kind.FHSA: canada.get('adult_fhsa'), Kind.LIF: canada.get('adult_lif')}
+    return {kind: next(iter(store)) for kind, store in stores.items() if store}
+
+
+def accounts_in_progress(ws, config) -> OwnedAccounts:
+    """The FHSAs and the LIF of the adults, as this year's rules have left them so
+    far. No other account is in here, and nobody's limits."""
+    groups = _groups(config)
+    balances = [(kind, pid, ws.new_fhsa_bal if kind is Kind.FHSA else ws.new_lif_balance)
+                for kind, pid in ws.single_account_owners.items()]
+    balances += [(Kind.FHSA, pid, entry['balance'])
+                 for pid, entry in ws.new_further_fhsa.items()]
+    return OwnedAccounts(tuple(
+        Account(f'{kind.value}:{pid}', kind, groups[pid], ((pid, 1.0),), balance)
+        for kind, pid, balance in balances), {}, groups)
+
+
+def store_in_progress(ws, accounts: OwnedAccounts) -> None:
+    """Put the balances of ``accounts_in_progress`` back, after a withdrawal."""
+    for account in accounts._accounts:
+        (pid, _), = account.owners
+        if account.kind is Kind.LIF:
+            ws.new_lif_balance = account.balance
+        elif pid in ws.new_further_fhsa:
+            ws.new_further_fhsa = {**ws.new_further_fhsa, pid: {
+                **ws.new_further_fhsa[pid], 'balance': account.balance}}
+        else:
+            ws.new_fhsa_bal = account.balance
+
+
+def lif_room_left(ws) -> float:
+    """What the LIF's legal maximum still allows this year, after the forced
+    minimum and what the retirement drawdown took."""
+    return max(0.0, ws.lif_maximum_withdrawal - ws.lif_withdrawal
+               - sum(ws.lif_drawn_by_owner.values()))
+
+
 def _limited(kind: Kind) -> Kind:
     kind = Kind(kind)
     if kind not in _LIMITED:

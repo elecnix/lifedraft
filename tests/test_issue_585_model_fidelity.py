@@ -477,6 +477,9 @@ _CODE_ANCHORS = {
     # disposition through terminal_registered_tax / _net_benefit_estate.
     'net_benefit_registered_tax_at_horizon': (
         'objective.py', 'def terminal_registered_tax('),
+    # Issue #731: what the retirement income score subtracts, and leaves out.
+    'retirement_income_leaves_out_some_debt_costs': (
+        'objective.py', 'def _debt_payments('),
     # Issue #672: the residual estate blindness of compute_net_benefit (the
     # non-reg pot, TFSA, residence and insurance levers).
     'net_benefit_omits_estate_elections': (
@@ -503,10 +506,10 @@ _CODE_ANCHORS = {
         'contract_liabilities.py', 'def _reconcile_rate_paths('),
     # Issue #707: a runtime ruin, not a code approximation -- but it is
     # produced by real code (the per-year shortfall recorded in
-    # apply_retirement_drawdown), and this anchor proves that code still
+    # _settle_rrif_spending_slice), and this anchor proves that code still
     # exists. If the shortfall recording is removed, this caveat is stale.
     'decumulation_shortfall': (
-        'rules_drawdown.py', 'ws.drawdown_shortfall = _gap'),
+        'rules_drawdown.py', 'ws.drawdown_shortfall = gap + slice_ - ws.rrif_slice_covered'),
     # Issue #766: an input contradiction (two unreconciled spending figures),
     # same class as #685. Anchored to the reconciliation that produces the
     # records; delete it and the caveat can never fire.

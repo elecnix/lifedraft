@@ -181,6 +181,14 @@ class Fields:
         return [Fields(row, report=self._report, where=f'{self._where}.{key}[{i}]')
                 for i, row in enumerate(value)]
 
+    def texts(self, key: str) -> List[str]:
+        """A list of names. An empty list says that there are none."""
+        value = self._present(key)
+        if (not isinstance(value, (list, tuple))
+                or not all(isinstance(item, str) for item in value)):
+            self._reject(key, 'a list of text', value)
+        return list(value)
+
     # -- declared optionals --------------------------------------------------
     def opt_num(self, key: str, *, absent, reason: str):
         """A number whose ABSENCE is a legitimate value, with the reason

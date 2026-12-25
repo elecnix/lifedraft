@@ -534,6 +534,25 @@ register(Approximation(
 ))
 
 
+register(Approximation(
+    id='retirement_income_leaves_out_some_debt_costs',
+    summary=("The retirement income score adds up each retired year's after-tax income "
+             "and the savings withdrawn for spending, then subtracts what was paid on "
+             "debts. It leaves out money taken from savings to repay a loan early or to "
+             "buy a property, and the interest on a mortgage's re-borrowed part, which "
+             "the projection never charges"),
+    biased_figure='total after-tax retirement income (max_after_tax_income objective)',
+    direction=Direction.OVERSTATES,
+    detail=("objective.py:_debt_payments() counts the home's mortgage, a second "
+             "property's mortgage, consumer loans, instalment plans, and the interest on "
+             "a drawn home-equity line that the household paid. Interest added to a debt "
+             "is left out, because nobody paid it that year. apply_sm_interest deducts "
+             "the interest on the re-borrowed part from tax, but no rule pays it (#744)."),
+    issue='#744',
+    applies=lambda ctx: ctx.objective_name == 'max_after_tax_income',
+))
+
+
 def _net_benefit_objective_active(ctx: FidelityContext) -> bool:
     if ctx.objective_name is None:
         return True
@@ -1066,9 +1085,9 @@ register(Approximation(
                    "a bankrupt plan still prints with confidence, and any ranking "
                    "that scores it side-by-side with a non-bankrupt plan"),
     direction=Direction.UNKNOWN,
-    detail=("YearResult.drawdown_shortfall (simulation_rules.apply_retirement_drawdown) "
-            "records the per-year NET gap left unfunded when every drawable account "
-            "is exhausted; decumulation.summarize_drawdown_shortfall folds a "
+    detail=("YearResult.drawdown_shortfall (rules_drawdown._settle_rrif_spending_slice) "
+            "records the per-year NET gap left unfunded when selling what is left "
+            "cannot pay it; decumulation.summarize_drawdown_shortfall folds a "
             "trajectory into {exhausted, first_shortfall_year, first_shortfall_gap, "
             "shortfall_years, total_unmet}; optimize.main records the worst case "
             "(earliest-exhausting scenario) onto assumptions.decumulation_shortfall so "
@@ -1107,7 +1126,7 @@ def runway_summary(cfg: dict) -> Dict:
     ``assumptions.runway`` -- one spelling."""
     return _run_recorded_summary(cfg, 'runway', {
         'engaged': False, 'runway_months': None,
-        'relies_on_credit_facility': False, 'drew_registered': False,
+        'relies_on_credit_facility': False, 'taxed_accounts_drawn': [],
         'scenario_label': None, 'unengaged_reason': None,
     })
 
@@ -1170,8 +1189,8 @@ register(Approximation(
     direction=Direction.OVERSTATES,
     detail=("simulation_rules.apply_solvency charges only what is declared: "
             "without household_budget.annual_living_costs, a working year is "
-            "checked against its dated expenses, purchases and property costs "
-            "alone, and a year without any of them is not checked at all. "
+            "checked against its debt payments, contributions, fees, dated expenses, "
+            "purchases and property costs alone. "
             "runway.compute_runway still reports a ruin found that way, because "
             "it is real. Declare household_budget.annual_living_costs to measure "
             "the runway."),
@@ -1266,17 +1285,17 @@ register(Approximation(
              "actual order, not the conventional one"),
     biased_figure='runway (months to insolvency after an income shock) and the tax paid to fund the gap',
     direction=Direction.UNKNOWN,
-    detail=("simulation_rules.apply_solvency builds the sources list as "
-            "emergency_reserve -> revolving_credit -> non_reg -> tfsa -> registered. "
+    detail=("rules_solvency.apply_solvency pays a shortfall in the order "
+            "emergency_reserve -> revolving_credit -> non_reg -> tfsa -> registered -> "
+            "lif -> fhsa. "
             "Reordering the shared #679 waterfall is out of scope for #758 (it would "
             "move the golden invariant and the ruin model is shared), so the runway "
             "number uses the engine's order and the difference is disclosed here. "
             "The counter-intuitive RRSP point -- a withdrawal in a job-loss year is "
             "taxed at an unusually LOW marginal rate, because that year's income is "
-            "low -- the engine ALREADY gets right: ordinary_income_cost(ctx."
-            "primary_marginal_rate) prices the registered draw at this year's rate, "
-            "not a chosen one, and a job-loss year's marginal rate is low by "
-            "construction. Direction UNKNOWN: liquidating non-reg first crystallises "
+            "low -- the engine ALREADY gets right: the sale is taxed "
+            "through its owner's brackets, on top of what that person earned this "
+            "year. Direction UNKNOWN: liquidating non-reg first crystallises "
             "a capital gain (worse for tax) but preserves the TFSA's tax-free "
             "compounding (better for the long run) -- the net depends on the gain "
             "fraction and the horizon, which the run's own numbers already reflect."),
@@ -1858,8 +1877,10 @@ register(Approximation(
     direction=Direction.UNKNOWN,
     detail=("The household holds one locked-in pot. The engine knows its owner when one "
             "adult owns it, but the tax rules don't use that yet. The forced minimum "
-            "(rules_registered_plans._LIF_OWNER) and any further draw "
-            "are taxed on the first adult's brackets. When the other adult owns it, the "
+            "(rules_registered_plans._LIF_OWNER) and a planned withdrawal "
+            "are taxed on the first adult's brackets. A sale that covers a shortfall "
+            "is taxed on the owner's (#691), but without counting that year's forced "
+            "minimum in the owner's income. When the other adult owns it, the "
             "error can go either way: it depends on each adult's tax bracket and Old Age "
             "Security recovery."),
     issue='#602',

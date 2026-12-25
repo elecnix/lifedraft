@@ -485,12 +485,10 @@ class SimulationConfig:
     # Issue #679: the household's own MEASURED working-phase living costs (a
     # fact -- 12 months of bank/credit statements), separate from the
     # assumptions.savings_rate BELIEF. None means "not supplied"
-    # (DP#32/DP#16): the cash-flow solvency invariant
-    # (simulation_rules.apply_solvency) does not run without it, exactly as
-    # the LTV explorer needs house_value+mortgage_balance+margin_available
-    # together. A household legitimately never states living_costs=0 --
-    # nobody spends nothing to live -- so treating None/absent as "off" is
-    # not the DP#32 zero-as-fallback trap; it is the trigger-data pattern.
+    # (DP#32): the yearly cash check (rules_solvency.apply_solvency) runs
+    # without it, on the bills that are known, and stamps
+    # ``YearResult.living_costs_known`` False (issue #648). A declared 0 is a
+    # known living cost.
     living_costs: Optional[float] = None
 
     # Issue #761: the DISCRETIONARY fraction (0..1) of `living_costs` -- the
