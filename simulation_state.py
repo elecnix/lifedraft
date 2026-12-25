@@ -3174,7 +3174,7 @@ def simulate_year_pure(
         # Issue #140: read from the sales, not from the superficial_loss rule,
         # so the yearly check finds a sale that the rule forgets.
         realized_capital_loss=sum(max(0.0, -gain) for gain in (
-            ws.drawdown_realized_capital_gain - ws.sm_unwind_realized_gain,
+            ws.drawdown_realized_capital_loss,
             ws.sm_unwind_realized_gain,
             ws.solvency_realized_gain,
             ws.heloc_servicing_realized_gain,

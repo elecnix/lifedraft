@@ -1374,9 +1374,9 @@ def check_capital_losses_accounted(results, ctx):
     a held loss that no row shows, so there the check only refuses a loss that
     went missing.
 
-    It can't see a loss that isn't reported. Three sales of securities set theirs
-    to zero today: the planned withdrawal, the sale of the borrowed portfolio and
-    the sale that pays home-equity interest. So does the sale of a property. And
+    It can't see a loss that isn't reported. Two sales of securities set theirs
+    to zero today: the sale of the borrowed portfolio and the sale that pays
+    home-equity interest. So does the sale of a property. And
     paying the minimum tax from investments worth less than they cost lowers
     their cost to their value, which drops a loss not yet realized.
     """

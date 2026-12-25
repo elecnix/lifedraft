@@ -111,14 +111,16 @@ def test_what_is_left_keeps_its_average_cost(sales, cost, time_step):
 
 
 @pytest.mark.parametrize('time_step', TIME_STEPS)
-def test_a_withdrawal_below_cost_leaves_the_whole_loss_in_the_pot(time_step):
-    """A withdrawal reports no loss (#140), so none may leave the cost base.
-    This held before #695 and must still hold."""
+def test_a_withdrawal_below_cost_takes_its_share_of_the_loss(time_step):
+    """The 100,000 of loss is either recorded or still in the pot (#140)."""
     results = _run(cost=400_000, time_step=time_step, **SALES['retirement'][1])
     assert any(r.drawdown_net_delivered > 1 for r in results)
+    recorded = 0.0
     for result in results:
+        recorded += result.realized_capital_loss
         assert result.realized_capital_gains == 0
-        assert result.non_reg_acb - result.non_reg_balance == pytest.approx(100_000)
+        assert result.non_reg_acb - result.non_reg_balance == pytest.approx(100_000 - recorded, abs=0.01)
+    assert recorded > 0
 
 
 @pytest.mark.parametrize('time_step', TIME_STEPS)
@@ -174,7 +176,7 @@ def _withdraw(state, year, *, target, growth=0.0):
 
 
 @pytest.mark.parametrize('cost, gains', [
-    (400_000, [0, 50_000]),        # sold below cost, then above it: the loss waits in the pot
+    (400_000, [-50_000, 100_000]),  # sold below cost, then above it
     (120_000, [90_000, 240_000]),  # half of the gain of 180,000, then the rest and the growth
 ])
 def test_half_is_sold_and_the_rest_doubles(cost, gains):
@@ -184,9 +186,9 @@ def test_half_is_sold_and_the_rest_doubles(cost, gains):
                      jurisdiction_state={'canada': _default_canada_state()})
     assert sum(gains) == 450_000 - cost
     # Net of tax, so the first target is what 150,000 leaves.
-    first, state = _withdraw(state, 0, target=150_000 - 0.30 * 0.5 * gains[0])
+    first, state = _withdraw(state, 0, target=150_000 - 0.30 * 0.5 * max(0, gains[0]))
     second, state = _withdraw(state, 1, target=1_000_000, growth=1.0)
-    assert [first.realized_capital_gains, second.realized_capital_gains] == pytest.approx(gains)
+    assert [r.realized_capital_gains - r.realized_capital_loss for r in (first, second)] == pytest.approx(gains)
 
 
 def test_a_negative_cost_stays_in_the_total_gain():

@@ -303,6 +303,9 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # plan.taxable_withdrawn at the cg_inclusion rate; this is the pre-inclusion
     # figure the year-end AMT base reads.
     ws.drawdown_realized_capital_gain = plan.realized_capital_gain
+    # Issue #140: apart from the gain, because the minimum tax reads that one and a loss
+    # counts only once it is allowed.
+    ws.drawdown_realized_capital_loss = plan.realized_capital_loss
     # Issue #140: fold the draw's sheltered slice into the year's pricing
     # consumption: the `capital_loss` rule lowers the pool by this much.
     ws.cg_loss_offset_used += plan.cg_loss_offset_used
@@ -330,12 +333,9 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
         if key == 'non_reg_balance':
             # A sale takes the cost of what was sold, not the amount received:
             # the average cost of the rest doesn't change (CRA guide T4037).
-            # Below its cost, the plan reports a gain of 0, so the cost falls by
-            # the amount received and the whole loss stays in the pot (#140).
             # The plan caps the gain at the proceeds, so a negative cost (#645)
             # stays as it is: raising it would leave some gain untaxed.
-            ws.new_nonreg_acb += max(
-                delta, min(0.0, ws.new_nonreg_acb * (delta / ws.new_nonreg_bal)))
+            ws.new_nonreg_acb += min(0.0, ws.new_nonreg_acb * (delta / ws.new_nonreg_bal))
             ws.new_nonreg_bal += delta
         elif key == 'tfsa_primary_balance':
             ws.new_tfsa_p_bal += delta

@@ -186,8 +186,9 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      interest_in_pension_base replace the two retiree_marginal_rate_* fields.
     #  303: #787 added oas_paid_by_sales, read by solvency, and expected_minimum_by_owner,
     #      written by retirement_income and read by retirement_drawdown.
-    assert total_fields == 303, (
-        f"expected 303 ws fields, got {total_fields} -- the scanner missed "
+    #  304: #140 added drawdown_realized_capital_loss, the loss of a planned withdrawal.
+    assert total_fields == 304, (
+        f"expected 304 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -275,8 +276,10 @@ def test_seam_inventory(inventory: _Inventory):
     #      (heloc_interest_servicing, loan_prepayment, property_disposition,
     #      sm_unwind and solvency). The pool falls only by what lowered a tax,
     #      so the rule no longer reads the year's gains.
-    assert len(seam_pairs) == 61, (
-        f"expected 61 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  62: #140 again. A planned withdrawal below cost records its loss, which adds
+    #      retirement_drawdown -> superficial_loss.
+    assert len(seam_pairs) == 62, (
+        f"expected 62 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

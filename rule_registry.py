@@ -820,6 +820,9 @@ class YearWorkingState:
     # forced-liquidation gain below) into YearResult.realized_capital_gains so
     # the year-end AMT assessment (#710) has a real realized-gain base.
     drawdown_realized_capital_gain: float = 0.0
+    # Issue #140: the loss, negative, when that sale is below cost. A sale has a gain or a
+    # loss, never both.
+    drawdown_realized_capital_loss: float = 0.0
     # Issue #707: the NET spending that the planned withdrawals didn't pay, in a year
     # when what is left can't pay it either. Set in
     # rules_drawdown._settle_rrif_spending_slice; threaded onto

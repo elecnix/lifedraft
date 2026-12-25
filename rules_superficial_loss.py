@@ -8,7 +8,7 @@ destroyed. See ``superficial_loss.py`` for the arithmetic and the
 annualized-window abstraction (disclosed via model_fidelity).
 
 Position relative to the fold: runs AFTER ``solvency`` (whose forced-
-liquidation waterfall is one of the three security-disposition paths whose
+liquidation waterfall is one of the four security-disposition paths whose
 signed realized figure can carry a loss) and BEFORE ``capital_loss``, which
 adds to the pool only the losses this rule allowed.
 
@@ -27,8 +27,9 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """Issue #141: deny a superficial loss; defer it into repurchase ACB.
 
     The year's realized LOSS on security dispositions adds up each path's own
-    loss, over the three that can sell below cost:
+    loss, over the four that can sell below cost:
 
+    - ``ws.drawdown_realized_capital_loss`` -- the planned retirement withdrawal;
     - ``ws.solvency_realized_gain`` -- the forced-liquidation waterfall
       (unfloored for #140: a below-ACB forced sale realizes a genuine loss);
     - ``ws.sm_unwind_realized_gain`` -- the liquidate-to-target SM unwind
@@ -84,7 +85,8 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Each sale's own loss. One sale's gain doesn't cancel another's loss: that
     # gain already paid its full tax (#140).
     realized_loss_raw = sum(
-        max(0.0, -gain) for gain in (ws.solvency_realized_gain,
+        max(0.0, -gain) for gain in (ws.drawdown_realized_capital_loss,
+                                     ws.solvency_realized_gain,
                                      ws.sm_unwind_realized_gain,
                                      ws.loan_prepayment_realized_gain))
     repurchase = (ws.non_reg_alloc
