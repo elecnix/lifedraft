@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from types import SimpleNamespace
 
 import pytest
@@ -228,6 +229,13 @@ def test_net_benefit_stays_the_default(compare):
 
 # ── (b) a plan whose retirement spending runs short ranks below the rest ────
 
+def _failure_group(row):
+    """What the plan fails to pay. Less than one cent counts as nothing."""
+    if row["ruined"] and row["solvency"]["uncovered_shortfall"] >= 0.01:
+        return "unpaid"
+    return "short" if row["exhausted"] else "pays"
+
+
 def test_plans_that_run_short_rank_below_every_plan_that_does_not(compare):
     run = compare(**_SHORT_AMONG_FUNDED)
     rows = run.json["results"]
@@ -268,7 +276,30 @@ def test_printed_table_says_what_goes_wrong_in_each_plan(compare):
     assert "The plan ranked first" not in run.printed
 
 
-# ── A ruined plan can rank first, and never quietly ─────────────────────────
+# ── Unpaid bills decide the place before the score does (#822) ──────────────
+
+def test_when_every_plan_leaves_bills_unpaid_the_smallest_total_comes_first(compare):
+    rows = compare(**_ALL_RUINED).json["results"]
+    _shows(all(r["ruined"] for r in rows), "a household that no plan pays for")
+    unpaid = [r["solvency"]["uncovered_shortfall"] for r in rows]
+    _shows(len(set(unpaid)) > 1, "plans that leave different totals unpaid")
+    assert unpaid == sorted(unpaid)
+
+
+def test_plans_that_leave_bills_unpaid_come_last_the_smallest_total_first(compare):
+    """Every plan of this household that runs short also leaves bills unpaid. The
+    plans that only run short are ranked on made-up rows, in test_ranking.py."""
+    rows = compare(**_SHORT_AMONG_FUNDED).json["results"]
+    groups = [_failure_group(r) for r in rows]
+    unpaid = [round(r["solvency"]["uncovered_shortfall"], 2)
+              for r, group in zip(rows, groups) if group == "unpaid"]
+    _shows({"pays", "unpaid"} <= set(groups) and len(set(unpaid)) > 1,
+           f"plans that pay and different unpaid totals (it has {dict(Counter(groups))})")
+    assert groups == sorted(groups, key=["pays", "short", "unpaid"].index)
+    assert unpaid == sorted(unpaid)
+
+
+# ── A ruined plan ranks first only when no other plan pays, and never quietly ─
 
 def test_a_ruined_winner_is_flagged_beside_the_recommendation(compare):
     run = compare(**_ALL_RUINED)

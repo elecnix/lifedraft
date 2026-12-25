@@ -260,6 +260,7 @@ def _result_row(label, net_benefit, **over):
         "objective_name": MAX_NET_BENEFIT.name,
         "objective_score": net_benefit,
         "exhausted": False,
+        "ruined": False,
     }
     row.update(over)
     row["candidate"] = Candidate(

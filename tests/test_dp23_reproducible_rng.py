@@ -444,7 +444,7 @@ def _one_scenario_ranking():
     row = {'net_benefit': 1000, 'resp_cash_out': 0, 'label': 'test',
            'use_readvanceable': False, 'deduct_later': False,
            'objective_name': MAX_NET_BENEFIT.name, 'objective_score': 1000,
-           'exhausted': False, 'candidate': Candidate(overlay, strategy)}
+           'exhausted': False, 'ruined': False, 'candidate': Candidate(overlay, strategy)}
     return rank_results([row], MAX_NET_BENEFIT)
 
 
