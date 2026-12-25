@@ -8,7 +8,7 @@ https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/tax-free
 """
 import pytest
 
-from countries.canada.gis import gis_benefit
+from countries.canada.gis import gis_benefit, income_by_adult
 from countries.canada.retirement import get_oas_annual_max
 from simulation import FamilySimulation, SimulationConfig
 
@@ -204,3 +204,43 @@ def test_the_earnings_of_an_unused_resp_count():
                                      "total_qesi_received": 0, "investment_earnings": 1_500})
     assert results[0].resp_aip_tax > 0
     assert _counted(results) == pytest.approx(1_500)
+
+
+HOME = dict(house_value=500_000, mortgage_balance=100_000, mortgage_rate=0.05, heloc_rate=0.06,
+            amortization_years=10, margin_available=200_000, savings=10_000, non_reg_yield_rate=0.04,
+            readvance=True)
+
+
+def _paid_in_the_second_year(results):
+    """4 % of what was there on January 1, and of what the line bought that year."""
+    first, second = results[:2]
+    bought = second.sm_investment_cost_basis - first.sm_investment_cost_basis
+    assert bought > 5_000
+    return 0.04 * (first.non_reg_balance + first.sm_investment_balance + bought)
+
+
+def test_what_savings_bought_with_borrowed_money_pay_counts():
+    results = _run(yields={"interest": 0.04}, rate=0.04, projection_years=3,
+                   **{**HOME, "non_reg_yield_rate": 0.0})
+    assert results[2].gis_income == pytest.approx(
+        gis_benefit(_paid_in_the_second_year(results), year=2026))
+
+
+def test_the_interest_that_can_be_deducted_is_subtracted():
+    """The spouse is paid on the worker's pay, plus what the savings pay, less the interest."""
+    results = _with_a_working_spouse(30_000, yields={"interest": 0.04}, rate=0.04,
+                                     projection_years=3, **HOME)
+    interest = results[1].readvance_interest
+    assert interest > 500
+    counted = 20_000 + _paid_in_the_second_year(results) - interest
+    assert results[2].gis_income == pytest.approx(gis_benefit(
+        counted, year=2026, spouse_on_oas=False, full_oas=get_oas_annual_max(2026)))
+
+
+@pytest.mark.parametrize("field", ["heloc_servicing_taxable", "loan_prepayment_taxable"])
+def test_the_taxable_gain_on_savings_sold_to_pay_a_debt_counts(field):
+    """Sold to pay the interest of a line of credit, or to repay a loan early."""
+    from rule_registry import YearWorkingState
+    year = YearWorkingState(year=0)
+    setattr(year, field, 1_500.0)
+    assert income_by_adult(year, {})["net_income"] == pytest.approx(1_500)
