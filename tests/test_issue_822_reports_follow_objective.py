@@ -36,13 +36,13 @@ def optimized(tmp_path_factory):
     """The real command, once per objective: what it prints and every file it writes."""
     runs = {}
 
-    def run(*flags, jobs=False):
-        key = (flags, jobs)
+    def run(*flags, jobs=False, payment=24_000):
+        key = (flags, jobs, payment)
         if key in runs:
             return runs[key]
         out = tmp_path_factory.mktemp("optimize")
         source = out / "input.json"
-        doc = couple_saving_in_a_tfsa_or_an_fhsa()
+        doc = couple_saving_in_a_tfsa_or_an_fhsa(payment)
         if jobs:
             doc["decisions"]["income"] = _JOBS
         source.write_text(json.dumps(doc), encoding="utf-8")
@@ -201,6 +201,17 @@ def test_under_net_benefit_the_recommendation_shows_neither(optimized):
     assert "Ranked by" not in above
     assert "Score" not in above
     assert [row.split()[-1] for row in rows] == ["4,974", "4,974"]
+
+
+def test_the_recommendation_shows_no_score_for_a_plan_that_leaves_bills_unpaid(optimized):
+    """With 36,000 due, every plan leaves bills unpaid. The table hides such a plan's
+    amount (#679), and its score can be that amount."""
+    run = optimized("--objective", "max_after_tax_estate", jobs=True, payment=36_000)
+    assert all(p["ruined"] for p in run.plans)
+    above, rows = _recommendation(run)
+    assert "Score" in above
+    assert all("RUIN" in row for row in rows)
+    assert [row.split()[-1] for row in rows] == ["—", "—"]
 
 
 def test_a_job_choice_is_not_recommended_a_plan_that_leaves_bills_unpaid(optimized):
