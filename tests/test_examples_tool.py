@@ -1562,9 +1562,11 @@ def test_simulate_sabotage_hand_edited_report_json_number_fails(tmp_path, sim_re
     # The message shows the edited number beside the engine's, so the edit was
     # caught, not some other difference in the same file.
     engine_value = json.loads(sim_regenerated[0])["terminal"]["total_assets"]
-    edited_value = json.loads(edited)["terminal"]["total_assets"]
-    assert edited_value != engine_value
-    assert repr(edited_value) in problems[0] and repr(engine_value) in problems[0]
+    # The number as written, not as a float: a larger first digit can leave too
+    # little precision for the last one to print back the same (#811).
+    edited_text = re.match(r"[\d.]+", edited[digit:]).group()
+    assert float(edited_text) != engine_value
+    assert edited_text in problems[0] and repr(engine_value) in problems[0]
     assert "lifedraft/single-run-two-adult/report.json differs" in problems[0]
     assert "Never hand-edit a report" in problems[0]
     assert "tools/examples.py regen examples/lifedraft/single-run-two-adult" in problems[0]
