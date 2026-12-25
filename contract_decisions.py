@@ -637,7 +637,7 @@ def map_income_scenarios(doc: Dict, primary_id: str, spouse_id: Optional[str]) -
             # duration-bounded, kind-classified income_override is what lets
             # the engine tell an EI-shaped job-loss gap from a permanent
             # salary cut (see scenario_discovery._convert_income_scenarios
-            # and simulation.py's _income_components_for_year).
+            # and member_income.py's _income_components_for_year).
             sc_members.append({
                 "role": role,
                 "gross_income": ov["amount"],

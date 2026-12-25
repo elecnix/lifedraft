@@ -28,7 +28,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import input_contract as ic
-from simulation import _income_components_for_year
+from member_income import _income_components_for_year
 import contract_people
 import contract_schema
 

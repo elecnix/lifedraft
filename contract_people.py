@@ -516,7 +516,7 @@ def _future_employment_segments(person: Dict, as_of: str) -> List[Dict]:
     halved, RRSP deductions worthless, the ranked strategy silently flipped).
 
     Modelling each as an ``income_segments`` entry -- the same mechanism #674
-    added for job-loss shocks -- lets ``simulation.py``'s
+    added for job-loss shocks -- lets ``member_income.py``'s
     ``_income_components_for_year`` turn the income ON in the calendar year it
     actually begins (DP#1: derive the year's income from the stored ``[from,
     to)`` window every time, never a flat whole-horizon number). An income

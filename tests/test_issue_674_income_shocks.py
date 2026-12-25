@@ -40,7 +40,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import input_contract as ic
 import scenario_discovery as sd
 from countries.canada.adapter import CanadaAdapter
-from simulation import FamilySimulation, _income_components_for_year
+from member_income import _income_components_for_year
+from simulation import FamilySimulation
 # Epic #795 bite 3: the ITA s.146(1) earned-income classification moved out of
 # the generic fold into the Canada jurisdiction module (DP#10/DP#25).
 from countries.canada.earned_income import (

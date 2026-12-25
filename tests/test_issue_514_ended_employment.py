@@ -23,7 +23,7 @@ from datetime import date
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import contract_people
-from simulation import _ended_employment_income_for_year
+from member_income import _ended_employment_income_for_year
 from simulation_config import SimulationConfig
 from test_issue_492_year0_proration import (
     AMOUNT, AS_OF, _config, _days_from, _days_in, _doc, _primary_member, _run,

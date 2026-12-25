@@ -207,7 +207,7 @@ class TestSelfEmployedContributionStack(unittest.TestCase):
         ``_self_employment_income_for_year`` that a full-year segment never
         reaches -- the same dated-window discipline ``_income_components_for_year``
         already enforces (#674)."""
-        from simulation import _self_employment_income_for_year
+        from member_income import _self_employment_income_for_year
         # A segment that ended the year BEFORE the simulated year starts.
         seg = [{"kind": "self_employment", "amount": 100_000,
                 "from": "2025-01-01", "to": "2025-12-31"}]

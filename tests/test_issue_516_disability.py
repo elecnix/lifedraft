@@ -34,7 +34,8 @@ import input_contract as ic
 from contract_disability import disability_start, add_months
 from contract_errors import ContractAdaptationError
 from countries.canada.adapter import CanadaAdapter
-from simulation import FamilySimulation, _income_components_for_year
+from member_income import _income_components_for_year
+from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 
 BIRTH = "1980-03-14"          # the example's primary

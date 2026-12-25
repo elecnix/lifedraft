@@ -17,7 +17,7 @@ deduction that ALSO flows into the #978 self-employed contribution stack
 gross - expenses' fact, the SAME shape the structurally identical rental case
 uses for ``property[kind=rental].expenses_annual`` / CRA T776, DP#9, not a
 per-category block the engine merely sums). The engine derives
-net = gross - expenses_annual ONCE (:func:`simulation._self_employment_net_amount`)
+net = gross - expenses_annual ONCE (:func:`member_config.self_employment_net_amount`)
 and feeds that net to all three consumers -- tax (``_income_components_for_year``
 total_income), RRSP room (its earned_income), and the contribution stack
 (``_self_employment_income_for_year``) -- so expenses reduce the QPP/QPIP/HSF
@@ -42,13 +42,9 @@ from countries.canada.provinces.quebec.quebec_credits import (
     quebec_qpip_premium,
     quebec_health_services_fund_individual,
 )
-from simulation import (
-    FamilySimulation,
-    _income_components_for_year,
-    _self_employed_contribution_stack,
-    _self_employment_income_for_year,
-    _self_employment_net_amount,
-)
+from member_config import self_employment_net_amount
+from member_income import _income_components_for_year, _self_employment_income_for_year
+from simulation import FamilySimulation, _self_employed_contribution_stack
 from simulation_config import SimulationConfig
 
 GROSS = 120_000          # a fabricated round number (DP#4/DP#15)
@@ -139,7 +135,7 @@ class TestNetAmountHelper(unittest.TestCase):
         net == gross -- byte-identical to pre-#980."""
         seg = {"kind": "self_employment", "amount": GROSS,
                "from": f"{YEAR}-01-01", "to": None}
-        self.assertEqual(_self_employment_net_amount(seg), GROSS)
+        self.assertEqual(self_employment_net_amount(seg), GROSS)
 
     def test_null_expenses_returns_gross(self):
         """DP#32: an explicit ``null`` is the schema's spelling of 'no expenses
@@ -147,7 +143,7 @@ class TestNetAmountHelper(unittest.TestCase):
         seg = {"kind": "self_employment", "amount": GROSS,
                "from": f"{YEAR}-01-01", "to": None,
                "expenses_annual": None}
-        self.assertEqual(_self_employment_net_amount(seg), GROSS)
+        self.assertEqual(self_employment_net_amount(seg), GROSS)
 
     def test_explicit_zero_expenses_returns_gross(self):
         """DP#32: zero is a VALUE, not a fallback. An explicit ``0`` (a self-
@@ -157,12 +153,12 @@ class TestNetAmountHelper(unittest.TestCase):
         seg = {"kind": "self_employment", "amount": GROSS,
                "from": f"{YEAR}-01-01", "to": None,
                "expenses_annual": 0}
-        self.assertEqual(_self_employment_net_amount(seg), GROSS)
+        self.assertEqual(self_employment_net_amount(seg), GROSS)
 
     def test_expenses_reduce_gross_to_net(self):
         """The load-bearing T2125 computation: net = gross - expenses_annual."""
         seg = _segment(GROSS, EXPENSES)
-        self.assertEqual(_self_employment_net_amount(seg), NET)
+        self.assertEqual(self_employment_net_amount(seg), NET)
 
     def test_expenses_exceeding_gross_yield_a_deductible_loss(self):
         """A self-employment loss (expenses > gross) is left AS-IS -- a
@@ -170,7 +166,7 @@ class TestNetAmountHelper(unittest.TestCase):
         reality, not an engine opinion. Flooring it at zero would silently
         drop a real deduction (the 'returning 0 on <= 0' trap)."""
         seg = _segment(40_000, 60_000)
-        self.assertEqual(_self_employment_net_amount(seg), -20_000)
+        self.assertEqual(self_employment_net_amount(seg), -20_000)
 
 
 class TestNetFeedsTaxAndContributionsAndRRSPRoom(unittest.TestCase):

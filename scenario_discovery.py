@@ -494,7 +494,7 @@ def _convert_income_scenarios(income_scenarios: List[dict]) -> List[dict]:
     ``income_override`` entries with the same ``income_id`` and adjoining
     ``from``/``to`` windows, issue #674's "small schedule of segments").
     Each entry carries ``kind``/``amount``/``from``/``to`` -- everything
-    ``simulation.py``'s ``_income_components_for_year`` needs to compute the
+    ``member_income.py``'s ``_income_components_for_year`` needs to compute the
     year-by-year blend of segment income vs. the base (pre-scenario) income,
     and everything ``simulation_rules.py``'s RRSP-room accrual needs to
     exclude a non-earned kind (ITA s.146(1); ``EARNED_INCOME_KINDS``).
@@ -534,7 +534,7 @@ def _convert_income_scenarios(income_scenarios: List[dict]) -> List[dict]:
                 'to': _require(member, 'to', scenario, nullable=True),
                 # Issue #980 (T2125): the override's optional professional-
                 # expense total, carried onto the dated segment so
-                # simulation.py's _self_employment_net_amount can derive
+                # member_config.self_employment_net_amount can derive
                 # NET business income (gross - expenses) for a self_employment
                 # segment. None when the override declares no expenses (DP#32:
                 # the engine taxes the full gross, byte-identical to pre-#980).

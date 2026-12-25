@@ -54,12 +54,13 @@ class TestMigratedNotDuplicated(unittest.TestCase):
     not defined there, and not imported at module scope either."""
 
     def test_simulation_module_does_not_redefine_the_classification(self):
+        import member_income
         import simulation
 
-        src = inspect.getsource(simulation)
+        src = inspect.getsource(simulation) + inspect.getsource(member_income)
         self.assertNotIn(
             "EARNED_INCOME_KINDS = frozenset", src,
-            "simulation.py must not re-declare the ITA s.146(1) earned-income "
+            "simulation.py and member_income.py must not re-declare the ITA s.146(1) earned-income "
             "classification — it belongs in countries.canada.earned_income "
             "(DP#10/DP#25). Import it, don't redefine it.",
         )
@@ -68,14 +69,17 @@ class TestMigratedNotDuplicated(unittest.TestCase):
         # DP#25: the generic fold must not carry a jurisdiction symbol at module
         # scope; the classifier is lazy-imported inside the year step. (The
         # test_jurisdiction_agnostic guard forbids the module-level import.)
+        import member_income
         import simulation
 
-        self.assertFalse(hasattr(simulation, "EARNED_INCOME_KINDS"))
+        for module in (simulation, member_income):
+            self.assertFalse(hasattr(module, "EARNED_INCOME_KINDS"))
+            self.assertFalse(hasattr(module, "is_earned_income"))
 
     def test_fold_routes_segment_kind_through_migrated_classifier(self):
         # The fold's income-segment blending still classifies a segment's kind:
         # an unclassified kind must raise via the migrated ITA s.146(1) rule.
-        from simulation import _income_components_for_year
+        from member_income import _income_components_for_year
 
         with self.assertRaises(ValueError):
             _income_components_for_year(

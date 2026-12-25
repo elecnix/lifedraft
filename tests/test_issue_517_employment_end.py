@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import contract_people
 import sweep
-from simulation import _income_components_for_year, _income_shock_active_for_year
+from member_income import _income_components_for_year, _income_shock_active_for_year
 from test_issue_492_year0_proration import AMOUNT, AS_OF, _config, _doc, _primary_member, _run
 
 GROWTH = 0.02          # the example's assumptions.salary_growth

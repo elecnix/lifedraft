@@ -30,7 +30,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import contract_people
 import contract_schema
 import input_contract as ic
-from simulation import FamilySimulation, _income_components_for_year
+from member_income import _income_components_for_year
+from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from countries.canada.adapter import CanadaAdapter
 
@@ -243,7 +244,7 @@ class TestIncomeStartsHelper(unittest.TestCase):
 
 # ─── The income-shock detector (#761) reads the same start dates ──────────
 
-from simulation import _income_shock_active_for_year
+from member_income import _income_shock_active_for_year
 
 
 def _shock_config(*, income_from, segment, time_step="yearly"):

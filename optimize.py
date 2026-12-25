@@ -948,7 +948,7 @@ def _apply_income_scenario(cfg: Dict, income_scenario: Dict) -> Dict:
     loss" scenario could only ever mean "permanently lower income for the
     whole projection"). It instead attaches ``income_segments`` -- the
     dated, kind-classified schedule -- alongside the untouched base
-    ``gross_income``. ``simulation.py``'s ``_income_components_for_year``
+    ``gross_income``. ``member_income.py``'s ``_income_components_for_year``
     consults ``income_segments`` first for whatever calendar year it is
     asked about, and falls back to the base (salary-grown) ``gross_income``
     for any year -- or any part of a year -- no segment covers. This is

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pure config-reading member helpers (DP#25 data layer).
 
-These three helpers read the raw config dict's ``family.members`` list and
+These helpers read the raw config dict's ``family.members`` list and
 derive structural facts (which member is the primary/spouse, how many adults
 accumulate, how many years the horizon spans) WITHOUT touching any simulation
 machinery -- no tax brackets, no return models, no strategy engine. They are
@@ -101,3 +101,53 @@ def projection_span(*, horizon_age: Optional[int], start_year: int,
         return projection_years
     age_at_start = start_year - birth_year
     return max(1, horizon_age - age_at_start + 1)
+
+
+def self_employment_net_amount(seg: Dict) -> float:
+    """Issue #980 (T2125): the NET business income of ONE self_employment
+    income segment = gross fees less deductible professional expenses.
+
+    A self-employed professional's tax base is NET business income, not gross
+    fees: gross minus the T2125 expenses (home-office business-use-%,
+    professional dues + mandatory liability insurance, professional
+    development, meals/entertainment at 50% inclusion). That net -- NOT the
+    gross -- feeds tax, the self-employed contribution stack (#978 QPP both
+    halves + QPIP + individual HSF), and RRSP-room accrual (ITA s.146(1)
+    "earned income" is net self-employment income, not gross).
+
+    ``expenses_annual`` is the single-scalar T2125 total the schema declares
+    on a self_employment income segment ($defs/income.expenses_annual /
+    $defs/income_override.expenses_annual) -- one spelling of the 'net =
+    gross - expenses' fact, the SAME shape the structurally identical rental
+    case uses (``property[kind=rental].expenses_annual``, CRA T776), not a
+    per-category block the engine merely sums (DP#2: the per-category
+    breakdown is the user's record-keeping, not engine logic; DP#7: model
+    the net-income mechanism, not the branded T2125 form's line items; DP#9:
+    one spelling of the same fact, not two). The user enters meals already at
+    the 50% inclusion the CRA admits, since the engine models the net total,
+    not per-category inclusion.
+
+    DP#32 absence-safe: a segment with NO ``expenses_annual`` key (or null)
+    has zero expenses, so net == gross -- byte-identical to pre-#980. The
+    explicit ``is None`` test (not ``or 0.0``) keeps a legitimately-declared
+    ``0`` expenses value honest (DP#32: zero is a value, not a fallback;
+    ``or`` would be mechanically flagged by the architecture guard and would
+    conflate 'absent' with 'present and zero' -- though both yield 0 here, the
+    guard cannot know that, and the explicit form documents the intent).
+    A negative net is left AS-IS: a deductible loss carried against other
+    income is the user's T2125 reality, not an engine opinion (a self-
+    employment loss IS deductible; flooring it at zero would silently drop a
+    real deduction -- the 'returning 0 on <= 0' trap the codebase has fallen
+    into before).
+
+    Pure function (DP#3): same inputs → same output. Called by BOTH
+    ``_income_components_for_year`` (tax base + earned income / RRSP room)
+    and ``_self_employment_income_for_year`` (contribution-stack base), so
+    all three consumers of a self_employment segment read the SAME net --
+    one spelling, not three (DP#9).
+    """
+    amount = seg["amount"]
+    expenses = seg.get("expenses_annual")
+    if expenses is None:
+        return amount
+    return amount - expenses
