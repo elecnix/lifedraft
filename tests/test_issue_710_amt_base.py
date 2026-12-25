@@ -34,7 +34,9 @@ import inspect
 import pytest
 
 from countries.canada.amt import AMTParameters, amt_adjusted_income, total_tax_with_amt
-from countries.canada.tax_calc import compute_non_refundable_credits, federal_tax
+from countries.canada.tax_calc import (
+    compute_non_refundable_credits, federal_tax_before_abatement,
+)
 
 
 YEAR = 2026
@@ -42,11 +44,12 @@ EXEMPTION_2026 = 181_440  # the 29% federal bracket threshold (ITA s.127.51)
 
 
 def _regular_federal_tax(taxable: float) -> float:
-    """Federal tax after abatement and credits — what the minimum amount is
+    """Federal tax after credits and abatement — what the minimum amount is
     measured against (CRA T691)."""
-    after_abatement = federal_tax(taxable, YEAR, "quebec")
+    before_abatement = federal_tax_before_abatement(taxable, YEAR, "quebec")
     credits = compute_non_refundable_credits(taxable, taxable, YEAR, "quebec")["total"]
-    return max(0.0, after_abatement - credits)
+    # The order of the return (#350): the credits first, then 16.5% of what is left.
+    return max(0.0, before_abatement - credits) * (1 - 0.165)
 
 
 def _surcharge(taxable_income: float, **addbacks) -> float:
@@ -138,7 +141,7 @@ def test_capital_gains_are_100pct_included_and_this_is_the_real_trigger():
     expected_minimum = (gain - EXEMPTION_2026) * 0.205
     assert expected_minimum == pytest.approx(167_804.8, abs=0.5)
     assert surcharge == pytest.approx(expected_minimum - _regular_federal_tax(taxable))
-    assert surcharge == pytest.approx(54_046, abs=50)
+    assert surcharge == pytest.approx(53_669, abs=1)
 
 
 def test_carrying_charges_are_only_half_added_back():

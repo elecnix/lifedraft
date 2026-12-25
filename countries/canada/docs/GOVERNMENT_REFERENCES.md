@@ -110,7 +110,7 @@ RRSP dollar limits, TFSA limits, YMPE, YAMPE (updated annually by CRA):
 
 ## Quebec Provincial Tax
 - **Data source**: https://www.revenuquebec.ca/en/individuals/income-tax-rates/
-- **Quebec abatement (16.5%)**: ITA s.8(1)
+- **Quebec abatement (16.5% of basic federal tax, line 42900)**: CRA return 5005-R, line 44000
 - **TP-1 form**: https://www.revenuquebec.ca/en/individuals/income-tax-return/
 - **Indexed parameters (basic personal amount, tax table, credit amounts) — Table 3, "Paramètres du régime d'imposition des particuliers", Ministère des Finances du Québec**: https://cdn-contenu.quebec.ca/cdn-contenu/adm/min/finances/publications-adm/parametres/AUTEN_IncomeTax2026.pdf (2026 edition; substitute the year)
 
