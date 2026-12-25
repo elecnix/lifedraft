@@ -110,7 +110,8 @@ def test_nothing_is_recalculated_without_a_retirement():
     """Someone retired for years is paid on last year's income, which is already final."""
     results = _run(_adult(rrsp_balance=500_000), spending=25_000)
     assert results[1].drawdown_taxable > 0
-    assert [r.gis_correction for r in results] == [0] * 4
+    assert results[1].gis_correction < 0  # Of the first year, which had no last year.
+    assert [r.gis_correction for r in results[2:]] == [0, 0]
 
 
 def test_each_of_a_couple_settles_their_own_share_on_the_couples_income():
@@ -141,3 +142,37 @@ def test_a_supplement_owed_when_the_projection_ends_comes_off_the_estate(time_st
 def test_the_debt_is_gone_once_it_is_paid():
     results = _run(_just_retired(rrsp_balance=500_000), spending=40_000)
     assert [r.total_debt for r in results] == pytest.approx([0, gis_benefit(0, year=2025), 0, 0])
+
+
+@pytest.mark.parametrize("time_step", ["yearly", "monthly"])
+def test_the_first_year_is_settled_like_an_estimate(time_step):
+    """Nobody declared last year's income. For someone retired for years, this year's is the
+    best stand-in, and it holds what they took out of their RRSP."""
+    results = _run(_adult(rrsp_balance=500_000), spending=40_000, time_step=time_step)
+    full = gis_benefit(0, year=2024)
+    assert results[0].drawdown_taxable > 23_000
+    assert results[0].gis_income == pytest.approx(full)
+    assert results[0].total_debt == pytest.approx(full)
+    assert [r.gis_correction for r in results] == pytest.approx([0, -full, 0, 0])
+
+
+@pytest.mark.parametrize("time_step", ["yearly", "monthly"])
+def test_a_first_year_of_pensions_alone_settles_nothing(time_step):
+    results = _run(_adult(cpp_monthly_estimated=300, pension_income_annual=2_000),
+                   time_step=time_step)
+    assert 0 < results[0].gis_income < gis_benefit(0, year=2024)
+    assert [r.gis_correction for r in results] == pytest.approx([0] * 4)
+
+
+@pytest.mark.parametrize("time_step", ["yearly", "monthly"])
+def test_a_first_year_with_a_spouse_who_works(time_step):
+    """The pay of 20,000 counts for 10,000 from January, so only the RRSP is settled."""
+    results = _run(_adult(rrsp_balance=500_000),
+                   _adult("spouse", birth_year=1970, gross_income=20_000, retirement_age=65),
+                   spending=40_000, time_step=time_step)
+    terms = dict(year=2024, spouse_on_oas=False, full_oas=get_oas_annual_max(2024))
+    actual = results[0].gis_countable_income
+    assert actual > 11_000
+    assert results[0].gis_income == pytest.approx(gis_benefit(10_000, **terms))
+    assert results[1].gis_correction == pytest.approx(
+        gis_benefit(actual, **terms) - gis_benefit(10_000, **terms))

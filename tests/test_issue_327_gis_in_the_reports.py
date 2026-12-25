@@ -15,7 +15,8 @@ CFG = {"assumptions": {"start_year": 2026, "investment_return": 0.05,
 LINE = ("counts on $3,000 of Guaranteed Income Supplement, starting in 2028, when you hold "
         "$700,000 of savings. The supplement depends on income, not on savings, so it can change "
         "with the rules or with the order in which you draw your accounts.")
-KNOWN = "The income of the year before isn't in the file, so 2026 uses what is known in January."
+KNOWN = ("The income of the year before isn't in the file, so 2026 uses what is known in January, "
+         "and 2027 settles the difference with the actual income of 2026.")
 
 
 def _plan(label, benefit, paid, due=(0, 0, 0, 0, 0)):
@@ -48,7 +49,10 @@ class TestTheLine:
         assert "Guaranteed Income Supplement" not in _text(kind, _plan("best", 2_000, [0] * 5))
 
     def test_the_first_year_is_named_as_an_estimate(self, kind):
-        assert KNOWN in _text(kind, _plan("best", 2_000, [1_000, 0, 0, 0, 0]))
+        text = _text(kind, _plan("best", 2_000, [1_000, 0, 0, 0, 0], [-1_000, 0, 0, 0, 0]))
+        assert KNOWN in text
+        assert ("In 2027, once the income of 2026 is known, $1,000 of it has to be paid back."
+                in text)
 
     def test_what_has_to_be_paid_back_is_a_second_amount(self, kind):
         """Issue #824."""

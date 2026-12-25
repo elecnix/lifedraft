@@ -224,11 +224,14 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     gis = 0.0
     prior_countable = ctx.prior_gis_countable_income
     on_oas = ri_p.on_oas + ri_s.on_oas
+    most_that_counts = prior_countable
     if on_oas and ctx.year == 0:
         from countries.canada.gis import income_known_in_january
         from rules_growth import distributions_due
         prior_countable = income_known_in_january(
             ctx.allocations, sum(pensions.values()), distributions_due(ws, ctx))
+        # Nobody declared last year's income, so this year's alone decides (#824).
+        most_that_counts = float('inf')
     if prior_countable is not None and on_oas:
         from countries.canada.gis import GIS_MAXIMUMS, gis_benefit, income_after_a_retirement
         terms = dict(year=sim_year, spouse_on_oas=on_oas == 2 if spouse else None,
@@ -241,8 +244,8 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
         counted = (income_after_a_retirement(prior_countable, last, retired_pensions)
                    if stopped else prior_countable)
         gis = on_oas * gis_benefit(counted, **terms)
-        if stopped:  # Issue #824
-            ws.gis_estimated = dict(paid=gis, income=prior_countable, pensioners=on_oas,
+        if stopped or ctx.year == 0:  # Issue #824
+            ws.gis_estimated = dict(paid=gis, income=most_that_counts, pensioners=on_oas,
                                     terms=terms)
     ws.gis_income = gis
 

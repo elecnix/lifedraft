@@ -105,9 +105,12 @@ def correction(estimated: Optional[dict], this_year: float) -> float:
 
     "At the end of the year, we will recalculate your benefit based on the actual income you
     received", form ISP-3041, page 3 (#824). Last year's income stays the most that counts,
-    because the form also says "whichever is to your advantage".
+    because the form also says "whichever is to your advantage". The first year of a
+    projection is settled too, on its own income: for someone retired for years, that is the
+    best stand-in for last year's, which nobody declared.
 
-    ``estimated`` holds what was ``paid``, last year's ``income``, the number of
+    ``estimated`` holds what was ``paid``, last year's ``income`` (infinite in the first
+    year), the number of
     ``pensioners`` and the ``terms`` of ``gis_benefit``. None when nothing was estimated.
     """
     if estimated is None:
@@ -120,7 +123,8 @@ def income_known_in_january(allocations: dict, pensions: float, distributions: f
     """Stands for the income of the year before the projection, which nobody declared.
 
     It uses this year's: pay, pensions, forced payments, net rent, and what savings pay on
-    the balance of January 1. It reads no withdrawal that the supplement could change.
+    the balance of January 1. It reads no withdrawal that the supplement could change, and
+    ``correction`` settles those the next year.
     """
     counted = pensions + distributions
     for role in ROLES:
