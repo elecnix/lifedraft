@@ -149,7 +149,7 @@
           "required": ["start_date", "monthly_amount", "as_of"],
           "properties": {
             "start_date": { "$ref": "#/$defs/date" },
-            "monthly_amount": { "$ref": "#/$defs/money" },
+            "monthly_amount": { "$ref": "#/$defs/money", "description": "In dollars of the document's as_of date; it grows with assumptions.inflation (#649)." },
             "as_of": { "$ref": "#/$defs/date", "description": "Date of the Service Canada estimate/statement this figure is from." }
           }
         },
@@ -172,7 +172,7 @@
           "additionalProperties": false,
           "required": ["estimated_monthly_at_65", "as_of", "claim_age"],
           "properties": {
-            "estimated_monthly_at_65": { "$ref": "#/$defs/money", "description": "Issue #650: the projected monthly CPP the person's Service Canada Statement of Contributions estimates they will receive if they start AT AGE 65 — the engine's cpp_monthly_estimated convention (retirement_transition.cpp_from_estimate age-adjusts it for an earlier/later claim). This is the one number the user actually holds; without this field there was nowhere to put it and the engine had to fall back on a defaulted/maximum guess (DP#32)." },
+            "estimated_monthly_at_65": { "$ref": "#/$defs/money", "description": "Issue #650: the projected monthly CPP the person's Service Canada Statement of Contributions estimates they will receive if they start AT AGE 65 — the engine's cpp_monthly_estimated convention (retirement_transition.cpp_from_estimate age-adjusts it for an earlier/later claim). This is the one number the user actually holds; without this field there was nowhere to put it and the engine had to fall back on a defaulted/maximum guess (DP#32). In dollars of the document's as_of date; it grows with assumptions.inflation (#649)." },
             "as_of": { "$ref": "#/$defs/date", "description": "The date the estimate was produced. A CPP estimate ages — three years on it is no longer the same number — so a pre-claim entitlement MUST be dated (#597)." },
             "claim_age": { "type": "integer", "minimum": 60, "maximum": 70, "description": "The MODELED age at which the person plans to begin CPP (60–70). Distinct from a benefit_claim's committed start_date: the person has not claimed yet, so this is a forward-looking plan the claiming-age optimizer (#291) can vary, not money already flowing. Maps to cpp_start_age." }
           }
@@ -328,7 +328,7 @@
           "required": ["disabled", "annual_max_override"],
           "properties": {
             "disabled": { "type": "boolean", "description": "The explicit flag for 'no OAS' (#592) — NEVER expressed as annual_max_override=0, which the old schema's or-fallthrough silently treated as 'not set, use the code table' instead of 'zero'." },
-            "annual_max_override": { "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }], "description": "null = use the year-versioned CPP_OAS_BY_YEAR table. A loud warning is logged whenever this is non-null and shadows the table (#595G)." }
+            "annual_max_override": { "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }], "description": "null = use the year-versioned CPP_OAS_BY_YEAR table. A loud warning is logged whenever this is non-null and shadows the table (#595G). In dollars of the document's as_of date; it grows with assumptions.inflation (#649)." }
           }
         }
       }

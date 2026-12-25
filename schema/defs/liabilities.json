@@ -15,7 +15,7 @@
       "required": ["years", "payment_monthly"],
       "properties": {
         "years": { "type": "number", "exclusiveMinimum": 0 },
-        "payment_monthly": { "$ref": "#/$defs/money" }
+        "payment_monthly": { "$ref": "#/$defs/money", "description": "Fixed by contract: it stays the same every year (#649)." }
       }
     },
 

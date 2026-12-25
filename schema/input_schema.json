@@ -24,7 +24,7 @@
 
     "as_of": { "$ref": "#/$defs/date", "description": "The date this snapshot of the balance sheet is true. The document's root date; balances/values may carry their own, more specific as_of (DP#1)." },
     "currency": { "type": "string", "enum": ["CAD"], "description": "ISO 4217. Only CAD supported today; enum, not free string, so a typo is a load error rather than a silently-wrong unit." },
-    "dollars": { "type": "string", "enum": ["nominal", "real"], "description": "Whether every dollar figure in this document (facts AND assumptions) is nominal (as-stated) or real (constant purchasing power, base year below). A run cannot mix the two." },
+    "dollars": { "type": "string", "enum": ["nominal", "real"], "description": "Whether every dollar figure in this document (facts AND assumptions) is nominal (as-stated) or real (constant purchasing power, base year below). A run cannot mix the two. Nominal: yearly amounts are in dollars of the document's as_of date and grow with inflation; salaries grow with salary_growth; contract payments stay the same; an amount with its own date is in dollars of that date. Real: only salaries grow, at salary_growth (#649)." },
     "real_base_year": { "type": "integer", "minimum": 1900, "maximum": 2200, "description": "Required and meaningful only when dollars=real: the year whose price level all real figures are expressed in." },
 
     "jurisdiction": {

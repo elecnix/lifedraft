@@ -172,3 +172,37 @@ def test_the_sensitivity_analysis_counts_inflation_once(monkeypatch):
     assert seen["assumptions"]["inflation"] == INFLATION
     assert result["net_benefit"] == pytest.approx(1_000_000)
     assert result["real_return"] == pytest.approx(0.04)
+
+
+def _document(**changes):
+    doc = copy.deepcopy(minimal_example())
+    doc["assumptions"].update(inflation=INFLATION, salary_growth=0.03)
+    doc.update(changes)
+    return doc
+
+
+def _said(doc, tmp_path):
+    import model_fidelity
+    path = tmp_path / "input.json"
+    path.write_text(json.dumps(doc))
+    return "\n".join(model_fidelity.render_text(input_contract.load_and_map(str(path))))
+
+
+def test_the_report_says_what_an_amount_means(tmp_path):
+    doc = _document()
+    said = _said(doc, tmp_path)
+    assert (f"are in dollars of {doc['as_of']}, the document's date, and grow with "
+            f"inflation, 2% a year. Salaries grow by 3% a year instead.") in said
+    assert "an amount with its own date is in dollars of that date." in said
+    assert "Tax brackets are frozen" not in said
+    doc["assumptions"]["tax_law_overrides"]["frozen_brackets"] = True
+    assert "Tax brackets are frozen at their 2026 level, so tax takes" in _said(doc, tmp_path)
+
+
+@pytest.mark.parametrize("raises, also", [(0.0, False), (0.01, True)])
+def test_the_report_of_a_real_document_says_what_still_grows(tmp_path, raises, also):
+    doc = _document(dollars="real", real_base_year=2026)
+    doc["assumptions"]["salary_growth"] = raises
+    said = _said(doc, tmp_path)
+    assert "constant dollars of 2026, and nothing grows with inflation." in said
+    assert ("Salaries still grow by 1% a year." in said) is also
