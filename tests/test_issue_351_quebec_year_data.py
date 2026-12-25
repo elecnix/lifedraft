@@ -36,9 +36,9 @@ for 2024.
 
 ## What is NOT fixed
 
-The employer-side HSF rates (`qc_fss_employer_*`) and the charitable-donation top
-bracket (`qc_charitable_donation_rate_top` / `_top_threshold`) are still 0.0 for
-these years. The rest of the work premium's parameters come from #356.
+The employer-side HSF rates (`qc_fss_employer_*`) are still 0.0 for these years.
+The rest of the work premium's parameters come from #356. The top donation rate is
+tested in `test_issue_351_gifts_and_credit_tables.py`.
 """
 import pytest
 

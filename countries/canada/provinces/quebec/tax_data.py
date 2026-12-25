@@ -332,6 +332,10 @@ class QuebecTaxData:
             qc_charitable_donation_threshold=200,
             qc_charitable_donation_rate_low=0.20,
             qc_charitable_donation_rate_high=0.24,  # 24% on above-$200 not in top bracket
+            # Above 126,000 of taxable income. Source: Revenu Quebec, TP-1.D.GR-V (2024-12),
+            # work chart 395, lines 4 and 9, and Schedule V, lines 35.3 and 37.2.
+            qc_charitable_donation_rate_top=0.2575,
+            qc_charitable_donation_top_threshold=126000,
             qc_medical_expense_threshold_pct=0.03,
             # Issue #356: the work premium's 2024 parameters, previously absent so
             # every qc_work_premium_* field defaulted to 0.0 and the credit
@@ -435,6 +439,10 @@ class QuebecTaxData:
             qc_charitable_donation_threshold=200,
             qc_charitable_donation_rate_low=0.20,
             qc_charitable_donation_rate_high=0.24,  # 24% on above-$200 not in top bracket
+            # Above 119,910 of taxable income. Source: Revenu Quebec, TP-1.D.GR-V (2023-12),
+            # work chart 395, lines 4 and 9, and Schedule V, lines 35.3 and 37.2.
+            qc_charitable_donation_rate_top=0.2575,
+            qc_charitable_donation_top_threshold=119910,
             qc_medical_expense_threshold_pct=0.03,
             # Issue #356: the work premium's 2023 parameters. Source: the same
             # Tableau 3 (2023 column).
