@@ -184,7 +184,6 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
         'spousal_rrsp_balance': ws.new_spousal_rrsp_bal,
         'spouse_rrsp_balance': ws.new_spouse_rrsp_bal,
         'lif_balance': ws.new_lif_balance,
-        'lira_balance': ws.new_lira_balance,
         'fhsa_balance': ws.new_fhsa_bal,
     }
     order = ws.drawdown_order or ['tfsa', 'non_reg', 'rrsp']
@@ -198,10 +197,8 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # and compounds. The configured priority is preserved (the tail runs AFTER
     # the user's tokens); only MISSING tokens are appended.
     #
-    # 'lira' is deliberately EXCLUDED from the tail: a LIRA is statutorily
-    # locked until it converts to a LIF (age 71 / elected earlier), so drawing
-    # it pre-conversion would be a statutory over-draw. Post-conversion its
-    # balance is 0 anyway, and the LIF (the decumulation vehicle) IS in the tail.
+    # A LIRA is in no order at all (issue #836): it is locked in until it becomes
+    # a LIF, which IS in the tail.
     # If the configured order uses the capped 'rrsp_bracket_fill' token, the
     # uncapped 'rrsp' token is appended after it -- the bracket-fill priority
     # is preserved (the RRSP fills the chosen bracket first), and liquidate-
@@ -352,8 +349,6 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
             ws.spend_draw_spouse_rrsp += -delta
         elif key == 'lif_balance':
             ws.new_lif_balance += delta
-        elif key == 'lira_balance':
-            ws.new_lira_balance += delta
         elif key == 'fhsa_balance':
             ws.new_fhsa_bal += delta
 
@@ -378,11 +373,11 @@ def _drawable_balance(ws: YearWorkingState) -> float:
     """Every balance the retirement drawdown can draw from, as it stands now.
     One spelling (DP#9) of the "accounts exhausted" test that both
     ``apply_retirement_drawdown`` and ``apply_rrif_minimum`` apply before they
-    record a decumulation shortfall (#707, #491)."""
+    record a decumulation shortfall (#707, #491). A LIRA isn't in it: it is locked
+    in until it becomes a LIF (#836)."""
     return (ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal
             + ws.new_rrsp_bal + ws.new_spousal_rrsp_bal + ws.new_spouse_rrsp_bal
-            + ws.new_nonreg_bal + ws.new_lif_balance + ws.new_lira_balance
-            + ws.new_fhsa_bal)
+            + ws.new_nonreg_bal + ws.new_lif_balance + ws.new_fhsa_bal)
 
 
 def _settle_rrif_spending_slice(ws: YearWorkingState, ctx: RuleContext) -> None:

@@ -50,16 +50,15 @@ def net_worth(r):
 
 
 def liquid(r):
-    """Drawable financial assets (excludes house)."""
-    return (r.total_rrsp + r.total_tfsa + r.non_reg_balance
-            + r.lif_balance + r.lira_balance)
+    """Drawable financial assets: no house, and no LIRA, locked in until it is a LIF."""
+    return r.total_rrsp + r.total_tfsa + r.non_reg_balance + r.lif_balance
 
 
 def longevity(results, start_year, retire_age, birth_year):
     """Detect whether/when financial assets run out.
 
     Money 'runs out' the first retired year the drawable financial assets
-    (RRSP/TFSA/non-reg/LIF/LIRA — the house is not spent) fall to ~zero. After
+    (RRSP/TFSA/non-reg/LIF — the house is not spent) fall to ~zero. After
     that the couple lives on CPP+OAS alone. Returns (lasts_to_horizon: bool,
     age_ran_out or None, terminal_liquid).
 
@@ -132,13 +131,13 @@ def main():
 
     ages = base['retirement'].get('candidate_ages', [55, 58, 60, 62, 65])
     base_spend = base['retirement'].get('spending_target', 125000)
-    # Drawdown orders (locked-in LIF/LIRA included so they fund spending too).
+    # Drawdown orders (the LIF included so it funds spending too).
     # TFSA-first defers taxable RRSP (grows the terminal tax bomb); RRSP-meltdown
     # drains registered first in low-income years and preserves the tax-free TFSA
     # for heirs.
     strategies = {
-        'TFSA-first (default)': ['tfsa', 'non_reg', 'rrsp', 'lif', 'lira'],
-        'RRSP-meltdown':        ['rrsp', 'lif', 'lira', 'non_reg', 'tfsa'],
+        'TFSA-first (default)': ['tfsa', 'non_reg', 'rrsp', 'lif'],
+        'RRSP-meltdown':        ['rrsp', 'lif', 'non_reg', 'tfsa'],
     }
     start_year = base['assumptions']['start_year']
 

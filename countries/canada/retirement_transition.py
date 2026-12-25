@@ -255,18 +255,18 @@ def member_retirement_income(member: Dict, sim_year: int,
 # 'rrsp_bracket_fill' (issue #618) draws the SAME accounts as 'rrsp' but is
 # capped each year at the household's remaining headroom to `bracket_target`
 # (see plan_drawdown_net) instead of drawing without limit.
+# A LIRA isn't a source: it is locked in until it becomes a LIF (issue #836).
 _DRAWDOWN_SOURCES: Dict[str, List[str]] = {
     'tfsa': ['tfsa_primary_balance', 'tfsa_spouse_balance'],
     'non_reg': ['non_reg_balance'],          # special-cased (top-level on SimState)
     'rrsp': ['rrsp_balance', 'spousal_rrsp_balance', 'spouse_rrsp_balance'],
     'rrsp_bracket_fill': ['rrsp_balance', 'spousal_rrsp_balance', 'spouse_rrsp_balance'],
     'lif': ['lif_balance'],
-    'lira': ['lira_balance'],
     'fhsa': ['fhsa_balance'],
 }
 
-# Accounts whose withdrawals are taxable as ordinary income (RRSP/RRIF/LIF/LIRA).
-_TAXABLE_SOURCES = {'rrsp', 'rrsp_bracket_fill', 'lif', 'lira'}
+# Accounts whose withdrawals are taxable as ordinary income (RRSP/RRIF/LIF).
+_TAXABLE_SOURCES = {'rrsp', 'rrsp_bracket_fill', 'lif'}
 
 # Tokens whose combined draw this year is capped to the household's headroom
 # below `bracket_target` (issue #618 bracket-filling drawdown order).
@@ -289,7 +289,7 @@ _LIF_CAPPED_SOURCES = {'lif'}
 # annuitant spouse) and the spouse's own RRSP are the spouse's — the same
 # primary/spouse attribution ``apply_retirement_drawdown`` already books into
 # ``spend_draw_primary_rrsp`` / ``spend_draw_spouse_rrsp``. The household's
-# single non-registered / LIF / LIRA balances are not tracked per member, so
+# single non-registered / LIF balances are not tracked per member, so
 # they are attributed to the primary (the representative holder); TFSA/FHSA are
 # tax-free and carry no bracket, so their owner is immaterial. This map is only
 # consulted in the per-member split mode; the pre-PR-4 single-schedule mode
@@ -300,7 +300,6 @@ _KEY_OWNER: Dict[str, str] = {
     'spouse_rrsp_balance': 'spouse',
     'non_reg_balance': 'primary',
     'lif_balance': 'primary',
-    'lira_balance': 'primary',
 }
 
 
@@ -314,23 +313,23 @@ DRAWDOWN_ORDER_CANDIDATES: List[Dict] = [
     {
         'id': 'tfsa_first',
         'label': 'TFSA-first (spend tax-free, preserve registered)',
-        'order': ['tfsa', 'non_reg', 'rrsp', 'lif', 'lira'],
+        'order': ['tfsa', 'non_reg', 'rrsp', 'lif'],
     },
     {
         'id': 'rrsp_meltdown',
         'label': 'RRSP-meltdown (spend registered first, preserve TFSA)',
-        'order': ['rrsp', 'lif', 'lira', 'non_reg', 'tfsa'],
+        'order': ['rrsp', 'lif', 'non_reg', 'tfsa'],
     },
     {
         'id': 'non_reg_first',
         'label': 'Non-registered-first (realize taxable investments first)',
-        'order': ['non_reg', 'rrsp', 'lif', 'lira', 'tfsa'],
+        'order': ['non_reg', 'rrsp', 'lif', 'tfsa'],
     },
     {
         'id': 'bracket_fill',
         'label': 'Bracket-filling (draw registered up to a target bracket, '
                  'then TFSA)',
-        'order': ['rrsp_bracket_fill', 'tfsa', 'non_reg', 'rrsp', 'lif', 'lira'],
+        'order': ['rrsp_bracket_fill', 'tfsa', 'non_reg', 'rrsp', 'lif'],
     },
 ]
 
@@ -413,7 +412,7 @@ def _price_source_draw(running_income: float, inclusion: float,
     """Gross to withdraw from one source to deliver up to ``net_target`` net.
 
     ``inclusion`` is the fraction of each gross dollar that is *taxable income*:
-    ``1.0`` for RRSP/RRIF/LIF/LIRA, ``gain_frac·cg_inclusion`` for non-reg,
+    ``1.0`` for RRSP/RRIF/LIF, ``gain_frac·cg_inclusion`` for non-reg,
     ``0.0`` for TFSA/FHSA. ``running_income`` is the taxable income the draw
     stacks on top of (household CPP/pension plus whatever taxable draw has
     already been recognized this year).
@@ -550,6 +549,9 @@ def _draw_sources_to_net(net_target: float, drawdown_order: List[str],
     for token in drawdown_order:
         if remaining <= 0:
             break
+        if token == 'lira':
+            raise ValueError("The withdrawal order names 'lira', but a LIRA is locked in "
+                             "until it becomes a LIF (issue #836). Use 'lif'.")
         keys = _DRAWDOWN_SOURCES.get(token)
         if not keys:
             continue
@@ -690,7 +692,7 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
       - TFSA / FHSA: tax-free — $1 withdrawn delivers $1 net.
       - Non-registered: only the accrued-gain fraction is taxable (at
         ``cg_inclusion``), so $1 delivers ``1 − gain_frac·incl·rate`` net.
-      - RRSP / RRIF / LIF / LIRA: fully taxable — $1 delivers ``1 − rate`` net.
+      - RRSP / RRIF / LIF: fully taxable — $1 delivers ``1 − rate`` net.
 
     The extra gross drawn to cover tax leaves the account (it is remitted to
     CRA), sized to the *actual* tax on each source rather than the whole

@@ -199,8 +199,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  32: #601 made `solvency` a second writer of rrif_after_tax_to_spending and
     #      forced_withdrawal_reinvested. Before anyone retires, only that rule
     #      knows the year's need, so it moves the LIF cash from reinvested to spent.
-    assert multi_module_writers == 32, (
-        f"expected 32 multi-module-writer fields, got {multi_module_writers}"
+    #  31 multi-module writers: #836 took ws.new_lira_balance out of the retirement
+    #      drawdown, so only the locked-in rule writes it.
+    assert multi_module_writers == 31, (
+        f"expected 31 multi-module-writer fields, got {multi_module_writers}"
     )
 
 

@@ -147,8 +147,8 @@ def test_estate_never_exceeds_pretax_balance_sheet_on_golden_scenario():
 # ============================================================================
 
 DRAWDOWN_ORDERS = {
-    'tfsa_first': ['tfsa', 'non_reg', 'rrsp', 'lif', 'lira'],
-    'rrsp_meltdown': ['rrsp', 'lif', 'lira', 'non_reg', 'tfsa'],
+    'tfsa_first': ['tfsa', 'non_reg', 'rrsp', 'lif'],
+    'rrsp_meltdown': ['rrsp', 'lif', 'non_reg', 'tfsa'],
 }
 
 

@@ -772,10 +772,9 @@ def check_drawdown_meets_net_target(results, ctx):
         delivered = getattr(r, 'drawdown_net_delivered', 0.0)
         shortfall = target - delivered
         if shortfall > tol:
+            # No LIRA: it is locked in until it becomes a LIF (issue #836).
             remaining_balance = (
-                r.total_rrsp + r.total_tfsa + r.non_reg_balance
-                + r.lif_balance + r.lira_balance
-            )
+                r.total_rrsp + r.total_tfsa + r.non_reg_balance + r.lif_balance)
             if remaining_balance > tol:
                 violations.append(Violation(
                     start_year + i,
@@ -872,8 +871,7 @@ def check_drawdown_shortfall_surfaced(results, ctx):
             continue
         remaining = (
             getattr(r, 'total_rrsp', 0.0) + getattr(r, 'total_tfsa', 0.0)
-            + getattr(r, 'non_reg_balance', 0.0) + getattr(r, 'lif_balance', 0.0)
-            + getattr(r, 'lira_balance', 0.0))
+            + getattr(r, 'non_reg_balance', 0.0) + getattr(r, 'lif_balance', 0.0))
         if remaining <= tol:
             violations.append(Violation(
                 start_year + i,

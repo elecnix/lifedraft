@@ -376,22 +376,22 @@ class TestRoundTripAndGuards(unittest.TestCase):
         self.assertIn("consumer_loans", str(cm.exception))
 
 
-class TestRetirementDrawdownDrawsLiraAndFhsa(unittest.TestCase):
-    """Cover the LIRA and FHSA balance-delta branches of the
+class TestRetirementDrawdownDrawsLifAndFhsa(unittest.TestCase):
+    """Cover the LIF and FHSA balance-delta branches of the
     ``@rule('retirement_drawdown')`` apply loop (``simulation_rules.py``:
-    ``elif key == 'lira_balance'`` / ``elif key == 'fhsa_balance'``).
+    ``elif key == 'lif_balance'`` / ``elif key == 'fhsa_balance'``).
 
     This is pre-existing engine code, not consumer-loan code: it only executes
-    when a retirement drawdown ORDER includes ``lira``/``fhsa``, those accounts
+    when a retirement drawdown ORDER includes ``lif``/``fhsa``, those accounts
     hold a balance, and the net spending target is high enough to exhaust the
     earlier accounts and reach them. No existing test drove a drawdown into
-    BOTH a LIRA and an FHSA, so ``plan_drawdown_net`` never emitted those
+    BOTH a LIF and an FHSA, so ``plan_drawdown_net`` never emitted those
     balance-delta keys and the two branches never ran. This PR shifted those
     lines, surfacing the gap in the coverage gate; per AGENTS.md ("when the
     gate fires, write a test, don't grow the allowlist") this covers them.
 
     It is also a real DP#32 property, not a coverage stunt: a drawdown order
-    that names ``lira`` and ``fhsa`` on a household holding both must ACTUALLY
+    that names ``lif`` and ``fhsa`` on a household holding both must ACTUALLY
     DRAW them once earlier accounts are exhausted -- not silently leave them
     untouched (which would be the engine "substituting zero" for a source it
     was told to use). Fabricated round numbers, role-based names (DP#4/DP#15).
@@ -401,8 +401,8 @@ class TestRetirementDrawdownDrawsLiraAndFhsa(unittest.TestCase):
     def _results():
         # A golden-shaped couple, but with the accumulation pots kept small
         # (savings rate 0, RRSP contributions 0, tiny opening RRSP/TFSA) so a
-        # high retirement spend blows through TFSA/RRSP/LIF and reaches the
-        # LIRA (before its statutory conversion to a LIF) and then the FHSA.
+        # high retirement spend blows through TFSA/RRSP and reaches the
+        # LIF and then the FHSA.
         cfg = copy.deepcopy(golden_household_config())
         members = cfg["family"]["members"]
         members[0]["rrsp_balance"] = 30_000
@@ -413,60 +413,49 @@ class TestRetirementDrawdownDrawsLiraAndFhsa(unittest.TestCase):
         cfg["portfolio"]["accounts"]["non_reg"]["balance"] = 0
         cfg["savings"]["rate"] = 0.0
         cfg["accounts"]["rrsp_annual_max"] = 0
-        # A locked-in retirement account (CRI/LIRA), top-level per #293.
+        # A LIF that is already open (#814). A LIRA pays for nothing (#836).
         cfg["lira"] = {
-            "balance": 300_000,
+            "balance": 0,
+            "lif_balance": 300_000,
             "birth_year": members[0]["birth_year"],
             "reference_rate": 0.06,
             "jurisdiction": "quebec",
         }
-        # Drawdown order that reaches the LIRA and FHSA after the others.
+        # Drawdown order that reaches the LIF and FHSA after the others.
         cfg["retirement"]["drawdown_order"] = [
-            "tfsa", "non_reg", "rrsp", "lif", "lira", "fhsa",
+            "tfsa", "non_reg", "rrsp", "lif", "fhsa",
         ]
         cfg["retirement"]["spending_target"] = 250_000
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             return _run_golden(cfg)
 
-    def test_lira_is_drawn_down_during_retirement(self):
-        """The LIRA balance falls year-over-year in a retirement drawdown year
-        (before it converts to a LIF) -- proving the drawdown applied the
-        ``lira_balance`` delta rather than leaving the account to grow."""
+    def test_lif_is_drawn_down_during_retirement(self):
+        """A retirement year takes more out of the LIF than its minimum, so the
+        drawdown applied the ``lif_balance`` delta."""
         rs = self._results()
-        drew_from_lira = False
-        prev = None
-        for r in rs:
-            if (prev is not None and prev > 0 and 0 < r.lira_balance < prev
-                    and r.drawdown_net_target > 0):
-                drew_from_lira = True
-                break
-            prev = r.lira_balance
+        drew_from_lif = any(
+            before.lif_balance - year.lif_balance > year.lif_withdrawal + 1_000
+            and year.drawdown_net_target > 0
+            for before, year in zip(rs, rs[1:]))
         self.assertTrue(
-            drew_from_lira,
-            "expected a retirement year where the LIRA balance is drawn down "
-            "(delta applied) while it still holds a balance; the drawdown "
-            "order includes 'lira' and the household holds one")
+            drew_from_lif,
+            "expected a retirement year that draws on the LIF beyond its minimum; "
+            "the drawdown order includes 'lif' and the household holds one")
 
     def test_fhsa_funds_a_drawdown_after_every_other_source_is_empty(self):
-        """A year delivers NET drawdown with ZERO taxable withdrawal while
-        RRSP/TFSA/LIRA/LIF/non-reg are all empty -- the only remaining
-        (non-taxable) source in the order is the FHSA, so that delivery can
-        only have come from applying the ``fhsa_balance`` delta."""
+        """A year delivers far more than its taxable withdrawals, although the TFSA and
+        the non-registered account were already empty the year before. Only the FHSA is
+        left to pay the rest, so the ``fhsa_balance`` delta was applied."""
         rs = self._results()
         fhsa_sourced = [
-            r for r in rs
-            if r.drawdown_net_delivered > 1.0
-            and r.drawdown_taxable == 0.0
-            and r.total_rrsp == 0.0 and r.total_tfsa == 0.0
-            and r.lira_balance == 0.0 and r.lif_balance == 0.0
-            and r.non_reg_balance == 0.0
+            year for before, year in zip(rs, rs[1:])
+            if before.total_tfsa == 0.0 and before.non_reg_balance == 0.0
+            and year.drawdown_net_delivered > year.drawdown_taxable + 50_000
         ]
-        self.assertGreater(
-            len(fhsa_sourced), 0,
-            "expected a year whose net drawdown could only have been funded by "
-            "the FHSA (every taxable and other tax-free source already at 0); "
-            "if this is empty the fhsa_balance delta branch never ran")
+        self.assertEqual(
+            len(fhsa_sourced), 2,
+            "the FHSA alone pays for two years before it is empty; if this is empty the fhsa_balance delta branch never ran")
 
 
 if __name__ == "__main__":

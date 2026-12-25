@@ -217,6 +217,23 @@ def apply_rate_path_reconciliation(assumptions_cfg: Dict[str, Any], assumptions:
             )
 
 
+def _refuse_a_lira_in_the_withdrawal_order(doc: Dict) -> None:
+    """Issue #836: a LIRA is locked in until it becomes a LIF, so naming it as a source
+    of retirement spending means nothing. Ignoring the word would hide that."""
+    order = doc["assumptions"]["retirement"].get("drawdown_order")
+    if order is None or "lira" not in order:
+        return
+    message = ("assumptions.retirement.drawdown_order names 'lira', but no money can come "
+               "out of a LIRA before it becomes a LIF. Write 'lif' instead.")
+    undated = [a["id"] for a in doc.get("accounts", [])
+               if a["kind"] == "lira" and a["lira"]["jurisdiction"] == "quebec"
+               and a["lira"].get("conversion_date") is None]
+    if undated:
+        message += (" To use the money before the year its owner turns 71, give the LIRA "
+                    f"a conversion_date ({', '.join(undated)}).")
+    raise ContractAdaptationError(message)
+
+
 def map_retirement(doc: Dict) -> Dict[str, Any]:
     """``assumptions.retirement`` (plus the OAS tax-law override) -> the
     internal ``cfg['retirement']`` block. Every leaf is carried only when
@@ -226,6 +243,7 @@ def map_retirement(doc: Dict) -> Dict[str, Any]:
     oas_override = assumptions["tax_law_overrides"].get("oas")
     retirement_cfg: Dict[str, Any] = assumptions["retirement"]  # schema-required
     retirement_out: Dict[str, Any] = {}
+    _refuse_a_lira_in_the_withdrawal_order(doc)
     if retirement_cfg.get("drawdown_order"):
         retirement_out["drawdown_order"] = retirement_cfg["drawdown_order"]
     if retirement_cfg.get("spending_target") is not None:

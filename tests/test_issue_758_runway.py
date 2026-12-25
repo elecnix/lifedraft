@@ -31,7 +31,7 @@ from simulation_state import (
     SimState, simulate_year_pure, _build_year_inputs,
 )
 from canada_state_accessors import (
-    adult_lira_slot, adult_fhsa_slot,
+    adult_lif_slot, adult_fhsa_slot,
     GIS_COUNTABLE_INCOME_KEY,  # #277: the carried prior-year GIS base
 )  # #700/#643/#704: per-adult LIRA/FHSA stores
 # Import the #679 fixture helpers WITHOUT the `tests.` prefix (the repo's
@@ -1095,13 +1095,13 @@ class TestSolvencyRetirementBranch(unittest.TestCase):
                                - RUIN_AFTER_TAX_EI, delta=1.0)
 
 
-class TestRetirementDrawdownFromLiraAndFhsa(unittest.TestCase):
+class TestRetirementDrawdownFromLifAndFhsa(unittest.TestCase):
     """The net-target drawdown (``@rule('retirement_drawdown')``) must apply
-    its per-account balance deltas for a LIRA and an FHSA, not just the
+    its per-account balance deltas for a LIF and an FHSA, not just the
     RRSP/TFSA/non-reg accounts every other decumulation test exercises.
 
     The apply loop in ``simulation_rules.apply_retirement_drawdown`` has a
-    branch per balance key; the ``lira_balance`` and ``fhsa_balance`` branches
+    branch per balance key; the ``lif_balance`` and ``fhsa_balance`` branches
     only fire when the plan actually draws from those two accounts, which
     needs both to be in the ``drawdown_order``, both to carry a balance, and
     a net target large enough to reach them. This drives exactly that,
@@ -1114,11 +1114,11 @@ class TestRetirementDrawdownFromLiraAndFhsa(unittest.TestCase):
     def _draw(self, net_target):
         from canada_state_accessors import _default_canada_state
         from simulation_config import SimulationConfig
-        # #700/#643/#704: LIRA/FHSA are per-adult stores (single primary slot).
+        # #700/#643/#704: LIF/FHSA are per-adult stores (single primary slot).
         canada = _default_canada_state()
-        canada['adult_lira'] = {'primary': {
-            'balance': 100_000.0, 'birth_year': 1960, 'jurisdiction': 'federal',
-            'reference_rate': 0.06, 'conversion_year': 0}}
+        canada['adult_lif'] = {'primary': {
+            'balance': 100_000.0, 'birth_year': 1960, 'jurisdiction': 'quebec',
+            'reference_rate': 0.06}}
         canada['adult_fhsa'] = {'primary': {
             'balance': 40_000.0, 'room': 0.0, 'lifetime_used': 0.0,
             'lifetime_limit': 40000}}
@@ -1135,30 +1135,31 @@ class TestRetirementDrawdownFromLiraAndFhsa(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 calendar_year=2025,
-                allocations={'_primary_income': 0, '_annual_savings': 0},
+                allocations={'_primary_income': 0, '_annual_savings': 0,
+                             '_primary_taxable_income': 0},
                 config=cfg, investment_return=0.06,
                 primary_marginal_rate=0.30, retiree_marginal_rate=0.30,
-                # LIRA first (fully taxable, exhausts), then FHSA (tax-free) --
-                # so a target above the LIRA's after-tax capacity spills into the
+                # LIF first (fully taxable, exhausts), then FHSA (tax-free) --
+                # so a target above the LIF's after-tax capacity spills into the
                 # FHSA branch.
-                drawdown_order=['lira', 'fhsa'],
+                drawdown_order=['lif', 'fhsa'],
                 drawdown_net_target=net_target
             ),
         )
         return result, nxt.jurisdiction_state['canada']
 
-    def test_lira_branch_applies_its_delta(self):
-        # A target the LIRA alone cannot fund (its after-tax capacity is only
-        # ~$74k on a $106k grown balance at a 30% rate) empties the LIRA.
+    def test_lif_branch_applies_its_delta(self):
+        # A target the LIF alone can't fund takes its whole opening balance, the most
+        # Quebec allows from 55. What stays is the year's growth on the money left after
+        # the minimum: (100,000 - 100,000 / 26) x 6%.
         result, canada = self._draw(net_target=100_000.0)
-        self.assertEqual(adult_lira_slot(canada, 0)['balance'], 0.0,
-                         "the LIRA branch of the drawdown apply loop must "
-                         "reduce lira_balance -- it drew nothing")
-        # The engine surfaces the drawn-to-zero LIRA on the YearResult too.
-        self.assertEqual(result.lira_balance, 0.0)
+        self.assertAlmostEqual(adult_lif_slot(canada, 0)['balance'], 5_769.23, places=2,
+                               msg="the drawdown must reduce lif_balance")
+        # The engine surfaces what is left of the LIF on the YearResult too.
+        self.assertAlmostEqual(result.lif_balance, 5_769.23, places=2)
 
     def test_fhsa_branch_applies_its_delta(self):
-        # Same target: after the LIRA is exhausted, the remaining net need
+        # Same target: after the LIF is exhausted, the remaining net need
         # spills into the FHSA -- drawn, but not to zero (a strictly partial
         # draw is unambiguous proof the branch fired, not a coincidental 0).
         _result, canada = self._draw(net_target=100_000.0)

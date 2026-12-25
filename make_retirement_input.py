@@ -92,8 +92,8 @@ def build(base: dict) -> dict:
     ret['spending_target'] = NET_SPENDING_TARGET
     ret['candidate_ages'] = [55, 58, 60, 62, 65]
     ret['rrif_conversion_age'] = 71
-    # Locked-in (LIF/LIRA) must be in the order or it never funds spending.
-    ret['drawdown_order'] = ['tfsa', 'non_reg', 'rrsp', 'lif', 'lira']
+    # A LIF must be in the order or it only ever pays its minimum.
+    ret['drawdown_order'] = ['tfsa', 'non_reg', 'rrsp', 'lif']
 
     # Education savings are earmarked for the children and are drawn down as EAPs
     # within a few years — not retirement capital. Left in, they compound for

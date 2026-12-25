@@ -113,10 +113,10 @@ KNOWN_SITES: Dict[str, Dict[str, str]] = {
     },
     'rules_drawdown.py': {
         '_drawable_balance':
-            '.new_fhsa_bal .new_lif_balance .new_lira_balance .new_rrsp_bal .new_spousal_rrsp_bal '
+            '.new_fhsa_bal .new_lif_balance .new_rrsp_bal .new_spousal_rrsp_bal '
             '.new_spouse_rrsp_bal .new_tfsa_p_bal .new_tfsa_sp_bal',
         'apply_retirement_drawdown':
-            '.lif_maximum_withdrawal .new_fhsa_bal .new_lif_balance .new_lira_balance '
+            '.lif_maximum_withdrawal .new_fhsa_bal .new_lif_balance '
             '.new_rrsp_bal .new_spousal_rrsp_bal .new_spouse_rrsp_bal .new_tfsa_p_bal '
             '.new_tfsa_sp_bal .primary_marginal_rate .spend_draw_primary_rrsp '
             '.spend_draw_spouse_rrsp',

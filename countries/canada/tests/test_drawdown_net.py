@@ -3,13 +3,13 @@ import pytest
 
 from countries.canada.retirement_transition import plan_drawdown_net
 
-ORDER = ['tfsa', 'non_reg', 'rrsp', 'lif', 'lira']
+ORDER = ['tfsa', 'non_reg', 'rrsp', 'lif']
 
 
 def _canada(**kw):
     base = {'tfsa_primary_balance': 0, 'tfsa_spouse_balance': 0,
             'rrsp_balance': 0, 'spousal_rrsp_balance': 0, 'spouse_rrsp_balance': 0,
-            'lif_balance': 0, 'lira_balance': 0, 'fhsa_balance': 0}
+            'lif_balance': 0, 'fhsa_balance': 0}
     base.update(kw)
     return base
 

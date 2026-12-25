@@ -46,9 +46,15 @@ def test_liquid_sums_the_drawable_accounts():
         total_tfsa=100_000,
         non_reg_balance=50_000,
         lif_balance=30_000,
-        lira_balance=20_000,
     )
-    assert ra.liquid(y) == 400_000
+    assert ra.liquid(y) == 380_000
+
+
+def test_a_locked_lira_is_not_money_that_lasts():
+    """Issue #836: it can't pay for anything until it becomes a LIF."""
+    years = [FakeYear(total_rrsp=50_000, lira_balance=300_000), FakeYear(lira_balance=300_000)]
+    lasts, ran_out, _ = ra.longevity(years, start_year=2026, retire_age=60, birth_year=1966)
+    assert (lasts, ran_out) == (False, 61)
 
 
 def test_liquid_excludes_the_house():
