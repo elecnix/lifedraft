@@ -10,21 +10,25 @@ from typing import Dict, List, Tuple
 
 from tax_data import TaxDataProvider, _current_registry_generation
 
-# One provider for each indexation rate, shared by every run at that rate.
+# One provider for each indexation rate, shared by every run at that rate. Only
+# the last few are kept: a Monte Carlo run draws a new rate thousands of times.
 _providers: Dict[Tuple[int, float], TaxDataProvider] = {}
+_PROVIDERS_KEPT = 8
 
 
 def _provider_at(indexation_rate: float) -> TaxDataProvider:
     key = (_current_registry_generation(), indexation_rate)
-    if key not in _providers:
+    provider = _providers.pop(key, None)
+    if provider is None:
         provider = TaxDataProvider()
         provider.indexation_rate = indexation_rate
         if not provider._registration_complete:
             # Built while the countries package was still loading: some tables
             # are missing, so the next lookup builds another one.
             return provider
-        _providers[key] = provider
-    provider = _providers[key]
+    _providers[key] = provider  # last in the order: the most recently used
+    if len(_providers) > _PROVIDERS_KEPT:
+        del _providers[next(iter(_providers))]
     if provider.indexation_rate != indexation_rate:
         raise RuntimeError(
             f"The shared tax tables indexed at {indexation_rate} were changed to "

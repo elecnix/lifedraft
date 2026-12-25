@@ -26,6 +26,11 @@ def test_a_frozen_schedule_keeps_the_start_year():
     assert _limits(schedule.brackets(2060))[:2] == [52_886, 57_375]
 
 
+def test_the_separate_parts_of_a_frozen_schedule_keep_the_start_year():
+    schedule = TaxSchedule('ontario', 2025, frozen=True, indexation_rate=0.02)
+    assert schedule.split(2060) == schedule.split(2025)
+
+
 def test_an_indexed_schedule_follows_the_household_inflation():
     three = TaxSchedule('quebec', 2026, frozen=False, indexation_rate=0.03)
     assert three.tax_year(2030) == 2030
@@ -74,6 +79,21 @@ def test_a_changed_shared_rate_is_an_error():
     finally:
         provider.indexation_rate = 0.026
     assert schedule.provider.indexation_rate == 0.026
+
+
+def test_many_rates_keep_only_the_last_eight(monkeypatch):
+    """A Monte Carlo run draws a new inflation rate each time, thousands of times."""
+    import tax_schedule
+    monkeypatch.setattr(tax_schedule, '_providers', {})
+
+    def provider(rate):
+        return TaxSchedule('quebec', 2026, frozen=False, indexation_rate=rate).provider
+
+    first = provider(0.010)
+    for step in range(1, 30):
+        provider(0.010 + step / 1000)
+        assert provider(0.010) is first  # a rate still in use is not dropped
+    assert len(tax_schedule._providers) == 8
 
 
 def test_a_provider_with_incomplete_data_is_not_kept(monkeypatch):
