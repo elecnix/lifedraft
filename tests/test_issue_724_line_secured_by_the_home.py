@@ -81,14 +81,14 @@ def test_a_line_not_secured_by_the_home_can_still_be_drawn():
 
 @TIME_STEPS
 def test_a_sale_that_brings_less_than_the_line_owes(time_step):
-    """What is missing leaves the accounts, which can go below zero: see #645."""
+    """What is missing is a bill of the year (#645)."""
     costs = 640_000
     doc = sell_the_home(with_a_line())
     next(p for p in doc['properties'] if p['kind'] == 'principal')['sale']['selling_costs'] = costs
     kept = run(with_a_line(), time_step=time_step)
     sold = run(doc, time_step=time_step)
-    assert sold[SELL].principal_sale_proceeds_invested == pytest.approx(
-        HOME - costs - owed(5), abs=0.01)
+    assert sold[SELL].principal_sale_proceeds_invested == 0
+    assert sold[SELL].sale_bill == pytest.approx(owed(5) - (HOME - costs), abs=0.01)
     assert sold[SELL].total_debt == 0
     assert net_worth(sold[SELL]) - net_worth(kept[SELL]) == pytest.approx(HOME - costs, abs=0.01)
 
@@ -111,8 +111,8 @@ def test_a_sale_that_brings_less_than_the_mortgage(time_step):
     kept = run(household(loans=[home_loan()]), time_step=time_step)[SELL]
     sold = run(doc, time_step=time_step)[SELL]
     assert kept.mortgage_balance > HOME - costs
-    assert sold.principal_sale_proceeds_invested == pytest.approx(
-        HOME - costs - kept.mortgage_balance, abs=0.01)
+    assert sold.principal_sale_proceeds_invested == 0
+    assert sold.sale_bill == pytest.approx(kept.mortgage_balance - (HOME - costs), abs=0.01)
     assert sold.total_debt == 0
     assert net_worth(sold) - net_worth(kept) == pytest.approx(HOME - costs, abs=0.01)
 
@@ -131,7 +131,7 @@ def test_a_sale_that_costs_more_than_it_brings_is_not_a_purchase(time_step):
             account['acb'] = 900_000
     results = run(doc, time_step=time_step)
     before, sold = results[SELL - 1], results[SELL]
-    assert sold.principal_sale_proceeds_invested < 0
+    assert sold.principal_sale_proceeds_invested == 0 and sold.sale_bill > 0
     assert before.superficial_loss_pended > 0 and sold.superficial_loss_pended > 0
     assert sold.superficial_loss_denied == 0
     assert sold.superficial_loss_released == before.superficial_loss_pended

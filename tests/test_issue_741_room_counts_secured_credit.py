@@ -11,12 +11,10 @@ Nobody saves, so no tax refund repays the home-equity line. All figures are made
 
 import json
 import sys
-from types import SimpleNamespace
 
 import pytest
 
 import output_paths
-import rules_leverage
 import simulate
 import trajectory_invariants
 from charge_limits import charge_room_for_readvance
@@ -146,19 +144,6 @@ def test_the_credit_takes_nothing_from_the_65_percent(compare, debts, grows):
     for plan in growing:
         assert plan[1].credit_facility_balance == pytest.approx(debts["credit"])
         assert plan[1].heloc_balance + plan[1].credit_facility_balance > 325_000
-
-
-def test_the_room_counts_the_balance_that_solvency_books(compare):
-    """The room is computed before ``solvency`` books the year's interest on the
-    credit. In a year without a draw, both have to give the same amount."""
-    plan = compare(household(**RE_BORROWS))[0]
-    config = SimpleNamespace(credit_facility_rate=CREDIT_RATE)
-    for before, year in zip(plan[1:], plan[2:]):
-        assert year.solvency_shortfall == 0
-        counted = rules_leverage._credit_balance_with_interest(
-            SimpleNamespace(opening_credit_facility_balance=before.credit_facility_balance),
-            SimpleNamespace(config=config))
-        assert year.credit_facility_balance == pytest.approx(counted) != 0
 
 
 @pytest.mark.parametrize("line, secured_credit, room", [

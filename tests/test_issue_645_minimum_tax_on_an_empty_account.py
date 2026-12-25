@@ -1,8 +1,9 @@
 """Issue #645: minimum tax must not erase an account that is below zero.
 
-A sale that costs more than it brings leaves the non-registered account below
+A sale that costs more than it brings left the non-registered account below
 zero. When minimum tax was due that year, paying it set the account back to 0,
-and net worth went up by the missing money.
+and net worth went up by the missing money. What is missing is now a bill, and
+what the savings can't pay of it is reported.
 """
 
 from types import SimpleNamespace
@@ -46,11 +47,13 @@ def a_sold_home(selling_costs):
 
 
 @TIME_STEPS
-def test_500_000_more_of_costs_leaves_500_000_less(time_step):
+def test_500_000_more_of_costs_leaves_500_000_more_unpaid(time_step):
     first, second = (run(a_sold_home(costs), time_step=time_step)[SELL]
                      for costs in (12_000_000, 12_500_000))
-    assert first.amt_net_charge > 0 and first.non_reg_balance < 0
-    assert net_worth(first) - net_worth(second) == pytest.approx(500_000, abs=0.01)
+    assert first.amt_net_charge > 0
+    unpaid = [sold.solvency_shortfall - sold.solvency_covered for sold in (first, second)]
+    assert unpaid[1] - unpaid[0] == pytest.approx(500_000, abs=0.01)
+    assert net_worth(first) == net_worth(second) == 0
     for sold in (first, second):
         assert sold.amt_unfunded == pytest.approx(sold.amt_net_charge, abs=0.01)
 

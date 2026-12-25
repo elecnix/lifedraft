@@ -33,17 +33,6 @@ from rule_registry import RuleContext, YearWorkingState, rule
 logger = logging.getLogger(__name__)
 
 
-def _credit_balance_with_interest(ws: YearWorkingState, ctx: RuleContext) -> float:
-    """What is owed on the line of credit once this year's interest is added:
-    all that is known of it when the charge room is computed. ``solvency`` runs
-    later in the year: it books the same amount, then adds what a cash shortfall
-    draws (issue #741).
-    """
-    opening = ws.opening_credit_facility_balance
-    rate = ctx.config.credit_facility_rate
-    return opening if rate is None else opening * (1.0 + rate)
-
-
 def _principal_value_for_year(config: SimulationConfig, cal_year: int) -> float:
     """Issue #963 (epic #956 bite F): the principal residence's GROSS value in
     calendar ``cal_year``, applying the declared ``appreciation_rate`` so the
@@ -214,7 +203,7 @@ def apply_sm_readvance(ws: YearWorkingState, ctx: RuleContext) -> bool:
         house_value=_principal_value_for_year(ctx.config, ctx.calendar_year),
         mortgage_balance=ws.new_mortgage_balance,
         drawn_revolving=new_sm_heloc + ws.new_heloc_balance,
-        secured_credit=(_credit_balance_with_interest(ws, ctx)
+        secured_credit=(ws.new_credit_facility_balance
                         if ctx.config.credit_facility_secured else 0.0),
         charge_ltv_limit=ctx.config.charge_ltv_limit,
         heloc_ltv_limit=ctx.config.heloc_ltv_limit,
@@ -764,7 +753,7 @@ def apply_margin_heloc_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
         house_value=_principal_value_for_year(ctx.config, ctx.calendar_year),
         mortgage_balance=ws.new_mortgage_balance,
         drawn_revolving=ws.opening_heloc_balance + ws.opening_readvance_heloc_balance,
-        secured_credit=(_credit_balance_with_interest(ws, ctx)
+        secured_credit=(ws.new_credit_facility_balance
                         if ctx.config.credit_facility_secured else 0.0),
         charge_ltv_limit=ctx.config.charge_ltv_limit,
         heloc_ltv_limit=ctx.config.heloc_ltv_limit,
