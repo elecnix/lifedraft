@@ -54,7 +54,8 @@ def _pension_years(member: Dict, year: int, start_year: int) -> int:
     return max(0, start_year + year - max(start_year, first_payment))
 
 
-def _member(member: Dict, year: int, start_year: int, growth: float) -> Dict:
+def member_amounts(member: Dict, year: int, start_year: int, growth: float) -> Dict:
+    """``member`` with its pensions in dollars of year ``year`` of the projection."""
     member = _grown(member, ('cpp_monthly_estimated',), year, growth)
     if member.get('pension_indexed'):
         member = _grown(member, ('pension_income_annual',),
@@ -81,7 +82,7 @@ def amounts_of_the_year(config, year: int):
     this_year.gifts = [_grown(gift, ('amount',), year, growth) for gift in config.gifts]
     this_year.properties = [_property(prop, year, growth) for prop in config.properties]
     this_year.family_members = [
-        _member(member, year, config.start_year, growth) for member in config.family_members]
+        member_amounts(member, year, config.start_year, growth) for member in config.family_members]
     if config.retirement_data:
         this_year.retirement_data = _grown(
             config.retirement_data, _RETIREMENT_AMOUNTS, year, growth)

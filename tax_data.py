@@ -27,6 +27,7 @@ Usage:
     brackets_2025_qc = provider.get_brackets(year=2025, country='canada', province='quebec')
 """
 
+import copy
 import json
 import os
 from dataclasses import dataclass, field, replace
@@ -1183,6 +1184,16 @@ def _current_registry_generation() -> int:
         return default_registry.generation
     except ImportError:
         return -1
+
+
+def tax_provider_at(indexation_rate: float) -> "TaxDataProvider":
+    """The shared provider's tables, projected at a household's own inflation (#649).
+
+    The copy shares the published tables and the memo, whose key holds the rate.
+    """
+    provider = copy.copy(default_tax_provider())
+    provider.indexation_rate = indexation_rate
+    return provider
 
 
 def default_tax_provider() -> "TaxDataProvider":

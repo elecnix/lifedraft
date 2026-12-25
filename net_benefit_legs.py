@@ -43,6 +43,7 @@ from countries.canada.provinces.quebec.roulez_vert import compute_roulez_vert_re
 from countries.canada.retirement import get_oas_annual_max
 from countries.canada.zev_incentive import compute_izev_incentive, zev_purchase_from_dict
 from member_config import find_member_by_role  # data layer (DP#25 #998)
+from tax_data import default_tax_provider, tax_provider_at
 
 def _tax_start_year(cfg) -> int:
     """The household's simulation start year, ``cfg['tax']['start_year']``
@@ -77,7 +78,7 @@ def _tax_start_year(cfg) -> int:
 # which objective.objective_cfg always writes). Issue #290: a cfg without that
 # year now REFUSES (``_tax_start_year``) instead of falling back to a
 # hardcoded current year.
-def _default_oas_annual(cfg) -> float:
+def _default_oas_annual(cfg, years: int = 0) -> float:
     """Year-versioned OAS maximum for ABSENT ``assumptions.oas_annual`` (#1029).
 
     Reads the live government table for the household's simulation start year
@@ -86,8 +87,20 @@ def _default_oas_annual(cfg) -> float:
     ultimately the most recent published amount (``get_oas_annual_max``'s
     documented DP#13/DP#20 fallback) -- an absent table year becomes a
     published value, never a silent zero (DP#32).
+
+    Issue #649: ``years`` later, the amount is that year's, projected at the
+    household's own inflation.
     """
-    return get_oas_annual_max(_tax_start_year(cfg))
+    return get_oas_annual_max(_tax_start_year(cfg) + years, household_tax_provider(cfg))
+
+
+def household_tax_provider(cfg):
+    """The tax tables this household is scored on, at its own inflation (#649). A
+    hand-built cfg without a rate reads the shared tables."""
+    tax = cfg.get('tax', {})
+    if 'price_growth' not in tax:
+        return default_tax_provider()
+    return tax_provider_at(tax['price_growth'])
 
 
 def lsif_credit_total(cfg) -> float:
