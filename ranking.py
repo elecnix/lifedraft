@@ -58,8 +58,11 @@ def pays_everything(plan: Dict) -> bool:
     return ranking_key(plan, 0.0) == ranking_key({'ruined': False, 'exhausted': False}, 0.0)
 
 
-def ranks_above(plan: Dict, other: Dict) -> bool:
-    """Whether ``plan`` ranks strictly above ``other``. Equal plans don't."""
+def wins_over(plan: Dict, other: Dict) -> Optional[bool]:
+    """Whether ``plan`` ranks strictly above ``other``. Equal plans don't. None when both
+    run short or leave bills unpaid: neither pays, so neither wins (#822)."""
+    if not (pays_everything(plan) or pays_everything(other)):
+        return None
     return (ranking_key(plan, plan['objective_score'])
             > ranking_key(other, other['objective_score']))
 

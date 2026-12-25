@@ -31,7 +31,7 @@ from typing import Dict, List, Optional, Any, Tuple
 
 import model_fidelity
 from decumulation import ranking_key
-from ranking import format_score, ranked_by, ranks_above, score_gap
+from ranking import format_score, ranked_by, score_gap, wins_over
 from report_fields import Fields
 
 
@@ -1000,11 +1000,27 @@ def _amount_and_score(net_benefit: float, score: float, basis: Optional[str],
     return amount if basis is None else f"{amount} (score {format_score(score)})"
 
 
-def _resp_difference(gap: Optional[float], basis: Optional[str], width: int = 0) -> str:
+def _resp_difference(row: Dict, choice: str, basis: Optional[str], width: int = 0) -> str:
     """How an RESP choice compares with keeping it, unless one of the plans fails."""
+    gap = row[f'{choice}_diff']
     if gap is None:
+        if row[f'{choice}_wins'] is None:
+            return "not compared, both run short or leave bills unpaid"
         return "not compared, a plan runs short or leaves bills unpaid"
     return f"${gap:>+{width},.0f}" if basis is None else f"{gap:+,.2f}"
+
+
+def _resp_verdict(row: Dict, choice: str) -> str:
+    """What an RESP choice's row concludes. Nothing wins when both plans fail."""
+    wins, keep = {'eap': ("✅ EAP wins", "❌ Keep RESP"),
+                  'collapse': ("Collapse wins", "Keep RESP")}[choice]
+    return {True: wins, False: keep, None: "No winner"}[row[f'{choice}_wins']]
+
+
+def _resp_tag(row: Dict, choice: str) -> str:
+    """The verdict as an HTML tag: green when the choice wins, neutral when nothing does."""
+    color = {True: 'yes', False: 'no', None: 'neutral'}[row[f'{choice}_wins']]
+    return f'<span class="tag tag-{color}">{_resp_verdict(row, choice)}</span>'
 
 
 def _resp_cashout_comparison(results: List[Dict], cfg: Dict, *,
@@ -1013,7 +1029,7 @@ def _resp_cashout_comparison(results: List[Dict], cfg: Dict, *,
 
     Issue #822: a choice wins when its plan ranks above the one that keeps the RESP.
     ``*_diff`` is how much more it scores, and None when either plan runs short or
-    leaves bills unpaid.
+    leaves bills unpaid. ``*_wins`` is None when both do.
 
     Issue #483: the balance and every scenario figure are read loudly; the
     composition split, which the contract may not declare, is an explicit
@@ -1084,7 +1100,7 @@ def _resp_cashout_comparison(results: List[Dict], cfg: Dict, *,
                     row[f'{choice}_net_benefit'] = fields.num('net_benefit')
                     row[f'{choice}_score'] = fields.num('objective_score')
                     row[f'{choice}_diff'] = score_gap(best, best_keep)
-                    row[f'{choice}_wins'] = ranks_above(best, best_keep)
+                    row[f'{choice}_wins'] = wins_over(best, best_keep)
             if eap:
                 row['eap_tax'] = earnings * 0.15  # student MTR
             rows.append(row)
@@ -1244,11 +1260,9 @@ class TextReport(OutputReport):
                 lines.append(f"     {r['refi_level']}:")
                 lines.append(f"       Keep RESP:        {amount('keep')}")
                 if row.has('eap_net_benefit'):
-                    wins = "✅ EAP wins" if row.flag('eap_wins') else "❌ Keep RESP"
-                    lines.append(f"       RESP → EAP:       {amount('eap')}  Δ {_resp_difference(r['eap_diff'], basis, 10)} — {wins}")
+                    lines.append(f"       RESP → EAP:       {amount('eap')}  Δ {_resp_difference(r, 'eap', basis, 10)} — {_resp_verdict(r, 'eap')}")
                 if row.has('collapse_net_benefit'):
-                    wins = "Collapse wins" if row.flag('collapse_wins') else "Keep RESP"
-                    lines.append(f"       RESP ↘ Collapse:   {amount('collapse')}  Δ {_resp_difference(r['collapse_diff'], basis, 10)} — {wins}")
+                    lines.append(f"       RESP ↘ Collapse:   {amount('collapse')}  Δ {_resp_difference(r, 'collapse', basis, 10)} — {_resp_verdict(r, 'collapse')}")
                 # Tax breakdown
                 lines.append(f"       (Contributions ${row.num('contributions'):,.0f} tax-free, grants ${row.num('grant_clawback'):,.0f} clawed back)")
 
@@ -2377,13 +2391,9 @@ class HtmlReport(OutputReport):
             # Keep RESP row
             rows.append(f'<tr><td>{r["refi_level"]}</td><td>Keep RESP</td><td>{amount("keep")}</td><td>—</td><td><span class="tag tag-neutral">Baseline</span></td></tr>')
             if row.has('eap_net_benefit'):
-                wins = "✅ EAP wins" if row.flag('eap_wins') else "❌ Keep RESP"
-                tag_class = "tag-yes" if row.flag('eap_wins') else "tag-no"
-                rows.append(f'<tr><td>{r["refi_level"]}</td><td>RESP → EAP</td><td>{amount("eap")}</td><td>{_resp_difference(r["eap_diff"], basis)}</td><td><span class="tag {tag_class}">{wins}</span></td></tr>')
+                rows.append(f'<tr><td>{r["refi_level"]}</td><td>RESP → EAP</td><td>{amount("eap")}</td><td>{_resp_difference(r, "eap", basis)}</td><td>{_resp_tag(r, "eap")}</td></tr>')
             if row.has('collapse_net_benefit'):
-                wins = "Collapse wins" if row.flag('collapse_wins') else "Keep RESP"
-                tag_class = "tag-yes" if row.flag('collapse_wins') else "tag-no"
-                rows.append(f'<tr><td>{r["refi_level"]}</td><td>RESP ↘ Collapse</td><td>{amount("collapse")}</td><td>{_resp_difference(r["collapse_diff"], basis)}</td><td><span class="tag {tag_class}">{wins}</span></td></tr>')
+                rows.append(f'<tr><td>{r["refi_level"]}</td><td>RESP ↘ Collapse</td><td>{amount("collapse")}</td><td>{_resp_difference(r, "collapse", basis)}</td><td>{_resp_tag(r, "collapse")}</td></tr>')
         head = Fields(resp[0], report=report, where='RESP row 0')
         balance = head.num('resp_balance')
         contrib = head.num('contributions')
@@ -2690,13 +2700,11 @@ class MarkdownReport(OutputReport):
 
                 resp_rows.append([r['refi_level'], "Keep RESP", amount('keep'), "—", "Baseline"])
                 if row.has('eap_net_benefit'):
-                    wins = "✅ EAP wins" if row.flag('eap_wins') else "❌ Keep RESP"
                     resp_rows.append([r['refi_level'], "RESP → EAP", amount('eap'),
-                                      _resp_difference(r['eap_diff'], basis), wins])
+                                      _resp_difference(r, 'eap', basis), _resp_verdict(r, 'eap')])
                 if row.has('collapse_net_benefit'):
-                    wins = "Collapse wins" if row.flag('collapse_wins') else "Keep RESP"
                     resp_rows.append([r['refi_level'], "RESP ↘ Collapse", amount('collapse'),
-                                      _resp_difference(r['collapse_diff'], basis), wins])
+                                      _resp_difference(r, 'collapse', basis), _resp_verdict(r, 'collapse')])
             parts.append(_md_table(
                 ["Refi Level", "Strategy", "Net Benefit", "Δ vs Keep", "Verdict"],
                 resp_rows,

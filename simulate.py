@@ -50,8 +50,8 @@ from year_result import YearResult
 from objective import MAX_NET_BENEFIT, ObjectiveFunction
 from optimize import evaluate_strategy_with_simulation, resolve_objective
 from ranking import (
-    RankedRow, Ranking, format_score, pays_everything, rank_results, ranked_by, ranks_above,
-    score_gap)
+    RankedRow, Ranking, format_score, pays_everything, rank_results, ranked_by, score_gap,
+    wins_over)
 from countries.canada.resp_rules import RESPCalculator
 from tax_calculator import marginal_rate
 
@@ -1056,9 +1056,10 @@ def print_resp_cashout_analysis(ranking: Ranking, base_cfg: dict, n_mtr: float):
         for name, line in [("EAP", "RESP → EAP:     "), ("Collapse", "RESP ↘ Collapse: ")]:
             best = first(lambda r: r.get('resp_cash_out', 0) > 0 and name in r.get('label', ''))
             if best is not None:
-                wins = f"{name} wins" if ranks_above(best.result, best_keep.result) else "Keep RESP"
+                verdict = {True: f"{name} wins", False: "Keep RESP", None: "No winner"}[
+                    wins_over(best.result, best_keep.result)]
                 print(f"    {line}{_amount_and_score(ranking, best, 10)}  "
-                      f"{_resp_difference(ranking, best, best_keep)} → {wins}{_plan_warnings(best)}")
+                      f"{_resp_difference(ranking, best, best_keep)} → {verdict}{_plan_warnings(best)}")
     
     print()
 
@@ -1067,6 +1068,8 @@ def _resp_difference(ranking: Ranking, choice: RankedRow, keep: RankedRow) -> st
     """What an RESP choice changes from keeping it, unless one of the plans fails."""
     gap = score_gap(choice.result, keep.result)
     if gap is None:
+        if wins_over(choice.result, keep.result) is None:
+            return "not compared, both run short or leave bills unpaid"
         return "not compared, a plan runs short or leaves bills unpaid"
     return f"Δ ${gap:>+10,.0f}" if _ranked_by_net_benefit(ranking) else f"Δ {gap:+,.2f}"
 
