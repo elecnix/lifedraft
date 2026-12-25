@@ -30,7 +30,7 @@ def _sale(gain, periods=(), owners=None):
                      'designated_principal_residence_years': list(periods)}}
 
 
-def _run(time_step, *, rental=None, home=None, savings=0.0, years=1, **config):
+def _run(time_step, *, rental=None, home=None, savings=0.0, cost=0.0, years=1, **config):
     if rental:
         config['properties'] = [{'id': 'rental', 'kind': 'rental', 'secured_share': 0.0,
                                  'net_equity': rental['value_share'], **rental}]
@@ -45,7 +45,7 @@ def _run(time_step, *, rental=None, home=None, savings=0.0, years=1, **config):
         salary_growth=0.0, non_reg_yield_rate=0.0, province='quebec', children=[],
         house_value=home['value_share'] if home else 0.0, mortgage_balance=0.0,
         margin_available=0, savings_rate=0.0, time_step=time_step,
-        portfolio_data={'accounts': {'non_reg': {'balance': savings, 'cost_basis': 0.0}}},
+        portfolio_data={'accounts': {'non_reg': {'balance': savings, 'cost_basis': cost}}},
         **config)
     return FamilySimulation(cfg, adapter=CanadaAdapter(cfg)).run()
 

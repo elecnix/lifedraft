@@ -14,7 +14,7 @@ Split out of ``simulation_rules.py``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Tuple
+from typing import Dict
 
 from rule_registry import RuleContext, YearWorkingState, rule
 
@@ -22,8 +22,8 @@ ADULTS = ('primary', 'spouse')
 
 
 def _income_before_deductions(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
-    """This adult's income for the whole year, before the loan interest and the losses of
-    other years, which the minimum tax adds back in part.
+    """This adult's income for the whole year, before the capital losses of the year, the
+    loan interest and the losses of other years.
 
     Unlike ``rules_solvency.taxable_income_so_far``, it counts OAS after its repayment,
     and the rent and loan interest that a retired adult still receives."""
@@ -50,21 +50,42 @@ def _income_before_deductions(ws: YearWorkingState, ctx: RuleContext, role: str)
                + ws.sale_taxable_by_owner.get(role, 0.0))
 
 
-def _gains(ws: YearWorkingState, ctx: RuleContext, role: str) -> Tuple[float, float]:
-    """This adult's whole gain on investments, then the taxed half of the gain on their
-    share of a sold property.
+@dataclass(frozen=True)
+class _Gains:
+    """One adult's gains, after the losses of the year."""
+    investments: float  # the whole gain
+    property_half: float  # the taxed half of the gain on their share of a sold property
+    loss_deducted: float  # what those losses take off the taxable income
+
+
+def _gains(ws: YearWorkingState, ctx: RuleContext, role: str) -> _Gains:
+    """This adult's gains of the year.
 
     Each gain goes to the adult whose income already holds its taxed half. The program
     keeps one non-registered account for the couple and counts it as the first adult's
-    (issue #602), but the planned withdrawal is taxed to the only retired adult."""
+    (issue #602), but the planned withdrawal is taxed to the only retired adult.
+
+    A loss counts in full against the year's gains (TP-776.42, note 2; T691, line 15), and
+    never against other income. What is left of it is carried forward (``capital_loss``)."""
     planned = ws.drawdown_realized_capital_gain - ws.sm_unwind_realized_gain
     only_spouse_retired = ctx.spouse_retired and not ctx.primary_retired
     investments = planned if only_spouse_retired == (role == 'spouse') else 0.0
+    property_half = ws.property_gain_by_owner.get(role, 0.0)
+    on_investments = on_property = 0.0
     if role == 'primary':
-        investments += (ws.sm_unwind_realized_gain + ws.solvency_realized_gain
+        investments += (ws.sm_unwind_realized_gain
+                        + ws.solvency_realized_gain - ws.solvency_realized_loss
                         + ws.heloc_servicing_realized_gain
                         + ws.loan_prepayment_realized_gain)
-    return investments, ws.property_gain_by_owner.get(role, 0.0)
+        # ``solvency_realized_loss`` is negative. The part denied under #141 doesn't count.
+        loss = max(0.0, -ws.solvency_realized_loss
+                   - ws.superficial_loss_position_adjustment)
+        on_investments = min(loss, investments)
+        on_property = min((loss - on_investments) / 2, property_half)
+    return _Gains(
+        investments=investments - on_investments,
+        property_half=property_half - on_property,
+        loss_deducted=ctx.config.capital_gains_inclusion * on_investments + on_property)
 
 
 @dataclass(frozen=True)
@@ -101,7 +122,7 @@ def _quebec_credits(ws: YearWorkingState, ctx: RuleContext, tax_year: int, role:
 
 
 def _assess(ws: YearWorkingState, ctx: RuleContext, role: str,
-            before_deductions: Dict[str, float]) -> _Assessment:
+            before_deductions: Dict[str, float], gains: _Gains) -> _Assessment:
     """Compare the regular and the minimum taxes of one adult (issue #610)."""
     from countries.canada.amt import (
         AMTParameters,
@@ -126,7 +147,6 @@ def _assess(ws: YearWorkingState, ctx: RuleContext, role: str,
     minimum_tax_year = max(tax_year, 2024)
 
     income = before_deductions[role]
-    gain, property_gain = _gains(ws, ctx, role)
     # The borrowing and the losses it left are the first adult's, as everywhere else.
     # Interest lowers the income, as far as it goes, then the losses of other years
     # (#570). Only what was really deducted comes back in the minimum tax, for half.
@@ -156,9 +176,9 @@ def _assess(ws: YearWorkingState, ctx: RuleContext, role: str,
         regular_tax=basic_federal_tax,
         taxable_income=taxable_income,
         # Issue #1082: the declared inclusion rate, as for every sale of investments.
-        taxable_capital_gains=inclusion * gain,
+        taxable_capital_gains=inclusion * gains.investments,
         capital_gains_inclusion=inclusion,
-        untaxed_property_gain=property_gain,
+        untaxed_property_gain=gains.property_half,
         carrying_charges=interest,
         non_capital_loss_deducted=loss,
         nonrefundable_credits=credits,
@@ -266,7 +286,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Fast no-op: with no gain, no deduction that the minimum tax adds back and no credit
     # carried in, neither a new charge nor a recovery is possible. The golden household
     # hits this every one of its 46 years.
-    if not any(gain > 0 or property_gain > 0 for gain, property_gain in gains.values()) \
+    if not any(g.investments > 0 or g.property_half > 0 for g in gains.values()) \
             and ws.sm_interest_deduction <= 0 \
             and ws.federal_non_capital_loss_deducted <= 0 \
             and not any(ctx.amt_credit_opening.values()) \
@@ -282,8 +302,9 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if year < 2024:
         return False
 
-    income = {role: _income_before_deductions(ws, ctx, role) for role in ADULTS}
-    adults = {role: _assess(ws, ctx, role, income) for role in ADULTS}
+    income = {role: max(0.0, _income_before_deductions(ws, ctx, role)
+                        - gains[role].loss_deducted) for role in ADULTS}
+    adults = {role: _assess(ws, ctx, role, income, gains[role]) for role in ADULTS}
 
     # A credit comes back only against the tax of the adult who paid it, for 7 years
     # (ITA s.120.2). This year's own charge becomes a credit further down, once it is

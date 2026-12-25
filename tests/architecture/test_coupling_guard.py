@@ -261,8 +261,10 @@ def test_seam_inventory(inventory: _Inventory):
     #      deductions: retirement_drawdown -> amt, rrif_minimum -> amt and
     #      rrsp_deduction -> amt. The LIF minimum is in rrif_minimum's amounts by
     #      adult, so lira_lif -> amt goes away.
-    assert len(seam_pairs) == 71, (
-        f"expected 71 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  72: #610 also takes the year's capital losses off its gains, except the part
+    #      that superficial_loss denies or holds: superficial_loss -> amt.
+    assert len(seam_pairs) == 72, (
+        f"expected 72 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

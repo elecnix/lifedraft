@@ -112,6 +112,60 @@ def test_each_adult_carries_their_share_of_what_was_paid():
             alone.qc_imr_surcharge * share)
 
 
+def _with_a_loss(loss, *, planned=0.0, sold=0.0, denied=0.0, interest=0.0):
+    """An adult paid 100,000 loses ``loss`` in an emergency sale, in a year when they also
+    realize ``planned`` on a withdrawal or ``sold`` on a property."""
+    ws = YearWorkingState(year=0)
+    ws.new_nonreg_bal = ws.new_nonreg_acb = 1_000_000.0
+    ws.drawdown_realized_capital_gain, ws.drawdown_taxable_primary = planned, planned / 2
+    ws.property_gain_by_owner['primary'] = ws.sale_taxable_by_owner['primary'] = sold / 2
+    ws.solvency_realized_gain = ws.solvency_realized_loss = -loss
+    ws.superficial_loss_position_adjustment = denied
+    ws.sm_interest_deduction = ws.qc_deductible = interest
+    RULES['amt'](ws, _amt_ctx(primary_retired=False, primary_taxable_income=100_000.0,
+                              primary_income_pre=100_000.0))
+    return ws.amt_taxable_income, *_taxes(ws)
+
+
+@pytest.mark.parametrize('kind', ['planned', 'sold'])
+def test_a_loss_of_the_year_is_taken_off_the_gains_of_the_year(kind):
+    """TP-776.42, notes 1 and 2: gains and losses both count in full. The regular tax is on
+    half of the net gain."""
+    assert _with_a_loss(200_000.0, **{kind: 800_000.0}) == pytest.approx(
+        _with_a_loss(0.0, **{kind: 600_000.0}))
+    income, _, quebec = _with_a_loss(200_000.0, **{kind: 800_000.0})
+    assert income == 400_000.0
+    assert quebec == pytest.approx(quebec_extra_tax(400_000, 300_000), abs=0.01)
+
+
+@pytest.mark.parametrize('kind', ['planned', 'sold'])
+def test_a_loss_never_lowers_other_income(kind):
+    assert _with_a_loss(900_000.0, interest=1_000.0, **{kind: 800_000.0})[0] == 99_000.0
+
+
+def test_a_denied_loss_does_not_count():
+    """The tax rules refuse a loss when the same investment is bought back (#141)."""
+    assert _with_a_loss(200_000.0, sold=800_000.0, denied=200_000.0) == pytest.approx(
+        _with_a_loss(0.0, sold=800_000.0))
+
+
+@TIME_STEPS
+def test_a_projection_counts_a_forced_loss_the_year_it_is_released(time_step):
+    """Bills force a sale at a loss in 2026. The program holds the loss until 2027, since a
+    purchase within 30 days would cancel it (#141). A rental sold in 2027 at a gain of
+    900,000 then owes the tax on the difference."""
+    rental = _sale(900_000.0)
+    rental['sale']['year'] = 2027
+    first, second = _run(time_step, rental=rental, savings=1_000_000.0, cost=2_000_000.0,
+                         living_costs=400_000.0, years=2)
+    loss = -first.forced_liquidation_realized_loss
+    assert loss > 100_000
+    assert (first.amt_surcharge, first.qc_imr_surcharge) == (0.0, 0.0)
+    assert second.qc_imr_surcharge > 0
+    assert second.qc_imr_surcharge == pytest.approx(
+        quebec_extra_tax(100_000 + (900_000 - loss) / 2, (900_000 - loss) / 2), abs=0.01)
+
+
 @TIME_STEPS
 def test_an_emergency_sale_counts_once(time_step):
     """Bills force the sale of investments that are all gain. The same gain on a planned
