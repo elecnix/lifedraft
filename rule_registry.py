@@ -424,7 +424,8 @@ class YearWorkingState:
     # realized in the PRIOR step whose 61-day window is still open (the
     # engine's annualized abstraction of ITA s.53(1)(c); see
     # superficial_loss.py). Each entry is {'year': <calendar step the loss
-    # was realized in>, 'owner': <role>, 'amount': <RAW dollars>}. Lives in
+    # was realized in>, 'owner': <role>, 'amount': <RAW dollars>,
+    # 'sold': <what it sold for>, 'account': 'non_reg' or 'borrowed'}. Lives in
     # jurisdiction_state['canada']['superficial_loss_pending']. [] for a
     # household that has never pended a loss (the golden fixture) -- an
     # absent key is an empty ledger, the same absence-safe contract the
@@ -505,6 +506,10 @@ class YearWorkingState:
     # plus its declared shift; the SM sleeve (sm_investment_growth) grows at
     # exactly this. Written by non_reg_growth on every path.
     taxable_after_tax_rate: float = 0.0
+    # Issue #141: the year's price over last year's, for the non-registered account and for the
+    # borrowed portfolio. Reinvested distributions buy more units, so they aren't in it.
+    non_reg_price_factor: float = 1.0
+    taxable_price_factor: float = 1.0
 
     # ── growth rules: foreign withholding cost (issue #81) ──
     # The dollar cost of the registered pots' declared international-equity

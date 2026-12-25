@@ -36,7 +36,8 @@ def run(mode, *, investments=(0, 0), pool=0.0, held=0.0, borrowed=None, born=198
     canada = simulation._state.jurisdiction_state['canada']
     canada['capital_loss_carryforward'] = {'primary': pool}
     if held:
-        canada['superficial_loss_pending'] = [{'year': 2025, 'owner': 'primary', 'amount': held}]
+        canada['superficial_loss_pending'] = [{'year': 2025, 'owner': 'primary', 'amount': held, 'sold': 1_000.0,
+                                                'account': 'non_reg'}]
     if borrowed is not None:
         canada['sm_investment_balance'], canada['sm_investment_cost_basis'] = borrowed
         canada['readvance_heloc_balance'] = 0.0
@@ -115,6 +116,6 @@ def test_the_yearly_check_accounts_for_every_loss(mode):
 def test_a_run_stops_when_no_rule_reads_the_loss_of_a_sale(mode, monkeypatch):
     """The rule that sorts the losses forgets a forced sale, from the first year."""
     sort = superficial_loss.classify_window
-    monkeypatch.setattr(superficial_loss, 'classify_window', lambda **given: sort(**{**given, 'realized_loss_raw': 0.0}))
+    monkeypatch.setattr(superficial_loss, 'classify_window', lambda **given: sort(**{**given, 'losses': []}))
     with pytest.raises(InvariantBreachedError, match='capital losses of 50000.00 had to be denied, held or allowed, but 0.00 were'):
         run(mode, investments=(200_000, 300_000), living_costs=100_000)

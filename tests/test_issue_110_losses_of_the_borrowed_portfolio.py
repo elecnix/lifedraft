@@ -42,7 +42,7 @@ def test_the_three_sales_measured_on_the_issue_lose_6_797_14():
     assert lost == pytest.approx(6_797.14, abs=0.02)
 
 
-def run(mode, *, investments=(0.0, 0.0), borrowed=None, born=1985, pay=100_000, spending=0, years=1, **config):
+def run(mode, *, investments=(0.0, 0.0), borrowed=None, born=1985, pay=100_000, spending=0, years=1, accounts=None, **config):
     """A Quebec couple with no return. ``investments`` and ``borrowed`` are a value and its cost."""
     built = SimulationConfig(
         projection_years=years, start_year=2026, investment_return=0.0, inflation=0.0, salary_growth=0.0,
@@ -50,7 +50,8 @@ def run(mode, *, investments=(0.0, 0.0), borrowed=None, born=1985, pay=100_000, 
         living_costs=1.0,
         family_members=[{'role': role, 'id': role, 'gross_income': pay, 'birth_year': born,
                          'retirement_age': 65, 'cpp_monthly_estimated': 0, 'rrsp_room_accumulated': 0,
-                         'tfsa_room_accumulated': 0} for role in ('primary', 'spouse')],
+                         'tfsa_room_accumulated': 0,
+                         **((accounts or {}) if role == 'primary' else {})} for role in ('primary', 'spouse')],
         portfolio_data={'accounts': {'non_reg': {'balance': investments[0], 'cost_basis': investments[1]}}},
         retirement_data={'spending_target': spending, 'oas_annual_max': 0,
                          'liquidate_to_target': borrowed is not None},
@@ -60,7 +61,9 @@ def run(mode, *, investments=(0.0, 0.0), borrowed=None, born=1985, pay=100_000, 
         canada = simulation._state.jurisdiction_state['canada']
         canada['sm_investment_balance'], canada['sm_investment_cost_basis'] = borrowed
         canada['readvance_heloc_balance'] = 0.0
-    return simulation.run()
+    rows = simulation.run()
+    rows[-1].held = simulation._state.jurisdiction_state['canada']['superficial_loss_pending']
+    return rows
 
 
 def recorded_once(rows, loss):
@@ -123,6 +126,42 @@ def test_the_losses_reported_are_the_losses_recorded(mode, ordinary, borrowed):
     assert year.sm_unwind_proceeds > 100_000 and year.loan_prepayment_tax + year.sm_unwind_tax > 0
     recorded = sum(losses['realized'] for losses in year.capital_losses_by_owner.values())
     assert year.realized_capital_loss == pytest.approx(recorded) and recorded > 50_000
+
+
+@MODES
+def test_both_accounts_can_lose_in_the_same_sale(mode):
+    year = run(mode, investments=(10_000.0, 20_000.0), borrowed=(400_000.0, 600_000.0), **INTEREST)[0]
+    assert year.realized_capital_loss == pytest.approx(10_000 + 20_000 / 2)
+    assert [(loss['account'], round(loss['sold']), round(loss['amount'])) for loss in year.held] == [
+        ('non_reg', 10_000, 10_000), ('borrowed', 20_000, 10_000)]
+
+
+@MODES
+def test_the_borrowed_portfolio_is_named_when_the_couple_spends_it(mode):
+    year = run(mode, borrowed=(400_000.0, 600_000.0), born=1955, spending=100_000, house_value=1_000_000.0)[0]
+    assert [(loss['account'], loss['sold']) for loss in year.held] == [
+        ('borrowed', pytest.approx(year.sm_unwind_proceeds))]
+
+
+@MODES
+@pytest.mark.parametrize('sale', [dict(spending=150_000, born=1955),
+                                  dict(cash_flows=[{'year': 2026, 'amount': -200_000}], pay=0)])
+def test_a_loss_is_compared_with_the_investments_sold_and_not_with_the_tfsa(mode, sale):
+    """A TFSA of 50,000 is sold in the same step as the investments, which cost 200,000 for 100,000."""
+    year = run(mode, investments=(100_000.0, 200_000.0), accounts={'tfsa_balance': 50_000.0}, **sale)[0]
+    assert year.total_tfsa == 0
+    sold = 100_000 - year.non_reg_balance
+    assert [(loss['account'], loss['sold'], loss['amount']) for loss in year.held] == [
+        ('non_reg', pytest.approx(sold), pytest.approx(sold))]
+
+
+@MODES
+def test_a_loan_that_buys_what_is_then_sold_denies_nothing(mode):
+    """The couple borrows to invest, then sells the whole borrowed portfolio the same year."""
+    year = run(mode, borrowed=(100_000.0, 200_000.0), born=1955, spending=600_000, house_value=900_000.0,
+               mortgage_balance=200_000.0, mortgage_rate=0.05, heloc_rate=0.05)[0]
+    assert year.sm_readvanced > 1_000 and year.sm_investment_balance == 0
+    assert year.superficial_loss_denied == 0 < year.realized_capital_loss
 
 
 @MODES

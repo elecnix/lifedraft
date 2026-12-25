@@ -424,7 +424,8 @@ def _book_sale(ws: YearWorkingState, ctx: 'RuleContext', plan: DrawdownResult) -
     # Signed (#140): the minimum tax and the loss ledger need a loss as well as a gain.
     ws.solvency_realized_gain += plan.realized_capital_gain + plan.realized_capital_loss
     if plan.realized_loss_owner:
-        record_sale_loss(ws, plan.realized_loss_owner, -plan.realized_capital_loss)
+        record_sale_loss(ws, plan.realized_loss_owner, -plan.realized_capital_loss,
+                         taken['non_reg_balance'], 'non_reg')
     for role, income in plan.income_added.items():
         record_sale_income(ws, role, income)
     from_lif = {role: taken[key] for (kind, role), key in _LAST_RESORT_KEYS.items()

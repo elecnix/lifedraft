@@ -341,11 +341,10 @@ RULE_ORDER: tuple = (
     # loss subject to the window -- the others have already run above: the loan
     # prepayment, and 'sm_unwind', which floors its loss at zero for now) and
     # BEFORE 'capital_loss' (which adds the losses this rule allowed,
-    # `ws.capital_loss_allowed`, to the pool). Denied dollars are added to the repurchased pot's ACB under s.53(1)(f) -- the
-    # loss is DEFERRED into cost base, never destroyed. The 61-day statutory
-    # window is evaluated at annual-step granularity (disclosed via
-    # model_fidelity, id 'superficial_loss_annual_window'); both directions
-    # of the abstraction err toward denial. A strict no-op for a household
+    # `ws.capital_loss_allowed`, to the pool). The part of a loss that was bought back is
+    # denied and joins the cost of the account that bought (s.53(1)(f)). The 61-day window
+    # is evaluated at annual-step granularity (disclosed via model_fidelity, id
+    # 'superficial_loss_annual_window'). A strict no-op for a household
     # with no realized security loss (the golden fixture) -- the golden
     # invariant is unchanged by construction (DP#32).
     'superficial_loss',

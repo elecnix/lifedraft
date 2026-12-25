@@ -19,8 +19,6 @@ tests ``tests/test_issue_584_rules_registry.py`` pin this rule in
 
 from __future__ import annotations
 
-from typing import Dict
-
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
@@ -31,20 +29,18 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     The year's realized LOSS is ``ws.sale_losses``: what each sale of securities below cost
     recorded, with its owner.
 
-    Each loss is subject to the window. The REPURCHASE
-    side of the window is the household's re-acquisition of securities in
-    this step:
+    A purchase denies the part of a loss that it matches (``classify_window``). It is:
 
-    - ``ws.non_reg_alloc`` -- this step's contribution to the household's
-      non-registered pot (which includes reinvested declared-sale proceeds
-      the prologue folded into the allocation, #956 bite B);
-    - ``ws.principal_sale_proceeds_invested`` -- principal-residence net
-      proceeds the ``principal_disposition`` rule injected into non-reg
-      post-growth (#956 bite E) -- a same-step re-acquisition, counted
-      conservatively;
-    - ``ws.sm_readvanced`` -- the SM sleeve's readvance into its own
-      investment pot (a real re-acquisition of securities on the leveraged
-      side).
+    - ``ws.non_reg_alloc``: the year's contribution to the non-registered account;
+    - ``ws.principal_sale_proceeds_invested``: the proceeds of the home (#956 bite E);
+    - ``ws.sm_readvanced``: the readvance invested in the borrowed portfolio.
+
+    Sales are made at the price of the end of the year, so a loss held since last year and a
+    contribution made before the year's growth are restated at that price, with the change in
+    price of the account that sold or bought. An account can't deny more than it still holds.
+
+    Other money that buys investments isn't counted yet (#140): what is left of a RRIF minimum,
+    a tax refund, RESP money, or the price of a rental (#754).
 
     Identity of property is evaluated by DECLARATION, not by ticker:
     ``ctx.config.superficial_loss_substitute_pairs`` non-empty asserts the
@@ -55,14 +51,9 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     default (DP#32: absence must not silently grant the favourable
     reading).
 
-    Denied dollars are added to ``ws.new_nonreg_acb`` (s.53(1)(f): the
-    denied loss becomes the repurchased property's cost base, so it
-    resurfaces on a genuine later disposition; the pot-level proportional
-    ACB accounting makes this exactly restore the pre-sale unrealized-loss
-    gap, so the ACB<=FMV invariant is preserved by construction). Pended
-    dollars are held in ``ws.new_superficial_loss_pending`` and resolve in
-    the next step (denied there if that step repurchases, released into
-    that step's settlement otherwise).
+    Denied dollars are added to the cost of the account that bought (s.53(1)(f)), so the loss
+    comes back at a later sale. The rest of this year's loss is held in
+    ``ws.new_superficial_loss_pending`` for next year's purchases.
 
     ``ws.capital_loss_allowed`` is the rest: the losses, held over or new, that
     are neither denied nor held. The ``capital_loss`` rule adds them to the pool.
@@ -77,42 +68,44 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """
     from superficial_loss import classify_window
 
-    # Each sale's own loss, by adult. One sale's gain doesn't cancel another's loss:
-    # that gain already paid its full tax (#140).
-    realized: Dict[str, float] = {}
-    for sale in ws.sale_losses:
-        realized[sale['owner']] = realized.get(sale['owner'], 0.0) + sale['amount']
-    repurchase = (ws.non_reg_alloc
-                  + ws.principal_sale_proceeds_invested
-                  + ws.sm_readvanced)
+    # Each sale's own loss. One sale's gain doesn't cancel another's loss: that gain already
+    # paid its full tax (#140).
+    losses = ws.sale_losses
+    # The two accounts don't have the same cash share, fee or declared return.
+    price = {'non_reg': ws.non_reg_price_factor, 'borrowed': ws.taxable_price_factor}
+    opening = [{**loss, 'sold': loss['sold'] * price[loss['account']]}
+               for loss in ws.opening_superficial_loss_pending]
+    # A home that sells for less than it owes takes money out of the account (#645), and that
+    # isn't a purchase.
+    bought = {
+        'non_reg': max(0.0, min(ws.new_nonreg_bal, ws.non_reg_alloc * ws.non_reg_price_factor
+                                + max(0.0, ws.principal_sale_proceeds_invested))),
+        'borrowed': min(ws.new_sm_investment, ws.sm_readvanced * ws.taxable_price_factor)}
     substitutes_declared = bool(ctx.config.superficial_loss_substitute_pairs)
+    window = classify_window(
+        losses=losses, opening_held=opening, bought=bought,
+        substitutes_declared=substitutes_declared, year=ctx.calendar_year)
 
-    opening = ws.opening_superficial_loss_pending
-    # The couple's purchases count against each adult's losses: a spouse's purchase denies
-    # a loss too.
-    for owner in sorted({*realized, *(entry['owner'] for entry in opening)}):
-        loss = realized.get(owner, 0.0)
-        denied, pended, released, new_pending = classify_window(
-            realized_loss_raw=loss,
-            repurchase_this_step=repurchase,
-            substitutes_declared=substitutes_declared,
-            opening_pending=[entry for entry in opening if entry['owner'] == owner],
-            year=ctx.calendar_year,
-        )
-        ws.new_superficial_loss_pending = ws.new_superficial_loss_pending + [
-            {**entry, 'owner': owner} for entry in new_pending]
-        ws.superficial_loss_by_owner[owner] = {
-            'realized': loss, 'denied': denied, 'held': pended, 'released': released}
-        ws.capital_loss_allowed[owner] = (loss if substitutes_declared else 0.0) + released
+    def total(of, owner):
+        return sum(loss['amount'] for loss in of if loss['owner'] == owner)
+
+    ws.superficial_loss_by_owner = {
+        owner: {'realized': total(losses, owner), 'denied': window.denied.get(owner, 0.0),
+                'held': total(window.held, owner), 'released': window.released.get(owner, 0.0)}
+        for owner in sorted({loss['owner'] for loss in (*losses, *opening)})}
+    ws.capital_loss_allowed = {
+        owner: (year['realized'] if substitutes_declared else 0.0) + year['released']
+        for owner, year in ws.superficial_loss_by_owner.items()}
+    ws.new_superficial_loss_pending = window.held
 
     denied, pended, released = (
-        sum(losses[figure] for losses in ws.superficial_loss_by_owner.values())
+        sum(year[figure] for year in ws.superficial_loss_by_owner.values())
         for figure in ('denied', 'held', 'released'))
     ws.superficial_loss_denied = denied
-    ws.superficial_loss_acb_added = denied  # s.53(1)(f) deferral
+    ws.superficial_loss_acb_added = sum(window.cost_added.values())
     ws.superficial_loss_pended = pended
     ws.superficial_loss_released = released
-    if denied > 0.0:
-        ws.new_nonreg_acb += denied
+    ws.new_nonreg_acb += window.cost_added.get('non_reg', 0.0)
+    ws.new_sm_cost_basis += window.cost_added.get('borrowed', 0.0)
 
     return denied > 0.0 or pended > 0.0 or released > 0.0

@@ -304,7 +304,8 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # counts only once it is allowed.
     ws.drawdown_realized_capital_loss = plan.realized_capital_loss
     if plan.realized_loss_owner:
-        record_sale_loss(ws, plan.realized_loss_owner, -plan.realized_capital_loss)
+        record_sale_loss(ws, plan.realized_loss_owner, -plan.realized_capital_loss,
+                         -plan.balance_deltas['non_reg_balance'], 'non_reg')
     # Issue #140: fold the draw's sheltered slice into the year's pricing
     # consumption: the `capital_loss` rule lowers the pool by this much.
     ws.cg_loss_offset_used = plan.cg_loss_offset_used

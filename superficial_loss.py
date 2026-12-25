@@ -17,23 +17,34 @@ The statutory window is 61 days wide. The engine's step is a YEAR, and the
 engine cannot see intra-year timing. This module therefore evaluates the
 window at two annual steps:
 
-- A loss realized in step Y is checked against repurchases in step Y and in
-  step Y+1. A repurchase in EITHER step denies the loss; a repurchase-free
-  Y+1 releases it into Y+1's capital-loss settlement (one year late -- the
-  cost of the step boundary, disclosed as a model_fidelity approximation).
+- A loss of year Y is compared with the purchases of year Y, then of year Y+1. Each purchase
+  denies the part of the loss that it matches. What no purchase matched by the end of Y+1 is
+  allowed in Y+1, one year late.
 
-Both directions of the abstraction err toward DENIAL (the conservative
-direction): a January disposition followed by a December repurchase is more
-than 61 days apart in reality but is treated as superficial, and a released
-loss reaches the carry-forward pool one step late. The engine never
-understates tax because of this abstraction.
+## The part that is denied
 
-"Repurchase" at engine granularity is household-level: any contribution to
-the household's non-registered pot (or the SM sleeve's readvance) in the
-window counts, which SUBSUMES the affiliated-person limb -- a spouse's
-repurchase denies the primary's loss, exactly as s.251.1(1)(a)/(b) would.
-The engine does not yet track per-security holdings, so identity of
-property is evaluated by DECLARATION (see below), not by ticker matching.
+When the household buys back less than it sold, only a part of the loss is denied: the
+smallest of what was sold, what was bought and what is still held, over what was sold. CRA's
+bulletin IT-456R gives that formula for shares sold and bought. The condition that the
+property is still owned at the end of the period is in CRA's guide T4037. Neither gives an
+example with both. The engine reads "still held" at the end of the year.
+
+The parts compare numbers of units, so the rule restates each sale and purchase at the price
+of the end of the year.
+
+The errors go in both directions. A sale in January and a purchase in December are more
+than 30 days apart, and the engine still denies the loss. A purchase that was held 30 days
+after the sale and sold before the end of the year denies a loss, and the engine allows it.
+The engine also misses a purchase in December before a sale in January.
+
+"Still held" is read for each account that bought, not for the household. The two accounts can
+also have different returns or fees. A loss made in one and bought back in the other is then
+compared at two prices, which moves the denied part by the ratio of the two.
+
+A purchase is a contribution to the household's non-registered account, the invested
+proceeds of its home, or a readvance invested in the borrowed portfolio. A spouse's purchase
+counts too, because spouses are affiliated persons (s.251.1). The engine doesn't track each
+security, so it compares by DECLARATION (see below), not by ticker.
 
 ## Identity of property: declared substitute pairs
 
@@ -56,117 +67,80 @@ writes YearWorkingState, and this module stays the arithmetic + summarizer.
 
 from __future__ import annotations
 
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, NamedTuple, Sequence
 
-# A pending-loss entry: {'year': <calendar step the loss was realized in>,
-# 'amount': <RAW dollars>} (raw = 100%-inclusion dollars, matching the
-# capital_loss ledger's raw convention; #140).
-PendingEntry = Dict
+# A loss: {'owner': <role>, 'amount': <the whole loss>, 'sold': <what the investments sold
+# for>, 'account': 'non_reg' or 'borrowed', the account that sold}. A held loss also has 'year', the year of the sale.
+Loss = Dict
 
 
-def classify_window(
-    realized_loss_raw: float,
-    repurchase_this_step: float,
-    substitutes_declared: bool,
-    opening_pending: Sequence[PendingEntry],
-    year: int,
-) -> Tuple[float, float, float, List[PendingEntry]]:
-    """Resolve one step of the annualized superficial-loss window.
+class Window(NamedTuple):
+    """What one year does with the losses, in whole dollars."""
+    denied: Dict[str, float]      # by owner
+    released: Dict[str, float]    # by owner: held since last year, and now allowed
+    held: List[Loss]              # this year's losses, decided next year
+    cost_added: Dict[str, float]  # by account: what the denied part adds to its cost
+
+
+def classify_window(losses: Sequence[Loss], opening_held: Sequence[Loss], bought: Dict[str, float],
+                    substitutes_declared: bool, year: int) -> Window:
+    """Deny the part of each loss that the household bought back.
 
     Args:
-        realized_loss_raw: this step's realized capital LOSS on security
-            dispositions, as a POSITIVE raw-dollar magnitude (the caller
-            adds up each sale's own loss; 0.0 when no sale made one).
-        repurchase_this_step: this step's household repurchase dollars
-            (non-reg contributions + SM readvance + reinvested principal
-            proceeds). > 0 means the household re-acquired in the window.
-        substitutes_declared: True when the household declared substitute
-            pairs -- the declaration asserts the repurchase is NON-identical,
-            so no denial arises (and nothing is ever pended: a loss with a
-            non-identical repurchase is allowed in its own step).
-        opening_pending: entries pended from the PRIOR step (each
-            ``{'year': int, 'amount': raw>0}``). Resolved this step.
-        year: the calendar step this classification runs in (stored on any
-            pended entry; DP#1: the ledger records when the loss arose).
+        losses: this year's losses, in the order of the sales.
+        opening_held: last year's losses that no purchase has denied yet.
+        bought: what each account bought this year and still holds.
+        substitutes_declared: the household says that it buys something that isn't identical,
+            so nothing is denied or held. The caller allows this year's losses at once.
+        year: the calendar year, kept with a loss that is held.
 
-    Returns ``(denied, pended, released, new_pending)``:
+    ``sold`` and ``bought`` are dollars at one price, so that they compare numbers of units.
+    The oldest loss comes first. A dollar bought denies one loss only. The part of last year's
+    loss that isn't denied is released. The part of this year's loss is held.
 
-    - ``denied``: raw dollars denied THIS step (same-step loss + any pended
-      entry caught by this step's repurchase). The caller adds these to the
-      repurchased property's ACB under s.53(1)(f).
-    - ``pended``: raw dollars of this step's loss held over to the next step
-      for its Y+1 window check (excluded from THIS step's settlement).
-    - ``released``: raw dollars of pended entries resolved as NON-superficial
-      this step -- they enter this step's settlement here (one step late).
-    - ``new_pending``: the carried-forward list for the next step (empty
-      unless ``pended`` > 0).
-
-    Loud-boundary refusals (DP#32): a negative loss magnitude, a negative
-    repurchase, or a pended entry that is not ``{'year', 'amount'}`` with a
-    positive raw amount raises ValueError -- the caller's disagreement with
-    the window's contract must fail loudly, never be coerced to zero.
+    A negative amount, or a loss without its owner or its account, raises ValueError (DP#32).
     """
-    if realized_loss_raw < 0.0:
-        raise ValueError(
-            f"superficial_loss: realized_loss_raw must be a positive "
-            f"magnitude, got {realized_loss_raw!r}")
-    if repurchase_this_step < 0.0:
-        raise ValueError(
-            f"superficial_loss: repurchase_this_step must be >= 0, got "
-            f"{repurchase_this_step!r}")
-    for entry in opening_pending:
-        if (not isinstance(entry, dict) or 'year' not in entry
-                or 'amount' not in entry):
-            raise ValueError(
-                f"superficial_loss: malformed pending entry {entry!r} -- "
-                f"expected {{'year': int, 'amount': float}}")
-        if entry['amount'] <= 0.0:
-            raise ValueError(
-                f"superficial_loss: pending entry {entry!r} carries a "
-                f"non-positive raw amount -- a pended loss is a positive "
-                f"magnitude by construction")
+    for loss in (*opening_held, *losses):
+        if not isinstance(loss, dict) or not {'owner', 'amount', 'sold', 'account'} <= loss.keys():
+            raise ValueError(f"superficial_loss: malformed loss {loss!r}, expected owner, amount, sold and account")
+        if loss['amount'] <= 0.0 or loss['sold'] < 0.0:
+            raise ValueError(f"superficial_loss: {loss!r} must have a positive amount, and a sale of 0 or more")
+    if any('year' not in loss for loss in opening_held):
+        raise ValueError(f"superficial_loss: a held loss has no year: {list(opening_held)!r}")
+    if any(amount < 0.0 for amount in bought.values()):
+        raise ValueError(f"superficial_loss: a purchase must be 0 or more, got {bought!r}")
 
-    denied = 0.0
-    released = 0.0
-    new_pending: List[PendingEntry] = []
+    if substitutes_declared:
+        return Window({}, _by_owner(opening_held), [], {})
+    left = dict(bought)
+    denied: List[Loss] = []
+    cost_added: Dict[str, float] = {}
 
-    # Step 1: resolve the PRIOR step's pended entries against THIS step's
-    # window tail. The engine cannot distinguish "identical" from
-    # "non-identical" repurchases at the pot level; a declared substitute
-    # pair is the household's assertion that its repurchase is not
-    # identical, so it releases rather than denies (s.53(1)(c)'s limb is
-    # not met).
-    for entry in opening_pending:
-        if repurchase_this_step > 0.0 and not substitutes_declared:
-            denied += entry['amount']
-        else:
-            released += entry['amount']
+    def keep(loss: Loss) -> Loss:
+        """What is left of the loss once each account's purchases have denied their part."""
+        amount, sold = loss['amount'], loss['sold']
+        for account in left:
+            matched = min(sold, left[account])
+            if matched > 0.0:
+                part = amount * matched / sold
+                left[account] -= matched
+                amount, sold = amount - part, sold - matched
+                denied.append({**loss, 'amount': part})
+                cost_added[account] = cost_added.get(account, 0.0) + part
+        return {**loss, 'amount': amount, 'sold': sold}
 
-    # Step 2: resolve THIS step's own loss. Denied outright when a
-    # same-step identical repurchase exists; held over to the next step's
-    # window check otherwise (the Y+1 limb of the abstraction); allowed in
-    # its own step when the repurchase is declared non-identical.
-    if realized_loss_raw > 0.0:
-        if substitutes_declared:
-            # Non-identical repurchase -> allowed now, nothing pended.
-            pass
-        elif repurchase_this_step > 0.0:
-            # Same-step repurchase (the classic same-day tax-loss harvest
-            # shape): denied this step. The caller adds the amount to the
-            # repurchased property's ACB (s.53(1)(f)).
-            denied += realized_loss_raw
-        else:
-            # No repurchase THIS step; the Y+1 limb is still open. Pend the
-            # loss -- it is excluded from this step's settlement and
-            # resolves next step (denied if next step repurchases,
-            # released into next step's settlement otherwise).
-            new_pending.append({'year': year, 'amount': realized_loss_raw})
-
-    pended = sum(entry['amount'] for entry in new_pending)
-    return denied, pended, released, new_pending
+    released = [keep(loss) for loss in opening_held]
+    held = [{'year': year, **keep(loss)} for loss in losses]
+    return Window(_by_owner(denied), _by_owner(released),
+                  [loss for loss in held if loss['amount'] > 0.0], cost_added)
 
 
-
+def _by_owner(losses: Sequence[Loss]) -> Dict[str, float]:
+    total: Dict[str, float] = {}
+    for loss in losses:
+        if loss['amount'] > 0.0:
+            total[loss['owner']] = total.get(loss['owner'], 0.0) + loss['amount']
+    return total
 
 
 def summarize_superficial_loss(results) -> Dict:

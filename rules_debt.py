@@ -281,7 +281,7 @@ def _sell_non_reg_for(ws: YearWorkingState, ctx: RuleContext, pre: Dict[str, Any
     taxable = sale.realized_gain * inclusion
     ws.loan_prepayment_taxable += taxable
     record_sale_gain(ws, 'primary', taxable)
-    record_sale_loss(ws, 'primary', sale.realized_loss)
+    record_sale_loss(ws, 'primary', sale.realized_loss, sale.gross_sold, 'non_reg')
     record_oas_paid_by_sale(ws, {'primary': sale.oas_given_back})
 
 

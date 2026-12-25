@@ -1580,13 +1580,10 @@ register(Approximation(
 # the disposition + 30 days after). The engine's step is a YEAR and it cannot
 # see intra-year timing, so the registered `superficial_loss` rule evaluates
 # the window at two annual steps: a loss realized in step Y is denied when the
-# household re-acquires in Y or Y+1 (unless the household declared non-identical
-# substitute pairs), denied dollars are deferred into repurchase ACB under
-# s.53(1)(f), and a loss with no Y+1 repurchase is released into Y+1's
-# settlement -- one step late. Both directions err toward denial (conservative),
-# but the abstraction is real: a January disposition and a December repurchase
-# are >61 days apart in reality yet in-window here, and the released loss's
-# benefit lands a year late. Surfaced through this registry for the same reason
+# household buys back in Y or Y+1 (unless it declared non-identical substitute
+# pairs), for the part that it bought and still holds. Denied dollars join the cost of
+# what was bought (s.53(1)(f)), and the rest is released in Y+1, one year late. A January
+# sale and a December purchase are >61 days apart in reality yet in-window here. Surfaced through this registry for the same reason
 # as every other disclosure: an output surface that prints a capital-loss
 # benefit without saying the window was evaluated at year granularity is a lie
 # of omission. The content depends on the TRAJECTORY (whether any loss was
@@ -1625,38 +1622,42 @@ def _describe_superficial_loss(ctx: FidelityContext) -> List[str]:
         parts.append(f"${denied:,.0f} of realized capital losses were denied "
                      f"as superficial (ITA s.53(1)(c))")
     if acb > 0:
-        parts.append(f"the full ${acb:,.0f} was DEFERRED into the repurchased "
-                     f"property's ACB under s.53(1)(f) -- it resurfaces on a "
-                     f"genuine later disposition, it is not destroyed")
+        parts.append(f"that ${acb:,.0f} was added to the cost of the investments "
+                     f"bought back (s.53(1)(f)), so it lowers the gain of a later sale")
     if held > 0:
         parts.append(f"{held} year(s) held a loss over to the next year's "
                      f"window check")
-    parts.append("the 61-day statutory window was evaluated at ANNUAL step "
-                 "granularity: the engine cannot see intra-year timing, so "
-                 "both directions err toward denial")
+    parts.append("the 61-day window was read by calendar year: a purchase more than 30 "
+                 "days from the sale can still deny a loss, and a purchase sold again "
+                 "before the end of the year denies none")
     return parts
 
 
 register(Approximation(
     id='superficial_loss_annual_window',
     summary=("ITA s.53(1)(c)'s 61-day superficial-loss window was evaluated "
-             "at annual-step granularity: losses whose household repurchase "
-             "lands in the same or the immediately following annual step were "
-             "denied and deferred into repurchase ACB, and both directions of "
-             "the abstraction err toward denial"),
+             "at annual-step granularity: the part of a loss that the household "
+             "bought back in the same or the following year was denied and added "
+             "to the cost of those investments"),
     biased_figure=("the realized capital-loss benefit -- the carry-forward "
                    "pool and the year of its availability; a non-superficial "
                    "loss whose window straddles the step boundary reaches the "
                    "pool one year late"),
-    direction=Direction.UNDERSTATES,
+    direction=Direction.UNKNOWN,
     detail=("The engine's step is a year; the statutory window is 61 days. "
-            "The registered `superficial_loss` rule denies a loss when the "
-            "household re-acquires in the same or next annual step (absent a "
-            "declared non-identical substitute pair), defers the denial into "
-            "repurchase ACB (s.53(1)(f)), and releases an unpurchased loss "
-            "into the next step's settlement. A January disposition followed "
-            "by a December repurchase is >61 days apart in reality but "
-            "in-window here; identity of property is evaluated by DECLARATION "
+            "The registered `superficial_loss` rule denies the part of a loss "
+            "that the household buys back in the same or next year and still "
+            "holds at the end of it (absent a declared non-identical substitute "
+            "pair), adds it to the cost of the account that bought (s.53(1)(f)), "
+            "and allows the rest the next year. A January sale followed by a "
+            "December purchase is >61 days apart in reality but in-window here. "
+            "A purchase in the 30 days before a sale counts in law. It counts here only "
+            "in the same year, so a December purchase before a January sale is missed. "
+            "A purchase that is sold again before the end of the year denies a "
+            "loss in law, but not here. Some purchases aren't counted yet: what is left of a "
+            "RRIF minimum, a tax refund, RESP money and the price of a rental, so a loss can be "
+            "allowed too soon. A deposit in a cash account counts as a purchase, so a loss can be "
+            "denied that shouldn't be. Identity of property is evaluated by DECLARATION "
             "(decisions.superficial_loss.substitute_pairs), not per-security "
             "matching. The run-wide facts are recorded onto "
             "assumptions.superficial_loss so this caveat fires identically in "

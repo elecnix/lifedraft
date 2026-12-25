@@ -102,7 +102,7 @@ class TestCapitalLossRule(unittest.TestCase):
         ws = YearWorkingState(year=0)
         ws.loan_prepayment_realized_gain = -30_000.0
         ws.sm_unwind_realized_gain = 20_000.0
-        ws.sale_losses = [{'owner': 'primary', 'amount': 30_000.0}]
+        ws.sale_losses = [{'owner': 'primary', 'amount': 30_000.0, 'sold': 50_000.0, 'account': 'non_reg'}]
         RULES['superficial_loss'](ws, self._ctx())
         assert ws.superficial_loss_pended == 30_000.0
         assert ws.capital_loss_allowed == {'primary': 0.0}

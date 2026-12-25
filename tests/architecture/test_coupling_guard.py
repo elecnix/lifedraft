@@ -190,8 +190,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  306: #140 added sale_losses, each sale's loss with its owner, and
     #      superficial_loss_by_owner.
     #  308: #110 added sm_unwind_realized_loss and heloc_servicing_realized_loss.
-    assert total_fields == 308, (
-        f"expected 308 ws fields, got {total_fields} -- the scanner missed "
+    #  310: #141 added non_reg_price_factor and taxable_price_factor, which compare what was
+    #      sold and bought at one price.
+    assert total_fields == 310, (
+        f"expected 310 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -202,8 +204,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      before that sale paid its part of the gap.
     #  34: #787 made retirement_drawdown correct forced_rrif_after_tax, which
     #      retirement_income worked out before the year's first sales.
-    assert multi_module_writers == 34, (
-        f"expected 34 multi-module-writer fields, got {multi_module_writers}"
+    #  35: #141 made superficial_loss add a denied loss to new_sm_cost_basis, when the borrowed
+    #      portfolio is what bought back.
+    assert multi_module_writers == 35, (
+        f"expected 35 multi-module-writer fields, got {multi_module_writers}"
     )
 
 
@@ -285,8 +289,11 @@ def test_seam_inventory(inventory: _Inventory):
     #      file, so this scan no longer sees four of them reach `superficial_loss`.
     #      test_a_sale_records_its_loss_before_the_losses_are_sorted holds their order. Nor
     #      does it see an item set in a dictionary that `capital_loss` reads.
-    assert len(seam_pairs) == 57, (
-        f"expected 57 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  61: #141. `superficial_loss` reads the accounts that `solvency` and `sm_unwind` leave,
+    #      and the price from `non_reg_growth`. It also sets whole dictionaries for
+    #      `capital_loss`, so the scan sees that seam again.
+    assert len(seam_pairs) == 61, (
+        f"expected 61 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

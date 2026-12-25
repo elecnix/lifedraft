@@ -34,7 +34,7 @@ def run(mode, cost, *, retired=(), past=None, held=(), spending=0, living_costs=
     simulation = FamilySimulation(built, adapter=CanadaAdapter(built))
     canada = simulation._state.jurisdiction_state['canada']
     canada['capital_loss_carryforward'] = dict(past or {})
-    canada['superficial_loss_pending'] = [{'year': 2025, **entry} for entry in held]
+    canada['superficial_loss_pending'] = [{'year': 2025, 'account': 'non_reg', **entry} for entry in held]
     return simulation.run()
 
 
@@ -72,7 +72,8 @@ def test_an_emergency_sales_loss_is_the_first_adults_even_when_only_the_second_i
 def test_a_held_loss_stays_with_its_owner(mode):
     """Nothing is bought this year, so both are allowed. Half of each joins its owner's balance."""
     year = run(mode, 400_000.0, past={'spouse': 1_000.0}, living_costs=1.0,
-               held=[{'owner': 'primary', 'amount': 10_000.0}, {'owner': 'spouse', 'amount': 30_000.0}])[0]
+               held=[{'owner': 'primary', 'amount': 10_000.0, 'sold': 5_000.0},
+                     {'owner': 'spouse', 'amount': 30_000.0, 'sold': 9_000.0}])[0]
     assert of(year, 'released') == {'primary': 10_000, 'spouse': 30_000}
     assert of(year, 'carried_forward') == {'primary': 5_000, 'spouse': 16_000}
     assert year.capital_loss_carryforward == 21_000

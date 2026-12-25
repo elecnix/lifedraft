@@ -42,99 +42,61 @@ from contract_decisions import map_superficial_loss
 BRACKETS = default_tax_provider().get_combined_brackets(2026, 'quebec')
 
 
-# ── Unit: classify_window ──────────────────────────────────────────────────
+# ── Unit: classify_window (the part that is denied: test_issue_141_partial_denial.py) ──────
+
+LOSS = {'owner': 'primary', 'amount': 10_000.0, 'sold': 20_000.0, 'account': 'non_reg'}
+HELD = {'year': 2026, **LOSS}
 
 
-class TestSameStepDenial:
-    def test_loss_with_same_step_repurchase_is_denied(self):
-        denied, pended, released, new_pending = classify_window(
-            realized_loss_raw=10_000.0, repurchase_this_step=5_000.0,
-            substitutes_declared=False, opening_pending=[], year=2026)
-        assert (denied, pended, released, new_pending) == \
-            (10_000.0, 0.0, 0.0, [])
-
-    def test_denial_requires_a_repurchase(self):
-        # No repurchase in the step: the Y+1 limb is still open, the loss
-        # is pended -- NOT denied in its own step.
-        denied, pended, released, new_pending = classify_window(
-            realized_loss_raw=10_000.0, repurchase_this_step=0.0,
-            substitutes_declared=False, opening_pending=[], year=2026)
-        assert (denied, pended, released) == (0.0, 10_000.0, 0.0)
-        assert new_pending == [{'year': 2026, 'amount': 10_000.0}]
-
-    def test_declared_substitute_allows_the_loss_in_its_own_step(self):
-        # The declaration asserts the repurchase is NON-identical, so the
-        # s.53(1)(c) limb is not met: allowed now, nothing pended.
-        denied, pended, released, new_pending = classify_window(
-            realized_loss_raw=10_000.0, repurchase_this_step=5_000.0,
-            substitutes_declared=True, opening_pending=[], year=2026)
-        assert (denied, pended, released, new_pending) == \
-            (0.0, 0.0, 0.0, [])
+def window(losses=(), held=(), bought=0.0, substitutes=False):
+    return classify_window(losses=losses, opening_held=held, bought={'non_reg': bought},
+                           substitutes_declared=substitutes, year=2027)
 
 
 class TestCrossYearResolution:
-    def test_pended_loss_denied_by_next_step_repurchase(self):
-        opening = [{'year': 2026, 'amount': 10_000.0}]
-        denied, pended, released, new_pending = classify_window(
-            realized_loss_raw=0.0, repurchase_this_step=3_000.0,
-            substitutes_declared=False, opening_pending=opening, year=2027)
-        assert (denied, pended, released, new_pending) == \
-            (10_000.0, 0.0, 0.0, [])
+    def test_a_held_loss_is_denied_by_the_next_years_purchase(self):
+        result = window(held=[HELD], bought=20_000.0)
+        assert (result.denied, result.released, result.held) == ({'primary': 10_000}, {}, [])
 
-    def test_pended_loss_released_when_next_step_does_not_repurchase(self):
-        opening = [{'year': 2026, 'amount': 10_000.0}]
-        denied, pended, released, new_pending = classify_window(
-            realized_loss_raw=0.0, repurchase_this_step=0.0,
-            substitutes_declared=False, opening_pending=opening, year=2027)
-        assert (denied, pended, released, new_pending) == \
-            (0.0, 0.0, 10_000.0, [])
-        # Released means it enters THIS step's settlement -- one year late,
-        # the disclosed cost of the annual step (model_fidelity).
+    def test_a_held_loss_is_released_when_the_next_year_buys_nothing(self):
+        result = window(held=[HELD])
+        assert (result.denied, result.released, result.held) == ({}, {'primary': 10_000}, [])
 
-    def test_declared_substitute_releases_the_pended_loss(self):
-        # A declaration made in the FOLLOWING step resolves the prior
-        # pended loss as non-superficial: coherent resolution when the
-        # declaration changes across years.
-        opening = [{'year': 2026, 'amount': 10_000.0}]
-        denied, pended, released, _ = classify_window(
-            realized_loss_raw=0.0, repurchase_this_step=3_000.0,
-            substitutes_declared=True, opening_pending=opening, year=2027)
-        assert (denied, pended, released) == (0.0, 0.0, 10_000.0)
+    def test_a_declared_substitute_releases_the_held_loss(self):
+        result = window(held=[HELD], bought=20_000.0, substitutes=True)
+        assert (result.denied, result.released, result.held) == ({}, {'primary': 10_000}, [])
 
-    def test_new_loss_pends_while_pended_entry_releases(self):
-        # Year Y: loss L1, no repurchase -> pended. Year Y+1: loss L2,
-        # still no repurchase -> L2 pends AND L1 releases (no repurchase
-        # in Y+1 means L1's window closed non-superficially).
-        opening = [{'year': 2026, 'amount': 10_000.0}]
-        denied, pended, released, new_pending = classify_window(
-            realized_loss_raw=4_000.0, repurchase_this_step=0.0,
-            substitutes_declared=False, opening_pending=opening, year=2027)
-        assert (denied, pended, released) == (0.0, 4_000.0, 10_000.0)
-        assert new_pending == [{'year': 2027, 'amount': 4_000.0}]
+    def test_a_new_loss_is_held_while_the_old_one_is_released(self):
+        result = window(losses=[LOSS], held=[HELD])
+        assert (result.denied, result.released) == ({}, {'primary': 10_000})
+        assert result.held == [{**LOSS, 'year': 2027}]
 
 
 class TestLoudRefusals:
-    """DP#32: the caller's disagreement with the window contract must
-    raise, never coerce to zero."""
+    """DP#32: a caller that breaks the contract gets an error, never a zero."""
 
-    @pytest.mark.parametrize('loss,repurchase', [
-        (-1.0, 0.0),   # negative loss magnitude
-        (0.0, -1.0),   # negative repurchase
-    ])
-    def test_negative_inputs_raise(self, loss, repurchase):
-        with pytest.raises(ValueError, match='superficial_loss'):
-            classify_window(loss, repurchase, False, [], 2026)
+    def test_a_negative_purchase_raises(self):
+        with pytest.raises(ValueError, match='a purchase must be 0 or more'):
+            window(losses=[LOSS], bought=-1.0)
 
-    @pytest.mark.parametrize('entry', [
-        {'year': 2026},                        # missing amount
-        {'amount': 100.0},                     # missing year
-        {'year': 2026, 'amount': 0.0},         # zero amount
-        {'year': 2026, 'amount': -5.0},        # negative amount
-        'not a dict',                          # not an entry at all
+    @pytest.mark.parametrize('broken', [
+        {'owner': 'primary', 'sold': 1.0, 'account': 'non_reg'},                      # no amount
+        {'owner': 'primary', 'amount': 1.0, 'account': 'non_reg'},  # no sale
+        {'owner': 'primary', 'amount': 1.0, 'sold': 1.0},       # no account
+        {'amount': 1.0, 'sold': 1.0, 'account': 'non_reg'},                           # no owner
+        {'owner': 'primary', 'amount': 0.0, 'sold': 1.0, 'account': 'non_reg'},       # zero amount
+        {'owner': 'primary', 'amount': -5.0, 'sold': 1.0, 'account': 'non_reg'},      # negative amount
+        {'owner': 'primary', 'amount': 5.0, 'sold': -1.0, 'account': 'non_reg'},      # negative sale
+        'not a dict',
     ])
-    def test_malformed_pending_entry_raises(self, entry):
-        with pytest.raises(ValueError, match='superficial_loss'):
-            classify_window(0.0, 0.0, False, [entry], 2026)
+    def test_a_broken_loss_raises(self, broken):
+        for given in ({'losses': [broken]}, {'held': [broken]}):
+            with pytest.raises(ValueError, match='superficial_loss'):
+                window(**given)
+
+    def test_a_held_loss_without_its_year_raises(self):
+        with pytest.raises(ValueError, match='has no year'):
+            window(held=[LOSS])
 
 
 # ── Unit: summarizers ──────────────────────────────────────────────────────
@@ -198,7 +160,7 @@ class TestEngineDrivenDenial:
     base, forced by a solvency shortfall to liquidate, while contributing
     to the non-reg pot the SAME step."""
 
-    def _run_year(self, config, opening_pending=None):
+    def _run_year(self, config, opening_pending=None, living_costs=60_000):
         """A forced below-ACB liquidation + same-step non-reg contribution.
 
         The state holds $400k of non-reg at a $500k ACB ($100k embedded
@@ -225,7 +187,7 @@ class TestEngineDrivenDenial:
                              '_annual_savings': 10_000},
                 config=config, investment_return=0.06,
                 primary_marginal_rate=0.30, year_brackets=BRACKETS,
-                living_costs=60_000, after_tax_income=45_000,
+                living_costs=living_costs, after_tax_income=45_000,
             ),
         )
         return yr
@@ -240,9 +202,17 @@ class TestEngineDrivenDenial:
             f'denied={yr.superficial_loss_denied!r}, '
             f'forced_liquidation_realized_loss='
             f'{yr.forced_liquidation_realized_loss!r}')
-        # s.53(1)(f): the FULL denial is deferred into the repurchased
-        # property's ACB -- never destroyed.
+        # s.53(1)(f): what is denied joins the cost of what was bought.
         assert yr.superficial_loss_acb_added == yr.superficial_loss_denied
+
+    def test_a_purchase_sold_again_before_the_year_ends_denies_nothing(self):
+        """The case the report names, in which the law can deny a loss and the engine doesn't.
+        The same 10,000 is bought, then the whole account is sold."""
+        yr = self._run_year(_make_config(), living_costs=900_000)
+        assert yr.non_reg_balance == 0
+        assert yr.superficial_loss_denied == 0
+        assert yr.superficial_loss_pended == pytest.approx(yr.realized_capital_loss)
+        assert yr.realized_capital_loss > 1_000
 
     def test_denial_adds_to_the_repurchased_pots_acb(self):
         # Run the SAME scenario with the declaration (loss allowed) and
@@ -421,7 +391,18 @@ class TestFidelityDisclosure:
         assert '12,000' in text                        # denied dollars named
         assert '53(1)(f)' in text                      # ACB deferral named
         assert 'held' in text                          # pending carry named
-        assert 'ANNUAL' in text                        # the abstraction itself
+        assert 'read by calendar year' in text         # the abstraction itself
+
+    def test_the_report_says_that_it_can_err_both_ways(self):
+        """A purchase far from the sale denies too much. A purchase that is sold again before
+        the year ends denies too little. So the report gives no direction."""
+        import model_fidelity
+        approx = self._approximation()
+        assert approx.direction is model_fidelity.Direction.UNKNOWN
+        text = approx.findings_for(model_fidelity.FidelityContext(
+            cfg={'assumptions': {'superficial_loss': self._summary()}}))[-1]
+        assert 'a purchase more than 30 days from the sale can still deny a loss' in text
+        assert 'a purchase sold again before the end of the year denies none' in text
 
     def test_not_engaged_is_inactive_and_silent(self):
         import model_fidelity

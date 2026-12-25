@@ -244,10 +244,9 @@ def apply_non_reg_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # #291/#823: the declared expected_return blend shifts the rate by exactly
     # (blended gross - global gross); absent -> (ir - ir) == 0.0.
     cash_share = ws.non_reg_cash_share
-    pot_rate = taxable_rate + (
-        _pot_gross_rate(ctx, 'non_reg', ws.new_nonreg_bal,
-                        cash=cash_share * ws.new_nonreg_bal)
-        - ctx.investment_return)
+    gross_rate = _pot_gross_rate(ctx, 'non_reg', ws.new_nonreg_bal,
+                                 cash=cash_share * ws.new_nonreg_bal)
+    pot_rate = taxable_rate + (gross_rate - ctx.investment_return)
     # #291/#691: the declared MER comes out of total return (see docstring).
     # Absent -> None -> skipped; a declared 0.0 subtracts nothing.
     mer_rate = _pot_mer_rate(ctx, 'non_reg')
@@ -290,10 +289,30 @@ def apply_non_reg_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Issue #498: only the invested share distributes; the cash share's
     # after-tax interest is likewise retained in the account, so it is new cost.
     dist_rate = ctx.non_reg_after_tax_distribution_rate
-    if dist_rate is not None:
-        ws.new_nonreg_acb += pre * (1 - cash_share) * dist_rate
-    ws.new_nonreg_acb += pre * cash_share * cash_after_tax_rate
+    dist_rate = 0.0 if dist_rate is None else dist_rate
+    reinvested = (1 - cash_share) * dist_rate + cash_share * cash_after_tax_rate
+    ws.new_nonreg_acb += pre * reinvested
+    # Issue #141: what a unit is worth at the end of the year, for 1 at its start.
+    ws.non_reg_price_factor = _price_factor(
+        ctx, 'the non-registered account', pot_rate, reinvested, gross_rate, mer_rate)
+    ws.taxable_price_factor = _price_factor(
+        ctx, 'the borrowed portfolio', taxable_rate, dist_rate, ctx.investment_return, None)
     return pre > 0 and pot_rate != 0
+
+
+def _price_factor(ctx: RuleContext, account: str, growth: float, paid_out: float,
+                  declared: float, fee: Optional[float]) -> float:
+    """A distribution buys new units, so it isn't a rise in price. Only a declared return can
+    fall this low: the random ones stop at -30%."""
+    factor = 1 + growth - paid_out
+    if factor < -1e-9:
+        raise ValueError(
+            f"In {ctx.calendar_year}, {account} returns {declared:.1%}"
+            f"{'' if fee is None else f', pays a fee of {fee:.1%}'} and pays out {paid_out:.1%} after tax, so "
+            "the price of its investments would fall below zero. Declare a smaller loss, fee or yield "
+            "(issue #141).")
+    return max(0.0, factor)
+
 
 @rule('emergency_reserve_growth')
 def apply_emergency_reserve_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:

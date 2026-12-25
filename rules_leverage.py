@@ -816,9 +816,9 @@ def apply_heloc_interest_servicing(ws: YearWorkingState, ctx: RuleContext) -> bo
         ws.heloc_servicing_funded = 0.0
         return False
 
-    def _service_from_pot(fmv_before: float, acb_before: float,
+    def _service_from_pot(account: str, fmv_before: float, acb_before: float,
                           net_need: float):
-        """Sell ``net_need`` cash out of one capital pot, realizing and taxing
+        """Sell ``net_need`` cash out of one capital pot, named ``account``, realizing and taxing
         the gain, reducing ACB proportionally. Returns
         ``(new_fmv, new_acb, realized_gain, tax, net_delivered)``.
 
@@ -832,7 +832,7 @@ def apply_heloc_interest_servicing(ws: YearWorkingState, ctx: RuleContext) -> bo
             inclusion_rate=ctx.config.capital_gains_inclusion)
         record_sale_gain(ws, 'primary',
                          unwind.realized_gain * ctx.config.capital_gains_inclusion)
-        record_sale_loss(ws, 'primary', unwind.realized_loss)
+        record_sale_loss(ws, 'primary', unwind.realized_loss, unwind.gross_sold, account)
         ws.heloc_servicing_realized_loss += unwind.realized_loss
         record_oas_paid_by_sale(ws, {'primary': unwind.oas_given_back})
         f = (unwind.gross_sold / fmv_before if fmv_before > 0 else 0.0)
@@ -849,7 +849,7 @@ def apply_heloc_interest_servicing(ws: YearWorkingState, ctx: RuleContext) -> bo
     from_nonreg = min(unfunded, max(0.0, ws.new_nonreg_bal))
     if from_nonreg > 0.0:
         ws.new_nonreg_bal, ws.new_nonreg_acb, gain, tax, delivered = (
-            _service_from_pot(ws.new_nonreg_bal, ws.new_nonreg_acb, from_nonreg))
+            _service_from_pot('non_reg', ws.new_nonreg_bal, ws.new_nonreg_acb, from_nonreg))
         unfunded -= delivered
         ws.heloc_servicing_funded += delivered
         ws.heloc_servicing_realized_gain += gain
@@ -860,7 +860,7 @@ def apply_heloc_interest_servicing(ws: YearWorkingState, ctx: RuleContext) -> bo
     from_sm = min(unfunded, max(0.0, ws.new_sm_investment))
     if from_sm > 0.0:
         ws.new_sm_investment, ws.new_sm_cost_basis, gain, tax, delivered = (
-            _service_from_pot(ws.new_sm_investment, ws.new_sm_cost_basis,
+            _service_from_pot('borrowed', ws.new_sm_investment, ws.new_sm_cost_basis,
                               from_sm))
         unfunded -= delivered
         ws.heloc_servicing_funded += delivered
@@ -1024,7 +1024,7 @@ def apply_sm_unwind(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.drawdown_taxable += taxable
     # Issue #691: an emergency sale later this year is taxed on top of it.
     record_sale_gain(ws, 'primary', taxable)
-    record_sale_loss(ws, 'primary', unwind.realized_loss)
+    record_sale_loss(ws, 'primary', unwind.realized_loss, unwind.gross_sold, 'borrowed')
     ws.sm_unwind_realized_loss = unwind.realized_loss
     ws.drawdown_realized_capital_gain += unwind.realized_gain
     ws.sm_unwind_proceeds = unwind.gross_sold
