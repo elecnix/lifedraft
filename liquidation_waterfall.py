@@ -379,7 +379,7 @@ def summarize_solvency(results: Sequence) -> Dict:
             'runway_months_at_start': 0.0, 'reserve_months_at_first_shortfall': 0.0,
             'reserve_target_at_first_shortfall': 0.0,
             'forced_liquidation_gross_by_source': {}, 'forced_liquidation_tax': 0.0,
-            'forced_liquidation_realized_loss': 0.0, 'uncovered_shortfall': 0.0,
+            'forced_liquidation_realized_loss': 0.0, 'capital_loss_refunds': {}, 'uncovered_shortfall': 0.0,
             'credit_facility_unrepresentable': False,
             'unchecked_reason': unchecked_reason(results),
         }
@@ -426,6 +426,10 @@ def summarize_solvency(results: Sequence) -> Dict:
         # reported as one -- never floored at zero (issue #679).
         'forced_liquidation_realized_loss': sum(
             getattr(r, 'forced_liquidation_realized_loss', 0.0) for r in results),
+        # Issue #828: what losses gave back at the end of each year, by year. The tax above is
+        # the one charged at the sale.
+        'capital_loss_refunds': {r.year: r.capital_loss_refund for r in results
+                                 if getattr(r, 'capital_loss_refund', 0.0) > 0},
         'uncovered_shortfall': sum(
             max(0.0, getattr(r, 'solvency_shortfall', 0.0) - getattr(r, 'solvency_covered', 0.0))
             for r in results),

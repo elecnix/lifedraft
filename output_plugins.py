@@ -3885,6 +3885,13 @@ def _print_solvency_report(winners: List[Dict]) -> None:
         loss = verdict.num('forced_liquidation_realized_loss')
         print(f"  {w['label']:<28} {runway:>10} {first_txt:>15} {ruin_txt:>10} "
               f"${tax:>16,.0f} ${loss:>14,.0f}")
+    for w in engaged:
+        refunds = w['solvency'].get('capital_loss_refunds')
+        if refunds:
+            by_year = ', '.join(f'year {year}: ${refund:,.0f}' for year, refund in refunds.items())
+            print(f"  {w['label']}: capital losses gave back ${sum(refunds.values()):,.0f} of income tax "
+                  f"and OAS at the end of the year ({by_year}).")
+            print('    The "Forced-sale tax" column shows what was charged at the sale, before that.')
     for note in (_unchecked_notes(winners, 'solvency', 'unchecked_reason')
                  + _assumed_spending_notes(winners)):
         print(f"  {note}")

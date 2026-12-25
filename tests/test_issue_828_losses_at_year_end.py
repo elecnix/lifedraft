@@ -7,13 +7,16 @@ from unittest.mock import patch
 
 import pytest
 
+import output_plugins
 from countries.canada.adapter import CanadaAdapter
 from countries.canada.withdrawal_tax import BracketTax, Income
+from liquidation_waterfall import summarize_solvency
 from rule_registry import RULES
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from tax_data import default_tax_provider
 from trajectory_invariants import run_invariant
+from year_result import YearResult
 
 MODES = pytest.mark.parametrize('mode', ['yearly', 'monthly'])
 OAS, OAS_THRESHOLD = 8_908.0, 95_323.0
@@ -565,3 +568,27 @@ def test_the_yearly_checks_hold_with_a_refund(mode):
     assert rows[1].capital_loss_refund > 0
     for check in ('capital_loss_pool_conserved', 'capital_losses_accounted'):
         assert run_invariant(check, rows) == []
+
+
+# ---- the report ----
+
+def solvency_report(capsys, years):
+    output_plugins._print_solvency_report([{'label': 'As declared', 'solvency': summarize_solvency(years)}])
+    return capsys.readouterr().out
+
+
+def test_the_report_says_what_losses_gave_back(capsys):
+    """The table's tax is the one charged at the sale, so the refund is said below it."""
+    refunds = {1: 1_500.0, 2: 0.0, 3: 2_000.4}
+    printed = solvency_report(capsys, [
+        YearResult(year=year, living_costs_known=True, forced_liquidation_tax=4_000.0, capital_loss_refund=refund)
+        for year, refund in refunds.items()])
+    assert '$          12,000' in printed
+    assert ("As declared: capital losses gave back $3,500 of income tax and OAS at the end of the year "
+            "(year 1: $1,500, year 3: $2,000).\n"
+            '    The "Forced-sale tax" column shows what was charged at the sale, before that.\n') in printed
+
+
+def test_the_report_says_nothing_without_a_refund(capsys):
+    printed = solvency_report(capsys, [YearResult(year=1, living_costs_known=True)])
+    assert 'Forced-sale tax' in printed and 'gave back' not in printed and 'before that' not in printed
