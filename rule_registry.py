@@ -594,6 +594,21 @@ class YearWorkingState:
     # their limit. Negative in a year that uses interest carried forward.
     qc_expense_limit_tax_primary: float = 0.0
     qc_expense_limit_tax_spouse: float = 0.0
+    # Issue #834: the loan interest that a retired borrower's planned withdrawal took off
+    # their pension, and off their rent.
+    interest_taken_off_pension: float = 0.0
+    # The same for the couple's pensions together. The sale of the borrowed portfolio is
+    # priced on top of these.
+    interest_taken_off_couple: float = 0.0
+    interest_taken_off_rent: float = 0.0
+    # Issue #834: the income that the emergency sales added, by adult.
+    emergency_taxable_by_owner: dict = field(default_factory=dict)
+    # Issue #834: the interest above Quebec's limit that lowered Quebec's tax all the same,
+    # written by quebec_retired_interest.
+    qc_interest_above_limit: float = 0.0
+    # Issue #834: what the first adult's share of the taxable account pays this year, as
+    # Quebec taxes it, written by sm_interest.
+    quebec_account_income: float = 0.0
     # Issue #834: each adult's investment income of the year for Quebec's minimum tax,
     # without the sales, written by sm_interest. Then what that tax deducts of their
     # investment expenses, and its own balance of what it couldn't deduct yet, written by

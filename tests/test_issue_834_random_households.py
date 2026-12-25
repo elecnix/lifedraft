@@ -206,12 +206,13 @@ def test_the_minimum_taxs_expenses_follow_work_chart_6(monkeypatch):
             loans = getattr(ctx, f'{role}_private_loan_deduction')
             waited = ws.opening_qc_loan_carry_forward.get(role, 0.0)
             regular = loans + waited - ws.new_qc_loan_carry_forward.get(role, 0.0)
-            owed = loans
+            owed, never_waits = loans, 0.0
             if role == 'primary':
                 owed += ws.sm_interest_deduction
                 regular += ws.qc_deductible
+                never_waits = ws.qc_interest_above_limit
             line_181 = losses * taxed[role] / sum(taxed.values()) if losses else 0.0
-            line_201 = owed / 2 + line_181
+            line_201 = (owed - never_waits) / 2 + line_181
             line_213 = ws.qc_minimum_tax_income_by_owner.get(role, 0.0) + whole_gains(
                 ws, ctx, role)
             line_215 = max(0.0, line_201 - line_213)

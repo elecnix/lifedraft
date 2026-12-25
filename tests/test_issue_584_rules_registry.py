@@ -104,6 +104,7 @@ EXPECTED_RULE_NAMES = frozenset({
     'first_home_withdrawal',       # issue #711: an adult buyer's FHSA and RRSP money, before 'solvency' looks for the price
     'solvency',                    # issue #679: cash-flow identity + forced-liquidation waterfall
     'superficial_loss',            # issue #141: ITA s.53(1)(c) deny a loss whose household repurchase lands in the annualized window + defer the denial into the repurchased pot's ACB under s.53(1)(f)
+    'quebec_retired_interest',     # issue #834: interest that lowered a retired borrower's Quebec tax no longer waits
     'quebec_minimum_tax_expenses', # issue #834: Quebec's minimum tax deducts half of the expenses and keeps a balance of its own
     'capital_loss',                # issue #140: settle the year's signed net capital position against the capital-loss carry-forward pool (same-year offset + carry-forward; never against ordinary income)
     'amt',                         # issue #710: year-end Alternative Minimum Tax assessment (max(regular, AMT)) over the year's realized capital gains
@@ -254,6 +255,7 @@ EXPECTED_RULE_ORDER = (
     # signed realized gains/losses the position reads) and BEFORE 'amt'
     # (whose minimum-amount base must see the NET capital position).
     'capital_loss',
+    'quebec_retired_interest',
     'quebec_minimum_tax_expenses',
     # issue #710: the AMT assessment runs DEAD LAST -- it is a year-end
     # assessment over ALL of the year's realized income, so it must run after
@@ -1153,6 +1155,14 @@ def test_every_rule_fires_somewhere_in_representative_households():
                 primary_marginal_rate=0.40, calendar_year=2026,
             ),
         )
+    _merge(fired)
+
+    # ── Scenario T: a retired Quebec borrower whose loan interest lowers the brackets of
+    # the planned withdrawal (issue #834). It needs a retired adult with a pension and money
+    # borrowed on the home, which no other scenario has.
+    from test_issue_834_retired_borrower import retired_years
+    with trace_firing() as fired:
+        retired_years()
     _merge(fired)
 
     never_fired = sorted(name for name, fired in fired_ever.items() if not fired)

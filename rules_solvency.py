@@ -461,6 +461,7 @@ def _book_sale(ws: YearWorkingState, ctx: 'RuleContext', plan: DrawdownResult) -
     from_lif = {role: taken[key] for (kind, role), key in _LAST_RESORT_KEYS.items()
                 if kind is Kind.LIF and key in taken}
     for so_far, more in ((ws.sale_taxable_by_owner, plan.taxable_by_owner),
+                         (ws.emergency_taxable_by_owner, plan.taxable_by_owner),
                          (ws.oas_taken_back_by_owner, plan.oas_clawback_by_owner),
                          (ws.lif_drawn_by_owner, from_lif)):
         for role, amount in more.items():

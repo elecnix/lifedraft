@@ -569,7 +569,8 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # The minimum tax reads this income too (issue #834).
         pots = [ws.new_sm_investment,
                 ws.new_nonreg_bal * ctx.config.taxable_account_share('primary')]
-        income = _sm_schedule_l_income(ctx, pots) + ctx.primary_private_loan_income
+        ws.quebec_account_income = _sm_schedule_l_income(ctx, pots)
+        income = ws.quebec_account_income + ctx.primary_private_loan_income
         ws.qc_minimum_tax_income_by_owner['primary'] = (
             _sm_schedule_l_income(ctx, pots, whole_gains=True) + ctx.primary_private_loan_income)
     if (not sm_active and traced_deductible <= 0 and ws.management_fee_deductible <= 0

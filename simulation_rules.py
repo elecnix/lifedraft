@@ -372,6 +372,9 @@ RULE_ORDER: tuple = (
     # with an empty pool and no realized capital gains/losses (the golden
     # fixture) -- the golden invariant is unchanged by construction (DP#32).
     'capital_loss',
+    # Issue #834: what a retired borrower's interest lowered in Quebec's tax. It needs
+    # every withdrawal and sale of the year.
+    'quebec_retired_interest',
     # Issue #834: what Quebec's minimum tax deducts of the same expenses. It needs what
     # the regular tax allowed and the year's gains, and 'amt' reads the result.
     'quebec_minimum_tax_expenses',

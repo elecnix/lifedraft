@@ -175,7 +175,7 @@ def _assess(ws: YearWorkingState, ctx: RuleContext, role: str,
     interest = quebec_interest = loss = 0.0
     if role == 'primary':
         interest = min(max(0.0, ws.sm_interest_deduction), income)
-        quebec_interest = ws.qc_deductible
+        quebec_interest = ws.qc_deductible + ws.qc_interest_above_limit
         loss = min(max(0.0, ws.federal_non_capital_loss_deducted), income - interest)
     taxable_income = income - interest - loss
     loan_interest, quebec_loan_interest = loan_interest_allowed(ws, ctx, role)

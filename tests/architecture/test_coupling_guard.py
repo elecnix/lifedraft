@@ -189,16 +189,21 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      sm_interest and read by tuition_credit, credits and solvency.
     #  313: #834 added qc_minimum_tax_income_by_owner, qc_minimum_tax_expenses, and
     #       opening_ and new_qc_minimum_tax_carry.
-    assert total_fields == 313, (
-        f"expected 313 ws fields, got {total_fields} -- the scanner missed "
+    #  319: #834 added interest_taken_off_pension, interest_taken_off_couple,
+    #       interest_taken_off_rent, emergency_taxable_by_owner, qc_interest_above_limit and
+    #       quebec_account_income.
+    assert total_fields == 319, (
+        f"expected 319 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
     #  32: #601 made `solvency` a second writer of rrif_after_tax_to_spending and
     #      forced_withdrawal_reinvested. Before anyone retires, only that rule
     #      knows the year's need, so it moves the LIF cash from reinvested to spent.
-    assert multi_module_writers == 32, (
-        f"expected 32 multi-module-writer fields, got {multi_module_writers}"
+    #  33: #834 made quebec_retired_interest a second writer of new_qc_carry_forward: the
+    #      interest that lowered a retired borrower's tax no longer waits.
+    assert multi_module_writers == 33, (
+        f"expected 33 multi-module-writer fields, got {multi_module_writers}"
     )
 
 
@@ -276,8 +281,11 @@ def test_seam_inventory(inventory: _Inventory):
     #      loan interest above the limit).
     # 78: #834 added quebec_minimum_tax_expenses, which reads what the regular tax allowed
     #      and the year's gains.
-    assert len(seam_pairs) == 78, (
-        f"expected 78 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    # 87: #834 added quebec_retired_interest, which reads what taxed a retired adult's year:
+    #      sm_interest, heloc_interest_servicing, loan_prepayment, retirement_drawdown,
+    #      rrif_minimum, sm_unwind and capital_loss. What it writes, the minimum tax reads.
+    assert len(seam_pairs) == 87, (
+        f"expected 87 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 
