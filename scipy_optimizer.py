@@ -28,8 +28,8 @@ import math
 
 from optimizer import Optimizer, RankedScenario, RiskMeasures
 from simulation import SimulationConfig, YearResult
-from charge_limits import ChargeLimitExceededError, MissingRefinanceAmortizationError
-from scenario_overlay import apply_ltv_overlay
+from charge_limits import cash_out_to_reach
+from scenario_overlay import apply_ltv_overlay, refinance_refusal
 from simulation_state import (
     SimState, simulate_year_pure,
 )
@@ -66,6 +66,11 @@ class ScipyResult(RankedScenario):
     optimal_params: Dict[str, float] = field(default_factory=dict)
     convergence: bool = False
     n_evaluations: int = 0
+    # Issue #838: the loan-to-values that the household can't have, and why. The
+    # search scored them -inf and went on.
+    refused: Dict[float, str] = field(default_factory=dict)
+    # Whether a refinance was calculated at all.
+    compared_a_refinance: bool = False
 
 
 class ScipyOptimizer(Optimizer):
@@ -119,6 +124,7 @@ class ScipyOptimizer(Optimizer):
         bounds, x0, var_names = self._setup_variables()
 
         n_evals = [0]
+        refused, compared = {}, [False]
 
         def neg_objective(x):
             """Negative objective for scipy (we minimize, so negate)."""
@@ -128,11 +134,14 @@ class ScipyOptimizer(Optimizer):
             # overlay implementation, shared with GridOptimizer --
             # margin_available shrinks by exactly the cash-out booked (#664,
             # mortgage + HELOC share one charge) and the refinance
-            # re-amortizes over its own term (#655). An infeasible ltv (over
-            # the charge, or with no declared refinance amortization) scores
-            # -inf, same as any other simulation failure -- scipy naturally
-            # steers away from it rather than the whole search crashing.
+            # re-amortizes over its own term (#655). A loan the household can't
+            # have (over the charge, or with no declared refinance amortization)
+            # scores -inf, so the search moves away from it. Any other error
+            # stops the search (#838).
             ltv = params.get('ltv', 0)
+            borrows = cash_out_to_reach(
+                ltv, house_value=self.base_config.house_value,
+                mortgage=self.base_config.mortgage_balance) > 0
             try:
                 config = apply_ltv_overlay(
                     self.base_config, ltv,
@@ -154,8 +163,14 @@ class ScipyOptimizer(Optimizer):
                 # Issue #290: score with the cfg of the config this candidate
                 # simulated, never an empty dict.
                 score = objective.evaluate(results, objective_cfg(config))
-            except Exception:
+            except Exception as error:
+                reason = refinance_refusal(error) if borrows else None
+                if reason is None:
+                    raise
+                refused[float(ltv)] = reason
                 score = float('-inf')
+            else:
+                compared[0] = compared[0] or borrows
 
             return -score  # Negate for minimization
         
@@ -188,6 +203,8 @@ class ScipyOptimizer(Optimizer):
             optimal_params=params,
             convergence=convergence,
             n_evaluations=n_evals[0],
+            refused=refused,
+            compared_a_refinance=compared[0],
             risk_measures=RiskMeasures(),  # Deterministic
         )]
     

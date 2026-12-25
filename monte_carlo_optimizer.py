@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 import statistics
 
+from charge_limits import ReadvanceableWithoutPropertyError
 from optimizer import Optimizer, RankedScenario, RiskMeasures
 from simulation import SimulationConfig, YearResult
 from simulation_state import (
@@ -112,6 +113,7 @@ class MonteCarloOptimizer(Optimizer):
             for use_readvanceable in use_readvanceable_options:
                 for deduct_later in deduct_later_options:
                     name = f"{strategy.name}_sm{int(use_readvanceable)}_dl{int(deduct_later)}_mc"
+                    refusal = None
                     
                     try:
                         scores = []
@@ -162,7 +164,11 @@ class MonteCarloOptimizer(Optimizer):
                         # aggregate() falls back to mean (the historical
                         # expected-value ranking).
                         expected_score = objective.aggregate(scores)
-                    except Exception:
+                    except ReadvanceableWithoutPropertyError as error:
+                        # Issue #838: only a plan the household can't have ranks
+                        # last. Any other error stops the search. A refinance that
+                        # isn't allowed is refused before it gets here.
+                        refusal = str(error)
                         expected_score = float('-inf')
                         risk = RiskMeasures()
                     
@@ -171,6 +177,7 @@ class MonteCarloOptimizer(Optimizer):
                         score=expected_score,
                         objective_name=objective.name,
                         risk_measures=risk,
+                        infeasible_reason=refusal,
                     ))
         
         ranked.sort(key=lambda r: r.score, reverse=True)

@@ -11,6 +11,7 @@ DP#15).
 import contextlib
 import copy
 import csv
+import dataclasses
 import html
 import io
 import json
@@ -25,16 +26,19 @@ from types import SimpleNamespace
 import pytest
 
 import input_contract
+import optimizer
 import output_paths
 import simulate
+from charge_limits import ChargeLimitExceededError
 from countries.canada.rate_model import build_rate_path
+from monte_carlo_optimizer import MonteCarloOptimizer
 from objective import OBJECTIVES, objective_cfg
 from return_model import ReturnModel
 from scenario_discovery import discover_anchors
 from scenario_overlay import apply_ltv_overlay
 from scipy_optimizer import ScipyOptimizer
 from simulation_config import SimulationConfig
-from strategy import AllocationStrategy
+from strategy import AllocationStrategy, list_strategies
 from trajectory_invariants import InvariantBreachedError, Violation
 
 _EXAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -585,7 +589,7 @@ def test_a_refinance_that_changes_nothing_is_not_recommended(compare):
 # scipy differences two refused scores (inf - inf) on its way to giving up.
 @pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
 def test_a_refused_search_is_reported_as_refused_everywhere(compare):
-    """$350,000 drawn on the line leaves some searches on a refinance above the
+    """$350,000 drawn on the line leaves every search on a refinance above the
     80% charge. The current mortgage is a plan of its own, never their result."""
     run = compare("--optimize", html=True, mortgage=100_000, heloc_drawn=350_000,
                   **_LEVERED)
@@ -594,7 +598,7 @@ def test_a_refused_search_is_reported_as_refused_everywhere(compare):
     ranked = {r["label"]: r for r in run.json["results"]}
     in_csv = {r["label"]: r for r in run.csv}
     page = html.unescape(run.html)
-    assert f"The engine refused the refinance {len(refused)} of the searches" in run.printed
+    assert f"every one that the {len(refused)} searches tried" in run.printed
     for search in refused:
         assert "Refinance to" in search["label"]
         assert "charge limit" in search["reason"]
@@ -653,6 +657,133 @@ def test_search_lists_a_loan_over_the_charge_limit_as_refused(compare, monkeypat
     reason = " ".join(str(refusal).split())
     assert {r["reason"] for r in run.json["refused"]} == {reason}
     assert all(r["cash_out"] == 0 for r in run.json["results"])
+
+
+def _below_zero_after_a_refinance(monkeypatch, starts=1):
+    """The engine's own results, with an account below zero from the refinance number
+    ``starts`` that a search tries."""
+    real, refinances = optimizer.assert_run_invariants, []
+
+    def check(results, config, *plan):
+        if config.cash_out > 0:
+            refinances.append(config.cash_out)
+            if len(refinances) >= starts:
+                results = [results[0], dataclasses.replace(
+                    results[1], primary_tfsa=-5_000.0, spouse_tfsa=0.0, total_tfsa=-5_000.0),
+                    *results[2:]]
+        return real(results, config, *plan)
+
+    monkeypatch.setattr(optimizer, "assert_run_invariants", check)
+
+
+@pytest.mark.parametrize("starts", [1, 3], ids=["every refinance", "from the third one"])
+def test_search_stops_on_an_error_in_the_plans_it_tries(compare, monkeypatch, starts):
+    """Issue #838: the search scored any error as an impossible loan and moved away."""
+    _below_zero_after_a_refinance(monkeypatch, starts)
+    with pytest.raises(InvariantBreachedError) as stopped:
+        compare("--optimize", mortgage=100_000, until_age=58 + starts, heloc=True)
+    assert stopped.value.invariant_name == "no_negative_balances"
+
+
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+def test_search_shows_the_loans_it_skipped(compare):
+    """$150,000 drawn on the line. A refinance to 30% is allowed and one to 80% isn't."""
+    run = compare("--optimize", html=True, mortgage=100_000, heloc_drawn=150_000, **_LEVERED)
+    _shows([r for r in run.json["results"] if r["cash_out"] > 0], "an allowed refinance")
+    refused = run.json["refused"]
+    _shows(refused, "a refused refinance")
+    for search in refused:
+        assert search["label"].endswith(f"Refinance to {search['ltv']:.1%}")
+        assert search["ltv"] == pytest.approx(0.80)
+        assert "charge limit" in search["reason"]
+        for text in (run.printed, html.unescape(run.html)):
+            assert search["label"] in text and search["reason"] in text
+    assert f"In {len(refused)} of the searches, the engine refused a refinance" in run.printed
+    assert "NO REFINANCE COULD BE COMPARED" not in run.printed
+
+
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+def test_a_search_with_two_refusals_counts_once(compare, monkeypatch):
+    """The search skips 80%, then the loan it ends on is refused in its turn."""
+    _fail_every_refinance(monkeypatch, _breach("total_secured_debt_within_charge_limit"))
+    run = compare("--optimize", heloc=True, mortgage=100_000, heloc_drawn=150_000, until_age=59)
+    searches = [r["label"].rpartition(" | ")[0] for r in run.json["results"]]
+    refused = run.json["refused"]
+    _shows(refused, "a refused refinance")
+    assert sorted(r["label"].rpartition(" | ")[0] for r in refused) == sorted(searches)
+    assert all(r["ltv"] < 0.80 for r in refused)
+    assert f"In {len(searches)} of the searches, the engine refused" in run.printed
+
+
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+def test_search_gives_no_advice_when_every_loan_is_refused(compare):
+    run = compare("--optimize", html=True, mortgage=100_000, heloc_drawn=350_000, **_LEVERED)
+    assert all(r["cash_out"] == 0 for r in run.json["results"])
+    assert "NO REFINANCE COULD BE COMPARED" in run.printed
+    assert "OPTIMIZER SAYS" not in run.printed and "BEST PLAN FOUND" not in run.printed
+
+
+def _random_paths(ltv, heloc_drawn=0):
+    """The Monte Carlo search on a household that refinances to ``ltv``."""
+    household = SimulationConfig.from_dict(input_contract.to_internal_config(
+        _doc(mortgage=100_000, until_age=56,
+             heloc=True, heloc_drawn=heloc_drawn)))
+    return MonteCarloOptimizer(apply_ltv_overlay(household, ltv), n_simulations=2).optimize(
+        strategies=[list_strategies()["balanced"]], deduct_later_options=[False])
+
+
+def test_random_paths_stop_on_an_error(monkeypatch):
+    """Issue #838: a plan that was never calculated had a 0% chance of loss."""
+    _below_zero_after_a_refinance(monkeypatch)
+    with pytest.raises(InvariantBreachedError) as stopped:
+        _random_paths(0.5)
+    assert stopped.value.invariant_name == "no_negative_balances"
+
+
+def test_random_paths_never_start_for_a_loan_the_household_cannot_have():
+    """The line already has $150,000 drawn, so a mortgage at 80% is over the limit."""
+    assert not any(plan.is_infeasible for plan in _random_paths(0.5, heloc_drawn=50_000))
+    with pytest.raises(ChargeLimitExceededError):
+        _random_paths(0.8, heloc_drawn=150_000)
+
+
+def _over_the_charge(monkeypatch, *, borrows):
+    """The check of the charge limit fails on each plan that borrows, or on each one that
+    doesn't."""
+    breach = _breach("total_secured_debt_within_charge_limit")
+
+    def check(results, config, *plan):
+        if (config.cash_out > 0) is borrows:
+            raise breach
+
+    monkeypatch.setattr(optimizer, "assert_run_invariants", check)
+    return breach
+
+
+def test_random_paths_stop_when_a_debt_grows_over_the_charge(monkeypatch):
+    breach = _over_the_charge(monkeypatch, borrows=True)
+    with pytest.raises(InvariantBreachedError) as stopped:
+        _random_paths(0.5)
+    assert stopped.value is breach
+
+
+def test_search_stops_when_a_plan_that_borrows_nothing_is_over_the_charge(monkeypatch):
+    """The search starts at 30%, below the mortgage. Nothing was asked for there, so
+    nothing was refused."""
+    breach = _over_the_charge(monkeypatch, borrows=False)
+    household = SimulationConfig.from_dict(input_contract.to_internal_config(
+        _doc(mortgage=300_000, until_age=56, heloc=True)))
+    with pytest.raises(InvariantBreachedError) as stopped:
+        ScipyOptimizer(household, optimize_vars=["ltv"]).optimize(
+            strategies=[list_strategies()["balanced"]])
+    assert stopped.value is breach
+
+
+def test_random_paths_say_that_a_household_without_a_property_cannot_readvance():
+    plans = MonteCarloOptimizer(SimulationConfig(projection_years=2), n_simulations=2).optimize(
+        strategies=[list_strategies()["balanced"]], deduct_later_options=[False])
+    refused, = (plan for plan in plans if plan.is_infeasible)
+    assert "_sm1_" in refused.scenario_name and "no declared property" in refused.infeasible_reason
 
 
 def _fail_every_refinance(monkeypatch, error):
