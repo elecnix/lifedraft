@@ -112,6 +112,10 @@ class ScenarioOverlay:
     # is a ranked take/leave candidate the optimizer scores head-to-head (#936
     # capability #4).
     deposit_product: Optional[Dict] = None
+    # Issue #848: what this scenario does with the RESP: "keep", "eap" or
+    # "collapse". Only names the choice, for the reports: ``resp_cash_out`` is
+    # what the engine acts on. None means "not stated".
+    resp_action: Optional[str] = None
 
     def __init__(self, label: str, cash_out: float = 0.0, resp_cash_out: float = 0.0,
                  primary_income: Optional[float] = None, spouse_income: Optional[float] = None,
@@ -127,7 +131,8 @@ class ScenarioOverlay:
                  draw_fraction: float = 0.0,
                  cpp_share: Optional[float] = None,
                  pension_split_pct: Optional[float] = None,
-                 deposit_product: Optional[Dict] = None):
+                 deposit_product: Optional[Dict] = None,
+                 resp_action: Optional[str] = None):
         """Create a ScenarioOverlay."""
         self.label = label
         self.cash_out = cash_out
@@ -148,6 +153,7 @@ class ScenarioOverlay:
         self.cpp_share = cpp_share
         self.pension_split_pct = pension_split_pct
         self.deposit_product = deposit_product
+        self.resp_action = resp_action
 
 
 
@@ -219,6 +225,10 @@ class ScenarioOverlay:
         if self.deposit_product is not None:
             result['deposit_product'] = self.deposit_product
 
+        # Issue #848: the RESP choice (None = not stated)
+        if self.resp_action is not None:
+            result['resp_action'] = self.resp_action
+
         return result
 
     @classmethod
@@ -255,6 +265,7 @@ class ScenarioOverlay:
             cpp_share=data.get('cpp_share'),
             pension_split_pct=data.get('pension_split_pct'),
             deposit_product=data.get('deposit_product'),
+            resp_action=data.get('resp_action'),
         )
 
     def to_json(self, path: str = None, indent: int = 2) -> str:
