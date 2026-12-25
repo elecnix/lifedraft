@@ -1,398 +1,101 @@
-#!/usr/bin/env python3
-"""Tests for CPP estimator (cpp_estimator.py) — issue #365.
+"""Unit tests for the CPP and QPP estimate (cpp_estimator.py, issues #365 and #621).
 
-Verifies:
-- Max earner: full career at YMPE → near-max benefit
-- Partial year: shorter career → smaller benefit
-- Low earner: always at half-YMPE → lower benefit
-- CPP2 boundary: 2018-earnings vs 2019+ earnings → enhanced benefit
-- Dropout: mixed-income years → drop-out preserves high years
-- Age ordering: 60 < 65 < 70
-- Edge cases: empty/None earnings, invalid start_age
-- Diagnostic fields: contributory period, dropout years
-
-All data uses round numbers per DP#15. No real earnings figures.
+tests/test_issue_621_career_from_birth_date.py runs the same rules from a whole household
+document. The amounts are worked out by hand; round numbers only (DP#15).
 """
+import pytest
 
-import sys
-import os
+from countries.canada.cpp_estimator import (
+    EarningsEntry, compute_benefit_estimate, years_without_declared_earnings,
+)
+from countries.canada.retirement import MemberRetirementData
+from countries.canada.retirement_transition import cpp_from_estimate
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
+BORN = '1960-12-15'     # 564 months, January 1979 to December 2025
+AVERAGE_CEILING = 69_180 / 12
 
 
-# ── Max earner ───────────────────────────────────────────────────────────────
+def entries(first, last, amount):
+    return [EarningsEntry(year, amount) for year in range(first, last + 1)]
 
-def test_max_earner_full_career():
-    """Full career at YMPE every year → near-maximum CPP at 65."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
 
-    earnings = [
-        EarningsEntry(year=1990 + i, employment_income=200_000)
-        for i in range(35)
-    ]
-    result = compute_benefit_estimate(earnings, start_age=65)
+def estimate(earnings, plan='cpp', birth_date=BORN, price_year=2026):
+    return compute_benefit_estimate(earnings, birth_date, plan, price_year)
 
-    assert result.age_65_monthly > 0
-    assert result.age_65_monthly > 1000  # meaningful benefit
-    # Should be close to max (ratio near 1.0 after dropout, which
-    # only drops the earlier lowest-YMPE years)
-    assert result.contributory_period_years > 0
-    assert result.dropout_years > 0
 
+def test_half_the_ceiling_every_year_gives_half_the_base_pension():
+    from countries.canada.cpp_estimator import _ympe_for_year
+    half = [EarningsEntry(y, _ympe_for_year(y) / 2) for y in range(1979, 2026)]
+    assert estimate(half).base == pytest.approx(1_441.25 / 2, abs=0.005)
 
-# ── Partial career ───────────────────────────────────────────────────────────
 
-def test_partial_career_below_max():
-    """Shorter career yields smaller benefit than full career."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
+@pytest.mark.parametrize('plan, years_dropped', [('cpp', 8), ('qpp', 7)])
+def test_the_lowest_months_are_left_out(plan, years_dropped):
+    """Seven empty years disappear in both plans: 85 months in Quebec, 96 in the CPP."""
+    career = entries(1979 + 7, 2025, 1e6)
+    assert estimate(career, plan).base == 1_441.25
+    # An eighth empty year fits in the CPP's 96 months, and leaves 11 of 479 in Quebec.
+    career = entries(1979 + 8, 2025, 1e6)
+    expected = 1_441.25 if years_dropped == 8 else 1_441.25 * 468 / 479
+    assert estimate(career, plan).base == pytest.approx(expected, abs=0.005)
 
-    income = 200_000  # always at YMPE cap
 
-    full = [EarningsEntry(year=1990 + i, employment_income=income) for i in range(35)]
-    short = [EarningsEntry(year=2010 + i, employment_income=income) for i in range(15)]
+def test_nothing_is_left_out_of_the_additional_plans():
+    """Only 2024 is worked: 12 months at the first ceiling and 4,700 of 68,500 above it."""
+    only_2024 = estimate(entries(2024, 2024, 1e6))
+    assert only_2024.first_additional == round(0.0833 * AVERAGE_CEILING * 12 / 480, 2)
+    assert only_2024.second_additional == round(
+        0.3333 * AVERAGE_CEILING * 12 / 480 * 4_700 / 68_500, 2)
 
-    r_full = compute_benefit_estimate(full, start_age=65)
-    r_short = compute_benefit_estimate(short, start_age=65)
 
-    assert r_short.age_65_monthly < r_full.age_65_monthly
+def test_the_additional_plans_count_480_months_at_most():
+    """Born in 2001, at the ceiling from 2020 to 2066: more than 40 years at the full rate."""
+    career = estimate(entries(2020, 2066, 1e6), birth_date='2001-12-15')
+    assert career.first_additional == round(0.0833 * AVERAGE_CEILING, 2)
 
 
-# ── Low earner ───────────────────────────────────────────────────────────────
+def test_the_first_additional_plan_begins_in_2019_and_the_second_in_2024():
+    assert estimate(entries(1979, 2018, 1e6)).first_additional == 0
+    until_2023 = estimate(entries(1979, 2023, 1e6))
+    assert until_2023.first_additional > 0
+    assert until_2023.second_additional == 0
 
-def test_low_earner_half_ympe():
-    """Half-YMPE career yields lower benefit than full-YMPE career."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
 
-    full = [EarningsEntry(year=2000 + i, employment_income=100_000) for i in range(25)]
-    half = [EarningsEntry(year=2000 + i, employment_income=35_000) for i in range(25)]
+@pytest.mark.parametrize('earnings', [[], entries(1979, 2025, None), entries(1979, 2025, 0)])
+def test_no_earnings_give_no_pension(earnings):
+    assert estimate(earnings).monthly_at_65 == 0
 
-    r_full = compute_benefit_estimate(full, start_age=65)
-    r_half = compute_benefit_estimate(half, start_age=65)
 
-    assert r_half.age_65_monthly > 0
-    assert r_half.age_65_monthly < r_full.age_65_monthly
+@pytest.mark.parametrize('year, exemption', [
+    (1966, 600), (1974, 700), (1975, 700), (1985, 2_300), (1997, 3_500), (2009, 3_500)])
+@pytest.mark.parametrize('plan', ['cpp', 'qpp'])
+def test_a_year_that_does_not_exceed_the_basic_exemption_counts_as_zero(plan, year, exemption):
+    """The amounts are the CRA's "Basic exemption amount" column."""
+    def pension(amount):
+        return estimate(entries(year, year, amount), plan, birth_date='1945-12-15')
 
+    assert pension(exemption).monthly_at_65 == 0
+    above = pension(exemption + 100)
+    assert above.base > 0       # and it counts from the first dollar
+    kept = {'cpp': 540 - 92, 'qpp': 540 - 81}[plan]
+    from countries.canada.cpp_estimator import _ympe_for_year
+    assert above.base == pytest.approx(
+        1_441.25 * 12 * (exemption + 100) / _ympe_for_year(year) / kept, abs=0.005)
 
-# ── Age ordering ─────────────────────────────────────────────────────────────
 
-def test_age_ordering_60_65_70():
-    """Benefit at 60 < 65 < 70."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
+def test_years_without_declared_earnings():
+    declared = entries(1985, 1990, 50_000) + entries(1992, 1992, None) + entries(1995, 2030, 1)
+    assert years_without_declared_earnings(declared, BORN, before_year=2026) == [
+        [1979, 1984], [1991, 1991], [1993, 1994]]
+    assert years_without_declared_earnings([], '1940-01-15', before_year=1968) == [[1966, 1967]]
 
-    earnings = [EarningsEntry(year=1995 + i, employment_income=100_000) for i in range(30)]
-    result = compute_benefit_estimate(earnings, start_age=65)
 
-    assert result.age_60_monthly > 0
-    assert result.age_60_monthly < result.age_65_monthly
-    assert result.age_65_monthly < result.age_70_monthly
-
-
-def test_age_factor_ratios():
-    """Age 60 = ~64% of 65; age 70 = ~142% of 65."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
-
-    earnings = [EarningsEntry(year=2000 + i, employment_income=100_000) for i in range(30)]
-    result = compute_benefit_estimate(earnings, start_age=65)
-
-    # 60 = 1 - 60*0.006 = 1 - 0.36 = 0.64
-    # 70 = 1 + 60*0.007 = 1 + 0.42 = 1.42
-    ratio_60 = result.age_60_monthly / result.age_65_monthly if result.age_65_monthly else 0
-    ratio_70 = result.age_70_monthly / result.age_65_monthly if result.age_65_monthly else 0
-
-    assert 0.60 < ratio_60 < 0.70  # ~0.64
-    assert 1.35 < ratio_70 < 1.50  # ~1.42
-
-
-# ── Dropout ──────────────────────────────────────────────────────────────────
-
-def test_dropout_mixed_income():
-    """Mixed low/high years — dropout preserves high years."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
-
-    earnings = []
-    for i in range(25):
-        income = 10_000 if i < 10 else 100_000
-        earnings.append(EarningsEntry(year=1995 + i, employment_income=income))
-
-    result = compute_benefit_estimate(earnings, start_age=65)
-    assert result.age_65_monthly > 0
-    assert result.dropout_years > 0
-
-
-def test_dropout_reduces_contributory_years():
-    """Dropout removes exactly the computed number of years."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
-
-    earnings = [EarningsEntry(year=2000 + i, employment_income=100_000) for i in range(30)]
-    result = compute_benefit_estimate(earnings, start_age=65)
-
-    # Span padded to 40-year minimum → 17% of 40 = 6.8 → 6 dropped
-    assert result.dropout_years >= 1
-    assert result.dropout_years <= 8
-    assert result.contributory_period_years == 40  # min contributory span
-
-
-# ── CPP2 boundary ────────────────────────────────────────────────────────────
-
-def test_cpp2_accrual_post_2023():
-    """CPP2 benefit for post-2023 earnings above YMPE."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
-
-    # 10 years of post-2023 earnings well above YMPE (into CPP2 band)
-    earnings = [
-        EarningsEntry(year=2024 + i, employment_income=150_000)
-        for i in range(10)
-    ]
-    result = compute_benefit_estimate(earnings, start_age=65)
-
-    assert result.cpp2_age_65_monthly > 0
-    assert result.age_65_monthly > 0
-
-
-def test_no_cpp2_for_pre_2024_earnings():
-    """Earnings before 2024 produce no CPP2 benefit."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
-
-    earnings = [
-        EarningsEntry(year=2010 + i, employment_income=150_000)
-        for i in range(10)
-    ]
-    result = compute_benefit_estimate(earnings, start_age=65)
-
-    assert result.cpp2_age_65_monthly == 0
-
-
-def test_cpp2_age_ordering():
-    """CPP2 benefit follows same age ordering: 60 < 65 < 70."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
-
-    earnings = [
-        EarningsEntry(year=2024 + i, employment_income=150_000)
-        for i in range(10)
-    ]
-    result = compute_benefit_estimate(earnings, start_age=65)
-
-    assert result.cpp2_age_60_monthly <= result.cpp2_age_65_monthly + 0.01
-    assert result.cpp2_age_65_monthly <= result.cpp2_age_70_monthly + 0.01
-
-
-# ── Edge cases ────────────────────────────────────────────────────────────────
-
-def test_empty_earnings_returns_zero():
-    """Empty earnings list → zero benefit."""
-    from countries.canada.cpp_estimator import compute_benefit_estimate
-
-    result = compute_benefit_estimate([], start_age=65)
-    assert result.age_60_monthly == 0
-    assert result.age_65_monthly == 0
-    assert result.age_70_monthly == 0
-
-
-def test_none_incomes_returns_zero():
-    """All None incomes → zero benefit."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
-
-    earnings = [EarningsEntry(year=y, employment_income=None) for y in range(2015, 2026)]
-    result = compute_benefit_estimate(earnings, start_age=65)
-    assert result.age_65_monthly == 0
-
-
-def test_zero_incomes_returns_zero():
-    """All zero incomes → zero benefit."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
-
-    earnings = [EarningsEntry(year=y, employment_income=0) for y in range(2015, 2026)]
-    result = compute_benefit_estimate(earnings, start_age=65)
-    assert result.age_65_monthly == 0
-
-
-def test_invalid_start_age_returns_zero():
-    """Start age < 60 → zeroed result."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
-
-    earnings = [EarningsEntry(year=2000 + i, employment_income=100_000) for i in range(30)]
-    result = compute_benefit_estimate(earnings, start_age=55)
-    assert result.age_60_monthly == 0
-    assert result.age_65_monthly == 0
-
-
-def test_single_year_produces_small_benefit():
-    """Single-year career produces proportional benefit."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
-
-    result = compute_benefit_estimate(
-        [EarningsEntry(year=2023, employment_income=100_000)], start_age=65
-    )
-    assert result.age_65_monthly > 0
-    # One year can't reach the max ~$1,508/month
-    assert result.age_65_monthly < 200
-
-
-# ── Integration: MemberRetirementData wiring ──────────────────────────────────
-
-def test_member_auto_estimate_from_earnings_history():
-    """MemberRetirementData.from_dict auto-computes CPP from earnings_history
-    when cpp_monthly_estimated is 0."""
-    from countries.canada.retirement import MemberRetirementData
-
-    data = {
-        "role": "primary",
-        "birth_year": 1960,
-        "cpp_start_age": 65,
-        "cpp_monthly_estimated": 0,
-        "earnings_history": [
-            {"year": 1990 + i, "employment_income": 100_000}
-            for i in range(35)
-        ],
-    }
-    member = MemberRetirementData.from_dict(data)
-    assert member.cpp_monthly_estimated > 0
-
-
-def test_member_respects_manual_cpp_when_present():
-    """When cpp_monthly_estimated is already set, it's used as-is."""
-    from countries.canada.retirement import MemberRetirementData
-
-    data = {
-        "role": "primary",
-        "birth_year": 1960,
-        "cpp_start_age": 65,
-        "cpp_monthly_estimated": 800,
-        "earnings_history": [
-            {"year": 1990 + i, "employment_income": 100_000}
-            for i in range(35)
-        ],
-    }
-    member = MemberRetirementData.from_dict(data)
-    assert member.cpp_monthly_estimated == 800  # unchanged
-
-
-def test_member_no_earnings_history_uses_zero():
-    """Without earnings_history, cpp_monthly_estimated is from dict."""
-    from countries.canada.retirement import MemberRetirementData
-
-    data = {
-        "role": "primary",
-        "birth_year": 1960,
-        "cpp_start_age": 65,
-        "cpp_monthly_estimated": 500,
-    }
-    member = MemberRetirementData.from_dict(data)
-    assert member.cpp_monthly_estimated == 500
-
-
-def test_member_auto_estimate_stores_age_65_not_start_age():
-    """issue #388: from_dict stores age-65 monthly even when cpp_start_age is 60.
-
-    Age adjustment must happen once in cpp_from_estimate; pre-selecting
-    age_60_monthly here caused a double early-claim penalty.
-    """
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
-    from countries.canada.retirement import MemberRetirementData
-    from countries.canada.retirement_transition import cpp_from_estimate
-
-    history = [
-        {"year": 1990 + i, "employment_income": 100_000}
-        for i in range(35)
-    ]
-    data = {
-        "role": "primary",
-        "birth_year": 1960,
-        "cpp_start_age": 60,
-        "cpp_monthly_estimated": 0,
-        "earnings_history": history,
-    }
-    member = MemberRetirementData.from_dict(data)
-
-    entries = [
-        EarningsEntry(year=e["year"], employment_income=e["employment_income"])
-        for e in history
-    ]
-    estimate = compute_benefit_estimate(entries, start_age=60)
-    expected_monthly = estimate.age_65_monthly + estimate.cpp2_age_65_monthly
-
-    assert member.cpp_monthly_estimated == expected_monthly
-    # Must NOT be the already-penalized age-60 figure.
-    assert member.cpp_monthly_estimated != estimate.age_60_monthly
-    assert member.cpp_monthly_estimated > estimate.age_60_monthly
-
-    annual = cpp_from_estimate(
-        member.cpp_monthly_estimated, start_age=60, claim_age=60,
-    )
-    # Single early-claim factor (60 months × 0.6% = 36% reduction → 0.64).
-    expected_annual = expected_monthly * 12 * 0.64
-    assert abs(annual - expected_annual) < 0.01
-    # Double-adjusted path would be ~0.64² of the age-65 annual.
-    double_adjusted = estimate.age_60_monthly * 12 * 0.64
-    assert abs(annual - double_adjusted) > 1000
-
-
-def test_member_auto_estimate_includes_cpp2_tier():
-    """issue #388: CPP2 age-65 monthly is included in cpp_monthly_estimated."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
-    from countries.canada.retirement import MemberRetirementData
-
-    # High earnings above YMPE so CPP2 is non-zero (post-2023 years).
-    history = [
-        {"year": 2023, "employment_income": 100_000},
-        {"year": 2024, "employment_income": 100_000},
-        {"year": 2025, "employment_income": 100_000},
-    ]
-    data = {
-        "role": "primary",
-        "birth_year": 1965,
-        "cpp_start_age": 65,
-        "cpp_monthly_estimated": 0,
-        "earnings_history": history,
-    }
-    member = MemberRetirementData.from_dict(data)
-    entries = [
-        EarningsEntry(year=e["year"], employment_income=e["employment_income"])
-        for e in history
-    ]
-    estimate = compute_benefit_estimate(entries, start_age=65)
-    assert estimate.cpp2_age_65_monthly > 0
-    assert member.cpp_monthly_estimated == (
-        estimate.age_65_monthly + estimate.cpp2_age_65_monthly
-    )
-    assert member.cpp_monthly_estimated > estimate.age_65_monthly
-
-
-def test_member_auto_estimate_age_70_stores_age_65():
-    """issue #388: late claim also stores age-65; bonus applied in cpp_from_estimate."""
-    from countries.canada.cpp_estimator import EarningsEntry, compute_benefit_estimate
-    from countries.canada.retirement import MemberRetirementData
-    from countries.canada.retirement_transition import cpp_from_estimate
-
-    history = [
-        {"year": 1990 + i, "employment_income": 100_000}
-        for i in range(35)
-    ]
-    data = {
-        "role": "primary",
-        "birth_year": 1955,
-        "cpp_start_age": 70,
-        "cpp_monthly_estimated": 0,
-        "earnings_history": history,
-    }
-    member = MemberRetirementData.from_dict(data)
-    entries = [
-        EarningsEntry(year=e["year"], employment_income=e["employment_income"])
-        for e in history
-    ]
-    estimate = compute_benefit_estimate(entries, start_age=70)
-    expected_monthly = estimate.age_65_monthly + estimate.cpp2_age_65_monthly
-    assert member.cpp_monthly_estimated == expected_monthly
-    assert member.cpp_monthly_estimated != estimate.age_70_monthly
-
-    annual = cpp_from_estimate(
-        member.cpp_monthly_estimated, start_age=70, claim_age=70,
-    )
-    # 60 months late × 0.7% = 42% increase → 1.42.
-    expected_annual = expected_monthly * 12 * 1.42
-    assert abs(annual - expected_annual) < 0.01
-
-
-if __name__ == "__main__":
-    import pytest
-    pytest.main([__file__, "-v"])
+@pytest.mark.parametrize('start_age, factor', [(60, 0.64), (65, 1), (70, 1.42)])
+def test_the_start_age_adjusts_the_estimate_once(start_age, factor):
+    """Issue #388: the estimate is at 65, and only cpp_from_estimate adjusts it."""
+    at_65 = estimate(entries(1979, 2025, 50_000)).monthly_at_65
+    member = MemberRetirementData.from_dict(
+        {'birth_year': 1960, 'cpp_start_age': start_age, 'cpp_monthly_estimated': at_65})
+    assert cpp_from_estimate(
+        member.cpp_monthly_estimated, start_age, claim_age=start_age
+    ) == pytest.approx(at_65 * 12 * factor)

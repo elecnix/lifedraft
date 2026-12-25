@@ -1865,3 +1865,35 @@ register(Approximation(
     issue='#602',
     applies=_couple_with_a_locked_in_account,
 ))
+
+
+# ── Issue #621: years of a career the document says nothing about ───────────
+
+def _undeclared_career_years(ctx: FidelityContext) -> List[str]:
+    """One line per adult whose pension estimate counts undeclared years as zero."""
+    family = ctx.cfg.get('family')
+    if family is None:
+        return []
+    return [
+        f"{m['role']}: " + ', '.join(
+            str(first) if first == last else f"{first} to {last}"
+            for first, last in m['cpp_years_without_declared_earnings'])
+        for m in family['members'] if 'cpp_years_without_declared_earnings' in m
+    ]
+
+
+register(Approximation(
+    id='pension_years_without_declared_earnings',
+    summary=("The CPP or QPP pension is estimated from earnings, and no earnings are declared "
+             "for some past years. They count as zero, so the pension is too low if the "
+             "person worked in those years"),
+    biased_figure='CPP and QPP pension, and every balance that follows from it',
+    direction=Direction.UNDERSTATES,
+    detail=("cpp_estimator.years_without_declared_earnings() lists the past years since the "
+            "18th birthday that neither people[].earnings_history nor a job covers. Declare "
+            "them in earnings_history, with null for a year without earnings, or enter the "
+            "amount from a Service Canada or Retraite Québec statement in entitlements.cpp."),
+    issue='#621',
+    applies=lambda ctx: bool(_undeclared_career_years(ctx)),
+    findings=_undeclared_career_years,
+))

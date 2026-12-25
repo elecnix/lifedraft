@@ -2,11 +2,9 @@
 """Issue #390: always-on CPP/QPP estimate from incomes + salary_growth.
 
 When no Service Canada / Retraite Québec Statement is present, the contract
-path derives an age-65 monthly estimate from earnings_history and/or
-employment incomes, extending future years with assumptions.salary_growth
-instead of zero-padding after the last history year. A Statement always
-wins. Quebec residency selects QPP max-benefit tables (YMPE/CPP2 remain
-CPP-table-centric — documented).
+path derives an age-65 monthly estimate from earnings_history and the declared
+jobs. A Statement always wins. Quebec residency selects the QPP. Issue #621
+changed which years count and how the amount is worked out.
 
 All test data is synthetic (DP#15).
 """
@@ -21,7 +19,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import input_contract as ic
 from countries.canada.cpp_estimator import (
-    EarningsEntry,
     build_earnings_for_estimate,
     compute_benefit_estimate,
 )
@@ -120,46 +117,6 @@ class BuildEarningsSeries(unittest.TestCase):
         by_year = {e.year: e.employment_income for e in entries}
         self.assertEqual(by_year[2015], 50_000)
         self.assertEqual(max(by_year), 2015)
-
-
-class EstimatorBackwardPad(unittest.TestCase):
-    """Issue #390: short careers pad BEFORE first year, not after last."""
-
-    def test_no_zero_pad_after_last_year(self):
-        # 30 years ending 2020 — old behavior padded 2021-2029 with zeros.
-        entries = [
-            EarningsEntry(year=y, employment_income=100_000)
-            for y in range(1991, 2021)
-        ]
-        est = compute_benefit_estimate(entries, start_age=65)
-        self.assertEqual(est.contributory_period_years, 40)
-        # With backward pad, average should be higher than forward-zero-pad
-        # because the 10 missing years sit before 1991 (still zeros, but the
-        # last data year is retained as the span end). Spot-check non-zero.
-        self.assertGreater(est.age_65_monthly, 0)
-
-    def test_extended_series_beats_truncated_zero_pad(self):
-        history = [
-            EarningsEntry(year=y, employment_income=100_000)
-            for y in range(2000, 2021)
-        ]
-        truncated = compute_benefit_estimate(history, start_age=65)
-        extended = build_earnings_for_estimate(
-            earnings_history=[
-                {"year": e.year, "employment_income": e.employment_income}
-                for e in history
-            ],
-            incomes=[{
-                "kind": "employment", "amount": 100_000,
-                "from": "2000-01-01", "to": None,
-            }],
-            salary_growth=0.0,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-        )
-        full = compute_benefit_estimate(extended, start_age=65)
-        self.assertGreater(full.age_65_monthly, truncated.age_65_monthly)
 
 
 class AlwaysOnFromIncomes(unittest.TestCase):
@@ -323,16 +280,6 @@ class StatementStillWins(unittest.TestCase):
 class QuebecPlanSelection(unittest.TestCase):
     """QC residency uses QPP max-benefit table; YMPE stays CPP-centric."""
 
-    def test_qpp_plan_changes_max_benefit_path(self):
-        entries = [
-            EarningsEntry(year=y, employment_income=80_000)
-            for y in range(2000, 2045)
-        ]
-        cpp = compute_benefit_estimate(entries, start_age=65, plan="cpp")
-        qpp = compute_benefit_estimate(entries, start_age=65, plan="qpp")
-        # 2026 CPP max benefit (18092) != QPP (17334) — estimates diverge.
-        self.assertNotEqual(cpp.age_65_monthly, qpp.age_65_monthly)
-
     def test_contract_path_selects_qpp_for_quebec_residency(self):
         doc = _two_generation_subset(_load_example())
         p1 = next(p for p in doc["people"] if p["id"] == "p1")
@@ -343,7 +290,7 @@ class QuebecPlanSelection(unittest.TestCase):
 
         p1["residency"] = {"province": "ontario", "since": "1980-03-14"}
         primary_on, _ = _primary(doc)
-        # Same earnings path; different max-benefit table => different estimate.
+        # Same earnings; Quebec leaves out 15% of the months, the CPP 17%.
         self.assertNotEqual(
             primary_qc["cpp_monthly_estimated"],
             primary_on["cpp_monthly_estimated"],
@@ -389,9 +336,9 @@ class ConcurrentPensionableIncomes(unittest.TestCase):
         one = build_earnings_for_estimate(
             incomes=self._two_incomes()[:1], salary_growth=0.0,
             as_of_year=2026, birth_year=1980, end_age=65)
-        est_both = compute_benefit_estimate(both, start_age=65)
-        est_one = compute_benefit_estimate(one, start_age=65)
-        self.assertGreater(est_both.age_65_monthly, est_one.age_65_monthly)
+        est_both = compute_benefit_estimate(both, "1980-12-15", "cpp", 2026)
+        est_one = compute_benefit_estimate(one, "1980-12-15", "cpp", 2026)
+        self.assertGreater(est_both.monthly_at_65, est_one.monthly_at_65)
 
     def test_declared_history_still_wins_over_an_income_derived_year(self):
         """History precedence is unchanged: a declared figure is never inflated
@@ -457,19 +404,6 @@ class MissingResidencyRefuses(unittest.TestCase):
         with self.assertRaises(ContractAdaptationError) as ctx:
             _map_member(doc, "p1", "primary", {})
         self.assertIn("residency.province", str(ctx.exception))
-
-
-class QppMaxBenefitFallback(unittest.TestCase):
-    def test_qpp_year_before_table_falls_through_to_the_cpp_maximum(self):
-        from countries.canada.cpp_estimator import _max_benefit_for_year
-        # Exact table year.
-        self.assertEqual(_max_benefit_for_year(2026, plan="qpp"), 17334)
-        # Before QPP table → fall through to CPP historical (not 2023 QPP).
-        before = _max_benefit_for_year(2020, plan="qpp")
-        cpp_2020ish = _max_benefit_for_year(2020, plan="cpp")
-        self.assertEqual(before, cpp_2020ish)
-        # Future year after table → latest QPP row.
-        self.assertEqual(_max_benefit_for_year(2035, plan="qpp"), 17334)
 
 
 class HistoryPlusGrowth(unittest.TestCase):

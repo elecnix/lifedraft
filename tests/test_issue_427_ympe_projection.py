@@ -53,20 +53,18 @@ class TestPensionsAndContributionsShareOneProjection:
     """
 
     def test_a_70000_earner_is_estimated_on_the_published_2027_ceiling(self):
-        """Hand-computed from the published ceilings and the 2026 maximum.
+        """Hand-computed from the published ceilings, for someone born in December 1980.
 
-        Four years of 70,000 in a 40-year span with 6 years dropped, so 34
-        retained. 2024 is above its ceiling of 68,500 and counts in full. The
+        Four years of 70,000. 2024 is above its ceiling of 68,500 and counts in full. The
         CRA ceilings for 2025 to 2027 are 71,300, 74,600 and 76,700:
         https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/payroll-deductions-contributions/canada-pension-plan-cpp/cpp-contribution-rates-maximums-exemptions.html
+        The CPP keeps 468 of the 564 months, and a full base pension is 1,441.25.
         """
         ratios = 1 + 70000 / 71300 + 70000 / 74600 + 70000 / 76700
-        expected = ratios / 34 * 18092 / 12
         entries = [est.EarningsEntry(year=y, employment_income=70000)
                    for y in range(2024, 2028)]
-        estimate = est.compute_benefit_estimate(entries, start_age=65)
-        assert estimate.age_65_monthly == pytest.approx(expected, abs=0.005)
-        assert estimate.age_65_monthly == 169.96
+        estimate = est.compute_benefit_estimate(entries, "1980-12-15", "cpp", 2026)
+        assert estimate.base == round(1441.25 * ratios * 12 / 468, 2) == 141.64
 
     def test_both_sides_use_the_same_ceilings_to_2060(self):
         provider = default_tax_provider()
@@ -84,16 +82,12 @@ class TestPensionsAndContributionsShareOneProjection:
             est._ympe_for_year(1965)
 
     def test_earnings_before_the_plan_began_change_nothing(self):
-        """The CPP began in 1966. Earlier years are not contributory years.
-
-        The career has five years without earnings, which the dropout removes.
-        Six extra years before 1966 must not lengthen the career or use up
-        that dropout.
-        """
+        """The CPP began in 1966. Earlier years are not contributory years."""
         career = [est.EarningsEntry(year=y, employment_income=0 if y < 1971 else 5000)
                   for y in range(1966, 2010)]
         before = [est.EarningsEntry(year=y, employment_income=5000)
                   for y in range(1960, 1966)]
-        assert est.compute_benefit_estimate(before + career) == (
-            est.compute_benefit_estimate(career))
-        assert est.compute_benefit_estimate(before) == est.CPPBenefitEstimate()
+        person = ("1940-12-15", "cpp", 2026)
+        assert est.compute_benefit_estimate(before + career, *person) == (
+            est.compute_benefit_estimate(career, *person))
+        assert est.compute_benefit_estimate(before, *person).monthly_at_65 == 0

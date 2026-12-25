@@ -907,6 +907,7 @@ def _map_member(doc: Dict, person_id: str, role: str,
                 PENSIONABLE_KINDS,
                 build_earnings_for_estimate,
                 compute_benefit_estimate,
+                years_without_declared_earnings,
             )
             # assumptions.salary_growth is schema-required (DP#32: no .get-or).
             salary_growth = float(doc["assumptions"]["salary_growth"])
@@ -940,19 +941,19 @@ def _map_member(doc: Dict, person_id: str, role: str,
                     raise ContractAdaptationError(
                         f"person {person_id!r} needs a CPP/QPP estimate but "
                         f"has no residency.province (DP#32). Quebec residency "
-                        f"selects QPP max-benefit tables; refusing rather than "
-                        f"guessing a plan."
+                        f"selects the QPP; refusing rather than guessing a plan."
                     )
                 plan = "qpp" if residency["province"] == "quebec" else "cpp"
-                # Always request the age-65 estimate (issue #388). Claim-age
-                # adjustment happens once in cpp_from_estimate from
-                # cpp_start_age; do not bake it into the stored monthly.
-                estimate = compute_benefit_estimate(
-                    entries, start_age=65, plan=plan,
-                )
-                cpp_monthly = (
-                    estimate.age_65_monthly + estimate.cpp2_age_65_monthly
-                )
+                # The estimate is at 65 (issue #388). The claim-age adjustment happens
+                # once, in cpp_from_estimate; it is never in the stored amount.
+                cpp_monthly = compute_benefit_estimate(
+                    entries, p["birth_date"], plan, price_year=as_of_year,
+                ).monthly_at_65
+                # Issue #621: every report names these years (model_fidelity).
+                undeclared = years_without_declared_earnings(
+                    entries, p["birth_date"], as_of_year)
+                if undeclared:
+                    member["cpp_years_without_declared_earnings"] = undeclared
                 source = (
                     "estimated_from_earnings_history"
                     if earnings_history

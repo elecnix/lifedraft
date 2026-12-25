@@ -126,7 +126,7 @@
       "required": ["year", "employment_income"],
       "properties": {
         "year": { "type": "integer", "minimum": 1966, "maximum": 2100, "description": "Issue #389 / #365: calendar year of contributory (pensionable) earnings. DP#1: store the year, never an age." },
-        "employment_income": { "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }], "description": "Pensionable employment / self-employment earnings for that year (pre-YMPE cap). null = a year known to have zero contributory earnings (distinct from omitting the year, which the estimator also treats as zero inside the contributory span)." }
+        "employment_income": { "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }], "description": "Pensionable employment / self-employment earnings for that year (pre-YMPE cap). null = a year known to have zero contributory earnings (omitting the year also counts as zero, but the reports then name it as undeclared)." }
       },
       "description": "Issue #389: one year of CPP/QPP contributory earnings history for the optional benefit estimator (countries/canada/cpp_estimator.py)."
     },
@@ -136,7 +136,7 @@
         "earnings_history": {
           "type": "array",
           "items": { "$ref": "#/$defs/earnings_entry" },
-          "description": "Issue #389/#390: optional CPP/QPP contributory earnings history. When the person has no in-pay benefits.cpp and no pre-claim entitlements.cpp (Service Canada / Retraite Québec Statement), contract_people._map_member always derives an age-65 monthly estimate (incl. CPP2) via cpp_estimator: from this history when present, otherwise from employment/self_employment incomes, and each declared job counts on its own dates, until retirement or age 65. A year with neither counts as zero. A Statement always wins — never blended. Provenance lands on cpp_benefit_source (statement | estimated_from_earnings_history | estimated_from_incomes). Quebec residency selects QPP max-benefit tables; YMPE/YAMPE/CPP2 remain CPP-table-centric."
+          "description": "Issue #389/#390: optional CPP/QPP contributory earnings history. When the person has no in-pay benefits.cpp and no pre-claim entitlements.cpp (Service Canada / Retraite Québec Statement), contract_people._map_member always derives an age-65 monthly estimate (incl. CPP2) via cpp_estimator: from this history when present, otherwise from employment/self_employment incomes, and each declared job counts on its own dates, until retirement or age 65. A year with neither counts as zero. A Statement always wins — never blended. Provenance lands on cpp_benefit_source (statement | estimated_from_earnings_history | estimated_from_incomes). Issue #621: the estimate counts the months from the 18th birthday (or January 1966) to 65, and Quebec residency selects the QPP. The reports name the past years that nothing declares."
         }
       }
     },

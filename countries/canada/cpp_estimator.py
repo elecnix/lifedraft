@@ -1,72 +1,65 @@
 #!/usr/bin/env python3
-"""
-CPP Retirement Benefit Estimator — issue #365.
+"""CPP and QPP retirement pension estimated from a person's earnings (issues #365, #621).
 
-Computes CPP retirement benefit estimates from a contributory earnings
-history (YMPE-capped earnings per year), applying dropout provisions
-and age-adjustment factors for start ages 60/65/70. Handles CPP2
-(second additional) tier where applicable.
+A Service Canada or Retraite Québec statement always replaces this estimate on the
+contract path.
 
-Design:
-- DP#3: Pure functions — same inputs → same outputs.
-- DP#10: One module per program — CPP estimator lives here.
-- DP#20: Uses year-versioned getters from retirement.py for 2023+.
-- DP#25: Imports from retirement.py and tax_data (data layer) — never
-  imports from simulation or optimization layers.
-- DP#15: No personal data in defaults. All example data uses round numbers.
+The pension at 65 has three parts, each a share of the average ceiling of the last five
+years. Every month counts at the person's earnings over that year's own ceiling:
 
-Callers that supply a contributory earnings series (explicit
-earnings_history and/or incomes projected with salary_growth — issue #390)
-get a grounded estimate; a Service Canada / Retraite Québec Statement
-always replaces it on the contract path.
+- **Base plan, 25%.** The months run from the one after the 18th birthday, or January
+  1966 when that is later, to the 65th birthday. A month without earnings counts as zero.
+  The lowest months are left out: 15% of them in Quebec, 17% and at most 96 in the CPP.
+- **First additional plan, 8.33%**, on earnings up to the first ceiling since 2019.
+- **Second additional plan, 33.33%**, on earnings between the two ceilings since 2024.
+  Both additional plans add up the best 480 months and divide by 480. Nothing is left out.
 
-Algorithm:
-    - Compute ratios over a contributory-period span (data span or 40 years).
-    - Missing years *inside* the span count as zero (sparse careers get lower
-      benefit). Issue #390: when the span must grow to the 40-year minimum,
-      pad BEFORE the first data year — never zero-pad after the last known /
-      projected year (callers extend through age 65 with projected income).
-    - General dropout (17%, max 8 years) removes lowest ratio-years.
-    - Average ratio × max_benefit_65 → base benefit at 65.
-    - CPP2 tier computed in parallel for 2024+ earnings above YMPE.
-    - Age factors: 0.6%/month penalty before 65, 0.7%/month bonus after 65.
+Sources:
+    Act respecting the Québec Pension Plan, ss. 101, 116.1 to 116.4 and 120:
+    https://www.legisquebec.gouv.qc.ca/en/document/cs/R-9
+    Retraite Québec's calculation guide for 2026:
+    https://www.retraitequebec.gouv.qc.ca/sites/default/files/9373be06/1036-2a-methode-calcul-rente-2026.pdf
+    CPP, 32nd actuarial report, A.3.4 and A.5.2:
+    https://www.osfi-bsif.gc.ca/en/oca/actuarial-reports/actuarial-report-32nd-canada-pension-plan-revised-version
+    CPP drop-out, "a maximum of 8 years":
+    https://www.canada.ca/en/employment-social-development/programs/pensions/reports/annual-2024.html
+    CPP drop-out, a fraction of a month counts as a month (s. 48(4), amended by Bill C-51):
+    https://www.parl.ca/Content/Bills/402/Government/C-51/C-51_4/C-51_4.PDF
 
-Quebec (issue #390): ``plan="qpp"`` swaps the age-65 *max benefit* table for
-Retraite Québec year-versioned maxima. YMPE / YAMPE history and the CPP2
-tier remain CPP-table-centric (shared ceilings; boiling-ocean avoided).
-
-References:
-    https://www.canada.ca/en/services/benefits/publicpensions/cpp/cpp-benefit.html
-    https://www.canada.ca/en/services/benefits/publicpensions/cpp/cpp-benefit/amount.html
-    CPP2: https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
+Not modelled: from 2042, Quebec multiplies the two additional parts by an adjustment index
+(ss. 116.2.1 and 116.2.2).
 """
 
+import math
 from dataclasses import dataclass
 from datetime import date
 from typing import List, Mapping, Optional, Sequence
 
-from countries.canada.retirement import (
-    CPP_EARLY_START_PENALTY,
-    CPP_LATE_START_BONUS,
-    CPP_OAS_BY_YEAR,
-)
+from countries.canada.retirement import CPP_OAS_BY_YEAR
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
-# General dropout: exclude the lowest 17% of contributory years.
-# Floor at 1 year for careers > 5 years, capped at 8 (pre-2012 rule).
-_GENERAL_DROPOUT_RATIO = 0.17
-_MAX_DROPOUT_YEARS = 8
-
-# Minimum contributory period span (for sparse careers).
-# Without this, a single-year entry would appear as a full career at YMPE.
-_MIN_CONTRIBUTORY_SPAN = 40
-
-# The CPP began in 1966, so earlier years are not contributory years.
+# The CPP and the QPP began in 1966, so earlier months are not contributory.
 _CPP_START_YEAR = 1966
 
-# CPP2 (second additional) introduced in 2024.
+_BASE_RATE = 0.25
+
+# Share of the lowest months left out, and the most months it can leave out.
+_DROP_OUT = {"cpp": (0.17, 96), "qpp": (0.15, math.inf)}
+# Act respecting the Québec Pension Plan, s. 116.4: never below 120 months. The CPP uses
+# the same floor here; no period from 18 to 65 is short enough to reach it.
+_MONTHS_ALWAYS_KEPT = 120
+
+_FIRST_ADDITIONAL_RATE = 0.0833
+_FIRST_ADDITIONAL_START_YEAR = 2019
+# "The additional adjustment percentages that apply from 2019 to 2022" (guide, p. 2).
+_FIRST_ADDITIONAL_PHASE_IN = {2019: 0.15, 2020: 0.30, 2021: 0.50, 2022: 0.75}
+
+# CPP2 and QPP2.
+_SECOND_ADDITIONAL_RATE = 0.3333
 _CPP2_START_YEAR = 2024
+
+_ADDITIONAL_MONTHS = 480
 
 # ── Historical YMPE table (1966–2022) ────────────────────────────────────────
 # Fallback for years not covered by CPP_OAS_BY_YEAR (2023+).
@@ -86,18 +79,6 @@ _HISTORICAL_YMPE: dict = {
     2021: 61600, 2022: 64900,
 }
 
-# ── QPP max retirement benefit at 65 (issue #390) ────────────────────────────
-# Year-versioned Retraite Québec maxima. Used only when plan="qpp".
-# Source: countries/canada/provinces/quebec/tax_data.py (DP#20 / DP#52).
-# YMPE/YAMPE/CPP2 remain on the CPP tables above (shared ceilings).
-_QPP_MAX_BENEFIT_65: dict = {
-    2023: 15170,
-    2024: 17334,
-    2025: 17334,
-    2026: 17334,
-}
-
-
 # ── Dataclasses ──────────────────────────────────────────────────────────────
 
 @dataclass
@@ -111,21 +92,19 @@ class EarningsEntry:
     employment_income: Optional[float] = None
 
 
-@dataclass
+@dataclass(frozen=True)
 class CPPBenefitEstimate:
-    """CPP benefit estimates at ages 60, 65, and 70.
+    """Monthly pension at 65, before any adjustment for the age it starts.
 
-    Values are monthly benefit estimates in the reference year's dollars.
-    Zero when earnings history is insufficient or start_age is invalid.
+    The three parts are rounded to the cent, as the plans publish them.
     """
-    age_60_monthly: float = 0.0
-    age_65_monthly: float = 0.0
-    age_70_monthly: float = 0.0
-    cpp2_age_60_monthly: float = 0.0
-    cpp2_age_65_monthly: float = 0.0
-    cpp2_age_70_monthly: float = 0.0
-    contributory_period_years: int = 0
-    dropout_years: int = 0
+    base: float
+    first_additional: float
+    second_additional: float
+
+    @property
+    def monthly_at_65(self) -> float:
+        return round(self.base + self.first_additional + self.second_additional, 2)
 
 
 # ── Year-level lookup helpers ────────────────────────────────────────────────
@@ -151,6 +130,20 @@ def _ympe_for_year(year: int) -> float:
     return _contribution_ceilings(year).cpp_max_pensionable
 
 
+def _basic_exemption(year: int) -> float:
+    """A year of earnings that doesn't exceed this amount counts as zero in the pension.
+
+    Act respecting the Québec Pension Plan, s. 42 for the amount, and ss. 98 and 98.1 for
+    the zero. The CPP has the same amount every year (CRA, "Basic exemption amount"), and
+    nobody contributes on earnings below it:
+    https://www.canada.ca/en/services/benefits/publicpensions/cpp/contributions.html
+    """
+    if year >= 1998:
+        return 3500.0
+    percent = 12 if year <= 1974 else 10
+    return _ympe_for_year(year) * percent // 10_000 * 100.0
+
+
 def _yampe_for_year(year: int) -> float:
     """Get YAMPE (CPP2 max pensionable) for a given year."""
     if year < _CPP2_START_YEAR:
@@ -160,192 +153,79 @@ def _yampe_for_year(year: int) -> float:
     return _contribution_ceilings(year).cpp2_max_pensionable
 
 
-def _max_benefit_for_year(year: int, plan: str = "cpp") -> float:
-    """Get max CPP/QPP retirement benefit at 65, with fallback.
-
-    ``plan="qpp"`` (issue #390) uses Retraite Québec maxima when known;
-    falls back to the latest QPP row, then to CPP if the QPP table is empty.
-    """
-    if plan == "qpp":
-        if year in _QPP_MAX_BENEFIT_65:
-            return _QPP_MAX_BENEFIT_65[year]
-        if _QPP_MAX_BENEFIT_65:
-            max_known = max(_QPP_MAX_BENEFIT_65.keys())
-            if year > max_known:
-                return _QPP_MAX_BENEFIT_65[max_known]
-            # Before the QPP table: fall through to CPP historical maxima
-            # rather than inventing a 2023 QPP value for 1990 (Cite #390).
-    if year in CPP_OAS_BY_YEAR:
-        return CPP_OAS_BY_YEAR[year]["cpp_max_benefit_65"]
-    max_known = max(CPP_OAS_BY_YEAR.keys())
-    return CPP_OAS_BY_YEAR[max_known]["cpp_max_benefit_65"]
-
-
-def _cpp2_max_benefit(year: int) -> float:
-    """Get max CPP2 annual benefit at 65, with fallback."""
-    if year < _CPP2_START_YEAR:
-        return 0.0
-    if year in CPP_OAS_BY_YEAR and "cpp2_max_benefit" in CPP_OAS_BY_YEAR[year]:
-        return CPP_OAS_BY_YEAR[year]["cpp2_max_benefit"]
-    # Future year: use latest known
-    max_known = max(CPP_OAS_BY_YEAR.keys())
-    return CPP_OAS_BY_YEAR[max_known].get("cpp2_max_benefit", 0.0)
-
-
-# ── Age adjustment ───────────────────────────────────────────────────────────
-
-def _age_factor(start_age: int) -> float:
-    """Age adjustment factor for CPP take-up.
-
-    - Before 65: 0.6% penalty per month (max 36% at 60).
-    - After 65: 0.7% bonus per month (max 42% at 70).
-    """
-    if start_age < 65:
-        months_early = (65 - start_age) * 12
-        return max(0.0, 1.0 - months_early * CPP_EARLY_START_PENALTY)
-    elif start_age > 65:
-        months_late = (start_age - 65) * 12
-        return 1.0 + months_late * CPP_LATE_START_BONUS
-    return 1.0
-
-
 # ── Core estimator ───────────────────────────────────────────────────────────
+
+def _months(birth_date: str) -> range:
+    """The months of the base period, each as ``year * 12 + month - 1``."""
+    born = date.fromisoformat(birth_date)
+    birth_month = born.year * 12 + born.month - 1
+    return range(max(birth_month + 18 * 12 + 1, _CPP_START_YEAR * 12),
+                 birth_month + 65 * 12 + 1)
+
 
 def compute_benefit_estimate(
     earnings: Sequence[EarningsEntry],
-    start_age: int = 65,
-    plan: str = "cpp",
+    birth_date: str,
+    plan: str,
+    price_year: int,
 ) -> CPPBenefitEstimate:
-    """Compute CPP/QPP retirement benefit estimates from earnings history.
-
-    Pure function (DP#3): same (earnings, start_age, plan) → same result.
-
-    Algorithm:
-    1. Filter valid years, from 1966. Map year → (base_ratio, cpp2_ratio).
-    2. Determine contributory span: from first_data_year to last_data_year.
-       If shorter than _MIN_CONTRIBUTORY_SPAN, pad BEFORE first_data_year
-       (issue #390 — never zero-pad after the last known/projected year).
-    3. Fill missing years *inside* the span with zero ratios.
-    4. Apply general dropout (17%, max 8) to the full-span ratio series.
-    5. Average retained ratios.
-    6. Multiply average by max_benefit_65 (year-versioned, DP#20; QPP table
-       when plan="qpp").
-    7. Apply age-adjustment factors for 60, 65, 70.
-
-    CPP2 tier computed in parallel on YMPE→YAMPE band earnings (CPP tables
-    even when plan="qpp" — shared ceilings; see module docstring).
+    """The monthly pension at 65 for these earnings. Pure (DP#3).
 
     Args:
-        earnings: List of EarningsEntry per contributory year.
-        start_age: Age at which to start CPP/QPP (60-70).
-        plan: ``"cpp"`` (default) or ``"qpp"`` for the age-65 max benefit table.
-
-    Returns:
-        CPPBenefitEstimate with monthly benefit values.
+        earnings: one entry per year. A year that isn't there counts as zero.
+        birth_date: ISO ``YYYY-MM-DD``. It decides which months count.
+        plan: ``"cpp"`` or ``"qpp"``.
+        price_year: the pension is in this year's money.
     """
-    if not 60 <= start_age <= 70:
-        return CPPBenefitEstimate()
+    income = {e.year: e.employment_income or 0.0 for e in earnings}
 
-    # Filter to valid entries: from 1966, income not None
-    year_data: dict[int, tuple[float, float]] = {}  # year → (base, cpp2)
-    all_entry_years = set()
-    for entry in earnings:
-        if entry.year < _CPP_START_YEAR:
-            continue
-        all_entry_years.add(entry.year)
-        if entry.employment_income is None:
-            continue
-        ympe = _ympe_for_year(entry.year)
+    def base_share(year: int) -> float:
+        ceiling = _ympe_for_year(year)
+        amount = min(income.get(year, 0.0), ceiling)
+        return amount / ceiling if amount > _basic_exemption(year) else 0.0
 
-        income = entry.employment_income
-        base_ratio = min(max(income, 0.0), ympe) / ympe
+    def second_share(year: int) -> float:
+        first = _ympe_for_year(year)
+        return max(0.0, min(income.get(year, 0.0), _yampe_for_year(year)) - first) / first
 
-        yampe = _yampe_for_year(entry.year)
-        cpp2_range = yampe - ympe
-        if cpp2_range > 0:
-            above_ympe = max(0.0, min(income - ympe, cpp2_range))
-            cpp2_ratio = above_ympe / cpp2_range
-        else:
-            cpp2_ratio = 0.0
+    years = [month // 12 for month in _months(birth_date)]
+    drop_rate, most_dropped = _DROP_OUT[plan]
+    dropped = min(math.ceil(drop_rate * len(years)), most_dropped,
+                  max(0, len(years) - _MONTHS_ALWAYS_KEPT))
+    kept = sorted(base_share(y) for y in years)[dropped:]
 
-        year_data[entry.year] = (base_ratio, cpp2_ratio)
+    def additional(shares: List[float]) -> float:
+        return sum(sorted(shares, reverse=True)[:_ADDITIONAL_MONTHS]) / _ADDITIONAL_MONTHS
 
-    if not all_entry_years:
-        return CPPBenefitEstimate()
+    first = additional([base_share(y) * _FIRST_ADDITIONAL_PHASE_IN.get(y, 1.0)
+                        for y in years if y >= _FIRST_ADDITIONAL_START_YEAR])
+    second = additional([second_share(y) for y in years if y >= _CPP2_START_YEAR])
 
-    # ── Determine contributory span ────────────────────────────────────
-    # Issue #390: pad BEFORE first_year when the data span is short — never
-    # invent zero contributory years after the last known / projected year
-    # (callers extend through age 65 with incomes + salary_growth). For a
-    # series that is still short of 40 years after that extension, the same
-    # count of zero-ratio years is used either way; placing them before the
-    # career keeps "after last year" free of fabricated zeros.
-    first_year = min(all_entry_years)
-    last_year = max(all_entry_years)
-    data_span = last_year - first_year + 1
-    if data_span >= _MIN_CONTRIBUTORY_SPAN:
-        span_start = first_year
-        span_end = last_year
-    else:
-        span_end = last_year
-        span_start = span_end - _MIN_CONTRIBUTORY_SPAN + 1
-    contrib_span = span_end - span_start + 1
-
-    # Fill ratios over the full span (missing years inside → 0.0)
-    base_ratios = [
-        year_data.get(y, (0.0, 0.0))[0]
-        for y in range(span_start, span_end + 1)
-    ]
-    cpp2_ratios = [
-        year_data.get(y, (0.0, 0.0))[1]
-        for y in range(span_start, span_end + 1)
-    ]
-
-    # ── Dropout ────────────────────────────────────────────────────────
-    base_avg, dropout_count = _dropout_average(base_ratios)
-    cpp2_avg, _ = _dropout_average(cpp2_ratios)
-
-    # ── Max benefit reference ──────────────────────────────────────────
-    max_benefit_65 = _max_benefit_for_year(last_year, plan=plan)
-    cpp2_max = _cpp2_max_benefit(last_year)
-
-    # ── Compute benefits ───────────────────────────────────────────────
-    base_65_annual = base_avg * max_benefit_65
-    cpp2_65_annual = cpp2_avg * cpp2_max
-
+    average_ceiling = sum(_ympe_for_year(y) for y in range(price_year - 4, price_year + 1)) / 5 / 12
     return CPPBenefitEstimate(
-        age_60_monthly=round(base_65_annual * _age_factor(60) / 12, 2),
-        age_65_monthly=round(base_65_annual / 12, 2),
-        age_70_monthly=round(base_65_annual * _age_factor(70) / 12, 2),
-        cpp2_age_60_monthly=round(cpp2_65_annual * _age_factor(60) / 12, 2),
-        cpp2_age_65_monthly=round(cpp2_65_annual / 12, 2),
-        cpp2_age_70_monthly=round(cpp2_65_annual * _age_factor(70) / 12, 2),
-        contributory_period_years=contrib_span,
-        dropout_years=dropout_count,
+        base=round(_BASE_RATE * average_ceiling * sum(kept) / len(kept), 2),
+        first_additional=round(_FIRST_ADDITIONAL_RATE * average_ceiling * first, 2),
+        second_additional=round(_SECOND_ADDITIONAL_RATE * average_ceiling * second, 2),
     )
 
 
-def _dropout_average(ratios: list) -> tuple:
-    """Apply general dropout and compute average ratio.
+def years_without_declared_earnings(earnings: Sequence[EarningsEntry], birth_date: str,
+                                    before_year: int) -> List[List[int]]:
+    """The past years of the base period that no entry covers, as ``[first, last]`` spans.
 
-    Returns (avg_ratio, dropout_count).
+    The estimate counts them as zero. That is too low for someone who worked in them.
     """
-    total = len(ratios)
-    if total == 0:
-        return 0.0, 0
+    declared = {e.year for e in earnings}
+    spans: List[List[int]] = []
+    for year in sorted({month // 12 for month in _months(birth_date)}):
+        if year >= before_year or year in declared:
+            continue
+        if spans and spans[-1][1] == year - 1:
+            spans[-1][1] = year
+        else:
+            spans.append([year, year])
+    return spans
 
-    n_drop = int(total * _GENERAL_DROPOUT_RATIO)
-    if n_drop == 0 and total >= 5:
-        n_drop = 1
-    n_drop = min(n_drop, _MAX_DROPOUT_YEARS)
-
-    sorted_ratios = sorted(ratios)
-    retained = sorted_ratios[n_drop:] if n_drop < total else []
-
-    if not retained:
-        return 0.0, n_drop
-
-    return sum(retained) / len(retained), n_drop
 
 # ── Earnings series construction (issue #390) ────────────────────────────────
 

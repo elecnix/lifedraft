@@ -125,14 +125,14 @@ class TestEstimatorUsesThePublishedCeiling:
     def test_estimate_below_the_ceiling_is_pro_rated(self):
         """An earner at $84,500 in 2026 did not reach the $85,000 ceiling."""
         at_ceiling = compute_benefit_estimate(
-            [EarningsEntry(year=2026, employment_income=85000)], start_age=65
+            [EarningsEntry(year=2026, employment_income=85000)], "1980-12-15", "cpp", 2026
         )
         below_ceiling = compute_benefit_estimate(
-            [EarningsEntry(year=2026, employment_income=84500)], start_age=65
+            [EarningsEntry(year=2026, employment_income=84500)], "1980-12-15", "cpp", 2026
         )
-        assert at_ceiling.cpp2_age_65_monthly > below_ceiling.cpp2_age_65_monthly > 0
+        assert at_ceiling.second_additional > below_ceiling.second_additional > 0
         band = _published_range(2026)
-        assert (below_ceiling.cpp2_age_65_monthly / at_ceiling.cpp2_age_65_monthly
+        assert (below_ceiling.second_additional / at_ceiling.second_additional
                 == pytest.approx((band - 500) / band, rel=0.01))
 
 class TestModuleFallbackFollowsTheNewestRow:

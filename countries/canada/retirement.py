@@ -740,6 +740,16 @@ class MemberRetirementData:
     rrif_conversion_age: int = 71   # Default; can convert at 65+ for splitting
     earnings_history: Optional[List] = None  # issue #365: optional contributory earnings
 
+    def __post_init__(self):
+        """Issue #621: earnings alone are not a pension of zero. The estimate needs a
+        birth date and a province, which this record doesn't hold."""
+        if (self.cpp_monthly_estimated == 0 and self.cpp_monthly_paid is None
+                and any(e['employment_income'] for e in self.earnings_history or ())):
+            raise ValueError(
+                "MemberRetirementData: earnings_history but no CPP or QPP amount. Estimate "
+                "it first with cpp_estimator.compute_benefit_estimate and set "
+                "cpp_monthly_estimated.")
+
     @property
     def cpp_annual(self) -> float:
         """Annual CPP benefit based on start age."""
@@ -807,13 +817,8 @@ class MemberRetirementData:
     def from_dict(cls, data: dict) -> 'MemberRetirementData':
         """Create from input.json family.members section.
 
-        issue #365: when earnings_history is present and
-        cpp_monthly_estimated is 0, a grounded estimate is computed
-        from contributory earnings.
-
-        issue #388: store the age-65 monthly only (base + CPP2). Age
-        adjustment for cpp_start_age happens once in cpp_from_estimate,
-        which treats cpp_monthly_estimated as the Statement-at-65 amount.
+        ``cpp_monthly_estimated`` is the amount at 65 (issue #388): the adjustment
+        for cpp_start_age happens once, in cpp_from_estimate.
 
         DP#1/DP#32: ``birth_year`` is required. A missing or zero value
         fails loudly — never invent a fabricated birth year.
@@ -857,28 +862,11 @@ class MemberRetirementData:
             )
 
         earnings_history_raw = data.get('earnings_history', None)
-        cpp_monthly = data.get('cpp_monthly_estimated', 0)
-
-        if earnings_history_raw and cpp_monthly == 0 and 'cpp_monthly_paid' not in data:
-            from countries.canada.cpp_estimator import (
-                EarningsEntry, compute_benefit_estimate,
-            )
-            entries = [
-                EarningsEntry(year=e.get('year', 0),
-                              employment_income=e.get('employment_income'))
-                for e in earnings_history_raw
-            ]
-            start_age = data.get('cpp_start_age', 65)
-            estimate = compute_benefit_estimate(entries, start_age=start_age)
-            # Age-65 convention (issue #388): do not pre-apply start-age
-            # factors here; include CPP2 tier so it is not discarded.
-            cpp_monthly = estimate.age_65_monthly + estimate.cpp2_age_65_monthly
-
         return cls(
             birth_year=birth_year,
             role=data.get('role', 'primary'),
             cpp_start_age=data.get('cpp_start_age', 65),
-            cpp_monthly_estimated=cpp_monthly,
+            cpp_monthly_estimated=data.get('cpp_monthly_estimated', 0),
             cpp_monthly_paid=data.get('cpp_monthly_paid'),
             cpp_paid_since=data.get('cpp_paid_since'),
             oas_start_age=data.get('oas_start_age', 65),
