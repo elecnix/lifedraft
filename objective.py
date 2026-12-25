@@ -339,7 +339,8 @@ def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
     # DP#16/issue #232: Compute retirement income from CPP + OAS + pension + LIF
     # Per issue #232: the placeholder retirement_income=0 understates the marginal
     # rate applied to capital gains. Use actual CPP/OAS/pension data from config.
-    cpp_monthly_for_cg = primary.get('cpp_monthly_estimated', 0)
+    cpp_monthly_for_cg = (primary['cpp_monthly_paid'] if 'cpp_monthly_paid' in primary
+                          else primary.get('cpp_monthly_estimated', 0))
     cpp_annual_for_cg = cpp_monthly_for_cg * 12 if cpp_monthly_for_cg > 0 else 0
     _assumptions = cfg.get('assumptions', {})
     # dict.get's default is eager; membership defers the fallback (#248)
