@@ -202,15 +202,15 @@ def _deduction_base(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
     # Issue #601: the LIF minimum is its owner's taxable income too.
     from rules_registered_plans import lif_minimum_of, planned_lif_minimums
     base += lif_minimum_of(planned_lif_minimums(ws, ctx), role)
-    if ws.any_retired:
-        if role == 'primary':
-            base += (ws.drawdown_bracket_fill_base_primary
-                     + ws.opening_rrsp_balance * ws.rrif_min_rate_primary)
-        else:
-            base += (ws.drawdown_bracket_fill_base_spouse
-                     + (ws.opening_spouse_rrsp_balance
-                        + ws.opening_spousal_rrsp_balance)
-                     * ws.rrif_min_rate_spouse)
+    # Issue #813: so is the RRIF minimum, whether or not its owner still works.
+    if role == 'primary':
+        fill_base = ws.drawdown_bracket_fill_base_primary
+        rrif_minimum = ws.opening_rrsp_balance * ws.rrif_min_rate_primary
+    else:
+        fill_base = ws.drawdown_bracket_fill_base_spouse
+        rrif_minimum = ((ws.opening_spouse_rrsp_balance + ws.opening_spousal_rrsp_balance)
+                        * ws.rrif_min_rate_spouse)
+    base += fill_base + rrif_minimum if ws.any_retired else rrif_minimum
     return base
 
 

@@ -787,15 +787,15 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     shortfall = required - available
     if not ws.any_retired and shortfall > 0 and ws.forced_withdrawal_reinvested > 0:
-        # Issue #601: a LIF opened early forces cash out while everybody still
-        # works. No retirement spending target exists yet, so apply_rrif_minimum
-        # put all of it in non-reg. This is where the year's need is known: the
-        # cash pays it first, before any reserve, credit or sale. It arrived this
-        # year at book value, so taking it back realizes no gain. A property sale
+        # Issues #601 and #813: a LIF opened early, or a RRIF after 71, forces cash out
+        # while everybody still works. No retirement spending target exists yet, so
+        # apply_rrif_minimum put all of it in non-reg. This is where the year's need is
+        # known: the cash pays it first, before any reserve, credit or sale. It arrived
+        # this year at book value, so taking it back realizes no gain. A property sale
         # since then that cost more than it brought in used some of it first. The
-        # account can also have been below zero before the cash arrived, after
-        # such a sale of the home or in an earlier year (#645). What is left of
-        # the shortfall goes to the waterfall below.
+        # account can also have been below zero before the cash arrived, after such a
+        # sale of the home or in an earlier year (#645). What is left of the shortfall
+        # goes to the waterfall below.
         used_by_sale = max(0.0, -ws.sale_proceeds_invested)
         paid = min(shortfall,
                    max(0.0, ws.forced_withdrawal_reinvested - used_by_sale),

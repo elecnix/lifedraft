@@ -59,15 +59,15 @@ def lif_minimum_of(minimums: dict, role: str) -> float:
     return minimums[role] if role in minimums else 0.0
 
 
-def working_income_under_lif(ctx: RuleContext, role: str, lif_minimum: float) -> float:
-    """Income of a member who still works, that a LIF minimum is taxed on top of.
+def working_income_under_forced(ctx: RuleContext, role: str, forced: float) -> float:
+    """Income of a member who still works, that forced RRIF or LIF cash is taxed on.
 
-    A LIF can open before retirement, so its minimum can land on a salary. The
-    retirement bases hold only pensions, which is why a RRIF, never forced on a
-    working member, does not need this.
+    A LIF can open before retirement (#601), and a RRIF owes its minimum after 71
+    whether or not its owner works (#813), so either can land on a salary. The
+    retirement bases hold only pensions.
     """
     retired = ctx.primary_retired if role == 'primary' else ctx.spouse_retired
-    if retired or not lif_minimum > 0:
+    if retired or not forced > 0:
         return 0.0
     return ctx.allocations[f'_{role}_taxable_income']
 

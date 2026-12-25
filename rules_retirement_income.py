@@ -37,8 +37,8 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     -- moved, not changed -- so every number is preserved byte-for-byte.
 
     Returns True when any member is retired this year (the transition had an
-    observable effect), False for a pure pre-retirement year (no-op, all
-    outputs stay at their seeded 0.0/False/None defaults).
+    observable effect), False for a pure pre-retirement year (only the RRIF
+    minimum rates are set; every other output stays at its seeded default).
     """
     from countries.canada.retirement_transition import (
         member_retirement_income,
@@ -56,6 +56,37 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     sim_year = ctx.calendar_year
     start_year = ctx.calendar_year - ctx.year
+
+    # -- RRIF minimum-withdrawal rates (mandatory decumulation) --
+    # Once the RRSP is a RRIF (required by age 71), the CRA age factor forces
+    # a minimum taxable withdrawal each year. We pass the age-based *rate*
+    # (0 before conversion) so the pure step applies it to the Jan-1 balance.
+    # Issue #811: the year the RRIF is set up has no minimum, and each later year
+    # uses the age at its beginning.
+    # DP#32/#621: an explicit `rrif_conversion_age: 0` is bad input (no RRSP
+    # converts to a RRIF at age 0), but it must surface as bad data, not be
+    # silently coerced to the statutory default via truthiness.
+    # Issue #813: working doesn't exempt anyone, so the rates are set before the
+    # return below, which ends this rule while nobody is retired.
+    ret = config.retirement_data or {}
+    _conv_age = ret.get('rrif_conversion_age')
+    conv_age = 71 if _conv_age is None else _conv_age
+
+    def _rrif_rate(m):
+        if not m:
+            return 0.0
+        by = m.get('birth_year', 0)
+        if not by:
+            return 0.0
+        if sim_year - by <= conv_age:
+            return 0.0
+        rrif_rates = _get_rrif_rates(year=sim_year)
+        return rrif_rates.get(sim_year - by - 1, 0.20)
+
+    rrif_min_rate_primary = _rrif_rate(primary)
+    rrif_min_rate_spouse = _rrif_rate(spouse)
+    ws.rrif_min_rate_primary = rrif_min_rate_primary
+    ws.rrif_min_rate_spouse = rrif_min_rate_spouse
 
     p_retired = ctx.primary_retired
     s_retired = ctx.spouse_retired
@@ -79,7 +110,6 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # start_year* and index it forward at the same inflation assumption the
     # tax-data year-projection uses, so an override participates in
     # indexation instead of silently disabling it.
-    ret = config.retirement_data or {}
     years_ahead = sim_year - start_year
     indexation_factor = (1 + ctx.tax_indexation_rate) ** years_ahead
 
@@ -286,31 +316,6 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     draw_rate_primary = marginal_rate(other_taxable_primary, year_brackets)
     draw_rate_spouse = marginal_rate(other_taxable_spouse, year_brackets)
 
-    # -- RRIF minimum-withdrawal rates (mandatory decumulation) --
-    # Once the RRSP is a RRIF (required by age 71), the CRA age factor forces
-    # a minimum taxable withdrawal each year. We pass the age-based *rate*
-    # (0 before conversion) so the pure step applies it to the Jan-1 balance.
-    # Issue #811: the year the RRIF is set up has no minimum, and each later year
-    # uses the age at its beginning.
-    # DP#32/#621: an explicit `rrif_conversion_age: 0` is bad input (no RRSP
-    # converts to a RRIF at age 0), but it must surface as bad data, not be
-    # silently coerced to the statutory default via truthiness.
-    _conv_age = ret.get('rrif_conversion_age')
-    conv_age = 71 if _conv_age is None else _conv_age
-    rrif_rates = _get_rrif_rates(year=sim_year)
-
-    def _rrif_rate(m, retired):
-        if not m or not retired:
-            return 0.0
-        by = m.get('birth_year', 0)
-        if not by:
-            return 0.0
-        if sim_year - by <= conv_age:
-            return 0.0
-        return rrif_rates.get(sim_year - by - 1, 0.20)
-
-    rrif_min_rate_primary = _rrif_rate(primary, p_retired)
-    rrif_min_rate_spouse = _rrif_rate(spouse, s_retired)
     # Issue #825: the tax on the forced RRIF minimum is no longer a flat
     # placeholder rate computed here. apply_rrif_minimum now prices each spouse's
     # forced slice through the SAME progressive re-bracketing + OAS-clawback
@@ -327,8 +332,6 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # longer have) without re-deriving retirement status themselves.
     ws.primary_retired = p_retired
     ws.spouse_retired = s_retired
-    ws.rrif_min_rate_primary = rrif_min_rate_primary
-    ws.rrif_min_rate_spouse = rrif_min_rate_spouse
     # Issue #1001: drawdown_net_target is set AFTER the per-spouse bases below,
     # where the forced RRIF minimum's after-tax is priced and netted in.
     # Issue #758: the effective retirement spending target + the
@@ -388,7 +391,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if net_shortfall_pre_rrif > 0.0:
         from countries.canada.retirement_transition import price_forced_rrif_tax
         from rules_registered_plans import (
-            lif_minimum_of, planned_lif_minimums, working_income_under_lif,
+            lif_minimum_of, planned_lif_minimums, working_income_under_forced,
         )
         # Issue #601: the LIF minimum is forced cash like the RRIF minimum, so
         # it covers spending through the same netting.
@@ -404,7 +407,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
             tax_p, claw_p = price_forced_rrif_tax(
                 other_taxable_income=(
                     other_taxable_primary
-                    + working_income_under_lif(ctx, 'primary', lif_p)),
+                    + working_income_under_forced(ctx, 'primary', forced_primary)),
                 oas_gross=ri_p.oas,
                 prior_taxable_draw=0.0,
                 forced_taxable=forced_primary,
@@ -414,7 +417,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
             tax_s, claw_s = price_forced_rrif_tax(
                 other_taxable_income=(
                     other_taxable_spouse
-                    + working_income_under_lif(ctx, 'spouse', lif_s)),
+                    + working_income_under_forced(ctx, 'spouse', forced_spouse)),
                 oas_gross=ri_s.oas,
                 prior_taxable_draw=0.0,
                 forced_taxable=forced_spouse,

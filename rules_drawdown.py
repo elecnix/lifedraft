@@ -522,14 +522,14 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # are reinvested in non-reg; the clawback is a real reduction in OAS income.
     from countries.canada.retirement_transition import price_forced_rrif_tax
     from rules_registered_plans import (
-        lif_minimum_of, working_income_under_lif,
+        lif_minimum_of, working_income_under_forced,
     )
     lif_p = lif_minimum_of(ws.forced_lif_by_owner, 'primary')
     lif_s = lif_minimum_of(ws.forced_lif_by_owner, 'spouse')
     tax_p, claw_p = price_forced_rrif_tax(
         other_taxable_income=(
             ws.drawdown_other_taxable_income_primary
-            + working_income_under_lif(ctx, 'primary', lif_p)),
+            + working_income_under_forced(ctx, 'primary', forced_primary + lif_p)),
         oas_gross=ws.drawdown_oas_gross_primary,
         prior_taxable_draw=ws.drawdown_taxable_primary,
         forced_taxable=forced_primary + lif_p,
@@ -539,7 +539,7 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     tax_s, claw_s = price_forced_rrif_tax(
         other_taxable_income=(
             ws.drawdown_other_taxable_income_spouse
-            + working_income_under_lif(ctx, 'spouse', lif_s)),
+            + working_income_under_forced(ctx, 'spouse', forced_spouse + lif_s)),
         oas_gross=ws.drawdown_oas_gross_spouse,
         prior_taxable_draw=ws.drawdown_taxable_spouse,
         forced_taxable=forced_spouse + lif_s,
