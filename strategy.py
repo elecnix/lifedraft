@@ -332,6 +332,11 @@ class FamilyState:
     # Available contribution room
     primary_rrsp_room: float = 0.0
     spouse_rrsp_room: float = 0.0
+    # Issue #820: whether the RRSP each adult OWNS still takes contributions (not
+    # after the year they turn 71). Room is kept apart: an older payer's room still
+    # serves a younger spouse's plan.
+    primary_rrsp_open: bool = True
+    spouse_rrsp_open: bool = True
     primary_tfsa_room: float = 0.0   # DP#13: personal data — set from input
     spouse_tfsa_room: float = 0.0    # DP#13: personal data — set from input
 
@@ -422,7 +427,8 @@ class StrategyEngine:
         # Step 2: Spousal RRSP (only if bracket gap > threshold)
         # Spousal RRSP contributions use the primary earner's deduction room
         spousal_amount = 0.0
-        if s.spousal_splitting and state.bracket_gap > s.min_bracket_gap:
+        if (s.spousal_splitting and state.spouse_rrsp_open
+                and state.bracket_gap > s.min_bracket_gap):
             spousal_amount = min(
                 s.spousal_rrsp_pct * savings,
                 state.primary_rrsp_room,
@@ -432,7 +438,8 @@ class StrategyEngine:
         
         result.spousal_rrsp = spousal_amount
         remaining -= spousal_amount
-        primary_room_for_own = max(0, state.primary_rrsp_room - spousal_amount)
+        primary_room_for_own = (max(0, state.primary_rrsp_room - spousal_amount)
+                                if state.primary_rrsp_open else 0)
         
         # Step 3: Personal RRSP
         # When deduct_later: contribute FULL amount (same as deduct-now),
@@ -467,7 +474,7 @@ class StrategyEngine:
         # Step 5: Spouse's personal RRSP (uses spouse's own room)
         a_rrsp = min(
             remaining * 0.3,  # Small portion
-            state.spouse_rrsp_room,
+            state.spouse_rrsp_room if state.spouse_rrsp_open else 0,
             remaining,
         )
         a_rrsp = max(0, a_rrsp)
@@ -693,10 +700,14 @@ class StrategyEngine:
 
         # Step 1 + 2: Primary + Spousal RRSP (share the primary earner's room)
         # Split primary's room between personal and spousal using strategy ratios
-        total_primary_rrsp_ratio = s.rrsp_pct + s.spousal_rrsp_pct
+        # Issue #820: a plan that no longer takes contributions leaves the whole of
+        # the primary's room to the other one.
+        rrsp_share = s.rrsp_pct if state.primary_rrsp_open else 0.0
+        spousal_rrsp_share = s.spousal_rrsp_pct if state.spouse_rrsp_open else 0.0
+        total_primary_rrsp_ratio = rrsp_share + spousal_rrsp_share
         if s.spousal_splitting and state.bracket_gap > s.min_bracket_gap and total_primary_rrsp_ratio > 0:
-            primary_share = s.rrsp_pct / total_primary_rrsp_ratio
-            spousal_share = s.spousal_rrsp_pct / total_primary_rrsp_ratio
+            primary_share = rrsp_share / total_primary_rrsp_ratio
+            spousal_share = spousal_rrsp_share / total_primary_rrsp_ratio
             primary_drain = min(state.primary_rrsp_room * primary_share, remaining)
             spousal_drain = min(state.primary_rrsp_room * spousal_share, remaining - primary_drain)
             # Also check total doesn't exceed primary room
@@ -706,7 +717,8 @@ class StrategyEngine:
                 primary_drain *= scale
                 spousal_drain *= scale
         else:
-            primary_drain = min(state.primary_rrsp_room, remaining)
+            primary_drain = (min(state.primary_rrsp_room, remaining)
+                             if state.primary_rrsp_open else 0)
             spousal_drain = 0
         
         result.primary_rrsp = primary_drain
@@ -717,7 +729,7 @@ class StrategyEngine:
             remaining -= spousal_drain
         
         # Step 3: Spouse personal RRSP (uses spouse's own room)
-        a_rrsp = min(state.spouse_rrsp_room, remaining)
+        a_rrsp = min(state.spouse_rrsp_room, remaining) if state.spouse_rrsp_open else 0
         result.spouse_rrsp = a_rrsp
         remaining -= a_rrsp
         
@@ -782,6 +794,8 @@ class StrategyEngine:
             spouse_marginal_rate=state.spouse_marginal_rate,
             primary_rrsp_room=state.primary_rrsp_room,
             spouse_rrsp_room=state.spouse_rrsp_room,
+            primary_rrsp_open=state.primary_rrsp_open,
+            spouse_rrsp_open=state.spouse_rrsp_open,
             primary_tfsa_room=state.primary_tfsa_room,
             spouse_tfsa_room=state.spouse_tfsa_room,
             resp_eligible_children=state.resp_eligible_children,
@@ -890,7 +904,13 @@ def allocate_withdrawn_money(engine: StrategyEngine, state: FamilyState,
     returned state has the consumed room subtracted, for a caller that
     allocates more cash in the same year.
     """
-    rrsp_room = state.primary_rrsp_room + state.spouse_rrsp_room
+    # Issue #820: room no open plan can use doesn't count in the comparison.
+    rrsp_room = 0.0
+    if state.primary_rrsp_open or (
+            state.spouse_rrsp_open and engine.strategy.spousal_splitting):
+        rrsp_room += state.primary_rrsp_room
+    if state.spouse_rrsp_open:
+        rrsp_room += state.spouse_rrsp_room
     tfsa_room = state.primary_tfsa_room + state.spouse_tfsa_room
     if tfsa_room >= rrsp_room and tfsa_room > 0:
         alloc = engine.fill_room_tfsa_first(amount, state)

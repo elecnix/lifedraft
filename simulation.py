@@ -1858,6 +1858,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # below. Funded from outside the modelled cash flow, so they are also a
     # matching inflow (free_cash_invested). All zeros for a household that
     # declares none (DP#32: byte-identical fold).
+    from countries.canada.rrsp_age_limit import open_rrsps
     from declared_contributions import declared_for_year
     declared, declared_deferred, declared_resp, declared_external = \
         declared_for_year(
@@ -1882,6 +1883,17 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
                 f"contribution of ${_amount:,.2f} in {sim_year} exceeds the "
                 f"${_room:,.2f} of room available that year; an "
                 f"over-contribution is not modelled (issue #488).")
+    open_plans = open_rrsps(
+        cfg.member_by_role('primary', {}), cfg.member_by_role('spouse', {}), sim_year)
+    for _label, _slot, _open in (
+            ("primary's RRSP", 'primary_rrsp', open_plans['primary_rrsp_open']),
+            ("spousal RRSP", 'spousal_rrsp', open_plans['spouse_rrsp_open']),
+            ("spouse's RRSP", 'spouse_rrsp', open_plans['spouse_rrsp_open'])):
+        if declared[_slot] > 0 and not _open:
+            raise ValueError(
+                f"registered_contributions: the declared {_label} contribution of "
+                f"${declared[_slot]:,.2f} in {sim_year} is not allowed. An RRSP takes "
+                f"no contribution after the year its owner turns 71 (issue #820).")
     if cfg.registered_contributions:
         _p_rrsp_room -= declared['primary_rrsp'] + declared['spousal_rrsp']
         _s_rrsp_room -= declared['spouse_rrsp']
@@ -1952,6 +1964,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         spouse_marginal_rate=spouse_rate,
         primary_rrsp_room=_p_rrsp_room,
         spouse_rrsp_room=_s_rrsp_room,
+        **open_plans,
         primary_tfsa_room=_p_tfsa_room,
         spouse_tfsa_room=_s_tfsa_room,
         # Issues #893, #588: size the household FHSA budget by what every owner
@@ -3200,6 +3213,7 @@ class FamilySimulation:
             _canada = state.jurisdiction_state.get('canada', {})
             _fhsa_capacity = (OwnedAccounts.from_state(state, cfg).capacity(Group.COUPLE, Kind.FHSA)
                               if self.has_fhsa else 0)
+            from countries.canada.rrsp_age_limit import open_rrsps
             room_state = FamilyState(
                 primary_income=primary_income,
                 spouse_income=spouse_income,
@@ -3207,6 +3221,8 @@ class FamilySimulation:
                 spouse_marginal_rate=spouse_rate,
                 primary_rrsp_room=adult_rrsp_slot(_canada, 0)[1],  # #700: per-adult own_room
                 spouse_rrsp_room=adult_rrsp_slot(_canada, 1)[1],
+                **open_rrsps(cfg.member_by_role('primary', {}),
+                             cfg.member_by_role('spouse', {}), sim_year),
                 primary_tfsa_room=adult_tfsa_slot(_canada, 0)[1],  # #700: per-adult room
                 spouse_tfsa_room=adult_tfsa_slot(_canada, 1)[1],
                 fhsa_room=_fhsa_capacity,  # #588: applies each owner's room and lifetime limit

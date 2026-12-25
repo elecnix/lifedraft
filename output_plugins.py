@@ -1654,7 +1654,22 @@ class HtmlReport(OutputReport):
         # DECLARED 0 as a real 0, which reads identically in the plan).
         no_room_reason = ('the contract declares no contribution-room grant for '
                           'this member and kind, so the plan shows no room to fill')
+        # Issue #820: the plan pays into no RRSP whose owner is past 71.
+        from countries.canada.rrsp_age_limit import open_rrsps
+        from simulation_config import SimulationConfig
+        no_birth_year = ('a member without a birth year is treated as young enough '
+                         'to contribute, as the simulation treats them')
+        first_year = int(base.opt_mapping('assumptions', reason=(
+            'without assumptions the simulation starts in its default year'
+        )).opt_num('start_year', absent=SimulationConfig.start_year, reason=(
+            'the simulation starts in its default year')))
         state = FamilyState(
+            **open_rrsps(
+                {'birth_year': int(primary.opt_num('birth_year', absent=0,
+                                                   reason=no_birth_year))},
+                {'birth_year': int(spouse.opt_num('birth_year', absent=0,
+                                                  reason=no_birth_year))},
+                first_year),
             primary_rrsp_room=primary.opt_num('rrsp_room_accumulated', absent=0.0,
                                               reason=no_room_reason),
             spouse_rrsp_room=spouse.opt_num('rrsp_room_accumulated', absent=0.0,

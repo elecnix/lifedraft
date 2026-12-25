@@ -206,6 +206,13 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.new_lif_reference_rate = new_lif_reference_rate
     return fired
 
+def _open_rrsps(ctx: RuleContext) -> dict:
+    """Whose RRSP still takes contributions this year (issue #820)."""
+    from countries.canada.rrsp_age_limit import open_rrsps
+    return open_rrsps(ctx.config.member_by_role('primary', {}),
+                      ctx.config.member_by_role('spouse', {}), ctx.calendar_year)
+
+
 def _reinvest_study_withdrawals(ws: YearWorkingState, ctx: RuleContext,
                                 amount: float) -> None:
     """Put a study year's EAP/PSE proceeds through the #569 fill rule.
@@ -238,6 +245,7 @@ def _reinvest_study_withdrawals(ws: YearWorkingState, ctx: RuleContext,
         spouse_marginal_rate=ctx.spouse_marginal_rate,
         primary_rrsp_room=ws.new_rrsp_room,
         spouse_rrsp_room=ws.new_spouse_rrsp_room,
+        **_open_rrsps(ctx),
         primary_tfsa_room=ws.new_tfsa_p_room,
         spouse_tfsa_room=ws.new_tfsa_sp_room,
         fhsa_room=0.0,
@@ -405,13 +413,19 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
                     - ws.opening_resp_aip_rrsp_transferred
                     - resp_aip_rrsp_transfer,
                 )
+                # Issue #820: the transfer is a contribution to the plan's owner, so it
+                # needs room in a plan that is still open.
+                plans = _open_rrsps(ctx)
+                primary_room = ws.new_rrsp_room if plans['primary_rrsp_open'] else 0.0
+                spouse_room = (ws.new_spouse_rrsp_room
+                               if plans['spouse_rrsp_open'] else 0.0)
                 collapse = resp_collapse_aip(
                     cesg_i, qesi_i, earnings_i, ctx.primary_marginal_rate,
-                    rrsp_room=ws.new_rrsp_room + ws.new_spouse_rrsp_room,
+                    rrsp_room=primary_room + spouse_room,
                     lifetime_transfer_remaining=lifetime_remaining,
                 )
                 transfer = collapse['rrsp_transfer']
-                primary_transfer = min(transfer, max(0.0, ws.new_rrsp_room))
+                primary_transfer = min(transfer, max(0.0, primary_room))
                 spouse_transfer = transfer - primary_transfer
                 ws.new_rrsp_bal += primary_transfer
                 ws.new_rrsp_room = max(0.0, ws.new_rrsp_room - primary_transfer)

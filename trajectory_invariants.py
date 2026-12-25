@@ -194,6 +194,9 @@ RUN_PATH_INVARIANTS: tuple = (
     # Issue #601: the LIF minimum left its account and arrived nowhere, on every
     # run, and nothing noticed. No correct run can lose forced cash.
     'forced_withdrawals_accounted',
+    # Issue #820: contributions once went on, with a refund, for as long as the owner
+    # worked. Several rules put money into an RRSP, and none may do it after 71.
+    'no_rrsp_contribution_after_71',
 )
 
 
@@ -207,6 +210,8 @@ def run_path_ctx(config) -> Dict[str, Any]:
     """
     return {
         'start_year': config.start_year,
+        'primary_birth_year': config.member_by_role('primary', {}).get('birth_year'),
+        'spouse_birth_year': config.member_by_role('spouse', {}).get('birth_year', 0),
         'house_value': config.house_value,
         'charge_ltv_limit': config.charge_ltv_limit,
         'heloc_ltv_limit': config.heloc_ltv_limit,
@@ -647,6 +652,32 @@ def check_rrif_minimum(results, ctx):
                     f'< statutory minimum {expected_min:.2f}',
                     r.drawdown_taxable))
         prev = r
+    return violations
+
+
+@invariant('no_rrsp_contribution_after_71')
+def check_no_rrsp_contribution_after_71(results, ctx):
+    """No RRSP takes a contribution after the year its owner turns 71 (#820).
+
+    The spouse owns the spousal RRSP, whoever pays into it. The age is counted here
+    on purpose, instead of read from the rule. An absent birth year is no age to test.
+    """
+    owners = {'primary_rrsp': ctx.get('primary_birth_year'),
+              'spousal_rrsp': ctx.get('spouse_birth_year'),
+              'spouse_rrsp': ctx.get('spouse_birth_year')}
+    owners = {account: born for account, born in owners.items() if born}
+    if not owners:
+        return []
+    start_year = require_start_year(ctx, 'no_rrsp_contribution_after_71')
+    violations = []
+    for i, r in enumerate(results):
+        for account, born in owners.items():
+            paid = r.contributions.get(account, 0.0)
+            if paid > 0 and start_year + i > born + 71:
+                violations.append(Violation(
+                    start_year + i,
+                    f'{account} took a contribution of {paid:.2f} after the year its '
+                    f'owner turned 71 ({born + 71})', paid))
     return violations
 
 
