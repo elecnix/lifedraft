@@ -3069,8 +3069,8 @@ def winners_by_income_scenario(results: List[Dict]) -> List[Dict]:
     testable assertion.
 
     Returns one dict per scenario:
-        {id, label, strategy, deduct_later, net_benefit, changed_from_base,
-         ruined, solvency}
+        {id, label, strategy, deduct_later, net_benefit, objective_score,
+         changed_from_base, ruined, solvency}
     ``changed_from_base`` is always False for the first scenario itself.
     """
     scenario_ids = list(dict.fromkeys(r['income_scenario_id'] for r in results))
@@ -3094,6 +3094,7 @@ def winners_by_income_scenario(results: List[Dict]) -> List[Dict]:
             'strategy': strategy,
             'deduct_later': best_fields.flag('deduct_later'),
             'net_benefit': best_fields.num('net_benefit'),
+            'objective_score': best_fields.num('objective_score'),
             'changed_from_base': strategy != base_strategy,
             'ruined': bool(solvency.get('ruined', False)),
             'solvency': solvency,
@@ -3145,17 +3146,22 @@ def _print_income_scenario_report(results: List[Dict]) -> None:
     print(f"\n{'=' * 120}")
     print(f"  ⚖️  RECOMMENDATION BY INCOME SCENARIO (decisions.income[] -- issue #665)")
     print(f"{'=' * 120}")
-    print(f"\n  {'Scenario':<28} {'Winning strategy':<40} {'Net Benefit':>14}")
+    basis = _ranking_basis(results, report='income-scenario report')
+    if basis is not None:
+        print(f"  {basis}")
+    score_header = '' if basis is None else f" {'Score':>16}"
+    print(f"\n  {'Scenario':<28} {'Winning strategy':<40} {'Net Benefit':>14}{score_header}")
     print(f"  {'-' * 90}")
 
     base_label = winners[0]['label']
     base_strategy = winners[0]['strategy']
     for w in winners:
         strategy_name = w['strategy'] + (' 📋' if w['deduct_later'] else '')
+        score = '' if basis is None else f" {format_score(w['objective_score']):>16}"
         if w['ruined']:
             ruin_year = w['solvency'].get('first_ruin_year')
             verdict = f"RUIN (yr {ruin_year})" if ruin_year else "RUIN"
-            print(f"  {w['label']:<28} {strategy_name:<40} {verdict:>14}")
+            print(f"  {w['label']:<28} {strategy_name:<40} {verdict:>14}{score}")
             print(f"    ⛔ INSOLVENT: this household cannot fund its own obligations under "
                   f"'{w['label']}'.")
             print(f"       The ledger figure (${w['net_benefit']:,.0f}) is NOT ACHIEVABLE -- it "
@@ -3173,9 +3179,9 @@ def _print_income_scenario_report(results: List[Dict]) -> None:
             # the SOLVENCY footer, where a household reading top-to-bottom
             # never reaches it before drawing a conclusion).
             verdict = f"${w['net_benefit']:,.0f} (UNCHECKED)"
-            print(f"  {w['label']:<28} {strategy_name:<40} {verdict:>22}")
+            print(f"  {w['label']:<28} {strategy_name:<40} {verdict:>22}{score}")
         else:
-            print(f"  {w['label']:<28} {strategy_name:<40} ${w['net_benefit']:>12,.0f}")
+            print(f"  {w['label']:<28} {strategy_name:<40} ${w['net_benefit']:>12,.0f}{score}")
         if w['changed_from_base']:
             print(f"    ⚠ Recommendation CHANGES under '{w['label']}': "
                   f"{w['strategy']} (vs. '{base_label}' recommends {base_strategy})")
