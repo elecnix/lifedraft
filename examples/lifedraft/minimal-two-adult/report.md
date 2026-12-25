@@ -30,6 +30,7 @@ Known approximations affecting this run's headline figures:
   - spouse: RRSP room is declared but undeducted contributions are not -- the deduction ledger started empty. Declare room.rrsp.undeducted_contributions (Notice of Assessment > RRSP deduction limit statement > unused RRSP contributions available to deduct); 0 is a valid answer
 - The RRSP refund is the bracket tax the deduction removes from the contributor's taxable income, before non-refundable credits (basic personal amount, etc.): at low income, where credits already bring the tax to zero, the modelled refund is too high -> rrsp_tax_savings (the RRSP refund) for a low-income contributor [overstates] (#286)
 - Withdrawals from a LIF are taxed as the first adult's income, whoever owns the account -> retirement tax and OAS recovery, and every balance that follows from them [unknown] (#602)
+- Quebec's minimum tax leaves out the credit for age, for living alone and for retirement income, so in a year when that tax applies it is too low -> the Quebec minimum tax of a year with a large capital gain [understates] (#329)
 
 ## Best Per Category
 

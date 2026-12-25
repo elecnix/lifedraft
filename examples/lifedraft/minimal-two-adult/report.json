@@ -239,6 +239,14 @@
         "id": "lif_taxed_as_the_first_adults",
         "issue": "#602",
         "summary": "Withdrawals from a LIF are taxed as the first adult's income, whoever owns the account"
+      },
+      {
+        "biased_figure": "the Quebec minimum tax of a year with a large capital gain",
+        "detail": "Form TP-776.42 takes the whole credit off the regular tax, and only half of it off the minimum. Leaving it out of both makes the extra tax too low by up to half of the credit. Retired people who realize a large gain are the ones who pay this tax. In a later year, the amount recovered can be too high for the same reason (rules_amt._quebec_credits). The program doesn't model Quebec credits transferred between spouses either, nor the ones for student loan interest, home buyers, career extension, recent graduates, clergy and, from 2026, assistance received to pay tuition. The credit for buying shares of a labour-sponsored fund is missing too: it comes off the regular tax in full and off the minimum not at all, so the extra tax is too low by all of it.",
+        "direction": "understates",
+        "id": "quebec_minimum_tax_without_age_credit",
+        "issue": "#329",
+        "summary": "Quebec's minimum tax leaves out the credit for age, for living alone and for retirement income, so in a year when that tax applies it is too low"
       }
     ],
     "objective": "max_net_benefit",
@@ -267,8 +275,8 @@
     }
   ],
   "projection": {
-    "full_report_bytes": 16005483,
-    "full_report_digest": "sha256:e5c16d12d4346b366ac5d5dcd364104bc012d41fcf1af38b25e7b547947fddf5",
+    "full_report_bytes": 16006648,
+    "full_report_digest": "sha256:1ef3b662b322fd7194c3fe73e5e33e6c225d09a576140f253f88de846e8a9650",
     "function": "tools/examples.py::project_report",
     "key_year_columns": [
       "year",

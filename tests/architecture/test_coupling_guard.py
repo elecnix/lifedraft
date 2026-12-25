@@ -191,8 +191,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      forced_withdrawal_reinvested, written by rrif_minimum for the yearly
     #      check on forced cash.
     #  294: #625 added living_costs_known, written by solvency for the reports.
-    assert total_fields == 294, (
-        f"expected 294 ws fields, got {total_fields} -- the scanner missed "
+    #  295: #812 added quebec_tuition_credit_applied, written by tuition_credit and
+    #      read by amt.
+    assert total_fields == 295, (
+        f"expected 295 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -261,8 +263,9 @@ def test_seam_inventory(inventory: _Inventory):
     #      the RRIF minimum: taxed, spent or reinvested).
     #  66: #601 added property_disposition -> solvency (a sale that costs more
     #      than it brings in uses forced cash, which then can't pay a shortfall).
-    assert len(seam_pairs) == 66, (
-        f"expected 66 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    # 67: #812 added tuition_credit -> amt, for Quebec's minimum tax.
+    assert len(seam_pairs) == 67, (
+        f"expected 67 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 
