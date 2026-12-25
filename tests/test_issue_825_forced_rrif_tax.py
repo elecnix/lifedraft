@@ -209,8 +209,7 @@ def _run_spouse_only_retired_fold():
         drawdown_bracket_target=None, drawdown_other_taxable_income=0.0,
         primary_income_pre=0.0, spouse_income_pre=0.0,
         primary_retired=False, spouse_retired=True,
-        base_primary_income=sim._primary_income,
-        base_spouse_income=sim._spouse_income,
+        net_income_before_retirement=0.0,
         year_brackets=sim.brackets,
     )
     RULES['retirement_income'](ws, ctx)

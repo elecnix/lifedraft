@@ -55,7 +55,7 @@
         "end_date": { "anyOf": [{ "$ref": "#/$defs/date" }, { "type": "null" }], "description": "null = ongoing/unknown end." },
         "tuition": {
           "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }],
-          "description": "Issue #764: the ELIGIBLE tuition the person PAID for this study period, per calendar year it is in session (the same amount is paid in each year the window covers). null/absent = no tuition declared (the engine applies no tuition credit). The federal 15% non-refundable tuition credit (ITA s.118.5) is modelled on this leaf; the Quebec provincial portion (#783), carry-forward of unused amounts (#784), and transfer to a supporting spouse/parent (#785, federal $5,000 limit) are modelled. See engine issues #764/#783/#784/#785."
+          "description": "Issue #764: the ELIGIBLE tuition the person PAID for this study period, per calendar year it is in session (the same amount is paid in each year the window covers). null/absent = no tuition declared (the engine applies no tuition credit). The federal 15% non-refundable tuition credit (ITA s.118.5) is modelled on this leaf; the Quebec provincial portion (#783), carry-forward of unused amounts (#784), and transfer to a supporting spouse/parent (#785, federal $5,000 limit) are modelled. See engine issues #764/#783/#784/#785. In dollars of the document's as_of date, even for a study period that starts later; it grows with assumptions.inflation (#649)."
         },
         "transfer_to": {
           "anyOf": [{ "$ref": "#/$defs/person_id" }, { "type": "null" }],
@@ -171,7 +171,7 @@
           "required": ["start_date", "annual_amount", "indexed"],
           "properties": {
             "start_date": { "$ref": "#/$defs/date" },
-            "annual_amount": { "$ref": "#/$defs/money", "description": "What the pension pays when it starts, or at the document's as_of date if it is already paid by then. It grows with assumptions.inflation from there when `indexed` is true, and stays the same otherwise (#649)." },
+            "annual_amount": { "$ref": "#/$defs/money", "description": "What the pension pays when it starts. The projection starts it at the person's retirement age: it doesn't read `start_date` yet (#827). From there it grows with assumptions.inflation when `indexed` is true, and stays the same otherwise (#649)." },
             "indexed": { "type": "boolean" }
           }
         }

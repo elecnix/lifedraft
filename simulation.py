@@ -44,7 +44,7 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 from tax_calculator import (
-    marginal_rate, effective_tax_rate, capital_gains_rate,
+    marginal_rate, effective_tax_rate, capital_gains_rate, tax_on_income,
 )
 from strategy import (
     AllocationStrategy, StrategyEngine, FamilyState, AllocationResult,
@@ -182,6 +182,18 @@ def _year_brackets_for(sim_year: int, *, frozen_brackets: bool, brackets: list,
             f"No tax bracket data for {sim_year}, using {start_year} "
             f"brackets. Set frozen_brackets=True for intentional isolation.")
         return brackets
+
+
+def _net_income_before_retirement(pays: Tuple[float, float], year: int, run) -> float:
+    """The couple's after-tax pay of the first year, in dollars of year ``year`` (#649).
+    ``run`` is the simulation or its context. The tax is that of the first year, so frozen
+    brackets don't take more of the same standard of living every year."""
+    first = _year_brackets_for(
+        run.config.start_year, frozen_brackets=run.frozen_brackets, brackets=run.brackets,
+        tax_provider=run.tax_provider, province=run.config.province,
+        start_year=run.config.start_year)
+    net = sum(pay - tax_on_income(pay, first) for pay in pays)
+    return in_dollars_of(net, year, price_growth(run.config))
 
 
 def _tax_year_for(sim_year: int, *, frozen_brackets: bool, start_year: int) -> int:
@@ -2259,10 +2271,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             spouse_income_pre=spouse_income_pre,
             primary_retired=p_retired,
             spouse_retired=s_retired,
-            base_primary_income=in_dollars_of(
-                ctx.primary_income, year, price_growth(ctx.config)),
-            base_spouse_income=in_dollars_of(
-                ctx.spouse_income, year, price_growth(ctx.config)),
+            net_income_before_retirement=_net_income_before_retirement(
+                (ctx.primary_income, ctx.spouse_income), year, ctx),
             year_brackets=year_brackets,
             # Issue #761: compresses the discretionary portion of living_costs
             # under a shock when a split is declared (see apply_solvency).
@@ -3434,10 +3444,8 @@ class FamilySimulation:
                     spouse_income_pre=spouse_income_pre,
                     primary_retired=p_retired,
                     spouse_retired=s_retired,
-                    base_primary_income=in_dollars_of(
-                        self._primary_income, year, price_growth(self.config)),
-                    base_spouse_income=in_dollars_of(
-                        self._spouse_income, year, price_growth(self.config)),
+                    net_income_before_retirement=_net_income_before_retirement(
+                        (self._primary_income, self._spouse_income), year, self),
                     year_brackets=year_brackets,
                     # Issue #761: compresses the discretionary portion of
                     # living_costs under a shock when a split is declared.

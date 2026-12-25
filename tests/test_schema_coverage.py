@@ -276,14 +276,9 @@ DEAD_ALLOWLIST = {
     "people[].incomes[].employment.probation_end": ("#767", "declares the highest-risk "
         "termination window; not yet wired into any probability/cash-flow path "
         "(#767 flags probation but does not enforce on it)."),
-    "people[].benefits.cpp.as_of": ("#603", "to_internal_config maps only start_date/monthly_amount "
-        "into member['cpp_start_age']/['cpp_monthly_estimated'] -- the estimate's own as_of date "
-        "(when Service Canada issued it) is parsed but reaches no decision."),
     "people[].benefits.employer_pension.start_date": ("#603", "to_internal_config maps only "
         "annual_amount into member['pension_income_annual'] -- the pension's start_date is parsed "
         "but reaches no decision (the engine has no per-member pension-start-date rule yet)."),
-    "people[].benefits.employer_pension.indexed": ("#603", "parsed, never read -- the engine has no "
-        "pension-indexation rule."),
     "people[].room.fhsa": ("#603", "person_room.fhsa is parsed by the room loop the same as rrsp/tfsa "
         "would be, but FHSA opening room comes from the LEGACY member field fhsa_room_accumulated "
         "which to_internal_config does NOT populate from this contract field -- see FHSA account "
@@ -566,6 +561,8 @@ CONSUMED = {
     "people[].benefits.oas.start_date": ("countries/canada/retirement_transition.py", "member.get('oas_start_age')"),
     "people[].benefits.oas.defer_months": ("countries/canada/retirement_transition.py", "member.get('oas_defer_months', 0)"),
     "people[].benefits.employer_pension.annual_amount": ("countries/canada/retirement_transition.py", "member.get('pension_income_annual', 0)"),
+    "people[].benefits.employer_pension.indexed": ("dollars.py", "member.get('pension_indexed')"),
+    "people[].benefits.cpp.as_of": ("model_fidelity.py", "member.get('cpp_statement_as_of', date)"),
     # #700/#643 (Steps 2/3): room now seeds the per-adult RRSP/TFSA stores.
     "people[].room.rrsp": ("simulation_state.py", "'own_room': primary.get('rrsp_room_accumulated'"),
     "people[].room.rrsp.contribution_room": ("simulation_state.py", "'own_room': primary.get('rrsp_room_accumulated'"),

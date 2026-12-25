@@ -111,13 +111,10 @@ class RuleContext:
     spouse_income_pre: float = 0.0
     primary_retired: bool = False
     spouse_retired: bool = False
-    # Year-0 (base) gross employment incomes per member, in this year's
-    # dollars (issue #649) -- the stable
-    # pre-retirement standard of living the NET replacement target is sized
-    # against (pre_gross/pre_net in the transition). Distinct from
-    # *_income_pre, which are this year's salary-GROWN figures.
-    base_primary_income: float = 0.0
-    base_spouse_income: float = 0.0
+    # The couple's after-tax pay in year 0, in this year's dollars (issue #649):
+    # the stable standard of living the NET replacement target is sized against.
+    # Distinct from *_income_pre, which are this year's salary-GROWN gross pays.
+    net_income_before_retirement: float = 0.0
     # Resolved year-brackets (the prologue already computes these for the
     # marginal rates) so the rule does not re-resolve them -- and does not
     # import simulation._year_brackets_for (which would be a circular

@@ -132,8 +132,7 @@ def _oas_for_year(cfg_dict, sim_year):
         spouse_income_pre=0.0,
         primary_retired=True,
         spouse_retired=False,
-        base_primary_income=sim._primary_income,
-        base_spouse_income=sim._spouse_income,
+        net_income_before_retirement=0.0,
         year_brackets=sim.brackets,
     )
     RULES['retirement_income'](ws, ctx)

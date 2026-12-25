@@ -297,8 +297,17 @@ def amounts_lines(cfg: dict) -> List[str]:
             "Contract payments, such as a mortgage or insurance premiums, stay the same.",
             "A salary or an employer pension that starts later is in dollars of the day it "
             "starts, and an amount with its own date is in dollars of that date."]
+        members = cfg.get('family', {}).get('members', [])
+        cpp = any(member.get('cpp_statement_as_of', date) != date for member in members)
+        rent = any(prop['rental'].get('as_of', date) != date
+                   for prop in cfg.get('properties', []) if 'rental' in prop)
+        if cpp or rent:
+            subject = ("The amount on the CPP statement and a rental's rent and expenses are"
+                       if cpp and rent else "The amount on the CPP statement is" if cpp
+                       else "A rental's rent and expenses are")
+            lines.append(f"{subject} taken in dollars of the document's date.")
         if any(member.get('pension_income_annual') and not member.get('pension_indexed')
-               for member in cfg.get('family', {}).get('members', [])):
+               for member in members):
             lines.append("An employer pension that isn't indexed stays the same.")
     if assumptions.get('frozen_brackets'):
         lines.append(f"Tax brackets are frozen at their {units['as_of']} level, so tax takes "

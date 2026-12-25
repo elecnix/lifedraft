@@ -68,6 +68,15 @@ def _property(prop: Dict, year: int, growth: float) -> Dict:
                        for name, keys in _PROPERTY_AMOUNTS.items() if prop.get(name)}}
 
 
+def _student(person: Dict, year: int, growth: float) -> Dict:
+    """Tuition is held by calendar year, and the year's rule reads only its own."""
+    if not person.get('tuition_by_year'):
+        return person
+    return {**person, 'tuition_by_year': {
+        paid_in: in_dollars_of(amount, year, growth)
+        for paid_in, amount in person['tuition_by_year'].items()}}
+
+
 def amounts_of_the_year(config, year: int):
     """The household of ``config`` with its yearly amounts in dollars of year ``year``
     of the projection (0 is the year of the document). ``config`` is left as it is."""
@@ -82,7 +91,11 @@ def amounts_of_the_year(config, year: int):
     this_year.gifts = [_grown(gift, ('amount',), year, growth) for gift in config.gifts]
     this_year.properties = [_property(prop, year, growth) for prop in config.properties]
     this_year.family_members = [
-        member_amounts(member, year, config.start_year, growth) for member in config.family_members]
+        _student(member_amounts(member, year, config.start_year, growth), year, growth)
+        for member in config.family_members]
+    this_year.children = [_student(child, year, growth) for child in config.children]
+    this_year.deduct_later_bracket_target = in_dollars_of(
+        config.deduct_later_bracket_target, year, growth)
     if config.retirement_data:
         this_year.retirement_data = _grown(
             config.retirement_data, _RETIREMENT_AMOUNTS, year, growth)

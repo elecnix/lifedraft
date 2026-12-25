@@ -55,6 +55,13 @@ def _ensure_config(cfg_or_config):
     raise TypeError(f"Expected SimulationConfig or dict, got {type(cfg_or_config).__name__}")
 
 
+def declared_return(config: SimulationConfig, real_return: float, inflation: float) -> float:
+    """The return this household's document would declare to earn ``real_return`` above
+    ``inflation``. A real document already states its returns above inflation."""
+    growth = price_growth(replace(_ensure_config(config), inflation=inflation))
+    return in_dollars_of(1 + real_return, 1, growth) - 1
+
+
 def run_scenario(config: SimulationConfig, overlay: ScenarioOverlay) -> Dict:
     """Run a single scenario with a sensitivity overlay (DP#14, DP#18).
 
@@ -111,7 +118,7 @@ def run_scenario(config: SimulationConfig, overlay: ScenarioOverlay) -> Dict:
         'inflation': inflation,
         'real_return': real_return,
         'net_benefit': in_dollars_of(
-            best['net_benefit'], 1 - config.projection_years, growth),
+            best['net_benefit'], -config.projection_years, growth),
         'strategy': best['strategy'],
         'sm_savings': best.get('sm_10yr_savings', 0),
         'rrsp_savings': best.get('rrsp_total_savings', 0),
@@ -557,7 +564,7 @@ def print_sensitivity_report(config: SimulationConfig, cfg_dict: Dict = None):
 
     for real_ret in [0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08]:
         for inflation in [0.015, 0.025, 0.04]:
-            nominal = in_dollars_of(1 + real_ret, 1, inflation) - 1
+            nominal = declared_return(config, real_ret, inflation)
             overlay = ScenarioOverlay(
                 label=f"real-{real_ret:.2f}-{inflation:.3f}",
                 investment_return=nominal,

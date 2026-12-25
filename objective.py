@@ -642,7 +642,7 @@ def _terminal_calendar_year(results: List[YearResult], cfg: Dict) -> int:
 
 def _tax_table_year(results: List[YearResult], cfg: Dict) -> int:
     """The year whose brackets price the end of the projection (issue #649): its last
-    year, or its first when the household froze its brackets, as the projection does."""
+    year, or its first when the household froze its brackets."""
     if cfg.get('tax', {}).get('frozen_brackets'):
         return cfg['tax']['start_year']
     return _terminal_calendar_year(results, cfg)

@@ -97,7 +97,7 @@ def _ctx(**overrides):
         drawdown_bracket_target=None, drawdown_other_taxable_income=0.0,
         primary_income_pre=150_000.0, spouse_income_pre=0.0,
         primary_retired=False, spouse_retired=False,
-        base_primary_income=150_000.0, base_spouse_income=0.0,
+        net_income_before_retirement=0.0,
         year_brackets=_brackets(),
         primary_taxable_income=150_000.0, spouse_taxable_income=0.0,
     )

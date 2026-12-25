@@ -22,6 +22,7 @@ from dollars import amounts_of_the_year
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from strategy import AllocationStrategy, StrategyType
+from tax_calculator import tax_on_income
 
 START = 2026
 INFLATION = 0.02
@@ -237,6 +238,51 @@ def test_frozen_brackets_do_not_freeze_the_budget_or_the_benefits(mode):
 
 
 @MODES
+@pytest.mark.parametrize("frozen", [False, True])
+def test_a_target_set_as_a_share_of_pay_keeps_its_buying_power(mode, frozen):
+    """65% of the net pay of 2026, frozen brackets or not. On a grown pay and frozen
+    brackets, the tax took more of it each year and the target fell behind prices."""
+    results = _couple(mode, inflation=INFLATION, frozen_brackets=frozen,
+                      retirement={"spending_target": None, "net_replacement_rate": 0.65})
+    brackets = tax_data.default_tax_provider().get_combined_brackets(START, "quebec")
+    first = 0.65 * (80_000 - tax_on_income(80_000, brackets))
+    assert 35_000 < first < 45_000
+    for year in (6, 10, 20):
+        assert results[year].retirement_spending_target == pytest.approx(
+            first * (1 + INFLATION) ** year, abs=0.01)
+
+
+@MODES
+def test_a_deduction_threshold_and_tuition_rise_with_prices(mode, tables_not_rounded):
+    """One adult earns 130,000, deducts RRSP contributions down to 100,000 and studies in
+    the first ten years. Stated in 2026 dollars or with inflation, the tax is the same."""
+    def run(inflation):
+        members = [
+            {"role": "primary", "id": "primary", "gross_income": 130_000, "birth_year": 1986,
+             "retirement_age": 65, "cpp_monthly_estimated": 1_000, "cpp_start_age": 65,
+             "rrsp_balance": 100_000, "rrsp_room_accumulated": 200_000,
+             "tfsa_room_accumulated": 400_000,
+             "tuition_by_year": {year: 4_000.0 for year in range(START, START + 10)}},
+            {"role": "spouse", "id": "spouse", "gross_income": 0, "birth_year": 1986,
+             "retirement_age": 65, "cpp_monthly_estimated": 1_000, "cpp_start_age": 65,
+             "tfsa_room_accumulated": 400_000}]
+        strategy = AllocationStrategy(
+            "later", StrategyType.CUSTOM, spousal_rrsp_pct=0.0, resp_pct=0.0,
+            non_reg_pct=0.0, rrsp_pct=0.9, tfsa_pct=0.1)
+        return _couple(mode, inflation=inflation, years=15, savings_rate=0.30,
+                       living_costs=30_000, family_members=members, strategy=strategy,
+                       deduct_later_bracket_target=100_000)
+    nominal, real = run(INFLATION), run(0.0)
+    _same_in_real_dollars(nominal, real, ("after_tax_income", "rrsp_tax_savings"))
+    # 35,100 goes to the RRSP and only the 30,000 above the threshold is deducted.
+    brackets = tax_data.default_tax_provider().get_combined_brackets(START, "quebec")
+    assert real[1].rrsp_tax_savings == pytest.approx(
+        tax_on_income(130_000, brackets) - tax_on_income(100_000, brackets), abs=0.01)
+    # Tuition lowers the tax while it is paid.
+    assert real[9].after_tax_income > real[10].after_tax_income + 500
+
+
+@MODES
 def test_only_the_pension_declared_indexed_grows(tmp_path, mode):
     """Two employer pensions in one couple: 12,000 indexed and 9,000 that isn't. Each
     amount is what it pays when it starts, and the indexed one rises from there."""
@@ -244,9 +290,12 @@ def test_only_the_pension_declared_indexed_grows(tmp_path, mode):
     doc["assumptions"]["time_step"] = mode
     doc["assumptions"]["inflation"] = INFLATION
     people = {p["id"]: p for p in doc["people"]}
+    retires = {c["person"]: c["candidate_ages"][0] for c in doc["decisions"]["retirement_age"]}
     for person, amount, indexed in (("p1", 12_000, True), ("p2", 9_000, False)):
+        born = people[person]["birth_date"]
         people[person].setdefault("benefits", {})["employer_pension"] = {
-            "start_date": "2026-01-01", "annual_amount": amount, "indexed": indexed}
+            "start_date": f"{int(born[:4]) + retires[person]}{born[4:]}",
+            "annual_amount": amount, "indexed": indexed}
     path = tmp_path / "input.json"
     path.write_text(json.dumps(doc))
     config = SimulationConfig.from_dict(input_contract.load_and_map(str(path)))
@@ -294,6 +343,57 @@ def test_each_kind_of_amount_follows_its_own_rule():
     assert config == before
 
 
+@MODES
+def test_the_engine_charges_and_pays_the_converted_amounts(tmp_path, mode):
+    """The four amounts of a document, through the whole engine, in 2036: a dated expense
+    of 10,000, a cottage that costs 4,000 a year, a rent of 20,000 less 5,000 of
+    expenses, and a gift of 1,000 to a child. Returns are zero, so the child's accounts
+    rise by the gift alone."""
+    shared = {"joint": [{"person": "p1", "pct": 0.5}, {"person": "p2", "pct": 0.5}]}
+
+    def place(name, kind, **facts):
+        return {"id": name, "kind": kind, "owner": shared, "acb": 300_000,
+                "value": {"amount": 300_000, "as_of": "2026-06-30"},
+                "designated_principal_residence_years": [], **facts}
+
+    def run(change=None):
+        doc = copy.deepcopy(minimal_example())
+        doc["assumptions"].update(time_step=mode, inflation=INFLATION,
+                                  salary_growth=INFLATION,
+                                  return_model={"type": "fixed", "rate": 0.0})
+        [child] = [person for person in doc["people"] if person["id"] == "ca"]
+        child["room"]["tfsa"] = {"contribution_room": 50_000, "as_of": doc["as_of"]}
+        doc["gifts"] = []  # the example has one of its own
+        if change:
+            change(doc)
+        return _run_document(doc, tmp_path)
+
+    grown = (1 + INFLATION) ** 10
+    plain = run()
+    expense = run(lambda doc: doc["household_budget"].update(expense_segments=[{
+        "description": "daycare", "amount": 10_000, "from": "2030-01-01", "to": None,
+        "non_discretionary": True}]))
+    assert expense[10].expense_segment_outflow == pytest.approx(10_000 * grown, abs=0.01)
+    cottage = run(lambda doc: doc["properties"].append(
+        place("cottage", "recreational", carrying_costs={"annual_amount": 4_000})))
+    assert (cottage[10].solvency_spending_outflow - plain[10].solvency_spending_outflow
+            == pytest.approx(4_000 * grown, abs=0.01))
+    rented = run(lambda doc: doc["properties"].append(place("flat", "rental", rental={
+        "gross_rent_annual": 20_000, "expenses_annual": 5_000, "as_of": "2026-06-30"})))
+    kept = [after.after_tax_income - before.after_tax_income
+            for after, before in zip(rented, plain)]
+    assert 7_000 < kept[0] < 11_000
+    assert kept[10] == pytest.approx(kept[0] * grown, rel=1e-3)
+    given = run(lambda doc: doc.update(gifts=[
+        {"id": "gift", "from": "p1", "to": "ca", "amount": 1_000}]))
+
+    def held(results, year):
+        return sum(value for child in results[year].child_accounts
+                   for name, value in child.items() if name.endswith("_balance"))
+    assert held(plain, 10) == 0
+    assert held(given, 10) - held(given, 9) == pytest.approx(1_000 * grown, abs=0.01)
+
+
 def _run_document(doc, tmp_path):
     path = tmp_path / "input.json"
     path.write_text(json.dumps(doc))
@@ -314,26 +414,35 @@ def test_nothing_grows_in_a_real_document(tmp_path, mode):
                  "oas_income", "after_tax_income", "total_assets"):
         declared, none = ([getattr(r, name) for r in run] for run in results)
         assert declared == none, name
+        if name in ("living_costs", "retirement_spending_target", "cpp_income"):
+            # Not only the same in both runs: the same from the first year it is paid.
+            paid = [amount for amount in declared if amount]
+            full = paid[1:-1] if name == "living_costs" else paid[-10:]
+            assert full and full == pytest.approx([full[0]] * len(full), abs=0.01), name
 
 
-def test_the_sensitivity_analysis_counts_inflation_once(monkeypatch):
-    """It used to take inflation off the return, on amounts that now grow with it."""
+@pytest.mark.parametrize("basis, declared, final", [
+    # 100,000 earning 5% above prices that rise 4% a year, for ten years.
+    ("nominal", 0.092, 100_000 * 1.092 ** 10), ("real", 0.05, 100_000 * 1.05 ** 10)])
+def test_the_sensitivity_analysis_counts_inflation_once(monkeypatch, basis, declared, final):
+    """Whatever inflation is, 5% above it leaves 162,889 in dollars of the document's
+    date. The return used to lose inflation, on amounts that now grow with it."""
     import sensitivity
     from scenario_overlay import ScenarioOverlay
     seen = {}
 
     def optimize(cfg, **_):
         seen.update(cfg)
-        return [{"net_benefit": 1_000_000 * 1.02 ** 9, "strategy": "any"}]
+        return [{"net_benefit": final, "strategy": "any"}]
     monkeypatch.setattr(sensitivity, "run_optimization", optimize)
-    result = sensitivity.run_scenario(
-        SimulationConfig(projection_years=10, inflation=0.03),
-        ScenarioOverlay(label="one", investment_return=0.0608, mortgage_rate=0.05,
-                        inflation=INFLATION))
-    assert seen["return_model"]["rate"] == 0.0608
-    assert seen["assumptions"]["inflation"] == INFLATION
-    assert result["net_benefit"] == pytest.approx(1_000_000)
-    assert result["real_return"] == pytest.approx(0.04)
+    config = SimulationConfig(projection_years=10, inflation=0.03, dollar_basis=basis)
+    result = sensitivity.run_scenario(config, ScenarioOverlay(
+        label="one", mortgage_rate=0.05, inflation=0.04,
+        investment_return=sensitivity.declared_return(config, 0.05, 0.04)))
+    assert seen["return_model"]["rate"] == pytest.approx(declared)
+    assert seen["assumptions"]["inflation"] == 0.04
+    assert result["net_benefit"] == pytest.approx(162_889, abs=1)
+    assert result["real_return"] == pytest.approx(0.05)
 
 
 def _document(**changes):
@@ -357,6 +466,7 @@ def test_the_report_says_what_an_amount_means(tmp_path):
             f"inflation, 2% a year. Salaries grow by 3% a year instead.") in said
     assert "an amount with its own date is in dollars of that date." in said
     assert "Tax brackets are frozen" not in said
+    assert "taken in dollars of the document's date" not in said
     doc["assumptions"]["tax_law_overrides"]["frozen_brackets"] = True
     assert "Tax brackets are frozen at their 2026 level, so tax takes" in _said(doc, tmp_path)
 
@@ -410,6 +520,12 @@ def test_the_supplement_for_low_incomes_follows_the_oas(mode):
             10_384 * (1 + INFLATION) ** year, abs=0.01)
         assert results[year].oas_income == pytest.approx(
             2 * 8_908 * (1 + INFLATION) ** year, abs=0.02)
+    # In a real document they are the same number every year.
+    results = _couple(mode, inflation=INFLATION, years=12, living_costs=0, dollar_basis="real",
+                      retirement={"spending_target": 0}, family_members=poor)
+    for year in (1, 2, 10):
+        assert results[year].gis_income == pytest.approx(10_384, abs=0.01)
+        assert results[year].oas_income == pytest.approx(2 * 8_908, abs=0.02)
 
 
 @MODES
@@ -434,3 +550,42 @@ def test_a_purchase_and_the_mortgage_beside_it_stay_paired(tmp_path, mode):
     assert (paid[True].solvency_spending_outflow - paid[False].solvency_spending_outflow
             == pytest.approx(110_000, abs=0.01))
     assert paid[True].second_property_mortgage_originated == pytest.approx(200_000, abs=0.01)
+
+
+@pytest.mark.parametrize("statement, said", [("2026-07-12", False), ("2024-03-01", True)])
+@pytest.mark.parametrize("block, amount, when", [
+    ("entitlements", "estimated_monthly_at_65", {"claim_age": 65}),
+    ("benefits", "monthly_amount", {"start_date": "2045-04-01"})])
+def test_the_report_says_when_the_cpp_statement_has_another_date(
+        tmp_path, statement, said, block, amount, when):
+    """The amount is used as if it were in dollars of the document's date, so the rule
+    for an amount with its own date is not true of this one."""
+    doc = _document()
+    assert doc["as_of"] == "2026-07-12"
+    doc["people"][0][block] = {"cpp": {amount: 1_200, "as_of": statement, **when}}
+    assert ("The amount on the CPP statement is taken in dollars of the document's date."
+            in _said(doc, tmp_path)) == said
+
+
+@pytest.mark.parametrize("statement", ["2026-07-12", "2024-03-01"])
+@pytest.mark.parametrize("rented", ["2026-07-12", "2025-12-31"])
+def test_the_report_names_a_rental_and_a_cpp_statement_in_one_sentence(
+        tmp_path, statement, rented):
+    doc = _document()
+    doc["people"][0]["entitlements"] = {"cpp": {
+        "estimated_monthly_at_65": 1_200, "claim_age": 65, "as_of": statement}}
+    doc["properties"].append({
+        "id": "flat", "kind": "rental", "acb": 300_000,
+        "owner": {"joint": [{"person": "p1", "pct": 0.5}, {"person": "p2", "pct": 0.5}]},
+        "value": {"amount": 300_000, "as_of": "2026-06-30"},
+        "designated_principal_residence_years": [],
+        "rental": {"gross_rent_annual": 20_000, "expenses_annual": 5_000, "as_of": rented}})
+    other_cpp, other_rent = statement != doc["as_of"], rented != doc["as_of"]
+    said = _said(doc, tmp_path)
+    assert ("The amount on the CPP statement and a rental's rent and expenses are taken in "
+            "dollars of the document's date." in said) == (other_cpp and other_rent)
+    assert ("The amount on the CPP statement is taken in dollars of the document's date."
+            in said) == (other_cpp and not other_rent)
+    assert ("A rental's rent and expenses are taken in dollars of the document's date."
+            in said) == (other_rent and not other_cpp)
+    assert said.count("taken in dollars of the document's date") == (other_cpp or other_rent)

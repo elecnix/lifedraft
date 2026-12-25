@@ -246,13 +246,8 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # working-phase `living_costs` -- and does not double-count spending the
     # household is already funding via the drawdown.
     eff_retirement_spending_target = 0.0
-    pre_gross = ctx.base_primary_income + ctx.base_spouse_income
-    pre_net = pre_gross - (
-        tax_on_income(ctx.base_primary_income, year_brackets)
-        + tax_on_income(ctx.base_spouse_income, year_brackets)
-    )
     target_net = retirement_spending_target(
-        pre_net, net_replacement_rate, spending_target)
+        ctx.net_income_before_retirement, net_replacement_rate, spending_target)
     eff_retirement_spending_target = target_net
     # Net income already covered by government benefits + any remaining
     # employment pay (CPP/OAS/pension are received net of further tax here;

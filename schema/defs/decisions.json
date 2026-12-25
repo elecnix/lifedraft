@@ -47,7 +47,7 @@
         "allocation": { "$ref": "#/$defs/contribution_allocation" },
         "use_smith": { "type": "boolean" },
         "deduct_later": { "type": "boolean" },
-        "deduct_later_bracket_target": { "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }], "description": "Income threshold below which a deferrable deduction is withheld. null when deduct_later=false. Single surviving spelling — collapses assumptions.deduct_later_bracket_target and accounts.deduct_later_bracket_target (#595C) into the one decision it actually parametrizes." }
+        "deduct_later_bracket_target": { "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }], "description": "Income threshold below which a deferrable deduction is withheld. null when deduct_later=false. Single surviving spelling — collapses assumptions.deduct_later_bracket_target and accounts.deduct_later_bracket_target (#595C) into the one decision it actually parametrizes. In dollars of the document's as_of date; it grows with assumptions.inflation (#649)." }
       }
     },
 

@@ -1310,7 +1310,7 @@ def test_retirement_income_rule_defensive_no_birth_year_branch():
         # Contradictory input: member marked retired but carrying no
         # birth_year. The rule must defend (rrif rate 0) rather than crash.
         primary_retired=True, spouse_retired=False,
-        base_primary_income=0.0, base_spouse_income=0.0,
+        net_income_before_retirement=0.0,
         year_brackets=sim.brackets,
     )
     RULES['retirement_income'](ws, ctx)

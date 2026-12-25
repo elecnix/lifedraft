@@ -62,8 +62,7 @@ def _run_sizing_rule(members, retirement, sim_year=START_YEAR,
         drawdown_other_taxable_income=0.0,
         primary_income_pre=0.0, spouse_income_pre=0.0,
         primary_retired=primary_retired, spouse_retired=spouse_retired,
-        base_primary_income=sim._primary_income,
-        base_spouse_income=sim._spouse_income,
+        net_income_before_retirement=0.0,
         year_brackets=sim.brackets,
     )
     fired = RULES['retirement_income'](ws, ctx)
