@@ -51,8 +51,10 @@ def test_the_estate_table_puts_it_last_too(tmp_path, monkeypatch):
     by_estate = sorted(plans, key=lambda plan: -plan["after_tax_estate"])
     assert [p["strategy"] for p in by_estate] == ["fhsa", "tfsa", "no_readvance"]
 
-    names = _names(printed.split("AFTER-TAX ESTATE", 1)[1])
-    assert names == ["tfsa", "no_readvance", "fhsa"]
+    table = printed.split("AFTER-TAX ESTATE", 1)[1]
+    assert _names(table) == ["tfsa", "no_readvance", "fhsa"]
+    assert ("A plan that runs short or leaves bills unpaid comes after the others, "
+            "whatever it leaves.") in table
 
 
 def test_unpaid_bills_are_not_printed_as_a_disagreement_between_objectives(
