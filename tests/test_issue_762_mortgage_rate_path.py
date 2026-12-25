@@ -24,7 +24,8 @@ from scenario_discovery import discover_anchors
 from simulate import build_all_overlays, evaluate_overlay
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
-from stress_scenarios import StressPath, apply_stress_overlay
+from stress_scenarios import (
+    StressPath, apply_stress_overlay, stress_comparison_report)
 from test_input_contract import _load_example, _two_generation_subset
 
 BALANCE, YEARS, SIGNED = 300_000, 20, 0.05
@@ -326,6 +327,39 @@ def test_a_stress_and_a_forecast_replace_the_declared_rates():
     assert 'mortgage_rate_path' in cfg['property']
 
 
+def test_a_forecast_and_a_stress_say_that_they_replace_the_declared_rates():
+    cfg = load(document(rates(0.05, 0.12), rate_type='fixed'))
+    stress = StressPath('seven', [0.07] * 10, [0.07] * 10)
+    for changed, rate in ((apply_preset(cfg, 'conservative'), '5.50%'),
+                          (apply_stress_overlay(cfg, stress, 10), '7.00%')):
+        assert notes(changed, 'mortgage_rate_path_set_aside') == [
+            f'{rate} every year. Not used: 5.00% signed, and 5.00%, 12.00% declared']
+        assert notes(changed, 'mortgage_rate_path_is_a_belief') == []
+    assert notes(cfg, 'mortgage_rate_path_set_aside') == []
+
+
+def test_the_stress_report_says_that_it_replaces_the_declared_rates(monkeypatch):
+    monkeypatch.setattr('stress_scenarios.run_stress_test', lambda cfg, stress: {
+        'stress_name': stress.name, 'avg_return': 0.07, 'avg_rate': 0.05,
+        'net_benefit': 1.0, 'best_strategy': 'none'})
+    text = ' '.join(stress_comparison_report({}).split())
+    assert ("The mortgage pays the average rate below every year. The rates you signed "
+            "and declared for it aren't used here.") in text
+
+
+@pytest.mark.parametrize('rate_type, expected', [
+    ('fixed', ['Split: investment part at 6.00%']), ('variable', [])])
+def test_the_report_says_when_a_fixed_part_is_assumed_to_renew(rate_type, expected):
+    cfg = load(document(rates(0.05)))
+    cfg['property']['structure_options'] = [
+        {'label': 'Share', 'revolving_share': 0.2},
+        {'label': 'Split', 'tranches': [
+            {'kind': 'house'},
+            {'kind': 'investment', 'rate': 0.06, 'rate_type': rate_type},
+            {'kind': 'line', 'rate': 0.07, 'rate_type': 'fixed'}]}]
+    assert notes(cfg, 'split_mortgage_fixed_part_term') == expected
+
+
 def test_the_built_in_fixed_refinance_lasts_five_years():
     cfg = load(document(rates(0.05, 0.05, 0.12)))
     path = simulate(apply_anchor_preset(cfg, 'refinance_fixed')).rate_path
@@ -369,7 +403,11 @@ def test_optimize_compare_scenarios_and_the_page_use_one_path(monkeypatch, rate_
 
 
 def findings(doc, name):
-    block = model_fidelity.to_dict(load(doc), 'max_net_benefit')
+    return notes(load(doc), name)
+
+
+def notes(cfg, name):
+    block = model_fidelity.to_dict(cfg, 'max_net_benefit')
     return [line for a in block['approximations'] if a['id'] == name
             for line in a['findings']]
 

@@ -164,13 +164,28 @@ def split_path(path: Dict[str, Any], parts: List[Dict[str, Any]]) -> Dict[str, A
             'signed_rate': sum(p['amount'] * p['rate'] for p in parts) / total}
 
 
-def one_rate_for_every_year(property_cfg: Dict[str, Any], rate: float) -> None:
+def one_rate_for_every_year(cfg: Dict[str, Any], rate: float) -> None:
     """Charge ``rate`` to the end, in place, whatever was signed or declared.
 
-    For a scenario that is itself a belief about every year's rate.
+    For a scenario that is itself a belief about every year's rate. The declared
+    rates it sets aside are recorded, so that the report can name them.
     """
-    property_cfg['mortgage_rate'] = rate
-    property_cfg.pop('mortgage_rate_path', None)
+    cfg['property']['mortgage_rate'] = rate
+    path = cfg['property'].pop('mortgage_rate_path', None)
+    if path is not None:
+        cfg.setdefault('assumptions', {})['mortgage_rate_path_set_aside'] = {
+            'rate': rate, 'signed_rate': path['signed_rate'], 'rates': path['rates']}
+
+
+def describe_set_aside(cfg: Dict[str, Any]) -> Optional[str]:
+    """What ``one_rate_for_every_year`` replaced, for a report. None when nothing."""
+    aside = (cfg['assumptions'].get('mortgage_rate_path_set_aside')
+             if 'assumptions' in cfg else None)
+    if aside is None:
+        return None
+    declared = ", ".join(f"{rate:.2%}" for rate in aside['rates'])
+    return (f"{aside['rate']:.2%} every year. Not used: {aside['signed_rate']:.2%} "
+            f"signed, and {declared} declared")
 
 
 def renew_mortgage(property_cfg: Dict[str, Any], rate: float,

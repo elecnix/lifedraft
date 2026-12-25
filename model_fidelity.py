@@ -48,7 +48,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Dict, List, Optional
 
-from mortgage_rates import describe_path
+from mortgage_rates import describe_path, describe_set_aside
 
 
 class Direction(Enum):
@@ -913,6 +913,44 @@ register(Approximation(
     issue='#762',
     applies=lambda ctx: bool(_passed_renewals(ctx)),
     findings=lambda ctx: [f'renewal date {day}' for day in _passed_renewals(ctx)],
+))
+
+register(Approximation(
+    id='mortgage_rate_path_set_aside',
+    summary=("This run charges one mortgage rate for every year. The rates you signed "
+             "and declared for the mortgage aren't used"),
+    biased_figure="mortgage interest and payments, in every year",
+    direction=Direction.UNKNOWN,
+    detail=("mortgage_rates.py, one_rate_for_every_year(): a forecast preset or a "
+            "stress test brings its own rate, and replaces your list with it. It "
+            "doesn't add its change to your list."),
+    issue='#786',
+    applies=lambda ctx: describe_set_aside(ctx.cfg) is not None,
+    findings=lambda ctx: [describe_set_aside(ctx.cfg)],
+))
+
+
+def _fixed_parts_without_a_term(ctx: FidelityContext) -> List[str]:
+    prop = ctx.cfg.get('property') if ctx.cfg else None
+    if prop is None or 'structure_options' not in prop:
+        return []
+    return [f"{option['label']}: {tranche['kind']} part at {tranche['rate']:.2%}"
+            for option in prop['structure_options'] if option.get('tranches')
+            for tranche in option['tranches']
+            if tranche['kind'] != 'line' and tranche.get('rate_type') == 'fixed']
+
+
+register(Approximation(
+    id='split_mortgage_fixed_part_term',
+    summary=("A fixed part of a split mortgage is assumed to be renewed when your "
+             "current mortgage is, because a part declares no term"),
+    biased_figure="the interest of that part after your current mortgage's renewal",
+    direction=Direction.UNKNOWN,
+    detail=("mortgage_rates.py, split_path(): the part keeps its own rate until that "
+            "date. Then assumptions.rate_paths.mortgage applies."),
+    issue='#762',
+    applies=lambda ctx: bool(_fixed_parts_without_a_term(ctx)),
+    findings=_fixed_parts_without_a_term,
 ))
 
 register(Approximation(

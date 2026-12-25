@@ -529,7 +529,7 @@ def apply_stress_overlay(cfg: Dict, stress_path: StressPath,
     avg_rate = stress_path.average_rate(projection_years)
     mod_cfg['property'] = dict(cfg.get('property', {}))
     # The stress is a belief about every year, so the declared path steps aside.
-    one_rate_for_every_year(mod_cfg['property'], avg_rate)
+    one_rate_for_every_year(mod_cfg, avg_rate)
     return mod_cfg
 
 
@@ -599,6 +599,9 @@ def stress_comparison_report(cfg: Dict) -> str:
         "=" * 120,
         "",
         f"  Projection: {projection_years} years",
+        "",
+        "  The mortgage pays the average rate below every year. The rates you signed",
+        "  and declared for it aren't used here.",
         "",
         f"  {'Stress Scenario':<35s} {'Avg Return':>10s} {'Avg Rate':>10s} "
         f"{'Net Benefit':>14s} {'Strategy':>25s}",

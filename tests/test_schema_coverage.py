@@ -1087,7 +1087,7 @@ if "mortgage" in _EXAMPLE_LIABILITY_KINDS:
         "countries/canada/prepayment_privileges.py", "self.standard_variable_rate is None")
     # Issue #762: these two decide how long the signed rate applies.
     CONSUMED["liabilities[kind=mortgage].rate_type"] = (
-        "mortgage_rates.py", "if tranche['rate_type'] == 'variable':")
+        "mortgage_rates.py", "_tranche(w, t['rate'], t['rate_type'] == 'variable',")
     CONSUMED["liabilities[kind=mortgage].renewal_date"] = (
         "mortgage_rates.py", "renewal = date.fromisoformat(tranche['renewal_date'])")
     CONSUMED["liabilities[kind=mortgage].amortization.years"] = ("contract_principal.py", 'prop_cfg["amortization_years"] = mortgage["amortization"]["years"]')

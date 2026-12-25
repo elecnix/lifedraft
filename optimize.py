@@ -2514,7 +2514,7 @@ ANCHOR_PRESETS = {
         'mortgage_rate': 0.04,  # DP#13: round-number fallback
         'type': 'fixed',
         'term_years': 5,
-        'label': 'Refinance to fixed (4%, 5 years)',
+        'label': 'Refinance to fixed (4%, 5-year term)',
     },
 }
 
@@ -2678,7 +2678,7 @@ def apply_preset(cfg: Dict, preset_name: str) -> Dict:
         # directly is a silent no-op whenever a return_model block is present.
         set_return_rate(cfg, preset['investment_return'])
     if 'mortgage_rate' in preset and 'property' in cfg:
-        one_rate_for_every_year(cfg['property'], preset['mortgage_rate'])
+        one_rate_for_every_year(cfg, preset['mortgage_rate'])
     if 'salary_growth' in preset and 'assumptions' in cfg:
         cfg['assumptions']['salary_growth'] = preset['salary_growth']
 
