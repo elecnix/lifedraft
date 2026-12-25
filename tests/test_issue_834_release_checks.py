@@ -84,6 +84,8 @@ def household(pick):
         document['family']['members'].append({
             **member, 'role': 'spouse', 'id': 'p2', 'birth_year': 2026 - (68 if old else 45)})
         owner = pick.choice(['primary', 'spouse'])
+    for person in document['family']['members']:
+        person['id'] = person['role']  # a loan names its borrower by id
     cfg = SimulationConfig.from_dict(document)
     cfg.savings_rate, cfg.time_step = 0.2, pick.choice(['yearly', 'monthly'])
     cfg.retirement_data = {**(cfg.retirement_data or {}), 'oas_annual_max': 0.0}
