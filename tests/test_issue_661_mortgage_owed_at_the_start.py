@@ -133,17 +133,6 @@ def test_a_rental_whose_borrower_is_not_its_owner_is_refused():
 
 
 @pytest.mark.parametrize('kind', ['recreational', 'rental'])
-def test_a_drawn_line_is_refused_and_loads_once_corrected(kind):
-    """The message says to declare a mortgage with its rate and years of repayment."""
-    line = owed_at_the_start(kind='heloc', balance=50_000)
-    with pytest.raises(ContractAdaptationError, match='second_loan.*mortgage.*years'):
-        config(_owned(kind, loan=line))
-    corrected = owed_at_the_start(balance=50_000, monthly=500)
-    assert run(_owned(kind, loan=corrected))[START].total_debt == pytest.approx(
-        run(_owned(kind))[START].total_debt + 44_000, abs=0.01)
-
-
-@pytest.mark.parametrize('kind', ['recreational', 'rental'])
 def test_a_line_with_nothing_drawn_is_accepted_and_the_report_says_so(kind):
     line = owed_at_the_start(kind='heloc', balance=0)
     told = []

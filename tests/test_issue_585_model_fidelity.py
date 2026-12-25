@@ -452,6 +452,8 @@ _CODE_ANCHORS = {
         'contract_property.py', 'balance * share, debt["rate"], debt["amortization"]["years"]'),
     'line_on_another_property_is_unused': (
         'contract_liabilities.py', '_find_liability(not_elsewhere, "heloc")'),
+    'line_on_another_property_stays_owed': (
+        'contract_property.py', 'interest = balance * line["rate"]'),
     'rental_land_loss_left_out': (
         'countries/canada/estate.py',
         'max(0.0, prop.value - prop.cost) * share * prop.taxable_fraction'),

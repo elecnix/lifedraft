@@ -396,8 +396,11 @@ def resolve_liability_facilities(doc: Dict, principal: Optional[Dict]) -> tuple:
     if mortgage is None:
         mortgage = _aggregate_mortgage_facility(
             not_elsewhere, None, aggregate_tranches=False)
-    heloc = _find_liability(doc, "heloc", principal["id"] if principal else None) \
-        or _find_liability(not_elsewhere, "heloc")
+    heloc = None
+    if principal is not None:
+        heloc = _find_liability(doc, "heloc", principal["id"])
+    if heloc is None:
+        heloc = _find_liability(not_elsewhere, "heloc")
     # issue #689: a revolving line of credit, secured or not. NOT looked up
     # by collateral_id the way mortgage/heloc are above -- a line_of_credit
     # is not necessarily tied to `principal` at all (that is the whole point
@@ -407,6 +410,122 @@ def resolve_liability_facilities(doc: Dict, principal: Optional[Dict]) -> tuple:
     # single-facility pattern mortgage/heloc already have.
     credit_facility = _find_liability(doc, "line_of_credit")
     return mortgage, heloc, credit_facility
+
+
+def refuse_debt_above_the_charge(prop: Dict, declared_mortgage: float,
+                                 heloc: Optional[Dict],
+                                 credit_facility: Optional[Dict]) -> None:
+    """Refuse the debts secured by ``prop`` when no lender could have granted them.
+
+    The home and every other property follow the same limits, each against its own
+    value (#664, #656).
+    """
+    # issue #664/#689: a readvanceable mortgage, its HELOC, and any
+    # SECURED line of credit against the same property are carved out
+    # of ONE registered charge with ONE combined limit -- refuse loudly
+    # (DP#32) if the document itself declares secured debt that already
+    # exceeds it, rather than silently modeling a >80% LTV facility.
+    # Checked here, at the ONE contract-loading boundary, so every
+    # caller of to_internal_config gets the refusal regardless of
+    # whether an LTV overlay is ever applied downstream
+    # (apply_ltv_overlay/apply_overlay re-check after any overlay that
+    # grows the mortgage further, per their own docstrings).
+    # The OSFI B-20 charge geometry moved out of simulation_config into its
+    # own module when the config was split (DP#25: one concept, no imports).
+    from charge_limits import (
+        charge_limit as _charge_limit, heloc_revolving_limit as _heloc_revolving_limit,
+        OSFI_B20_CHARGE_LTV_MAX, OSFI_B20_REVOLVING_LTV_MAX, _CHARGE_TOLERANCE,
+    )
+    house_value = prop["value"]["amount"]
+    declared_heloc_limit = heloc["limit"] if heloc else 0
+    declared_cf_limit = credit_facility["limit"] if credit_facility else 0
+    combined_limit = _charge_limit(house_value, OSFI_B20_CHARGE_LTV_MAX)
+    combined_secured = declared_mortgage + declared_heloc_limit + declared_cf_limit
+    if combined_secured > combined_limit + _CHARGE_TOLERANCE:
+        raise ContractAdaptationError(
+            f"Declared mortgage (${declared_mortgage:,.0f}) + HELOC limit "
+            f"(${declared_heloc_limit:,.0f})"
+            + (f" + secured line of credit limit (${declared_cf_limit:,.0f})"
+               if credit_facility else "")
+            + f" = ${combined_secured:,.0f} secured debt exceeds the charge "
+            f"registered against {prop['id']!r} (${combined_limit:,.0f} = "
+            f"{OSFI_B20_CHARGE_LTV_MAX:.0%} of ${house_value:,.0f} house value "
+            f"-- OSFI B-20's legal maximum LTV for an uninsured combined loan "
+            f"plan). Every facility secured against the SAME property shares "
+            f"ONE registered charge -- this is not a valid combination (#664/#689)."
+        )
+    # Issue #1039: the OPENING POSITION cross-check (#664). The check
+    # above validates the facilities' LIMITS -- potential borrowing.
+    # This validates the household's TRUE OPENING POSITION: mortgage +
+    # actually-drawn HELOC balance <= the registered charge. When the
+    # drawn balance is within its own limit it is arithmetically implied
+    # by the limits check above (drawn <= limit), so this fires only when
+    # a document declares a drawn balance ABOVE its facility's limit that
+    # also breaches the charge -- and it fires BEFORE the over-limit
+    # refusal below so the household learns about the charge breach (the
+    # fact that governs any refinancing) first, never just the
+    # bookkeeping error.
+    opening_drawn = heloc["balance"]["amount"] if heloc else 0
+    if (opening_drawn > 0
+            and declared_mortgage + opening_drawn > combined_limit + _CHARGE_TOLERANCE):
+        raise ContractAdaptationError(
+            f"liability {heloc['id']!r} (kind=heloc) declares an opening "
+            f"drawn balance of ${opening_drawn:,.0f}, which together with "
+            f"the mortgage (${declared_mortgage:,.0f}) puts ${declared_mortgage + opening_drawn:,.0f} "
+            f"of secured debt against {prop['id']!r} -- beyond the "
+            f"charge registered on it (${combined_limit:,.0f} = "
+            f"{OSFI_B20_CHARGE_LTV_MAX:.0%} of ${house_value:,.0f} house "
+            f"value). An opening drawn position is honoured as a true "
+            f"starting balance (#1039), but no true position can exceed "
+            f"the registered charge securing it (#664). Refusing loudly "
+            f"rather than simulating debt no lender could have advanced."
+        )
+    if heloc:
+        revolving_limit = _heloc_revolving_limit(house_value, OSFI_B20_REVOLVING_LTV_MAX)
+        if declared_heloc_limit > revolving_limit + _CHARGE_TOLERANCE:
+            raise ContractAdaptationError(
+                f"Declared HELOC limit (${declared_heloc_limit:,.0f}) on "
+                f"{prop['id']!r} exceeds the revolving-only ceiling "
+                f"(${revolving_limit:,.0f} = {OSFI_B20_REVOLVING_LTV_MAX:.0%} of "
+                f"${house_value:,.0f} house value) -- OSFI B-20 caps the "
+                f"readvanceable/revolving segment of a combined loan plan at "
+                f"65% LTV independent of the 80% combined cap; lending between "
+                f"65% and 80% must be amortizing and non-readvanceable (#664). "
+                f"(A secured line_of_credit is NOT subject to this specific "
+                f"sub-ceiling -- it is not the mortgage-paired readvance "
+                f"mechanism OSFI's 65% figure targets -- only to the 80% "
+                f"combined cap above.)"
+            )
+
+
+def refuse_an_unusable_line(heloc: Dict) -> None:
+    """Refuse a drawn line whose tax treatment or limit can't be right (#1039)."""
+    heloc_drawn = heloc["balance"]["amount"]
+    heloc_deductibility = heloc.get("deductibility")
+    if heloc_drawn > 0 and heloc_deductibility is None:
+        raise ContractAdaptationError(
+            f"liability {heloc['id']!r} (kind=heloc) declares balance.amount="
+            f"{heloc_drawn:,.0f} > 0, an OPENING DRAWN balance, but no "
+            f"deductibility block. The engine honours an opening drawn "
+            f"position as a true starting balance (#1039) -- but its "
+            f"s.20(1)(c) trace cannot be derived: the original borrowing's "
+            f"purpose is a historical fact only the document carries, and "
+            f"defaulting it to fully-deductible or fully-personal would "
+            f"both fabricate a tax position (DP#32). Declare "
+            f"deductibility.investment_portion = p (the share of the "
+            f"opening balance traced to investment use), or set "
+            f"balance.amount = 0 if the facility is actually undrawn."
+        )
+    if heloc_drawn > heloc["limit"]:
+        raise ContractAdaptationError(
+            f"liability {heloc['id']!r} (kind=heloc) declares "
+            f"balance.amount={heloc_drawn:,.0f} above its own limit "
+            f"({heloc['limit']:,.0f}). An opening drawn position is "
+            f"honoured as a true starting balance (#1039), but a facility "
+            f"cannot be drawn past its declared credit limit -- no lender "
+            f"balances that. Fix the balance or the limit; refusing "
+            f"loudly rather than simulating a negative undrawn room."
+        )
 
 
 def map_consumer_loans(doc: Dict) -> List[Dict[str, Any]]:

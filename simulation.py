@@ -1188,13 +1188,15 @@ def _attribution_checks_for(
 
 
 def _rental_interest(rental: Dict, sim_year: int) -> float:
-    """The year's interest on a rental's mortgage, for the whole property.
+    """The year's interest that comes off a rental's income, for the whole property.
 
-    The schedule holds the couple's share of the loan (#967, #661).
+    The schedule holds the couple's share of the loans (#967, #661). Only the invested
+    portion of a line of credit counts (#656).
     """
     year = next((year for year in rental.get('financing_schedule', ())
                  if year['year'] == sim_year), None)
-    return 0.0 if year is None else year['interest'] / sum(rental['owner_roles'].values())
+    return 0.0 if year is None else (
+        year['deductible_interest'] / sum(rental['owner_roles'].values()))
 
 
 def _rental_income_for(

@@ -526,15 +526,30 @@ register(Approximation(
 
 register(Approximation(
     id='line_on_another_property_is_unused',
-    summary=("The line of credit secured by a cottage or a rental has nothing drawn on it, "
-             "and no plan here borrows on it. Its limit isn't used"),
+    summary=("There is room left on the line of credit secured by a cottage or a rental, "
+             "and no plan here borrows it"),
     biased_figure='the plans compared, which leave out borrowing on that line',
     direction=Direction.UNKNOWN,
-    detail=("The model draws on one line only: the one secured by the home. A line on another "
-            "property is refused once money is drawn on it, because the document doesn't say "
-            "how it is repaid. Declare the amount drawn as a mortgage on that property."),
-    issue='#661',
-    applies=lambda ctx: any(prop.get('has_an_unused_line')
+    detail=("Every plan that borrows more, such as refinancing or the Smith manoeuvre, draws on "
+            "the line secured by the home. The line on another property keeps what is already "
+            "drawn on it, plus any interest added to it."),
+    issue='#656',
+    applies=lambda ctx: any(prop.get('line_has_room')
+                            for prop in ctx.cfg.get('properties', [])),
+))
+
+
+register(Approximation(
+    id='line_on_another_property_stays_owed',
+    summary=("What is drawn on the line of credit of a cottage or a rental stays owed, at its "
+             "declared rate, until the property is sold or left to the heirs"),
+    biased_figure="the line's interest and what is left to repay",
+    direction=Direction.UNKNOWN,
+    detail=("The document gives no repayment for the line, so only its interest is paid, or added "
+            "to the balance up to the limit. Its rate never changes, even when it is variable. "
+            "Repaying the line early would cost less interest."),
+    issue='#656',
+    applies=lambda ctx: any(prop.get('line_is_drawn')
                             for prop in ctx.cfg.get('properties', [])),
 ))
 

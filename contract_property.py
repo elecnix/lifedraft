@@ -22,7 +22,12 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError, ImpossibleDatesError
+from contract_liabilities import (
+    _find_liability, refuse_an_unusable_line, refuse_debt_above_the_charge,
+)
 from contract_people import _owner_shares, share_of
+
+_NAMES = {"mortgage": "mortgage", "heloc": "line of credit"}
 
 
 def _find_property(doc: Dict, kind: str) -> Optional[Dict]:
@@ -76,8 +81,8 @@ def _annual_amortization_schedule(principal: float, annual_rate: float,
     write a new amortization engine; it builds a per-property annual slice
     from the existing one.
 
-    Each entry: ``{year, opening_balance, interest, principal, payment,
-    end_balance}``. ``interest`` is ``opening_balance * annual_rate`` (the
+    Each entry: ``{year, opening_balance, interest, deductible_interest, principal,
+    payment, end_balance}``. ``interest`` is ``opening_balance * annual_rate`` (the
     annual interest charged on the outstanding balance -- the figure the
     rental deduction claims under s.20(1)(c)). ``principal`` is
     ``payment - interest``. In the payoff year the remaining balance is
@@ -121,6 +126,7 @@ def _annual_amortization_schedule(principal: float, annual_rate: float,
             'year': year,
             'opening_balance': balance,
             'interest': interest,
+            'deductible_interest': interest,
             'principal': principal_paid,
             'payment': payment,
             'end_balance': end_balance,
@@ -129,51 +135,95 @@ def _annual_amortization_schedule(principal: float, annual_rate: float,
     return schedule
 
 
+def _line_schedule(line: Dict, share: float, start_year: int,
+                   projection_years: int) -> List[Dict[str, float]]:
+    """A drawn line of credit, year by year, at the borrowers' ``share`` (#656).
+
+    Its interest is paid. With ``capitalize_interest`` it is added to the balance while
+    the limit leaves room, and only the rest is paid. Nothing else is repaid: the sale or
+    the estate repays the balance.
+    """
+    schedule: List[Dict[str, float]] = []
+    balance, limit = line["balance"]["amount"] * share, line["limit"] * share
+    for year in range(start_year, start_year + projection_years):
+        interest = balance * line["rate"]
+        added = min(interest, limit - balance) if line["capitalize_interest"] else 0.0
+        schedule.append({
+            "year": year,
+            "opening_balance": balance,
+            "interest": interest,
+            "deductible_interest": interest * line["deductibility"]["investment_portion"],
+            "principal": -added,
+            "payment": interest - added,
+            "end_balance": balance + added,
+        })
+        balance += added
+    return schedule
+
+
+def _check_the_line_on(doc: Dict, prop: Dict) -> None:
+    """The limits of a line on this property are the ones of a line on the home (#656)."""
+    line = _find_liability(doc, "heloc", prop["id"])
+    if line is None:
+        return
+    mortgages = sum(debt["balance"]["amount"] for debt in doc["liabilities"]
+                    if debt["kind"] == "mortgage" and debt.get("collateral") == prop["id"])
+    refuse_debt_above_the_charge(
+        prop, mortgages, line, _find_liability(doc, "line_of_credit", prop["id"]))
+    refuse_an_unusable_line(line)
+    if (line["balance"]["amount"] > 0 and prop.get("rental") is None
+            and line["deductibility"]["investment_portion"] > 0):
+        raise ContractAdaptationError(
+            f"The line of credit {line['id']!r} is secured by {prop['id']!r}, which earns "
+            f"no rent, and its `investment_portion` is "
+            f"{line['deductibility']['investment_portion']:g}. The model deducts the "
+            f"interest of a property's line from its rent only, so it would leave out a "
+            f"deduction (elecnix/lifedraft#851). Set `investment_portion` to 0 and "
+            f"`personal_portion` to 1 to go on without that deduction.")
+
+
 def _opening_loan(doc: Dict, prop: Dict, couple: List[str], start_year: int,
                   projection_years: int) -> Optional[Dict[str, Any]]:
-    """The mortgage the couple already owes on a rental or a cottage (#661).
+    """What the couple already owes on a rental or a cottage (#661, #656).
 
-    Its share of the loan is the borrowers', not the property's owners'. Several
-    mortgages on the property are added together, year by year. The payments are the
-    declared ones. ``None`` when nothing is owed. ``renewed_from`` is the first year in
-    which one of them is renewed while it is still owed.
+    Its share of the loan is the borrowers', not the property's owners'. The mortgages
+    and the line of credit on the property are added together, year by year. The
+    payments are the declared ones. ``None`` when nothing is owed. ``renewed_from`` is
+    the first year in which one of the mortgages is renewed while it is still owed.
     """
     amount, by_year, renewals = 0.0, {}, []
     for debt in doc.get("liabilities", []):
         if (debt["kind"] not in ("mortgage", "heloc") or debt["balance"]["amount"] <= 0
                 or debt.get("collateral") != prop["id"]):
             continue
-        if debt["kind"] == "heloc":
-            raise ContractAdaptationError(
-                f"The line of credit {debt['id']!r} has {debt['balance']['amount']:,.0f} "
-                f"drawn on it and is secured by {prop['id']!r}, which isn't the home. "
-                f"The document doesn't say how it is repaid. Declare it as a mortgage "
-                f"on {prop['id']!r} instead (kind `mortgage`), with its rate and its "
-                f"`amortization`: the years of repayment and the monthly payment.")
         if prop.get("purchase") is not None:
             raise ContractAdaptationError(
-                f"The mortgage {debt['id']!r} is already owed on {prop['id']!r}, which is "
-                f"bought later. If the property is already owned, remove its `purchase`. "
+                f"The {_NAMES[debt['kind']]} {debt['id']!r} is already owed on "
+                f"{prop['id']!r}, which is bought later. If the property is already owned, remove its `purchase`. "
                 f"Otherwise, move the loan to `purchase.financing`.")
         if prop["kind"] == "rental" and _owner_shares(debt["owner"]) != _owner_shares(prop["owner"]):
             raise ContractAdaptationError(
-                f"The mortgage {debt['id']!r} on the rental {prop['id']!r} isn't owed by "
-                f"the property's owners in the same shares. Its interest lowers a "
+                f"The {_NAMES[debt['kind']]} {debt['id']!r} on the rental "
+                f"{prop['id']!r} isn't owed by the property's owners in the same shares. Its interest lowers a "
                 f"borrower's tax on the rent, and the model can't tell whose. Give both "
                 f"the same `owner`.")
         share = share_of(couple, debt["owner"])
-        balance, monthly = debt["balance"]["amount"], debt["amortization"]["payment_monthly"]
-        if 12 * monthly <= balance * debt["rate"]:
-            raise ContractAdaptationError(
-                f"The mortgage {debt['id']!r} is never repaid: its payments of "
-                f"{12 * monthly:,.0f} a year don't cover its interest of "
-                f"{balance * debt['rate']:,.0f}. Correct its balance, rate or payment.")
+        balance = debt["balance"]["amount"]
         amount += balance * share
-        schedule = _annual_amortization_schedule(
-            balance * share, debt["rate"], debt["amortization"]["years"],
-            start_year, projection_years, monthly=monthly * share)
-        renewal = max(start_year, int(debt["renewal_date"][:4]))
-        renewals += [renewal for year in schedule if year["year"] == renewal]
+        if debt["kind"] == "heloc":
+            schedule = _line_schedule(debt, share, start_year, projection_years)
+        else:
+            monthly = debt["amortization"]["payment_monthly"]
+            if 12 * monthly <= balance * debt["rate"]:
+                raise ContractAdaptationError(
+                    f"The mortgage {debt['id']!r} is never repaid: its payments of "
+                    f"{12 * monthly:,.0f} a year don't cover its interest of "
+                    f"{balance * debt['rate']:,.0f}. Correct its balance, rate or payment.")
+            schedule = _annual_amortization_schedule(
+                balance * share, debt["rate"], debt["amortization"]["years"],
+                start_year, projection_years, monthly=monthly * share)
+            renewal = max(start_year, int(debt["renewal_date"][:4]))
+            renewals += [renewal for year in schedule if year["year"] == renewal]
         for year in schedule:
             total = by_year.setdefault(year["year"], dict.fromkeys(year, 0.0))
             total.update({name: total[name] + figure for name, figure in year.items()
@@ -238,6 +288,7 @@ def _map_owned_properties(doc: Dict, primary_id: str,
             # Someone else's property, such as the grandparents' cottage.
             _refuse_a_loan_on_someone_elses_property(doc, prop, couple)
             continue
+        _check_the_line_on(doc, prop)
         opening_loan = _opening_loan(doc, prop, couple, start_year, projection_years)
         purchase = prop.get("purchase")
         financing = (purchase.get("financing")
@@ -271,9 +322,10 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         if any(liab["kind"] == "line_of_credit" and liab.get("collateral") == prop["id"]
                for liab in doc.get("liabilities", [])):
             entry["secures_credit_line"] = True
-        if any(liab["kind"] == "heloc" and liab.get("collateral") == prop["id"]
-               for liab in doc.get("liabilities", [])):
-            entry["has_an_unused_line"] = True
+        line = _find_liability(doc, "heloc", prop["id"])
+        if line is not None:
+            entry["line_has_room"] = line["limit"] > line["balance"]["amount"]
+            entry["line_is_drawn"] = line["balance"]["amount"] > 0
         if opening_loan is not None:
             entry["opening_loan"] = opening_loan
         # The couple's share of the value and of the cost, and how much of it belongs
