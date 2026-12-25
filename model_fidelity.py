@@ -1919,6 +1919,39 @@ register(Approximation(
 ))
 
 
+def _quebec_couple_that_borrows_to_invest(ctx: FidelityContext) -> bool:
+    """A loan from an individual, or money borrowed or available on the home."""
+    tax, family = ctx.cfg.get('tax'), ctx.cfg.get('family')
+    if not isinstance(tax, dict) or not isinstance(family, dict):
+        return False
+    if str(tax.get('province')).strip().lower() not in ('qc', 'quebec', 'québec'):
+        return False
+    if len(_adult_rrsp_members(ctx.cfg)) < 2:
+        return False
+    if any(loan['use'] == 'investment' for loan in _private_loans(ctx)):
+        return True
+    home = ctx.cfg.get('property')
+    return isinstance(home, dict) and any(
+        home.get(key) for key in ('margin_available', 'deductible_mortgage_balance'))
+
+
+register(Approximation(
+    id='quebec_expense_limit_uses_declared_shares',
+    summary=("Quebec lets each adult deduct investment interest up to their own investment "
+             "income. The couple's taxable account is shared for that as the document "
+             "declares it at the start, or half each when it declares none"),
+    biased_figure='Quebec tax saved by borrowing to invest',
+    direction=Direction.UNKNOWN,
+    detail=("The shares stay fixed. Money that one adult adds later doesn't change them. "
+            "The interest that exceeds the limit waits for a later year. The yearly tax "
+            "on the account's own income doesn't follow these shares: all of it is "
+            "taxed at the primary's rate. Gains from a sale during the year don't raise "
+            "the limit."),
+    issue='#602',
+    applies=_quebec_couple_that_borrows_to_invest,
+))
+
+
 def _describe_interest_of_a_child(ctx: FidelityContext) -> List[str]:
     from countries.canada.private_loan_interest import interest_is_payable
     couple = {member.get('id') for member in _adult_rrsp_members(ctx.cfg)}

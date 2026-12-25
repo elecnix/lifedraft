@@ -2097,6 +2097,12 @@ class YearInputs:
     # estate.tax_on_capital_gain_at_death's ``other_income`` argument).
     primary_taxable_income: float = 0.0
     spouse_taxable_income: float = 0.0
+    # Issue #796: the year's interest on private loans that each adult deducted
+    # from their income, and what each received. Quebec limits the first.
+    primary_private_loan_deduction: float = 0.0
+    spouse_private_loan_deduction: float = 0.0
+    primary_private_loan_income: float = 0.0
+    spouse_private_loan_income: float = 0.0
 
 
 def _build_year_inputs(allocations: Dict[str, float],
@@ -2434,6 +2440,8 @@ def simulate_year_pure(
         'advance_tracing': ws.new_advance_tracing,
         'margin_tracing': ws.new_margin_tracing,
         'qc_carry_forward': ws.new_qc_carry_forward,
+        # Issue #796: the part that comes from private loans, by adult.
+        'qc_loan_carry_forward': ws.new_qc_loan_carry_forward,
         # Issue #570: the dated FEDERAL non-capital-loss ledger. Separate from
         # Quebec's Schedule L carry-forward above; [] for a household whose
         # deductions always fit inside its income (the golden path).
@@ -2889,6 +2897,7 @@ def simulate_year_pure(
             ws.federal_non_capital_loss_nondrawdown_tax_saving),
         sm_qc_deductible=ws.qc_deductible,
         sm_qc_carry_forward=ws.new_qc_carry_forward,
+        spouse_qc_carry_forward=ws.new_qc_loan_carry_forward.get('spouse', 0.0),
         sm_deductible_proportion=ws.deductible_proportion,
         # Issue #850: the two legs of #849's trade-off, priced at last.
         advance_deductible_balance=ws.advance_deductible_balance,

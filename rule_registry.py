@@ -233,6 +233,12 @@ class RuleContext:
     # household's pre-retirement years price the gain at the lowest bracket).
     primary_taxable_income: float = 0.0
     spouse_taxable_income: float = 0.0
+    # Issue #796: the year's interest on private loans that each adult deducted
+    # from their income, and what each received. Quebec limits the first.
+    primary_private_loan_deduction: float = 0.0
+    spouse_private_loan_deduction: float = 0.0
+    primary_private_loan_income: float = 0.0
+    spouse_private_loan_income: float = 0.0
     # Issue #437: the after-tax rate at which the non-reg pot DISTRIBUTES
     # currently-taxed income (interest/dividends/foreign) that is reinvested
     # in-place -- the part of the after-tax distribution that is new cost
@@ -349,6 +355,9 @@ class YearWorkingState:
     # Issue #586: the FHSA entries of the owners after the first, by adult id.
     opening_further_fhsa: dict = field(default_factory=dict)
     opening_qc_carry_forward: float = 0.0
+    # Issue #796: the part of it that comes from private loans, by adult. The
+    # primary's is included in the amount above; the spouse has no other kind.
+    opening_qc_loan_carry_forward: dict = field(default_factory=dict)
     # Issue #570: dated FEDERAL non-capital losses carried into the year
     # ({'year', 'amount'} entries, ITA s.111(1)(a)). [] for a household whose
     # deductions always fit inside its income. The ledger is forward-only;
@@ -583,6 +592,11 @@ class YearWorkingState:
     deductible_proportion: float = 0.0
     qc_deductible: float = 0.0
     new_qc_carry_forward: float = 0.0
+    new_qc_loan_carry_forward: dict = field(default_factory=dict)
+    # Issue #796: Quebec tax that each adult pays on private loan interest above
+    # their limit. Negative in a year that uses interest carried forward.
+    qc_expense_limit_tax_primary: float = 0.0
+    qc_expense_limit_tax_spouse: float = 0.0
     # Issue #570: the year's federal non-capital-loss settlement. ``created``
     # is the current deduction's excess over available taxable income;
     # ``deducted`` is the OPENING vintage dollars actually used this year (it
@@ -1219,6 +1233,8 @@ class YearWorkingState:
         ws.opening_further_fhsa = dict(
             list(canada.get('adult_fhsa', {}).items())[1:])
         ws.opening_qc_carry_forward = canada.get('qc_carry_forward', 0)
+        ws.opening_qc_loan_carry_forward = dict(
+            canada.get('qc_loan_carry_forward', {}))
         # Issue #570: the dated federal non-capital-loss ledger (forward-only).
         ws.opening_federal_non_capital_losses = list(
             canada.get('federal_non_capital_losses', []))

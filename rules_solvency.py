@@ -659,6 +659,9 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # no credits block (the golden path, DP#32).
                      + ws.credits_applied_primary
                      + ws.credits_applied_spouse
+                     # Issue #796: Quebec's limit on private loan interest.
+                     - ws.qc_expense_limit_tax_primary
+                     - ws.qc_expense_limit_tax_spouse
                      # Issue #1083: the s.20(1)(c) deduction's statutory saving
                      # on the primary's prologue-taxed rental/loan slice -- the
                      # tax the prologue already embedded in
@@ -729,7 +732,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # Issue #525: the credits rule's reduction (0.0 for a
                      # household that declares no credits block).
                      + ws.credits_applied_primary
-                     + ws.credits_applied_spouse)
+                     + ws.credits_applied_spouse
+                     # Issue #796: Quebec's limit on private loan interest.
+                     - ws.qc_expense_limit_tax_primary
+                     - ws.qc_expense_limit_tax_spouse)
     # Issue #513: the principal repaid by a declared prepayment is cash that
     # left the household this year, exactly as the contributions it displaced
     # were. 0.0 unless a prepayment is dated this year (DP#32).
@@ -752,6 +758,9 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # 0.0 for a no-credits household (the golden path, DP#32).
         + ws.credits_applied_primary
         + ws.credits_applied_spouse
+        # Issue #796: the Quebec tax on private loan interest above the limit.
+        - ws.qc_expense_limit_tax_primary
+        - ws.qc_expense_limit_tax_spouse
         # Issue #1083: the s.20(1)(c) nondrawdown routing's saving is a tax
         # reduction on income already inside ``ctx.after_tax_income`` -- report
         # the POST-saving figure, exactly as the tuition credits above report

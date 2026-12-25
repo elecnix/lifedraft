@@ -169,6 +169,8 @@ def _default_canada_state() -> dict:
 
         # Quebec deduction carry-forward
         'qc_carry_forward': 0.0,
+        # Issue #796: the part that comes from private loans, by adult.
+        'qc_loan_carry_forward': {},
 
         # Issue #747: minimum-tax credit carry-forward balances (ITA s.120.2;
         # Revenu Québec TP-776.42). Each a list of AMTCredit (frozen year+amount)

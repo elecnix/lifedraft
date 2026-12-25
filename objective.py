@@ -39,7 +39,7 @@ from typing import Callable, Dict, List, Optional
 # simulation_config.py and only re-exported through simulation.py. objective.py
 # lives in the optimization layer and must depend inward (on data/config), so
 # it imports directly from simulation_config rather than the simulation engine.
-from simulation_config import SimulationConfig
+from simulation_config import SimulationConfig, UNDECLARED_NON_REG_PRIMARY_SHARE
 from year_result import YearResult
 # DP#25 (issue #232): the net-benefit arithmetic lives HERE (it is the
 # max_net_benefit objective's fn). Its jurisdiction-dependent legs resolve
@@ -476,7 +476,7 @@ _UNDECLARED_ESTATE_DEFAULTS = {
     'registered_rolled_fraction': 0.0,  # ...but what the old code actually DID:
     'non_reg_rolled_fraction': 0.0,     # two separate returns (see estate.py)
     'tfsa_successor_holder': True,
-    'non_reg_primary_share': 0.5,       # the hardcoded 50/50 guess
+    'non_reg_primary_share': UNDECLARED_NON_REG_PRIMARY_SHARE,
     'property_primary_share': 0.5,
     'life_insurance_death_benefit': 0.0,
     'taxable_property_fmv': 0.0,
@@ -888,7 +888,10 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
         # terminal-year brackets (a Quebec-only deduction must not be valued
         # on the combined list). 0.0 for households that never stranded
         # anything -> byte-identical estate (DP#32).
-        'qc_carry_forward': final.sm_qc_carry_forward,
+        # Issue #796: `compute_estate` releases one amount across both returns, so
+        # the spouse's joins the primary's here.
+        'qc_carry_forward': (final.sm_qc_carry_forward
+                             + final.spouse_qc_carry_forward),
         'qc_provincial_brackets': _qc_provincial_brackets(
             terminal_cal_year, cfg),
     }

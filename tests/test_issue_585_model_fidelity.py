@@ -568,6 +568,9 @@ _CODE_ANCHORS = {
     # Issue #712: only the couple's side of the interest is booked as cash.
     'private_loan_interest_of_a_child': (
         'rules_debt.py', 'if lent and not borrowed:'),
+    # Issue #796: the primary's part of the couple's one taxable account.
+    'quebec_expense_limit_uses_declared_shares': (
+        'rules_leverage.py', "ctx.config.taxable_account_share('primary')"),
     # unlabeled_dollar_basis is a config-shape gap, not a code path — it has
     # no anchor and is exempt below.
 }

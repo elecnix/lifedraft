@@ -118,7 +118,10 @@ class YearResult:
     # this one must never include the provincial rate.
     federal_non_capital_loss_nondrawdown_tax_saving: float = 0.0
     sm_qc_deductible: float = 0.0
+    # The primary's investment expenses that wait for a later year in Quebec, on any
+    # loan. The spouse's come from private loans (issue #796).
     sm_qc_carry_forward: float = 0.0
+    spouse_qc_carry_forward: float = 0.0
     sm_deductible_proportion: float = 0.0  # From HELOC tracing
 
     # Issue #850: the s.20(1)(c) position of the OTHER two borrowings a year-0

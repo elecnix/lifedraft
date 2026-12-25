@@ -2282,6 +2282,11 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             # sold property's gain against the owner's taxable income.
             primary_taxable_income=primary_taxable_income,
             spouse_taxable_income=spouse_taxable_income,
+            # Issue #796: Quebec limits this interest once the year's income is known.
+            primary_private_loan_deduction=_p_loan_ded,
+            spouse_private_loan_deduction=_s_loan_ded,
+            primary_private_loan_income=_p_loan_inc,
+            spouse_private_loan_income=_s_loan_inc,
             borrowed_investment=borrowed_investment,
             # Issue #914: the non-borrowed year-0 free cash (RESP proceeds) invested
             # this year -- an inflow the solvency identity counts so the year-0
@@ -3445,6 +3450,11 @@ class FamilySimulation:
                     # (mirrors the annual path, DP#9).
                     primary_taxable_income=primary_taxable_income,
                     spouse_taxable_income=spouse_taxable_income,
+                    # Issue #796: Quebec limits this interest once the year's income is known.
+                    primary_private_loan_deduction=_p_loan_ded,
+                    spouse_private_loan_deduction=_s_loan_ded,
+                    primary_private_loan_income=_p_loan_inc,
+                    spouse_private_loan_income=_s_loan_inc,
                     # Issues #679/#914: the inflows that fund the year-0 cash's
                     # own contributions, so the solvency identity does not read
                     # them as a shortfall (see simulate_year's identical block).
