@@ -158,6 +158,7 @@ def evaluate_overlay(base_cfg: dict, overlay: ScenarioOverlay, strategy_alloc: d
     result['label'] = overlay.label
     result['cash_out'] = overlay.cash_out
     result['resp_cash_out'] = overlay.resp_cash_out
+    result['resp_action'] = overlay.resp_action
     result['primary_income'] = overlay.primary_income
 
     result['spouse_income'] = overlay.spouse_income
@@ -370,6 +371,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
                                 refinance_amortization_years=refinance_amortization_fallback(base_cfg),
                                 # issue #936: the taken product (None = leave it).
                                 deposit_product=deposit_product,
+                                resp_action='keep',
                             ))
     
     # RESP cash-out overlays from discover_anchors
@@ -379,8 +381,8 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
     resp_eap = calc.resp_eap_proceeds(base_cfg)
     
     resp_action_map = {
-        'eap': ("RESP EAP (student)", resp_eap['net_proceeds']),
-        'collapse': ("RESP Collapse (no student)", resp_collapse['net_proceeds']),
+        'eap': ("eap", "RESP EAP (student)", resp_eap['net_proceeds']),
+        'collapse': ("collapse", "RESP Collapse (no student)", resp_collapse['net_proceeds']),
     }
     
     resp_overlay_types = []
@@ -388,7 +390,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
         if action in resp_action_map:
             resp_overlay_types.append(resp_action_map[action])
     
-    for resp_label, resp_proceeds in resp_overlay_types:
+    for resp_action, resp_label, resp_proceeds in resp_overlay_types:
         if resp_proceeds <= 0:
             continue
         for refi_label, cash_out in refi_levels:
@@ -402,6 +404,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
                                 label=label,
                                 cash_out=cash_out,
                                 resp_cash_out=resp_proceeds,
+                                resp_action=resp_action,
                                 primary_income=n_income,
                                 spouse_income=a_income,
                                 mortgage_rate=mort_rate,
@@ -494,6 +497,7 @@ def build_all_overlays(base_cfg: dict, anchors: dict) -> List[Dict]:
                                     label=label,
                                     cash_out=refi.get("cash_out", 0.0),
                                     resp_cash_out=resp_cash,
+                                    resp_action=resp_action,
                                     primary_income=inc.get("primary_income"),  # DP#18: None if not set → keeps base
                                     spouse_income=inc.get("spouse_income"),  # DP#18: None if not set → keeps base
                                     mortgage_rate=mort.get("rate", 0.05),  # DP#13: round-number placeholder
@@ -1040,21 +1044,23 @@ def print_resp_cashout_analysis(ranking: Ranking, base_cfg: dict, n_mtr: float):
     print(f"\n  ── Scenario Comparison (Keep RESP vs Collapse vs EAP) ──")
     _print_ranking_basis(ranking)
     
-    # Compare per refi level: keep vs EAP vs collapse
-    for refi_label, cash_out in [("No Refi", 0), ("80% LTV", 500000)]:
-        margin = 50000 if cash_out == 0 else 0  # No Refi: all cash-outs are 0
-        def first(resp_choice: Callable[[Dict], bool]) -> Optional[RankedRow]:
+    # Compare per loan that was run: keep vs EAP vs collapse
+    from output_plugins import loan_title
+    loans = {row.result['cash_out']: row.result['ltv'] for row in ranking.rows}
+    for cash_out, ltv in sorted(loans.items()):
+        def first(resp_action: str) -> Optional[RankedRow]:
             return _first_plan(ranking, lambda r: (
-                abs(r.get('cash_out', 0) - cash_out) < margin and resp_choice(r)))
+                r['cash_out'] == cash_out and r['resp_action'] == resp_action))
 
-        best_keep = first(lambda r: r.get('resp_cash_out', 0) == 0)
+        best_keep = first('keep')
         if best_keep is None:
             continue
-        print(f"  {refi_label}:")
+        print(f"  {loan_title(cash_out, ltv)}:")
         print(f"    Keep RESP:      {_amount_and_score(ranking, best_keep, 10)}"
               f"{_plan_warnings(best_keep)}")
-        for name, line in [("EAP", "RESP → EAP:     "), ("Collapse", "RESP ↘ Collapse: ")]:
-            best = first(lambda r: r.get('resp_cash_out', 0) > 0 and name in r.get('label', ''))
+        for action, name, line in [("eap", "EAP", "RESP → EAP:     "),
+                                   ("collapse", "Collapse", "RESP ↘ Collapse: ")]:
+            best = first(action)
             if best is not None:
                 verdict = {True: f"{name} wins", False: "Keep RESP", None: "No winner"}[
                     wins_over(best.result, best_keep.result)]

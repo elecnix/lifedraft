@@ -818,6 +818,13 @@ def _cash_out_label(cash_out: float) -> str:
     return "Maximum Refinance (80%)"
 
 
+def loan_title(cash_out: float, ltv: float) -> str:
+    """What a refinance borrows, for the comparisons that list each loan (#848)."""
+    if cash_out == 0:
+        return "No refinance"
+    return f"Refinance of ${cash_out:,.0f} ({ltv:.0%} loan-to-value)"
+
+
 NO_CANDIDATE_REASON = (
     'no result in this sweep sits at that refinance band, so there is nothing '
     'to rank there -- the cell is empty because no candidate exists, not '
@@ -1023,9 +1030,18 @@ def _resp_tag(row: Dict, choice: str) -> str:
     return f'<span class="tag tag-{color}">{_resp_verdict(row, choice)}</span>'
 
 
+def _resp_choice(plan: Fields) -> str:
+    """What a plan does with the RESP. One that cashes it in must say how (#848)."""
+    if plan.has('resp_action') or plan.opt_num(
+            'resp_cash_out', absent=0.0, reason=NO_RESP_CASHOUT_REASON) != 0:
+        return plan.text('resp_action')
+    return 'keep'
+
+
 def _resp_cashout_comparison(results: List[Dict], cfg: Dict, *,
                              report: str = 'report') -> List[Dict]:
-    """Compare RESP keep vs EAP vs collapse, each by its first plan in the ranking.
+    """Compare RESP keep vs EAP vs collapse for each loan that was run, each by its
+    first plan in the ranking. Empty when every plan keeps the RESP (#848).
 
     Issue #822: a choice wins when its plan ranks above the one that keeps the RESP.
     ``*_diff`` is how much more it scores, and None when either plan runs short or
@@ -1062,31 +1078,23 @@ def _resp_cashout_comparison(results: List[Dict], cfg: Dict, *,
 
     grant_clawback = cesg + qesi
 
-    # One loud view per row, built once and reused for both refinance bands.
+    # One loud view per row, built once and reused for every loan.
     ranked = _sort_results(results, report=report)
     viewed = [Fields(r, report=report, where=f'results[{i}]')
               for i, r in enumerate(ranked)]
-    for cash_out in [0, 500000]:
-        label = "No Refinance" if cash_out == 0 else "Maximum Refinance (80%)"
-        keep = [(r, f) for r, f in zip(ranked, viewed)
-                if abs(f.num('cash_out') - cash_out) < 50000
-                and f.opt_num('resp_cash_out', absent=0.0,
-                              reason=NO_RESP_CASHOUT_REASON) == 0]
-        eap = [(r, f) for r, f in zip(ranked, viewed)
-               if abs(f.num('cash_out') - cash_out) < 50000
-               and f.opt_num('resp_cash_out', absent=0.0,
-                             reason=NO_RESP_CASHOUT_REASON) > 0
-               and 'EAP' in f.text('label')]
-        collapse = [(r, f) for r, f in zip(ranked, viewed)
-                    if abs(f.num('cash_out') - cash_out) < 50000
-                    and f.opt_num('resp_cash_out', absent=0.0,
-                                  reason=NO_RESP_CASHOUT_REASON) > 0
-                    and 'Collapse' in f.text('label')]
+    choices = [_resp_choice(f) for f in viewed]
+    if not {'eap', 'collapse'} & set(choices):
+        return rows
+    for cash_out, ltv in sorted({f.num('cash_out'): f.num('ltv') for f in viewed}.items()):
+        first: Dict[str, Tuple[Dict, Fields]] = {}
+        for r, f, choice in zip(ranked, viewed, choices):
+            if f.num('cash_out') == cash_out:
+                first.setdefault(choice, (r, f))
 
-        if keep:
-            best_keep, kept = keep[0]
+        if 'keep' in first:
+            best_keep, kept = first['keep']
             row = {
-                'refi_level': label,
+                'refi_level': loan_title(cash_out, ltv),
                 'resp_balance': resp_balance,
                 'keep_net_benefit': kept.num('net_benefit'),
                 'keep_score': kept.num('objective_score'),
@@ -1094,14 +1102,14 @@ def _resp_cashout_comparison(results: List[Dict], cfg: Dict, *,
                 'grant_clawback': grant_clawback,
                 'earnings': earnings,
             }
-            for choice, plans in (('eap', eap), ('collapse', collapse)):
-                if plans:
-                    best, fields = plans[0]
+            for choice in ('eap', 'collapse'):
+                if choice in first:
+                    best, fields = first[choice]
                     row[f'{choice}_net_benefit'] = fields.num('net_benefit')
                     row[f'{choice}_score'] = fields.num('objective_score')
                     row[f'{choice}_diff'] = score_gap(best, best_keep)
                     row[f'{choice}_wins'] = wins_over(best, best_keep)
-            if eap:
+            if 'eap' in first:
                 row['eap_tax'] = earnings * 0.15  # student MTR
             rows.append(row)
 
