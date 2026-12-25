@@ -181,42 +181,27 @@ def _has_scheduled(ledger, year: int, roles: tuple) -> bool:
 
 
 def _deduction_base(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
-    """The taxable income ``role``'s RRSP deduction is valued and capped
-    against this year (issue #286).
+    """The taxable income that the RRSP deduction of ``role``, who still works, is valued and
+    capped against this year (issue #286).
 
-    The prologue's taxable income (employment + rental/loan income -
-    s.20(1)(c) interest - CCA), read by indexing so a caller that omits it
-    fails with ``KeyError`` (DP#32) -- PLUS, once the member is retired, the
-    retirement income the ``retirement_income`` rule (which runs first) has
-    already determined for them: their own CPP + pension + OAS (the
-    OAS-inclusive ``drawdown_bracket_fill_base_*``) and their FORCED RRIF
-    minimum (opening RRSP balance x the age factor). The prologue zeroes a
-    retiree's employment income, so without this a deduction still carried at
-    retirement -- or a spousal-RRSP contribution made after it -- would never
-    be claimed, contradicting ITA s.146(5)'s carry-forward. The discretionary
-    drawdown is sized later in the fold and is NOT in this base, so the
-    deduction is valued against a floor of the retiree's taxable income (an
-    understatement, never an over-refund).
-    """
-    base = ctx.allocations[f'_{role}_taxable_income']
-    # Issue #601: the LIF minimum is its owner's taxable income too.
+    The prologue's taxable income (employment + rental/loan income - s.20(1)(c) interest -
+    CCA), read by indexing so a caller that omits it fails with ``KeyError`` (DP#32), plus
+    the forced minimum of a LIF (#601), which can land on a salary. A retired adult deducts
+    where their income is taxed instead: see ``rrsp_deduction_in_retirement``."""
     from rules_registered_plans import lif_minimum_of, planned_lif_minimums
-    base += lif_minimum_of(planned_lif_minimums(ws, ctx), role)
-    if ws.any_retired:
-        if role == 'primary':
-            base += (ws.drawdown_bracket_fill_base_primary
-                     + ws.opening_rrsp_balance * ws.rrif_min_rate_primary)
-        else:
-            base += (ws.drawdown_bracket_fill_base_spouse
-                     + (ws.opening_spouse_rrsp_balance
-                        + ws.opening_spousal_rrsp_balance)
-                     * ws.rrif_min_rate_spouse)
-    return base
+    return (ctx.allocations[f'_{role}_taxable_income']
+            + lif_minimum_of(planned_lif_minimums(ws, ctx), role))
+
+
+def _retired(ctx: RuleContext, role: str) -> bool:
+    return ctx.primary_retired if role == 'primary' else ctx.spouse_retired
 
 
 @rule('rrsp_deduction')
 def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
-    """Deduct-now or deduct-later (issue #546: bracket-fill staggering).
+    """Deduct-now or deduct-later (issue #546: bracket-fill staggering), for each adult who
+    still works. What waits at retirement lowers the tax of what they sell (#869).
+
     Depends on ``rrsp_ledger`` (mutates the same ledger object, which already
     holds this year's contributions as undeducted entries); it reads no
     ``*_rrsp_actual`` amount -- the ledger is the only source of what is
@@ -230,9 +215,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     reduces tax. The excess stays undeducted in the ledger and is claimed in
     later years (``rrsp_deduction_carried_forward``). The base is the TAXABLE
     income the prologue taxed (employment + rental/loan income - s.20(1)(c)
-    interest - CCA) plus, for a retired member, the CPP/pension/OAS and forced
-    RRIF minimum already known this year (``_deduction_base``), so a carry
-    still open at retirement is claimed against retirement income and the
+    interest - CCA) plus a LIF minimum (``_deduction_base``), so the
     refund can never exceed the pre-credit tax it reduces. The base is read
     by indexing, and only when that role has
     something to deduct: a caller that omits it gets a ``KeyError``, never a
@@ -255,7 +238,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # claimed first, whole, whatever the policy below; the policy's own
     # claims are then valued against the income those slices left.
     for roles, role in ((spouse_roles, 'spouse'), (primary_roles, 'primary')):
-        if not _has_scheduled(ws.new_ledger, ws.year, roles):
+        if _retired(ctx, role) or not _has_scheduled(ws.new_ledger, ws.year, roles):
             continue
         sched = ws.new_ledger.claim_scheduled(
             year=ws.year, income=_deduction_base(ws, ctx, role),
@@ -270,7 +253,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # The spouse's OWN contributions are never staggered (deduct_later is the
     # primary's election): they are claimed now, capped at what still reduces
     # the spouse's tax, on both paths.
-    if _has_undeducted(ws.new_ledger, ws.year, spouse_roles):
+    if not _retired(ctx, 'spouse') and _has_undeducted(ws.new_ledger, ws.year, spouse_roles):
         s = ws.new_ledger.claim_useful_deductions(
             year=ws.year, income=_deduction_base(ws, ctx, 'spouse'),
             brackets=brackets, roles=spouse_roles)
@@ -279,7 +262,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
         deducted['spouse'] += s['amount']
         carried_forward += s['carried_forward']
 
-    if _has_undeducted(ws.new_ledger, ws.year, primary_roles):
+    if not _retired(ctx, 'primary') and _has_undeducted(ws.new_ledger, ws.year, primary_roles):
         primary_income_this_year = _deduction_base(ws, ctx, 'primary')
         if not ctx.deduct_later:
             p = ws.new_ledger.claim_useful_deductions(
@@ -309,16 +292,6 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
                     deduct_later_first_claim_income = primary_income_this_year
                 deduct_later_total_deducted += claim['amount']
 
-    # Issue #546: staggered bracket-fill total minus the bracket-fill value
-    # of deducting the same total all in the first claim year.
-    if deduct_later_total_deducted > 0:
-        from tax_calculator import deduction_value
-        lump_now_total = deduction_value(
-            deduct_later_first_claim_income, deduct_later_total_deducted, brackets)
-        deduction_advantage_vs_now = deduct_later_staggered_total - lump_now_total
-    else:
-        deduction_advantage_vs_now = 0.0
-
     ws.rrsp_deduction_savings = rrsp_deduction_savings
     ws.spouse_deduction_savings = spouse_deduction_savings
     ws.deduction_claims = deduction_claims
@@ -327,7 +300,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.deduct_later_staggered_total = deduct_later_staggered_total
     ws.deduct_later_first_claim_income = deduct_later_first_claim_income
     ws.deduct_later_total_deducted = deduct_later_total_deducted
-    ws.deduction_advantage_vs_now = deduction_advantage_vs_now
+    ws.deduction_advantage_vs_now = _advantage_of_waiting(ws, brackets)
 
     # Issue #488: record the income path the best-deduction-schedule report
     # is solved against -- only when the household declared a one-off
@@ -336,13 +309,125 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # the same path, because that schedule is reported (and compared) too.
     if ctx.config.registered_contributions or _declares_opening_schedule(
             ctx.config):
+        # A retired adult's is filled in by the two rules below, once it's known.
         ws.rrsp_deduction_base = {
-            'primary': _deduction_base(ws, ctx, 'primary'),
-            'spouse': _deduction_base(ws, ctx, 'spouse'),
+            **{role: 0.0 if _retired(ctx, role) else _deduction_base(ws, ctx, role)
+               for role in ('primary', 'spouse')},
             'brackets': brackets,
+            'not_taxed': {},
         }
 
     return (rrsp_deduction_savings + spouse_deduction_savings) > 0
+
+
+def _advantage_of_waiting(ws: YearWorkingState, brackets: list) -> float:
+    """Issue #546: what the staggered claims saved in income tax, less what the same total
+    would have saved all in the first claim year. A first claim year in retirement already
+    deducted all it could, so both sides leave out what it saved, and its income is 0 (#869)."""
+    if not ws.deduct_later_total_deducted > 0:
+        return 0.0
+    from tax_calculator import deduction_value
+    return ws.deduct_later_staggered_total - deduction_value(
+        ws.deduct_later_first_claim_income, ws.deduct_later_total_deducted, brackets)
+
+
+def _claim_in_retirement(ws: YearWorkingState, ctx: RuleContext, role: str, amount: float,
+                         income_tax: float, oas_kept: float = 0.0) -> None:
+    """Record ``amount`` as deducted by ``role``, retired, and what it saved."""
+    from rrsp_ledger import DEDUCTED_BY
+    ws.deduction_claims = ws.deduction_claims + ws.new_ledger.claim(
+        ws.year, amount, income_tax + oas_kept, DEDUCTED_BY[role])
+    if role == 'primary' and ctx.deduct_later:
+        if ws.opening_deduct_later_total_deducted > 0:
+            ws.deduct_later_staggered_total += income_tax
+        ws.deduct_later_total_deducted += amount
+        ws.deduction_advantage_vs_now = _advantage_of_waiting(ws, _deduction_brackets(ctx))
+
+
+def _rent_of(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
+    """The taxed rent and loan interest of ``role``, retired. The first adult's is less an older
+    loss, and less the part of the interest they deduct that their pensions can't absorb."""
+    rent = ctx.allocations[f'_{role}_taxable_income']
+    if role == 'primary':
+        rent -= (max(0.0, ws.sm_interest_deduction - ws.drawdown_other_taxable_income_primary)
+                 + ws.federal_non_capital_loss_deducted)
+    return max(0.0, rent)
+
+
+@rule('rrsp_deduction_in_retirement')
+def apply_rrsp_deduction_in_retirement(ws: YearWorkingState, ctx: RuleContext) -> bool:
+    """Issue #869: a retired adult deducts what still waits from their rent and loan interest.
+
+    The year already taxed that income, so the deduction gives a refund. The interest that
+    they deduct, and an older loss, come off the rent first. A sale made earlier in the year
+    has used its part. ``BracketTax`` uses the rest on what is sold after this."""
+    from rrsp_ledger import lowest_taxed_floor
+    from rules_drawdown import income_before_the_withdrawal
+    from rules_retirement_income import tax_of_the_year, waiting_deductions
+    from tax_calculator import deduction_value
+    if ws.rrsp_deduction_base is not None:  # the report's; ``rrsp_deduction_on_sales`` ends it
+        ws.rrsp_deduction_base = {**ws.rrsp_deduction_base, **{
+            role: _rent_of(ws, ctx, role) for role in ('primary', 'spouse') if _retired(ctx, role)}}
+    fired = False
+    for role, waiting in waiting_deductions(ws, ctx).items():
+        brackets = _deduction_brackets(ctx)
+        rent = _rent_of(ws, ctx, role)
+        untaxed = lowest_taxed_floor(brackets)
+        if rent > 0.0 and untaxed > 0.0:
+            raise NotImplementedError(
+                f"In {ctx.calendar_year}, income below {untaxed:,.2f} is free of tax. A retired "
+                f"adult has rent or loan interest and an RRSP deduction that waits. A property sale "
+                f"counts that rent and the other sales don't (#329), so the deduction could be used "
+                f"twice.")
+        if role in ws.sale_income_by_owner:
+            waiting -= tax_of_the_year(ws, ctx).deducted(
+                role, income_before_the_withdrawal(ws, ctx, role, 0.0))
+        amount = min(waiting, rent)
+        if not amount > 0.0:
+            continue
+        refund = deduction_value(rent, amount, brackets)
+        _claim_in_retirement(ws, ctx, role, amount, refund)
+        ws.rrsp_refund_on_rent += refund
+        ws.rrsp_deducted_by_owner = {**ws.rrsp_deducted_by_owner, role: amount}
+        fired = True
+    return fired
+
+
+@rule('rrsp_deduction_on_sales')
+def apply_rrsp_deduction_on_sales(ws: YearWorkingState, ctx: RuleContext) -> bool:
+    """Issue #869: record what the year's withdrawals and sales deducted. It runs after the
+    last sale. Each sale already cost less, so this moves no money."""
+    if not (_retired(ctx, 'primary') or _retired(ctx, 'spouse')):
+        return False
+    from dataclasses import replace
+    from rrsp_ledger import DEDUCTED_BY, SPLIT_EPSILON
+    from rules_drawdown import income_so_far
+    from rules_retirement_income import tax_of_the_year, waiting_deductions
+    fired = False
+    waiting = waiting_deductions(ws, ctx)
+    if waiting:
+        couple_tax = tax_of_the_year(ws, ctx)
+        without = replace(couple_tax, waiting={})
+        for role in waiting:
+            income = {role: income_so_far(ws, ctx, role)}
+            # What the household fixed for this year is claimed whole, used or not (#495).
+            amount = max(couple_tax.deducted(role, income[role]),
+                         ws.new_ledger.scheduled(ws.year, DEDUCTED_BY[role]))
+            if amount > SPLIT_EPSILON:
+                saved = [a - b for a, b in zip(without(income)[role], couple_tax(income)[role])]
+                _claim_in_retirement(ws, ctx, role, amount, *saved)
+                ws.rrsp_tax_saved_on_sales += sum(saved)
+                fired = True
+        ws.rrsp_deduction_carried_forward += sum(waiting_deductions(ws, ctx).values())
+    if ws.rrsp_deduction_base is not None:
+        base = {**ws.rrsp_deduction_base, 'not_taxed': {}}
+        for role in ('primary', 'spouse'):
+            if _retired(ctx, role):
+                income = income_so_far(ws, ctx, role)
+                base[role] += income.besides_oas
+                base['not_taxed'][role] = income.besides_oas - income.sold
+        ws.rrsp_deduction_base = base
+    return fired
 
 
 def _declares_opening_schedule(config) -> bool:

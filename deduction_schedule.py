@@ -52,7 +52,9 @@ What it does not do -- said on every surface that prints it
 * It maximises the NOMINAL (undiscounted) tax saved. A dollar of tax saved in
   a later year is counted at par.
 * The income path is the engine's projection for the run; it already includes
-  retirement income once a member retires.
+  retirement income once a member retires. The engine doesn't tax pensions yet
+  (#329), so no deduction is claimed against them (#869). Rent counts on top of
+  the pensions here, while the engine taxes it alone, at a lower rate.
 * It treats the declared contributions and the contributor's opening
   undeducted position as the only deductions against that path. RRSP
   contributions made by the modelled savings flow are deducted by the engine's
@@ -64,15 +66,22 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
-from rrsp_ledger import lowest_taxed_floor
+from rrsp_ledger import DEDUCTED_BY, lowest_taxed_floor
 from tax_calculator import deduction_value
 
 #: Below this a residual is float noise, not money (matches rrsp_ledger).
 _EPS = 1e-6
 
-#: The ledger roles each contributor's deductions are claimed under.
-_ROLES = {'primary': ('primary', 'spousal'), 'spouse': ('spouse',)}
 _SLOTS = {'primary': ('primary_rrsp', 'spousal_rrsp'), 'spouse': ('spouse_rrsp',)}
+
+
+def _floor(year: Dict, bracket_target: float) -> float:
+    """The income below which a deduction isn't claimed in ``year``. In retirement that's the
+    income that the engine doesn't tax, and the strategy's target no longer applies (#869)."""
+    lowest = lowest_taxed_floor(year['brackets'])
+    if 'not_taxed' in year:
+        return max(lowest, year['not_taxed'])
+    return bracket_target if bracket_target > 0 else lowest
 
 
 def _bands(income: float, floor: float, brackets: List[Dict]) -> List[tuple]:
@@ -94,7 +103,8 @@ def best_deduction_schedule(pool: List[Dict], path: List[Dict],
     Args:
         pool: ``{'amount', 'available_from'}`` per contribution, the latter a
             0-based index into ``path`` (an opening position is 0).
-        path: per projection year, ``{'income', 'brackets'}``.
+        path: per projection year, ``{'income', 'brackets'}``, and in retirement
+            ``'not_taxed'``, the part of the income that the engine doesn't tax.
         bracket_target: income floor below which nothing is deducted; ``<= 0``
             means the lowest taxed income of each year's brackets.
 
@@ -118,8 +128,7 @@ def best_deduction_schedule(pool: List[Dict], path: List[Dict],
         acc += r
         cum_released.append(acc)
 
-    floors = [bracket_target if bracket_target > 0
-              else lowest_taxed_floor(y['brackets']) for y in path]
+    floors = [_floor(y, bracket_target) for y in path]
     bands = []
     for i, y in enumerate(path):
         for rate, width in _bands(y['income'], floors[i], y['brackets']):
@@ -153,9 +162,7 @@ def claim_as_available(pool: List[Dict], path: List[Dict],
     pending = 0.0
     for i, y in enumerate(path):
         pending += released[i]
-        floor = (bracket_target if bracket_target > 0
-                 else lowest_taxed_floor(y['brackets']))
-        x = min(pending, max(0.0, y['income'] - floor))
+        x = min(pending, max(0.0, y['income'] - _floor(y, bracket_target)))
         claimed[i] = x
         pending -= x
     return _priced(claimed, path, sum(released))
@@ -203,15 +210,18 @@ def summarize_deduction_schedule(config, results,
     n = len(results)
     if not declared and not any(
             config.member_by_role(role, {}).get('rrsp_undeducted_claims')
-            for role in _ROLES):
+            for role in DEDUCTED_BY):
         return None
     path_by_role = {
         role: [{'income': r.rrsp_deduction_base[role],
-                'brackets': r.rrsp_deduction_base['brackets']} for r in results]
-        for role in _ROLES}
+                'brackets': r.rrsp_deduction_base['brackets'],
+                **({'not_taxed': r.rrsp_deduction_base['not_taxed'][role]}
+                   if role in r.rrsp_deduction_base['not_taxed'] else {})}
+               for r in results]
+        for role in DEDUCTED_BY}
     target = config.deduct_later_bracket_target if deduct_later else 0.0
     out: Dict[str, Dict] = {}
-    for role, ledger_roles in _ROLES.items():
+    for role, ledger_roles in DEDUCTED_BY.items():
         member = config.member_by_role(role, {})
         mine = [c for c in declared if c['role'] in ledger_roles]
         opening = member.get('rrsp_undeducted_contributions')
@@ -383,7 +393,9 @@ def _as_declared(pool: List[Dict], fixed: List[float], path: List[Dict],
         amount = f + (r['amount'] if r else 0.0)
         if amount <= _EPS:
             continue
-        saved = (deduction_value(path[i]['income'], f, path[i]['brackets'])
+        y = path[i]
+        useful = min(f, max(0.0, y['income'] - y['not_taxed'])) if 'not_taxed' in y else f
+        saved = (deduction_value(y['income'], useful, y['brackets'])
                  + (r['tax_saved'] if r else 0.0))
         claims.append({'index': i, 'amount': amount, 'tax_saved': saved})
     return {'claims': claims, 'tax_saved': sum(c['tax_saved'] for c in claims),

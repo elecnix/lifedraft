@@ -370,4 +370,4 @@ class TestGoldenUnchanged:
         from test_golden_trajectory_581 import (
             golden_household_config, _run as _golden_run)
         results = _golden_run(golden_household_config())
-        assert results[-1].total_assets == pytest.approx(10_725_233.112681072)
+        assert results[-1].total_assets == pytest.approx(10_724_850.510352228)

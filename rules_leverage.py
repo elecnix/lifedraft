@@ -877,9 +877,11 @@ def apply_rrsp_refund_heloc_paydown(ws: YearWorkingState, ctx: RuleContext) -> b
     balance to pay down).
     """
     # Issue #286: the refund is the tax the ledger's capped bracket-fill claim
-    # actually saved -- the SAME figure YearResult.rrsp_tax_savings reports,
-    # on both the deduct-now and deduct-later paths (one source, DP#9).
-    rrsp_refund = ws.rrsp_deduction_savings + ws.spouse_deduction_savings
+    # actually saved, on both the deduct-now and deduct-later paths (one source,
+    # DP#9). YearResult.rrsp_tax_savings adds what a retired adult's deduction took
+    # off the tax of their sales, which is never refunded (#869).
+    rrsp_refund = (ws.rrsp_deduction_savings + ws.spouse_deduction_savings
+                   + ws.rrsp_refund_on_rent)
     ws.rrsp_refund = rrsp_refund
 
     heloc_paydown = 0.0

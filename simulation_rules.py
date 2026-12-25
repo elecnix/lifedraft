@@ -248,6 +248,10 @@ RULE_ORDER: tuple = (
     # (last) charges the total cash fee through spending_outflow.
     'management_fee',
     'sm_interest',
+    # Issue #869: a retired adult's waiting RRSP deductions come off their rent and loan
+    # interest, once the interest they deduct is known, and before a sale that starts above
+    # the rent and before the refund is spent.
+    'rrsp_deduction_in_retirement',
     # Issue #956 bite E (principal-residence disposition): a declared
     # mid-horizon SALE of the PRINCIPAL residence settles in its sale year.
     # The principal flows via house_value/mortgage_balance/heloc_balance/
@@ -335,6 +339,8 @@ RULE_ORDER: tuple = (
     # DP#32).
     'credits',
     'solvency',
+    # Issue #869: records what the year's withdrawals and sales deducted, after the last one.
+    'rrsp_deduction_on_sales',
     # Issue #141: ITA s.53(1)(c) superficial-loss anti-avoidance. Runs AFTER
     # 'solvency' (whose forced-liquidation waterfall is one of the two
     # security-disposition paths whose signed realized figure can carry a

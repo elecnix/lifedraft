@@ -1428,10 +1428,10 @@ register(Approximation(
 # is deducted in a later year against that year's taxable income -- a
 # projection, valued at a projected rate. The deduction base is the
 # contributor's prologue taxable income (employment + rental/loan income -
-# interest - CCA) plus, once retired, their CPP/pension/OAS and forced RRIF
-# minimum; the DISCRETIONARY drawdown is sized later in the fold and is
-# outside it, so a carry can outlast a retiree whose only taxable income is
-# that drawdown. Both are runtime facts, recorded by the optimize caller onto
+# interest - CCA). Once retired, it is what the engine taxes for them: rent and
+# loan interest, then every withdrawal and sale of the year. It never includes
+# CPP, OAS or a pension, which aren't taxed yet (#329), so a carry can outlast
+# someone who lives on their pensions (#869). Both are runtime facts, recorded by the optimize caller onto
 # assumptions.rrsp_deduction_carried_forward.
 
 def rrsp_carry_forward_summary(cfg: dict) -> Dict:
@@ -1463,9 +1463,8 @@ def _describe_rrsp_carry_forward(ctx: FidelityContext) -> List[str]:
     if s['carried_at_horizon_end'] > 0:
         parts.append(
             f"${s['carried_at_horizon_end']:,.0f} was still undeducted at the "
-            f"end of the horizon -- the model never claimed it (the "
-            f"discretionary retirement drawdown is outside the deduction "
-            f"base)")
+            f"end of the horizon -- the model never claimed it (it doesn't tax "
+            f"CPP, OAS or a pension yet, so nothing is deducted from them)")
     return parts
 
 
@@ -1484,12 +1483,11 @@ register(Approximation(
             "deductions), and the ledger keeps the rest (YearResult."
             "rrsp_deduction_carried_forward). The later claim is valued at "
             "that later year's projected taxable income, which may be higher "
-            "or lower than the contribution year's. The deduction base is the "
-            "prologue's taxable income plus, for a retired contributor, their "
-            "CPP/pension/OAS and forced RRIF minimum; the discretionary "
-            "drawdown is sized later in the fold and is outside it, so a "
-            "carry can remain unclaimed for a retiree living on that drawdown "
-            "(understating the refund). Net sign UNKNOWN."),
+            "or lower than the contribution year's. A retired contributor "
+            "deducts from what the engine taxes: their rent and loan interest, "
+            "then their withdrawals and sales. CPP, OAS and pensions aren't "
+            "taxed yet (#329), so a carry can remain unclaimed for someone who "
+            "lives on them (understating the refund). Net sign UNKNOWN."),
     issue='#286',
     applies=_has_rrsp_carry_forward,
     findings=_describe_rrsp_carry_forward,

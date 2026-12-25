@@ -481,18 +481,18 @@ def test_partial_claim_does_not_leave_a_float_stub():
 # ── Validator finding 3: a carry open at retirement is claimed later ───────
 
 @pytest.mark.parametrize('role', ['primary', 'spouse'])
-def test_carry_open_at_retirement_is_claimed_against_retirement_income(role):
+def test_carry_open_at_retirement_is_claimed_against_withdrawals(role):
     """Engine-driven through FamilySimulation.run: the contributor earns
     $50,000, contributes $100,000 in year 0 (the useful deduction is $50,000,
-    so $50,000 is carried), then retires in year 1 on a $60,000 pension. The
-    prologue zeroes a retiree's employment income; the carried $50,000 must
-    still be claimed -- against the pension -- in year 1, not sit undeducted
-    for the rest of the horizon."""
+    so $50,000 is carried) with help from a TFSA, then retires in year 1 on a $60,000 pension and
+    spends $80,000. The engine doesn't tax the pension (#329), so the carry
+    lowers the tax on the $20,000 that comes out of the RRSP each year, to
+    nothing both years (#869). The last $10,000 still waits at the end."""
     from countries.canada.adapter import CanadaAdapter
     from simulation import FamilySimulation
     from strategy import AllocationResult
 
-    contributor = {'birth_year': 1966, 'retirement_age': 61,
+    contributor = {'birth_year': 1966, 'retirement_age': 61, 'tfsa_balance': 70_000,
                    'gross_income': 50_000, 'pension_income_annual': 60_000,
                    'rrsp_room_accumulated': 100_000,
                    'tfsa_room_accumulated': 0}
@@ -507,7 +507,8 @@ def test_carry_open_at_retirement_is_claimed_against_retirement_income(role):
         mortgage_rate=0.0, amortization_years=25, margin_available=0,
         savings_rate=0.0, living_costs=0, start_year=2026,
         province='quebec', investment_return=0.0, salary_growth=0.0,
-        family_members=members, children=[])
+        family_members=members, children=[],
+        retirement_data={'spending_target': 80_000, 'drawdown_order': ['rrsp']})
     lump = (AllocationResult(primary_rrsp=100_000.0) if role == 'primary'
             else AllocationResult(spouse_rrsp=100_000.0))
     calls = []
@@ -520,16 +521,16 @@ def test_carry_open_at_retirement_is_claimed_against_retirement_income(role):
         results = FamilySimulation(cfg, adapter=CanadaAdapter(cfg),
                                    deduct_later=False).run()
 
-    r0, r1 = results[0], results[1]
+    r0, r1, r2 = results
     assert abs(r0.rrsp_deduction_carried_forward - 50_000) < 1e-3
     assert r0.rrsp_tax_savings > 0
-    # Year 1: retired (no employment income), the carry is claimed against
-    # the pension -- the whole $50,000 fits under $60,000 of pension income.
     assert r1.employment_income == 0.0
-    assert r1.rrsp_tax_savings > 0
-    assert r1.rrsp_deduction_carried_forward == 0.0
+    for before, after, left in ((r0, r1, 30_000), (r1, r2, 10_000)):
+        assert before.total_rrsp - after.total_rrsp == pytest.approx(20_000, abs=0.01)
+        assert after.rrsp_tax_savings > 0
+        assert after.rrsp_deduction_carried_forward == pytest.approx(left, abs=0.01)
     assert summarize_rrsp_deduction_carry_forward(results)[
-        'carried_at_horizon_end'] == 0.0
+        'carried_at_horizon_end'] == pytest.approx(10_000, abs=0.01)
 
 
 # ── Coverage of the disclosure's defensive paths ────────────────────────────

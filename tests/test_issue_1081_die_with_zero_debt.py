@@ -361,7 +361,7 @@ class TestGoldenHouseholdIsByteExact:
 
     def test_golden_terminal_total_assets_is_byte_exact(self):
         rs = _run(golden_household_config())
-        assert rs[-1].total_assets == 10725233.112681072, (
+        assert rs[-1].total_assets == 10724850.510352228, (
             f"golden terminal total_assets {rs[-1].total_assets!r} moved -- "
             f"the #1081 fix must not touch the fold")
 

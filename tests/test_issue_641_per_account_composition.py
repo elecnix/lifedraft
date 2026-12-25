@@ -160,4 +160,4 @@ class TestAbsenceIsNoOp:
     registered composition must not touch its numbers."""
 
     def test_golden_invariant_unchanged(self):
-        assert _run(golden_household_config())[-1].total_assets == 10725233.112681072
+        assert _run(golden_household_config())[-1].total_assets == 10724850.510352228

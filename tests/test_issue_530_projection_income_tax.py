@@ -54,7 +54,7 @@ YEAR = 2026
 # priced in the 2026 tax system).
 PRIMARY_INCOME = 120_000
 SPOUSE_INCOME = 80_000
-GOLDEN_TERMINAL = 10_725_233.112681072
+GOLDEN_TERMINAL = 10_724_850.510352228
 
 
 def _combined(income: float) -> list:
@@ -305,11 +305,13 @@ def test_the_fix_reaches_the_trajectory_where_the_identity_engages():
     issue #576 moves it to 10,716,126.736362115 by keeping study-year RESP
     withdrawals in the projection. Issue #639 moves it to 10,725,233.112681072:
     in retired years, the forced RRIF withdrawal now pays the OAS it takes back,
-    where investments used to be sold, with tax. The mechanism under test (the
+    where investments used to be sold, with tax. Issue #869 moves it to
+    10,724,850.510352228: a deduction still waiting at retirement lowers the tax on
+    sales, and no longer gives a refund. The mechanism under test (the
     corrected tax reaching the trajectory) is unchanged.
     """
     cfg = golden_household_config()
     cfg['household_budget'] = {'living_costs': 60_000}
     results = _run(cfg)
 
-    assert results[-1].total_assets == 10_725_233.112681072
+    assert results[-1].total_assets == 10_724_850.510352228

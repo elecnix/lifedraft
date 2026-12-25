@@ -24,7 +24,20 @@ def tax_of_the_year(ws: YearWorkingState, ctx: RuleContext) -> 'CoupleTax':
     if not ctx.year_brackets:
         raise ValueError(f'no tax brackets for {ctx.calendar_year}: '
                          'a withdrawal cannot be taxed')
-    return BracketTax(ctx.calendar_year, ctx.year_brackets, ws.drawdown_oas_threshold)
+    return BracketTax(ctx.calendar_year, ctx.year_brackets, ws.drawdown_oas_threshold,
+                      waiting=waiting_deductions(ws, ctx))
+
+
+def waiting_deductions(ws: YearWorkingState, ctx: RuleContext) -> Dict[str, float]:
+    """What each retired adult can still deduct this year (#869). Someone who works has
+    already deducted from their pay."""
+    if ws.new_ledger is None:  # the year holds no RRSP record
+        return {}
+    from rrsp_ledger import DEDUCTED_BY
+    waiting = {role: ws.new_ledger.waiting(ws.year, DEDUCTED_BY[role])
+               for role, retired in (('primary', ctx.primary_retired), ('spouse', ctx.spouse_retired))
+               if retired}
+    return {role: amount for role, amount in waiting.items() if amount > 0.0}
 
 
 def pension_income(ws: YearWorkingState, role: str, interest: float = 0.0) -> 'Income':
