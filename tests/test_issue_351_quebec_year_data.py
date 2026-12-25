@@ -157,7 +157,10 @@ class TestThe2023FiguresReachASimulatedYear:
         other = (
             compute_cpp2_contribution(GROSS, year=2023, province='quebec')['total_self_employed']
             + quebec_qpip_premium(GROSS, is_self_employed=True, year=2023)
-            + canada_employment_credit(GROSS, 2023)
+            # Form 5005-R for 2023: line 31260, 1,368 x 15% = 205.20. The credit
+            # also lowers the Quebec abatement (line 44000), by 16.5% of itself:
+            # 205.20 - 33.86 = 171.34 (issue #350).
+            + canada_employment_credit(GROSS, 2023) * (1 - 0.165)
         )
         # 2023: $150, plus 1% of what exceeds the $58,350 second threshold.
         assert gap - other == pytest.approx(150 + 0.01 * (GROSS - 58_350), abs=0.01)
