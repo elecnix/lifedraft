@@ -31,7 +31,7 @@ Usage:
     after_tax = portfolio.after_tax_return('non_reg', marginal_rate=mtr)
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional, Tuple
 from enum import Enum
 
@@ -206,6 +206,16 @@ class AccountPortfolio:
     cost_basis: float = 0.0           # ACB for non-reg; equals balance for registered
     composition: CompositionBreakdown = field(default_factory=CompositionBreakdown)
     yield_breakdown: YieldBreakdown = field(default_factory=YieldBreakdown)
+    # Issue #622: the share of the balance for which nobody declared what it
+    # pays. ``yield_breakdown`` says nothing about it: a declared 0 is not here.
+    undeclared_yield_share: float = 0.0
+
+    def with_default_yield(self, default_rate: float) -> 'AccountPortfolio':
+        """This account with ``default_rate``, taxed as interest, on the share
+        whose yield nobody declared (issue #622)."""
+        yb = self.yield_breakdown
+        return replace(self, undeclared_yield_share=0.0, yield_breakdown=replace(
+            yb, interest=yb.interest + self.undeclared_yield_share * default_rate))
 
     @property
     def unrealized_gains(self) -> float:
@@ -439,6 +449,10 @@ class PortfolioConfig:
         ``composition``/``yield`` buckets (issue #547); the engine then derives
         composition + yield from the product registry. Bucket-only inputs are
         unchanged.
+
+        What an account pays comes from its ``holdings`` first, then from its
+        own ``yield``, 0 included. An account with neither is recorded as
+        undeclared, never as paying nothing (issue #622).
         """
         if not data:
             return cls()
@@ -456,6 +470,9 @@ class PortfolioConfig:
         accounts_data = data.get('accounts', {})
         for acct_name, acct_data in accounts_data.items():
             holdings = acct_data.get('holdings')
+            declares_yield = bool(holdings or acct_data.get('yield'))
+            undeclared_share = (acct_data.get('undeclared_yield_share', 0.0)
+                                if declares_yield else 1.0)
             if holdings:
                 if registry is None:
                     from countries.canada.product_registry import ProductRegistry
@@ -483,6 +500,7 @@ class PortfolioConfig:
                 cost_basis=acct_data.get('cost_basis', acct_data.get('balance', 0)),
                 composition=composition,
                 yield_breakdown=yield_breakdown,
+                undeclared_yield_share=undeclared_share,
             )
         
         return cls(
@@ -512,6 +530,7 @@ class PortfolioConfig:
                     'return_of_capital': acct.yield_breakdown.return_of_capital,
                     'foreign_income': acct.yield_breakdown.foreign_income,
                 },
+                'undeclared_yield_share': acct.undeclared_yield_share,
             }
         return {
             'allocation_strategy': self.allocation_strategy,

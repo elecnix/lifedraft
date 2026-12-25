@@ -77,7 +77,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from contract_accounts import _map_account_overrides, _map_non_reg_cash, map_account_pots
+from contract_accounts import _map_account_overrides, _map_non_reg_cash, default_yield_use, map_account_pots
 from contract_assumptions import (
     apply_rate_path_reconciliation, apply_spending_reconciliation,
     map_assumptions, map_emergency_reserve, map_household_budget,
@@ -211,6 +211,11 @@ def to_internal_config(doc: Dict) -> Dict:
     assumptions_cfg, resp_account_settings = map_assumptions(doc, start_year)
     if stale_rooms:
         assumptions_cfg["stale_contribution_rooms"] = stale_rooms
+    # Issue #622: recorded for the reports, so that they say where the default
+    # yield of taxable accounts applies.
+    default_use = default_yield_use(doc)
+    if default_use is not None:
+        assumptions_cfg["non_reg_default_yield_use"] = default_use
     accounts_cfg.update(resp_account_settings)
 
     # Issue #823: per-account expected_return / locked_until overrides,

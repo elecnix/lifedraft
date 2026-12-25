@@ -20,7 +20,7 @@ leaves its pot on today's global rate, fully liquid and fee-free (DP#32).
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError
 from contract_people import _active_employment_income, _owner_shares, _people_by_id
@@ -476,6 +476,35 @@ _POT_OF_KIND = {"lif": _LOCKED_IN_POT}
 _REGISTERED_COMPOSITION_KINDS = ("rrsp", "tfsa", "fhsa", "lira")
 
 
+def _opening_shares(accs: List[Dict]) -> List[float]:
+    """Each account's share of the opening total, equal when all open at 0."""
+    total = sum(a["balance"]["amount"] for a in accs)
+    return [a["balance"]["amount"] / total if total > 0 else 1.0 / len(accs)
+            for a in accs]
+
+
+def _invested_taxable_accounts(doc: Dict) -> List[Dict]:
+    """The taxable accounts that hold investments. A cash account holds no fund
+    and earns its own interest (#498), so what funds pay never applies to it."""
+    return [a for a in doc.get("accounts", [])
+            if a["kind"] == "non_reg" and a.get("nature") != "cash"]
+
+
+def default_yield_use(doc: Dict) -> Optional[Dict[str, Any]]:
+    """Where ``default_non_reg_yield`` applies, for the reports (issue #622).
+
+    ``share`` is the part of the taxable accounts that lists no holdings, or
+    None when no taxable account is invested yet. ``declared`` says whether the
+    household gave the figure. Returns None when every account lists holdings.
+    """
+    invested = _invested_taxable_accounts(doc)
+    share = sum(s for a, s in zip(invested, _opening_shares(invested)) if not a["holdings"])
+    if invested and not share:
+        return None
+    return {"share": share if invested else None,
+            "declared": doc["assumptions"]["default_non_reg_yield"] is not None}
+
+
 def _blend_holdings_by_balance(accs: List[Dict]) -> List[Dict]:
     """Combine the holdings of several accounts of one kind into ONE
     balance-weighted holdings list (issues #917 and #622).
@@ -491,12 +520,8 @@ def _blend_holdings_by_balance(accs: List[Dict]) -> List[Dict]:
     composition stays well-defined (no div-by-0).
     The shares are those of the opening balances and stay fixed for the run.
     """
-    total = sum(a["balance"]["amount"] for a in accs)
-    n = len(accs)
     combined: List[Dict] = []
-    for acc in accs:
-        bal = acc["balance"]["amount"]
-        share = (bal / total) if total > 0 else (1.0 / n)
+    for acc, share in zip(accs, _opening_shares(accs)):
         for h in acc.get("holdings", []):
             combined.append({"product": h["product"], "weight": h["weight"] * share})
     return combined
@@ -842,20 +867,23 @@ def map_account_pots(doc: Dict, as_of: str) -> tuple:
     # the household cost_basis is None too -- an unknown mixed with a known
     # number is not a number (DP#32: don't fabricate precision that isn't
     # there). A holding's weight is a fraction of ITS account, so the
-    # accounts are blended by balance (issue #622). A cash account holds no
-    # fund and earns its own interest (#498), so it takes no part in the blend.
+    # accounts are blended by balance (issue #622). The share that lists none
+    # is passed on beside them, so that the default yield applies to it.
     non_reg_accounts = [a for a in doc.get("accounts", []) if a["kind"] == "non_reg"]
     portfolio_cfg: Dict[str, Any] = {}
     if non_reg_accounts:
-        invested = [a for a in non_reg_accounts if a.get("nature") != "cash"]
         declared_acbs = [a["acb"] for a in non_reg_accounts if a.get("acb") is not None]
         portfolio_cfg["accounts"] = {
             "non_reg": {
                 "balance": sum(a["balance"]["amount"] for a in non_reg_accounts),
                 "cost_basis": sum(declared_acbs) if len(declared_acbs) == len(non_reg_accounts) else None,
-                "holdings": _blend_holdings_by_balance(invested),
+                "holdings": _blend_holdings_by_balance(_invested_taxable_accounts(doc)),
             }
         }
+        default_use = default_yield_use(doc)
+        non_reg = portfolio_cfg["accounts"]["non_reg"]
+        if default_use is not None and non_reg["holdings"]:
+            non_reg["undeclared_yield_share"] = default_use["share"]
     products = doc["assumptions"]["products"]  # both schema-required (may be {})
     if products:
         portfolio_cfg["products"] = products

@@ -230,6 +230,21 @@ def _mortgage_data_for(year: int, *, amort_annual: list, amort: list) -> Dict:
     }
 
 
+def _non_reg_account_with_yield(portfolio, default_rate: float):
+    """The taxable account with the yield it is taxed on (issue #622).
+
+    What the holdings pay wins, then a yield declared on the account, 0
+    included. ``default_rate``, as interest, applies only where neither is
+    there: to a whole account, to the share of several accounts that lists
+    nothing, or to a household with no taxable account yet.
+    """
+    from countries.canada.portfolio import AccountPortfolio
+    account = None if portfolio is None else portfolio.accounts.get('non_reg')
+    if account is None:
+        account = AccountPortfolio(undeclared_yield_share=1.0)
+    return account.with_default_yield(default_rate)
+
+
 def _non_reg_after_tax_return_for(year: int, primary_marginal_rate: float,
                                    gross_return: float, *, portfolio,
                                    non_reg_yield_rate: float, province: str) -> float:
@@ -286,22 +301,12 @@ def _non_reg_after_tax_return_for(year: int, primary_marginal_rate: float,
 
     Returns:
         After-tax return rate for non-reg / SM-investment growth. Never
-        ``None`` -- absent an explicit ``portfolio.accounts.non_reg`` block,
-        this falls back to ``non_reg_yield_rate`` as the assumed
-        declared-yield composition (DP#13: a configurable default, not a
-        hardcoded rate, and not "no tax at all").
+        ``None`` -- where nobody declared what the account pays,
+        ``non_reg_yield_rate`` applies (``_non_reg_account_with_yield``,
+        DP#13: a configurable default, not a hardcoded rate, and not "no
+        tax at all").
     """
-    non_reg_acct = None
-    if portfolio is not None and portfolio.has_data:
-        non_reg_acct = portfolio.accounts.get('non_reg')
-
-    if non_reg_acct is None:
-        # No non-reg account in portfolio config — use a configurable
-        # default composition (DP#2/DP#13), not a hardcoded rate.
-        from countries.canada.portfolio import AccountPortfolio, YieldBreakdown
-        non_reg_acct = AccountPortfolio(
-            yield_breakdown=YieldBreakdown(interest=non_reg_yield_rate),
-        )
+    non_reg_acct = _non_reg_account_with_yield(portfolio, non_reg_yield_rate)
 
     declared_yield = non_reg_acct.yield_breakdown.total_yield
     after_tax_yield = non_reg_acct.after_tax_return_by_account(
@@ -331,19 +336,10 @@ def _non_reg_after_tax_distribution_for(primary_marginal_rate: float, *,
     capital-gains yield component is modeled elsewhere in this engine as
     unrealized appreciation (taxed on withdrawal, never accreted here), and a
     return_of_capital distribution is the investor's own capital, not new cost
-    -- neither is added to ACB. Absent an explicit ``portfolio.accounts.
-    non_reg`` block, the same configurable ``non_reg_yield_rate`` fallback as
-    the after-tax-return function applies (DP#13), resolved the same way.
+    -- neither is added to ACB. The yield is the one the after-tax-return
+    function reads (``_non_reg_account_with_yield``), default included.
     """
-    non_reg_acct = None
-    if portfolio is not None and portfolio.has_data:
-        non_reg_acct = portfolio.accounts.get('non_reg')
-
-    if non_reg_acct is None:
-        from countries.canada.portfolio import AccountPortfolio, YieldBreakdown
-        non_reg_acct = AccountPortfolio(
-            yield_breakdown=YieldBreakdown(interest=non_reg_yield_rate),
-        )
+    non_reg_acct = _non_reg_account_with_yield(portfolio, non_reg_yield_rate)
 
     from countries.canada.income_type import IncomeType, effective_tax_rate
     yb = non_reg_acct.yield_breakdown

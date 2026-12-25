@@ -216,7 +216,7 @@
             "resolved_by": "A stated intention for the FUTURE, not a fact -- narrow it with 12 months of your own bank/credit statements (income minus spending), which tells you what you saved, not what you will.",
             "question": "What fraction of gross family income actually gets saved each year?"
           } },
-        "default_non_reg_yield": { "anyOf": [{ "$ref": "#/$defs/rate" }, { "type": "null" }], "description": "Flat fallback yield belief used ONLY when a non-registered account has no holdings/product composition declared. null = composition is required (the account's holdings[] must be non-empty); non-null is a deliberately coarse fallback, not the recommended path (DP#27 prefers per-holding composition)." },
+        "default_non_reg_yield": { "anyOf": [{ "$ref": "#/$defs/rate" }, { "type": "null" }], "description": "Flat fallback yield belief, taxed as interest, used ONLY for the non-registered money whose account lists no holdings (issue #622). null = the household gives no figure, and the engine then assumes 0.02 and says so in every report; 0 = that money pays nothing taxable each year. It is a deliberately coarse fallback, not the recommended path (DP#27 prefers per-holding composition)." },
         "rate_paths": {
           "type": "object",
           "additionalProperties": false,

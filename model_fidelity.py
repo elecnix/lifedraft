@@ -1739,6 +1739,45 @@ register(Approximation(
 ))
 
 
+# ── Issue #622: the default yield of taxable accounts that list no holdings.
+
+
+def non_reg_default_yield_use(cfg: dict) -> Optional[Dict]:
+    """Where the default yield applies, as ``contract_accounts.
+    default_yield_use`` recorded it when the document was loaded, or None."""
+    return ({} if cfg is None else cfg).get('assumptions', {}).get('non_reg_default_yield_use')
+
+
+def _describe_default_yield(ctx: FidelityContext) -> List[str]:
+    use = non_reg_default_yield_use(ctx.cfg)
+    rate = ctx.cfg['assumptions']['non_reg_yield_rate']
+    where = ("no taxable account holds investments yet: money invested there later"
+             if use['share'] is None else
+             f"{use['share']:.0%} of the money in taxable accounts lists no holdings: it")
+    source = ("the household's own figure (default_non_reg_yield)" if use['declared'] else
+              "the program's own figure, because default_non_reg_yield gives none")
+    return [f"{where} is assumed to pay {rate:.2%} a year, taxed as interest, "
+            f"the most heavily taxed kind of income -- {source}"]
+
+
+register(Approximation(
+    id='default_yield_without_holdings',
+    summary=("Some taxable money lists no holdings, so what it pays each year "
+             "is a flat default yield, taxed as interest"),
+    biased_figure="the yearly tax on taxable accounts, and the wealth left after it",
+    direction=Direction.UNKNOWN,
+    detail=("Holdings say what each fund pays and as which kind of income. "
+            "Without them, one flat rate stands in, taxed in full each year as "
+            "interest. Funds that pay dividends or little income would be taxed "
+            "less, and funds that pay more would be taxed more. List the "
+            "account's holdings to replace the default. An account's share is "
+            "its share of the opening balances and stays fixed for the run."),
+    issue='#622',
+    applies=lambda ctx: non_reg_default_yield_use(ctx.cfg) is not None,
+    findings=_describe_default_yield,
+))
+
+
 # ── Issue #137: deployment-lag disclosures (findings #4 multi-option bleed,
 # #5 linear-carry window). The lag is a single scalar from the first option
 # that declares one, applied across the refinance sweep (a continuous cash_out)

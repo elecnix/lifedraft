@@ -536,6 +536,9 @@ _CODE_ANCHORS = {
     # site that records the disclosure; delete it and the caveat can never fire.
     'mer_mixed_pot_zero_fee_unmodeled': (
         'contract_accounts.py', 'mer_mixed_pot.append('),
+    # Issue #622: delete the default's use and the line about it can never be true.
+    'default_yield_without_holdings': (
+        'simulation.py', 'return account.with_default_yield(default_rate)'),
     # Issue #137 (finding #4): the multi-option bleed -- the lag is a single
     # scalar from the first declaring option, applied across a continuous
     # cash_out sweep. Anchored to the scalar-carry site; delete it and the
