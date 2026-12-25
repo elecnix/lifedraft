@@ -18,6 +18,10 @@ class Income(NamedTuple):
     #: A working adult's taxable income. It can include rent. An emergency sale takes the RRSP
     #: and interest deductions off first. The tax on a forced minimum doesn't.
     pay: float = 0.0
+    self_employment: float = 0.0
+    rent: float = 0.0
+    #: Interest received, such as on a private loan. Not the income inside an account.
+    interest: float = 0.0
     qpp_cpp: float = 0.0
     oas: float = 0.0
     employer_pension: float = 0.0
@@ -27,7 +31,11 @@ class Income(NamedTuple):
     other: float = 0.0
     #: Lowers net income, so it also protects OAS.
     interest_paid: float = 0.0
-    #: Lowers taxable income only.
+    #: Lowers net income too, outside Quebec's limit on investment interest: a rental loss.
+    other_deductions: float = 0.0
+    #: Lowers taxable income only (line 25200). These are the investment interest and fees of
+    #: past years (#570). Quebec has the same dollars in its own carry-forward (Schedule N),
+    #: so ``TaxReturn`` takes them off the federal return alone.
     losses_carried_forward: float = 0.0
 
     def plus(self, kind: str, amount: float) -> 'Income':
@@ -39,8 +47,10 @@ class Income(NamedTuple):
     @property
     def besides_oas(self) -> float:
         """Net income without OAS."""
-        return max(0.0, self.pay + self.qpp_cpp + self.employer_pension + self.rrsp
-                   + self.rrif_or_lif + self.taxable_gains + self.other - self.interest_paid)
+        return max(0.0, self.pay + self.self_employment + self.rent + self.interest
+                   + self.qpp_cpp + self.employer_pension + self.rrsp + self.rrif_or_lif
+                   + self.taxable_gains + self.other - self.interest_paid
+                   - self.other_deductions)
 
 
 class Tax(NamedTuple):

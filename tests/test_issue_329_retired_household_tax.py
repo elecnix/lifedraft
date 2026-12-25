@@ -1,8 +1,8 @@
 """Issue #329, through the program: what a retired household pays in its first year.
 
-``test_issue_329_retirement_return.py`` works out the expected tax from the official forms.
+``test_issue_329_tax_return.py`` works out the expected tax from the official forms.
 Here the same households go through the yearly and the monthly projection. The tests marked
-as expected failures stay red until the projection uses ``retired_returns``.
+as expected failures stay red until the projection uses ``TaxReturn``.
 """
 import pytest
 
@@ -13,7 +13,7 @@ from simulation_config import SimulationConfig
 STEPS = pytest.mark.parametrize('step', ['yearly', 'monthly'])
 NOT_WIRED = pytest.mark.xfail(
     strict=True, raises=AssertionError,
-    reason="#329: the projection doesn't use retired_returns yet")
+    reason="#329: the projection doesn't use TaxReturn yet")
 
 
 def person(role, birth_year, public_pension=0.0, employer_pension=0.0, **kw):
