@@ -462,18 +462,6 @@ def _is_wht_active(year_by_year: List[Fields]) -> bool:
     return any(_year_get(yr, 'foreign_withholding_tax') for yr in year_by_year)
 
 
-def _rank_score(row: Dict, *, report: str, where: str) -> float:
-    """The score a winner fold ranks a row on (DP#9: one spelling).
-
-    A row scored by a non-default objective carries ``objective_score``; one
-    that does not is ranked on its net benefit -- stated here, once, instead of
-    an inferred fallback in each caller (issue #483).
-    """
-    fields = Fields(row, report=report, where=where)
-    return (fields.num('objective_score')
-            if fields.has('objective_score') else fields.num('net_benefit'))
-
-
 #: How many plans the ranked table shows: in all, or for each job choice when
 #: the run compares several.
 _TOP_PLANS = 15
@@ -2992,19 +2980,24 @@ def _print_ltv_exploration(results: List[Dict]) -> None:
 
     _print_refinance_basis(results)
 
-    # Best strategy at each LTV
+    # Best strategy at each LTV: the first one in the order of the main ranking (#822)
+    report = 'LTV exploration report'
+    basis = _ranking_basis(results, report=report)
     print(f"\n  Best strategy per LTV level:")
-    print(f"  {'LTV':>5s}  {'Cash-out':>10s}  {'Strategy':<40s}  {'Net Benefit':>12s}  {'Total Debt':>12s}  {'TFSA':>10s}  {'RRSP':>10s}")
+    if basis is not None:
+        print(f"  {basis}")
+    score_header = '' if basis is None else f"  {'Score':>16}"
+    print(f"  {'LTV':>5s}  {'Cash-out':>10s}  {'Strategy':<40s}  {'Net Benefit':>12s}  {'Total Debt':>12s}  {'TFSA':>10s}  {'RRSP':>10s}{score_header}")
     print(f"  {'-' * 100}")
     
-    report = 'LTV exploration report'
+    ranked = _sort_results(results, report=report)
     viewed = [Fields(r, report=report, where=f'results[{i}]')
-              for i, r in enumerate(results)]
+              for i, r in enumerate(ranked)]
     ltvs = sorted({f.num('ltv') for f in viewed})
     for ltv in ltvs:
-        ltv_pairs = [(r, f) for r, f in zip(results, viewed) if f.num('ltv') == ltv]
+        ltv_pairs = [(r, f) for r, f in zip(ranked, viewed) if f.num('ltv') == ltv]
         ltv_rows = [r for r, _f in ltv_pairs]
-        best, bf = max(ltv_pairs, key=lambda t: t[1].num('net_benefit'))
+        bf = ltv_pairs[0][1]
         cash = bf.num('cashout')
         strategy_name = bf.text('strategy')
         if bf.flag('deduct_later'):
@@ -3013,6 +3006,7 @@ def _print_ltv_exploration(results: List[Dict]) -> None:
         debt = bf.num('total_debt')
         tfsa = bf.num('TFSA')
         rrsp = bf.num('RRSP')
+        score = '' if basis is None else f"  {format_score(bf.num('objective_score')):>16}"
         # Issue #853 / DP#33: mark the rungs the household declared with ★ so the
         # declaration is a visible lens on the full curve, not a hidden filter.
         marker = ''
@@ -3020,7 +3014,7 @@ def _print_ltv_exploration(results: List[Dict]) -> None:
                                   for r in ltv_rows if r.get('refinance_declared')})
         if declared_labels:
             marker = '  ★ ' + ', '.join(declared_labels)
-        print(f"  {ltv:>4.0%}  ${cash:>9,.0f}  {strategy_name:<40s}  ${net:>10,.0f}  ${debt:>10,.0f}  ${tfsa:>9,.0f}  ${rrsp:>9,.0f}{marker}")
+        print(f"  {ltv:>4.0%}  ${cash:>9,.0f}  {strategy_name:<40s}  ${net:>10,.0f}  ${debt:>10,.0f}  ${tfsa:>9,.0f}  ${rrsp:>9,.0f}{score}{marker}")
     
     # Strategy comparison across LTVs
     print(f"\n  Strategy comparison (averaged across LTVs):")
@@ -3197,10 +3191,10 @@ def _print_income_scenario_report(results: List[Dict]) -> None:
 def winners_by_structure_scenario(results: List[Dict]) -> List[Dict]:
     """Pure logic half of the structure-ranking report (issue #687): the
     winning strategy for each (structure, income scenario) pair present in
-    ``results``, so "do these structures rank differently, and does the
-    ranking change under job loss" is a directly testable fact, not
-    something only observable by parsing printed text (mirrors
-    ``winners_by_income_scenario``'s split, DP#8).
+    ``results``, the first one in the order of the main ranking (#822), so
+    "do these structures rank differently, and does the ranking change under
+    job loss" is a directly testable fact, not something only observable by
+    parsing printed text (mirrors ``winners_by_income_scenario``'s split, DP#8).
 
     Returns one dict per (refinance option, structure, income scenario) triple
     (#845 -- two structures are only comparable at the SAME charge), in
@@ -3208,7 +3202,7 @@ def winners_by_structure_scenario(results: List[Dict]) -> List[Dict]:
         {structure_basis_id, structure_basis_label, structure_basis_cash_out,
          structure_basis_ltv, structure_id, structure_label,
          income_scenario_id, income_scenario_label, strategy, deduct_later,
-         net_benefit, ruined, solvency}
+         net_benefit, objective_score, ruined, solvency}
     """
     # Issue #845: the refinance option is part of the key. Two structures are
     # only comparable at the SAME charge, so collapsing 'advance at cash-out $0'
@@ -3220,15 +3214,13 @@ def winners_by_structure_scenario(results: List[Dict]) -> List[Dict]:
     pairs = list(dict.fromkeys(
         (structure_basis_id(r), r['structure_id'], r['income_scenario_id'])
         for r in results))
+    ranked = _sort_results(results, report='structure ranking')
     winners = []
     for bid, sid, iid in pairs:
-        rows = [r for r in results
+        rows = [r for r in ranked
                 if structure_basis_id(r) == bid
                 and r['structure_id'] == sid and r['income_scenario_id'] == iid]
-        best = max(rows, key=lambda r: Fields(
-            r, report='structure ranking',
-            where=f"structure {r['structure_id']} / scenario {r['income_scenario_id']}"
-        ).num('net_benefit'))
+        best = rows[0]
         best_fields = Fields(best, report='structure ranking',
                              where=f'structure {sid} / scenario {iid}')
         # DP#32: an explicit default, never `or {}` -- see
@@ -3268,6 +3260,7 @@ def winners_by_structure_scenario(results: List[Dict]) -> List[Dict]:
             'cash_back_threshold': best.get('structure_cash_back_threshold'),
             'cash_back_credited': best.get('structure_cash_back_credited'),
             'net_benefit': best_fields.num('net_benefit'),
+            'objective_score': best_fields.num('objective_score'),
             'ruined': bool(solvency.get('ruined', False)),
             'solvency': solvency,
             # Issue #707: decumulation shortfall beside the solvency verdict.
@@ -3291,7 +3284,7 @@ def winners_by_structure_scenario(results: List[Dict]) -> List[Dict]:
 
 def structure_ranking_by_income_scenario(winners: List[Dict]) -> Dict[str, List[Dict]]:
     """Group ``winners_by_structure_scenario``'s rows by income scenario,
-    each group sorted by ``net_benefit`` descending (issue #687) -- so "do
+    each group in the order of the main ranking (#687, #822) -- so "do
     the structures rank differently" and "does the ranking change under
     job loss" are both directly answerable from this, not just printable.
 
@@ -3309,12 +3302,8 @@ def structure_ranking_by_income_scenario(winners: List[Dict]) -> Dict[str, List[
     by_income: Dict[str, List[Dict]] = {}
     for w in winners:
         by_income.setdefault(w['income_scenario_id'], []).append(w)
-    for iid in by_income:
-        by_income[iid].sort(
-            key=lambda w: Fields(w, report='structure ranking',
-                                 where=f"structure ranking {w['structure_id']}"
-            ).num('net_benefit'), reverse=True)
-    return by_income
+    return {iid: _sort_results(rows, report='structure ranking')
+            for iid, rows in by_income.items()}
 
 
 def structure_basis_id(row: Dict) -> str:
@@ -3541,6 +3530,12 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
         and not r.get('structure_tranche_amounts')
     }
 
+    basis = _ranking_basis(results, report='structure ranking')
+    if basis is not None:
+        print(f"\n  {basis}")
+    score_header = '' if basis is None else f" {'Score':>16}"
+    no_score = '' if basis is None else f" {'—':>16}"
+
     for iid in income_ids:
         rows = ranking[iid]
         label = rows[0]['income_scenario_label']
@@ -3549,22 +3544,23 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
         # a structure that wins on terminal net worth but halves your runway
         # is not obviously the better structure, and the household must see
         # both numbers at once (the comparison that matters before a notary).
-        print(f"  {'#':<3} {'Structure':<48} {'Strategy':<20} {'Net Benefit':>14} {'Runway':>22}")
+        print(f"  {'#':<3} {'Structure':<48} {'Strategy':<20} {'Net Benefit':>14} {'Runway':>22}{score_header}")
         print(f"  {'-' * 110}")
         for i, w in enumerate(rows):
             strategy_name = w['strategy'] + (' 📋' if w['deduct_later'] else '')
             if w['structure_id'] in structures_with_a_line:
                 strategy_name += f" (draw {w['draw_fraction']:.0%})"
             runway_txt = _format_runway_inline(w.get('runway', {}))
+            score = '' if basis is None else f" {format_score(w['objective_score']):>16}"
             if w['ruined']:
                 ruin_year = w['solvency'].get('first_ruin_year')
                 verdict = f"RUIN (yr {ruin_year})" if ruin_year else "RUIN"
-                print(f"  {i+1:<3} {w['structure_label']:<48} {strategy_name:<20} {verdict:>14} {runway_txt:>22}")
+                print(f"  {i+1:<3} {w['structure_label']:<48} {strategy_name:<20} {verdict:>14} {runway_txt:>22}{no_score}")
             elif not w['solvency'].get('engaged'):
                 verdict = f"${w['net_benefit']:,.0f} (UNCHECKED)"
-                print(f"  {i+1:<3} {w['structure_label']:<48} {strategy_name:<20} {verdict:>20} {runway_txt:>22}")
+                print(f"  {i+1:<3} {w['structure_label']:<48} {strategy_name:<20} {verdict:>20} {runway_txt:>22}{score}")
             else:
-                print(f"  {i+1:<3} {w['structure_label']:<48} {strategy_name:<20} ${w['net_benefit']:>13,.0f} {runway_txt:>22}")
+                print(f"  {i+1:<3} {w['structure_label']:<48} {strategy_name:<20} ${w['net_benefit']:>13,.0f} {runway_txt:>22}{score}")
         # Issue #625: why a row is UNCHECKED, or why its ruin is only a limit.
         # A reason can quote its own structure's shortfall, so it names it.
         reasons: Dict[str, List[str]] = {}
@@ -3600,8 +3596,12 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
             print(f"          house ${a['house']:,.0f}  +  investment ${a['investment']:,.0f}"
                   f"  +  line ${a['line']:,.0f}  =  ${total:,.0f} charge")
             print(f"          interest is deductible on ${w['structure_deductible']:,.0f} of the investment tranche")
-            print(f"          net benefit ${w['net_benefit']:,.0f}"
-                  f" (strategy {w['strategy']})")
+            amount = f"net benefit ${w['net_benefit']:,.0f}"
+            if w['ruined']:   # the table above shows no amount for it either (#822)
+                ruin_year = w['solvency'].get('first_ruin_year')
+                amount = (f"RUIN (yr {ruin_year}): " if ruin_year else "RUIN: ") + (
+                    f"its {amount} is NOT ACHIEVABLE")
+            print(f"          {amount} (strategy {w['strategy']})")
             # Issue #1075 (optimizer half): state the cash-back verdict the
             # winning split was scored under -- credited (house >= the
             # threshold) or FORGONE (house below it, the trade-off this
@@ -3656,27 +3656,23 @@ def winners_by_property_funding(results: List[Dict]) -> List[Dict]:
 
     Returns one dict per funding candidate:
         {id, label, strategy, net_benefit, objective_score}
-    The winner is selected by the RESOLVED objective's score (defaulting to
-    net_benefit), so a non-default ``decisions.objective`` reorders the
+    The winner is the first plan in the order of the main ranking (#822), so what
+    a plan leaves unpaid counts first, and ``decisions.objective`` reorders the
     funding ranking exactly as it reorders the headline (DP#22).
     """
-    seen = list(dict.fromkeys(r['property_funding_id'] for r in results))
+    ranked = _sort_results(results, report='property-funding ranking')
+    seen = list(dict.fromkeys(r['property_funding_id'] for r in ranked))
     winners = []
     for fid in seen:
-        rows = [r for r in results if r['property_funding_id'] == fid]
-        best = max(rows, key=lambda row: _rank_score(
-            row, report='property-funding ranking',
-            where=f'funding {fid}'))
-        best_fields = Fields(best, report='property-funding ranking',
+        rows = [r for r in ranked if r['property_funding_id'] == fid]
+        best_fields = Fields(rows[0], report='property-funding ranking',
                              where=f'funding {fid}')
         winners.append({
             'id': fid,
             'label': rows[0]['property_funding_label'],
             'strategy': best_fields.text('strategy'),
             'net_benefit': best_fields.num('net_benefit'),
-            'objective_score': (best_fields.num('objective_score')
-                                if best_fields.has('objective_score')
-                                else best_fields.num('net_benefit')),
+            'objective_score': best_fields.num('objective_score'),
         })
     return winners
 
@@ -3692,11 +3688,14 @@ def _print_property_funding_report(results: List[Dict]) -> None:
     obj_name = _objective_name_for_results(results) or 'max_net_benefit'
     print(f"\n  🏠  PROPERTY FUNDING RANKING (purchase.funding_options -- issue #1011)")
     print(f"      objective: {obj_name}")
-    print(f"\n  {'#':<3} {'Funding':<36} {'Strategy':<30} {'Net':>9}")
+    scored = _ranking_basis(results, report='property-funding ranking') is not None
+    score_header = f" {'Score':>16}" if scored else ''
+    print(f"\n  {'#':<3} {'Funding':<36} {'Strategy':<30} {'Net':>9}{score_header}")
     print(f"  {'-'*82}")
     for i, w in enumerate(winners):
+        score = f" {format_score(w['objective_score']):>16}" if scored else ''
         print(f"  {i+1:<3} {w['label']:<36} {w['strategy']:<30} "
-              f"${w['net_benefit']/1000:>7.0f}k")
+              f"${w['net_benefit']/1000:>7.0f}k{score}")
     print(f"\n  The objective-winner is row 1. Each funding method is a real")
     print(f"  re-optimisation, not a restated input (DP#22).")
 
@@ -3714,17 +3713,16 @@ def winners_by_borrow_to_invest(results: List[Dict]) -> List[Dict]:
 
     Returns one dict per amount rung:
         {id, label, amount, strategy, net_benefit, objective_score}
-    The winner is selected by the RESOLVED objective's score (defaulting to
-    net_benefit), so a non-default ``decisions.objective`` reorders the
+    The winner is the first plan in the order of the main ranking (#822), so what
+    a plan leaves unpaid counts first, and ``decisions.objective`` reorders the
     borrow-to-invest ranking exactly as it reorders the headline (DP#22).
     """
-    seen = list(dict.fromkeys(r['borrow_to_invest_id'] for r in results))
+    ranked = _sort_results(results, report='borrow-to-invest ranking')
+    seen = list(dict.fromkeys(r['borrow_to_invest_id'] for r in ranked))
     winners = []
     for bid in seen:
-        rows = [r for r in results if r['borrow_to_invest_id'] == bid]
-        best = max(rows, key=lambda row: _rank_score(
-            row, report='borrow-to-invest ranking', where=f'draw {bid}'))
-        best_fields = Fields(best, report='borrow-to-invest ranking',
+        rows = [r for r in ranked if r['borrow_to_invest_id'] == bid]
+        best_fields = Fields(rows[0], report='borrow-to-invest ranking',
                              where=f'draw {bid}')
         winners.append({
             'id': bid,
@@ -3732,9 +3730,7 @@ def winners_by_borrow_to_invest(results: List[Dict]) -> List[Dict]:
             'amount': rows[0]['borrow_to_invest_amount'],
             'strategy': best_fields.text('strategy'),
             'net_benefit': best_fields.num('net_benefit'),
-            'objective_score': (best_fields.num('objective_score')
-                                if best_fields.has('objective_score')
-                                else best_fields.num('net_benefit')),
+            'objective_score': best_fields.num('objective_score'),
         })
     return winners
 
@@ -3762,12 +3758,8 @@ def _print_borrow_to_invest_report(results: List[Dict]) -> None:
     print(f"  {'-'*92}")
     for i, w in enumerate(winners):
         amt = f"${w['amount']/1000:.0f}k" if w['amount'] else '—'
-        scored = Fields(w, report='borrow-to-invest ranking',
-                        where=f'draw {w["label"]}')
-        score = (scored.num('objective_score')
-                 if scored.has('objective_score') else scored.num('net_benefit'))
         print(f"  {i+1:<3} {w['label']:<36} {amt:>10} {w['strategy']:<28} "
-              f"{score:>12,.0f}")
+              f"{w['objective_score']:>12,.0f}")
     print(f"\n  The objective-winner is row 1. The no-draw baseline (—) is the")
     print(f"  frame of reference every draw is read against (DP#33); each draw")
     print(f"  amount is a real re-optimisation, not a restated input (DP#22).")
