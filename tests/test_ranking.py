@@ -161,6 +161,22 @@ def test_a_ruined_plan_without_its_unpaid_total_raises(solvency):
         ranking_key(row, 1.0)
 
 
-def test_the_key_counts_a_row_without_a_verdict_as_nothing_known_to_be_unpaid():
-    rows = [_row("unpaid", 900_000, unpaid=1.0), {"label": "no_verdict"}]
-    assert max(rows, key=lambda r: ranking_key(r, 0.0))["label"] == "no_verdict"
+def test_what_counts_when_the_unpaid_bills_are_not_known():
+    """The key lets a row without ``ruined`` pass, ``rank_results`` refuses it, and
+    a plan that was never checked ranks above one with unpaid bills in both."""
+    unpaid = _row("unpaid", 900_000, unpaid=1.0)
+    never_checked = _row("never_checked", 0.0, solvency={
+        "engaged": False, "uncovered_shortfall": 0.0})
+    no_verdict = _row("no_verdict", 0.0)
+    del no_verdict["ruined"]
+
+    def first_by_key(*rows):
+        return max(rows, key=lambda r: ranking_key(r, 0.0))["label"]
+
+    assert first_by_key(unpaid, no_verdict) == "no_verdict"
+    assert first_by_key(unpaid, {"label": "only_a_label"}) == "only_a_label"
+    with pytest.raises(UnrankableRowError, match="no_verdict.*'ruined'"):
+        rank_results([unpaid, no_verdict], MAX_NET_BENEFIT)
+    assert first_by_key(unpaid, never_checked) == "never_checked"
+    assert _labels(rank_results([unpaid, never_checked], MAX_NET_BENEFIT)) == [
+        "never_checked", "unpaid"]
