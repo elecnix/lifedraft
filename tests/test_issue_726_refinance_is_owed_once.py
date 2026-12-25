@@ -12,6 +12,7 @@ import copy
 import dataclasses
 import json
 import os
+import re
 
 import pytest
 
@@ -225,11 +226,15 @@ def test_only_a_real_draw_has_deductible_interest_on_the_line(runs, path, fracti
 
 
 @pytest.mark.parametrize("fraction", [0.0, 0.5])
-def test_the_cash_flow_table_follows_the_ranked_plan(runs, fraction):
-    row = {"cash_out": 83_000, "readvanceable_mortgage": False, "deduct_later": False,
-           "draw_fraction": fraction}
-    HtmlReport([], _household())._compute_yearly_cashflow(row, STRATEGY_BALANCED)
-    assert runs.debts == [(_MORTGAGE + 83_000, _really_drawn(83_000, fraction))]
+def test_the_execution_plan_shows_the_draw_of_the_ranked_plan(runs, fraction):
+    """The report reads it from the plan: it simulates nothing itself (#226)."""
+    cfg = _household()
+    row = evaluate_overlay(cfg, _refinance(83_000, fraction), strategy_alloc=_BALANCED)
+    page = HtmlReport([row], cfg).render()
+    drawn = _really_drawn(83_000, fraction)
+    shown = re.search(r"<td>Drawn From the Home-Equity Line</td><td>([^<]*)</td>", page)
+    assert shown[1] == f"${drawn:,.0f}"
+    assert runs.debts == [(_MORTGAGE + 83_000, pytest.approx(drawn, abs=0.01))]
 
 
 def test_a_ranked_plan_says_what_it_draws_from_the_line():
