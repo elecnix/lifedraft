@@ -32,10 +32,12 @@ def _quebec_credits(ws: YearWorkingState, ctx: RuleContext, tax_year: int) -> tu
     others = (data.basic_personal_amount * data.qc_non_refundable_credit_rate
               + ws.quebec_tuition_credit_applied)
     gifts = 0.0
+    family_income = ctx.primary_taxable_income + ctx.spouse_taxable_income
     for role, income in (('primary', ctx.primary_taxable_income),
                          ('spouse', ctx.spouse_taxable_income)):
         medical, given = quebec_declared_credits(
-            config.member_by_role(role, {}), income, ctx.calendar_year, provider)
+            config.member_by_role(role, {}), income, family_income, ctx.calendar_year,
+            provider)
         others += medical
         gifts += given
     return others, gifts
