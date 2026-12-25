@@ -245,6 +245,7 @@ class TestSimulateYearPureYearSpecificLimits(unittest.TestCase):
                 config=config, year_brackets=BRACKETS, investment_return=0.0,
                 mortgage_rate=0.05, heloc_rate=0.05,
                 primary_marginal_rate=0.40, spouse_marginal_rate=0.20,
+                after_tax_income=100_000,  # pays for the contributions, so no TFSA is sold (#857)
             ),
         )
         
@@ -266,6 +267,7 @@ class TestSimulateYearPureYearSpecificLimits(unittest.TestCase):
                 config=config, year_brackets=BRACKETS, investment_return=0.0,
                 mortgage_rate=0.05, heloc_rate=0.05,
                 primary_marginal_rate=0.40, spouse_marginal_rate=0.20,
+                after_tax_income=100_000,  # pays for the contributions, so no TFSA is sold (#857)
                 rrsp_annual_limit=provider.get_rrsp_limit(2036),
                 tfsa_annual_limit=limit_2036,
             ),
@@ -559,6 +561,7 @@ class TestFrozenBracketsMode(unittest.TestCase):
                 config=config, year_brackets=BRACKETS, investment_return=0.0,
                 mortgage_rate=0.05, heloc_rate=0.05,
                 primary_marginal_rate=0.40, spouse_marginal_rate=0.20,
+                after_tax_income=100_000,  # pays for the contributions, so no TFSA is sold (#857)
             ),
         )
         

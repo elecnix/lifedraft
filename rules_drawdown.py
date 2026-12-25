@@ -339,8 +339,10 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
             ws.new_nonreg_bal += delta
         elif key == 'tfsa_primary_balance':
             ws.new_tfsa_p_bal += delta
+            ws.tfsa_withdrawn_by_owner['primary'] -= delta
         elif key == 'tfsa_spouse_balance':
             ws.new_tfsa_sp_bal += delta
+            ws.tfsa_withdrawn_by_owner['spouse'] -= delta
         elif key == 'rrsp_balance':
             ws.new_rrsp_bal += delta
         elif key == 'spousal_rrsp_balance':

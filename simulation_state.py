@@ -2530,9 +2530,9 @@ def simulate_year_pure(
         'adult_tfsa': rebuild_adult_tfsa(
             _prior_c.get('adult_tfsa', {}),
             primary_balance=ws.new_tfsa_p_bal,
-            primary_room=ws.new_tfsa_p_room,
+            primary_room=ws.new_tfsa_p_room + ws.tfsa_withdrawn_by_owner['primary'],
             spouse_balance=ws.new_tfsa_sp_bal,
-            spouse_room=ws.new_tfsa_sp_room,
+            spouse_room=ws.new_tfsa_sp_room + ws.tfsa_withdrawn_by_owner['spouse'],
         ),
         'resp_balances': ws.new_resp_balances,
         'resp_contributions': ws.new_resp_contributions,

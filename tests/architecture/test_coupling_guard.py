@@ -193,8 +193,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  295: retiree_marginal_rate is gone. No sale had used that flat rate since #787.
     #  296: #726 added line_draw, set with lump_sum before any rule runs, and
     #      read by borrowing_purpose.
-    assert total_fields == 296, (
-        f"expected 296 ws fields, got {total_fields} -- the scanner missed "
+    #  297: #857 added tfsa_withdrawn_by_owner, written by retirement_drawdown and solvency. The
+    #      carried state adds it to next year's TFSA room.
+    assert total_fields == 297, (
+        f"expected 297 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )

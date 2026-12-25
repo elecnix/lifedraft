@@ -65,7 +65,7 @@ NOT_ONE_ACCOUNT = {
     'opening_resp_aip_rrsp_transferred', 'new_resp_aip_rrsp_transferred',
     'resp_aip_rrsp_transfer', 'rrsp_deduction_savings', 'rrsp_deduction_carried_forward',
     'rrsp_deduction_base', 'rrsp_refund', 'forced_lif_by_owner', 'lif_drawn_by_owner',
-    'rrsp_deducted_by_owner',
+    'rrsp_deducted_by_owner', 'tfsa_withdrawn_by_owner',
 }
 
 # These do hold one adult's figure. The scan reads names, not types, and

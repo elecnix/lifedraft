@@ -480,6 +480,11 @@ class YearWorkingState:
     new_spousal_rrsp_room: float = 0.0
     new_spouse_rrsp_room: float = 0.0
     new_tfsa_p_room: float = 0.0
+    # Issue #857: what left each adult's TFSA this year. It comes back as room on 1 January of the
+    # next year, so the carried state adds it and no rule of this year can use it. Source:
+    # https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/tax-free-savings-account/withdraw.html
+    tfsa_withdrawn_by_owner: Dict[str, float] = field(
+        default_factory=lambda: {'primary': 0.0, 'spouse': 0.0})
     new_tfsa_sp_room: float = 0.0
 
     # ── rrsp_ledger rule ──

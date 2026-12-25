@@ -406,6 +406,9 @@ def _book_sale(ws: YearWorkingState, ctx: 'RuleContext', plan: DrawdownResult) -
         ws.new_nonreg_bal = left(ws.new_nonreg_bal, 'non_reg_balance')
     ws.new_tfsa_p_bal = left(ws.new_tfsa_p_bal, 'tfsa_primary_balance')
     ws.new_tfsa_sp_bal = left(ws.new_tfsa_sp_bal, 'tfsa_spouse_balance')
+    for owner, key in (('primary', 'tfsa_primary_balance'), ('spouse', 'tfsa_spouse_balance')):
+        if key in taken:
+            ws.tfsa_withdrawn_by_owner[owner] += taken[key]
     ws.new_rrsp_bal = left(ws.new_rrsp_bal, 'rrsp_balance')
     ws.new_spousal_rrsp_bal = left(ws.new_spousal_rrsp_bal, 'spousal_rrsp_balance')
     ws.new_spouse_rrsp_bal = left(ws.new_spouse_rrsp_bal, 'spouse_rrsp_balance')
@@ -942,8 +945,13 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     plan, _ = sell_for_cash(
         ws, ctx, result.remaining_shortfall if result.ruined else 0.0)
 
-    ws.new_emergency_reserve = max(
-        0.0, ws.new_emergency_reserve - drawn.get('emergency_reserve', 0.0))
+    from_reserve = drawn.get('emergency_reserve', 0.0)
+    ws.new_emergency_reserve = max(0.0, ws.new_emergency_reserve - from_reserve)
+    # The reserve is cash inside an account, so taking it out of a TFSA is a withdrawal.
+    reserve_owner = {'tfsa': 'primary', 'tfsa_spouse': 'spouse'}.get(
+        ctx.config.emergency_reserve_held_in)
+    if reserve_owner is not None:
+        ws.tfsa_withdrawn_by_owner[reserve_owner] += from_reserve
     ws.emergency_reserve_months_covered = months_covered(
         ws.new_emergency_reserve,
         annual_living_costs=ctx.living_costs,
