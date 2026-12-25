@@ -634,6 +634,10 @@ class QuebecIMRParameters:
     year: int
     rate: float
     exemption: float
+    # The share of each non-refundable credit that comes off the minimum: Work Chart 7
+    # of TP-776.42, the same on the forms for 2024, 2025 and 2026.
+    credit_share: float = 0.5
+    gift_credit_share: float = 0.8
 
     RATE: float = 0.19
     # Revenu Québec TP-776.42, sourced basic exemptions. 2026: Table 3 of the
@@ -698,12 +702,13 @@ def compute_quebec_imr(
     adjusted_income: float,
     params: QuebecIMRParameters,
     nonrefundable_credits: float = 0.0,
+    gift_credits: float = 0.0,
 ) -> dict[str, float]:
     """Quebec IMR surcharge as a pure function — the provincial mirror of
     ``compute_amt`` (TP-776.42).
 
-    The Quebec minimum amount is ``19% x (AMTI - QC exemption)``, reduced by 50%
-    of eligible Quebec non-refundable credits, and the household pays
+    The Quebec minimum amount is ``19% x (AMTI - QC exemption)``, reduced by 80% of
+    the credit for gifts and 50% of the other non-refundable credits, and the household pays
     ``max(regular QC tax, that minimum)``. This books only the SURCHARGE
     (minimum - regular QC tax), separate from the federal AMT surcharge because
     they are two distinct taxes measured against two distinct regular taxes.
@@ -714,14 +719,17 @@ def compute_quebec_imr(
         adjusted_income: AMTI (same s.127.52-style base as the federal side;
             Quebec harmonized its base with the federal reform).
         params: Quebec IMR parameters for the year.
-        nonrefundable_credits: eligible QC non-refundable credits; 50% reduces
-            the QC minimum amount. Default 0.0 = no reduction.
+        nonrefundable_credits: QC non-refundable credits other than gifts; 50%
+            reduces the QC minimum amount. Default 0.0 = no reduction.
+        gift_credits: QC credit for gifts; 80% reduces the minimum (issue #812).
 
     Returns:
         Dict with imr_base, imr_minimum, imr_surcharge, imr_carryforward.
     """
     imr_base = max(0.0, adjusted_income - params.exemption)
-    imr_minimum = max(0.0, imr_base * params.rate - 0.5 * nonrefundable_credits)
+    imr_minimum = max(0.0, imr_base * params.rate
+                      - params.credit_share * nonrefundable_credits
+                      - params.gift_credit_share * gift_credits)
     if imr_minimum > regular_qc_tax:
         imr_surcharge = imr_minimum - regular_qc_tax
     else:

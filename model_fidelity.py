@@ -1867,6 +1867,39 @@ register(Approximation(
 ))
 
 
+def _quebec_age_or_living_alone(ctx: FidelityContext) -> bool:
+    """A Quebec adult lives alone, or is 65 or older before the projection ends."""
+    from simulation_config import SimulationConfig
+    config = SimulationConfig.from_dict(ctx.cfg)
+    adults = [m for m in config.family_members if m.get('role') in ('primary', 'spouse')]
+    if config.province.lower() not in ('quebec', 'qc') or not adults:
+        return False
+    last_year = config.start_year + config.projection_years - 1
+    return len(adults) == 1 or any(
+        last_year - m['birth_year'] >= 65 for m in adults if m.get('birth_year') is not None)
+
+
+register(Approximation(
+    id='quebec_minimum_tax_without_age_credit',
+    summary=("Quebec's minimum tax leaves out the credit for age, for living alone and "
+             "for retirement income, so in a year when that tax applies it is too low"),
+    biased_figure="the Quebec minimum tax of a year with a large capital gain",
+    direction=Direction.UNDERSTATES,
+    detail=("Form TP-776.42 takes the whole credit off the regular tax, and only half of "
+            "it off the minimum. Leaving it out of both makes the extra tax too low by up "
+            "to half of the credit. Retired people who realize a large gain are the ones "
+            "who pay this tax. In a later year, the amount recovered can be too high for "
+            "the same reason (rules_amt._quebec_credits). The program doesn't model "
+            "Quebec credits transferred between spouses either, nor the ones for student "
+            "loan interest, home buyers, career extension, recent graduates, clergy and, from "
+            "2026, assistance received to pay tuition. The credit for buying shares of a "
+            "labour-sponsored fund is missing too: it comes off the regular tax in full and "
+            "off the minimum not at all, so the extra tax is too low by all of it."),
+    issue='#329',
+    applies=_quebec_age_or_living_alone,
+))
+
+
 def _year_ontario_limit_stops(ctx: FidelityContext) -> Optional[int]:
     """First projected year in which Ontario's indexed bracket limit reaches 150,000."""
     from simulation_config import SimulationConfig

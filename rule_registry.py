@@ -1011,6 +1011,9 @@ class YearWorkingState:
     # the POST-credit after-tax income the pre-refactor prologue passed.
     tuition_credit_applied_primary: float = 0.0
     tuition_credit_applied_spouse: float = 0.0
+    # Quebec's part of the adults' own tuition credits used this year, which its
+    # minimum tax counts (issue #812). A transferred credit is federal only.
+    quebec_tuition_credit_applied: float = 0.0
     # The END-of-year unused-credit remainder carried to the next year
     # (per-member / per-child; #784/#785). Written to jurisdiction_state by the
     # epilogue and surfaced on YearResult by build_year_result.

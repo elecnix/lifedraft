@@ -15,6 +15,32 @@ from __future__ import annotations
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
+def _quebec_credits(ws: YearWorkingState, ctx: RuleContext, tax_year: int) -> tuple:
+    """The household's Quebec non-refundable credits for its minimum tax: all but
+    gifts, then gifts (TP-776.42, Work Chart 7, issue #812).
+
+    ``quebec_tax`` is the tax on the brackets alone, so the basic credit is taken off
+    here, once, like the federal one: the rule adds the adults' incomes together. When
+    #325 puts that credit in the regular Quebec tax, it must leave this function.
+    The credit for age, living alone and retirement income isn't counted yet (#329).
+    """
+    from rules_credits import quebec_declared_credits
+
+    config = ctx.config
+    provider = config.tax_schedule.provider
+    data = provider.get_year_data(tax_year, province='quebec')
+    others = (data.basic_personal_amount * data.qc_non_refundable_credit_rate
+              + ws.quebec_tuition_credit_applied)
+    gifts = 0.0
+    for role, income in (('primary', ctx.primary_taxable_income),
+                         ('spouse', ctx.spouse_taxable_income)):
+        medical, given = quebec_declared_credits(
+            config.member_by_role(role, {}), income, ctx.calendar_year, provider)
+        others += medical
+        gifts += given
+    return others, gifts
+
+
 @rule('amt')
 def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """Year-end Alternative Minimum Tax assessment (issue #710; ITA s.127.5-127.6).
@@ -241,18 +267,21 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # A separate provincial minimum tax (19%, own exemption), measured against
     # regular Quebec provincial tax, with its own 7-year carry-forward. Booked
     # on ws.qc_imr_surcharge, kept apart from the federal amt_surcharge because
-    # they are two distinct taxes. QC non-refundable credits are not recomputed
-    # here (the fold prices them elsewhere), so the QC minimum is not reduced by
-    # them -- a conservative overstatement of the QC layer, never a fabrication.
+    # they are two distinct taxes. The Quebec non-refundable credits come off the
+    # regular tax in full and off the minimum in part (issue #812).
     qc_surcharge = 0.0
     qc_recovered = 0.0
     qc_room = 0.0
     if province in ('quebec', 'qc'):
-        regular_qc = quebec_tax(taxable_income, tax_year, provider)
+        credits, gifts = _quebec_credits(ws, ctx, tax_year)
+        regular_qc = max(0.0, quebec_tax(taxable_income, tax_year, provider)
+                         - credits - gifts)
         imr = compute_quebec_imr(
             regular_qc_tax=regular_qc,
             adjusted_income=tax['adjusted_income'],
             params=QuebecIMRParameters.for_year(minimum_tax_year, provider),
+            nonrefundable_credits=credits,
+            gift_credits=gifts,
         )
         qc_surcharge = imr['imr_surcharge']
         qc_room = max(0.0, regular_qc - imr['imr_minimum'])

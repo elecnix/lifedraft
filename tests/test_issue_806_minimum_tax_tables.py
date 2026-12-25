@@ -36,8 +36,9 @@ def test_frozen_brackets_keep_the_minimum_tax_of_the_start_year(step):
     years = _run(step, frozen=True)[1:]
     # 83.5% x (119,800.74 - 100,567.89)
     assert [y.amt_surcharge for y in years] == pytest.approx([16_059.44] * 9, abs=0.01)
-    # Quebec: 19% x (770,897.44 - 183,680) - 89,934.41 of regular tax
-    assert [y.qc_imr_surcharge for y in years] == pytest.approx([21_636.90] * 9, abs=0.01)
+    # Quebec: 19% x (770,897.44 - 183,680) - 89,934.41 of regular tax, + 50% of the
+    # basic credit of 2,653.28 (#812)
+    assert [y.qc_imr_surcharge for y in years] == pytest.approx([22_963.54] * 9, abs=0.01)
 
 
 @STEPS

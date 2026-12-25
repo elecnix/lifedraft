@@ -120,8 +120,9 @@ class TestUnfundedMinimumTaxIsSurfaced:
         # Federal: 83.5% x (607,516.77 of minimum - 491,649.99 of basic federal tax)
         assert r.amt_surcharge == pytest.approx(96_748.76, abs=0.01)
         assert r.qc_imr_surcharge > 100_000
-        # Quebec: 19% x (3,150,000 - 183,680) - 395,096.96 of regular tax
-        assert r.qc_imr_surcharge == pytest.approx(168_503.84, abs=0.01)
+        # Quebec: 19% x (3,150,000 - 183,680) - 395,096.96 of regular tax, + 50% of
+        # the basic credit of 2,653.28 (#812)
+        assert r.qc_imr_surcharge == pytest.approx(169_830.48, abs=0.01)
         assert r.non_reg_balance == pytest.approx(0.0)
         # Nothing was recovered (this is the year the tax is PAID), so the
         # net charge is the two surcharges -- and NONE of it was fundable.
@@ -130,8 +131,8 @@ class TestUnfundedMinimumTaxIsSurfaced:
         assert r.amt_net_charge == pytest.approx(
             r.amt_surcharge + r.qc_imr_surcharge)
         assert r.amt_unfunded == pytest.approx(r.amt_net_charge)
-        # The two together: 96,748.76 + 168,503.84
-        assert r.amt_unfunded == pytest.approx(265_252.60, abs=0.01)
+        # The two together: 96,748.76 + 169,830.48
+        assert r.amt_unfunded == pytest.approx(266_579.24, abs=0.01)
 
     def test_partially_fundable_charge_reports_only_the_unfunded_slice(self):
         # A target that drains the pot to just short of the charge: part of
@@ -141,11 +142,11 @@ class TestUnfundedMinimumTaxIsSurfaced:
                       net_target=2_150_000)
         # Federal: 83.5% x (561,426.63 of minimum - 454,553.05 of basic federal tax)
         assert r.amt_surcharge == pytest.approx(89_239.44, abs=0.01)
-        # Quebec: 19% x (2,925,170.07 - 183,680) - 366,150.11 of regular tax
-        assert r.qc_imr_surcharge == pytest.approx(154_733.00, abs=0.01)
+        # Quebec: 19% x (2,925,170.07 - 183,680) - 366,150.11 of regular tax, + 1,326.64
+        assert r.qc_imr_surcharge == pytest.approx(156_059.64, abs=0.01)
         # The account holds 3,150,000 - 2,925,170.07 = 224,829.93 after the sale.
         assert r.amt_unfunded == pytest.approx(
-            89_239.44 + 154_733.00 - 224_829.93, abs=0.02)
+            89_239.44 + 156_059.64 - 224_829.93, abs=0.02)
         assert 0 < r.amt_unfunded < r.amt_net_charge
         # The pot funded everything it could before running dry.
         assert r.non_reg_balance == pytest.approx(0.0)

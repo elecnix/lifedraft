@@ -53,9 +53,10 @@ def test_an_unpaid_minimum_tax_never_adds_money():
     assert year_0.amt_unfunded > 10_000.0, "the scenario leaves tax unpaid"
     # Federal: 83.5% x (96,961.70 of minimum - 90,489.85 of basic federal tax)
     assert year_0.amt_surcharge == pytest.approx(5_403.99, abs=0.01)
-    # Quebec: 19% x (660,000 - 183,680) - 82,234.46 of regular tax
-    assert year_0.qc_imr_surcharge == pytest.approx(8_266.34, abs=0.01)
-    assert year_0.amt_unfunded == pytest.approx(13_670.33, abs=0.01)
+    # Quebec: 19% x (660,000 - 183,680) - 82,234.46 of regular tax, + 50% of the
+    # basic credit of 2,653.28 (#812)
+    assert year_0.qc_imr_surcharge == pytest.approx(9_592.98, abs=0.01)
+    assert year_0.amt_unfunded == pytest.approx(14_996.97, abs=0.01)
     assert _credits(year_0) == (0.0, 0.0)
     assert _recovery_year(year_0).new_nonreg_bal == 0.0
 

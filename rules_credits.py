@@ -89,7 +89,31 @@ def _credits_for(member: dict, year: int) -> dict:
     return {} if entry is None else entry
 
 
-def _non_refundable_dollars(entry: dict, taxable_income: float, year: int,
+def quebec_declared_credits(member: dict, taxable_income: float, year: int,
+                            provider) -> tuple:
+    """Quebec's credits on the amounts a member declared for ``year``: medical
+    expenses, then gifts. Quebec's minimum tax counts them at different shares
+    (issue #812), so they stay apart."""
+    from countries.canada.provinces.quebec.quebec_credits import (
+        quebec_charitable_donation_credit,
+        quebec_medical_expense_credit,
+    )
+    entry = _credits_for(member, year)
+    medical = entry.get("medical_expenses")
+    donations = entry.get("donations")
+    # The QC credit converts the eligible amount at the year's lowest
+    # (non-refundable) rate -- a year-versioned data field, not a
+    # constant written here (DP#12/#20).
+    return (
+        quebec_medical_expense_credit(
+            medical, taxable_income,
+            provider.get_year_data(year, "canada", "quebec").qc_non_refundable_credit_rate,
+            year, provider=provider) if medical else 0.0,
+        quebec_charitable_donation_credit(
+            donations, taxable_income, year, provider=provider) if donations else 0.0)
+
+
+def _non_refundable_dollars(member: dict, taxable_income: float, year: int,
                             province: str, provider) -> float:
     """The federal + (Quebec) non-refundable credit on the declared GROSS
     amounts -- the engine's own pure credit functions, called, not re-derived.
@@ -103,6 +127,7 @@ def _non_refundable_dollars(entry: dict, taxable_income: float, year: int,
         medical_expense_credit,
     )
 
+    entry = _credits_for(member, year)
     medical = entry.get("medical_expenses")
     donations = entry.get("donations")
     total = 0.0
@@ -114,21 +139,8 @@ def _non_refundable_dollars(entry: dict, taxable_income: float, year: int,
             donations, taxable_income, year, provider=provider)
 
     if _quebec(province):
-        from countries.canada.provinces.quebec.quebec_credits import (
-            quebec_charitable_donation_credit,
-            quebec_medical_expense_credit,
-        )
-        if medical:
-            # The QC credit converts the eligible amount at the year's lowest
-            # (non-refundable) rate -- a year-versioned data field, not a
-            # constant written here (DP#12/#20).
-            qc_rate = provider.get_year_data(
-                year, "canada", "quebec").qc_non_refundable_credit_rate
-            total += quebec_medical_expense_credit(
-                medical, taxable_income, qc_rate, year, provider=provider)
-        if donations:
-            total += quebec_charitable_donation_credit(
-                donations, taxable_income, year, provider=provider)
+        for credit in quebec_declared_credits(member, taxable_income, year, provider):
+            total += credit
     return total
 
 
@@ -144,7 +156,7 @@ def _refundable_dollars(entry: dict) -> float:
     return 0.0 if amount is None else float(amount)
 
 
-def _reduction_for(tax_before: float, tuition_applied: float, entry: dict,
+def _reduction_for(tax_before: float, tuition_applied: float, member: dict, entry: dict,
                    taxable_income: float, year: int, province: str,
                    provider) -> float:
     """The tax reduction one member's declared credits produce this year.
@@ -157,7 +169,7 @@ def _reduction_for(tax_before: float, tuition_applied: float, entry: dict,
         return 0.0
     remaining_tax = max(0.0, tax_before - tuition_applied)
     non_refundable_applied = min(
-        _non_refundable_dollars(entry, taxable_income, year, province, provider),
+        _non_refundable_dollars(member, taxable_income, year, province, provider),
         remaining_tax,
     )
     return non_refundable_applied + _refundable_dollars(entry)
@@ -199,10 +211,10 @@ def apply_credits(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     primary_reduction = _reduction_for(
         ctx.primary_tax_before, ws.tuition_credit_applied_primary,
-        primary_entry, ctx.primary_taxable_income, year, province, provider)
+        primary, primary_entry, ctx.primary_taxable_income, year, province, provider)
     spouse_reduction = _reduction_for(
         ctx.spouse_tax_before, ws.tuition_credit_applied_spouse,
-        spouse_entry, ctx.spouse_taxable_income, year, province, provider)
+        spouse, spouse_entry, ctx.spouse_taxable_income, year, province, provider)
 
     ws.credits_applied_primary = primary_reduction
     ws.credits_applied_spouse = spouse_reduction

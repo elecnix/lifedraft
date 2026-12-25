@@ -132,6 +132,15 @@ def apply_tuition_credit(ws: YearWorkingState, ctx: RuleContext) -> bool:
         spouse_tuition_credit, ws.opening_spouse_tuition_carryforward,
         spouse_tax_before)
 
+    if province.lower() in ('quebec', 'qc') and primary_applied + spouse_applied > 0.0:
+        # The carry-forward holds the federal and Quebec credits together, so the
+        # year's own rates divide what was used (issue #812). The split is off when
+        # part of it was carried from a year with other rates.
+        qc_rate = tax_provider.get_year_data(
+            sim_year, 'canada', 'quebec').qc_tuition_credit_rate
+        ws.quebec_tuition_credit_applied = (primary_applied + spouse_applied) * (
+            qc_rate / _tuition_tax_credit(1.0, sim_year, tax_provider, province=province))
+
     # ── Transfers to a supporting spouse/parent (issue #785, ITA s.118.8) ──
     # The transfer happens AFTER own-tax application and BEFORE carry-forward:
     # student applies to own tax, then transfers min(remaining, cap) to the
