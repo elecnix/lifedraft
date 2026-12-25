@@ -215,58 +215,49 @@ def _sale_year(short, **kwargs):
     return result
 
 
+@pytest.mark.parametrize("short", [4_000, 10_000])
 @pytest.mark.parametrize("savings", [0, 50_000])
 @pytest.mark.parametrize("time_step", ["yearly", "monthly"])
-def test_it_does_not_pay_with_cash_the_sale_used(time_step, savings):
-    """The sale takes 4,000 of the cash that just arrived, and the rest pays.
+def test_a_sale_below_its_debt_leaves_the_forced_cash_alone(time_step, savings, short):
+    """The sale is ``short`` of its mortgage, a bill that the line of credit pays (#645).
 
-    The household borrows the 4,000. Older savings stay where they are, because
-    taking them would realize a gain that this step does not price.
+    The forced cash pays the year's other bills, as without the sale. Older savings and
+    their cost stay as they are.
     """
     kept = _sale_year(None, time_step=time_step, savings=savings)
-    sold = _sale_year(4_000, time_step=time_step, savings=savings)
-    assert kept.forced_withdrawal_to_spending > 4_000
+    sold = _sale_year(short, time_step=time_step, savings=savings)
+    assert 4_000 < kept.forced_withdrawal_to_spending < 10_000
     assert sold.forced_withdrawal_to_spending == pytest.approx(
-        kept.forced_withdrawal_to_spending - 4_000, abs=0.01)
+        kept.forced_withdrawal_to_spending, abs=0.01)
     assert (sold.credit_facility_balance - kept.credit_facility_balance
-            == pytest.approx(4_000, abs=0.01))
+            == pytest.approx(short, abs=0.01))
     assert sold.non_reg_balance == pytest.approx(kept.non_reg_balance, abs=0.01)
     assert sold.non_reg_acb == pytest.approx(kept.non_reg_acb, abs=0.01)
+    assert sold.sale_bill == pytest.approx(short, abs=0.01)
 
 
-@pytest.mark.parametrize("savings", [0, 50_000])
-@pytest.mark.parametrize("time_step", ["yearly", "monthly"])
-def test_it_pays_nothing_when_the_sale_used_it_all(time_step, savings):
-    """The whole shortfall is borrowed, and only the sale moves the account.
+@pytest.mark.parametrize("cottage_brings", [None, 5_000])
+def test_the_home_sold_below_its_debt_leaves_the_forced_cash_alone(cottage_brings):
+    """The home costs 8,000 more than it brings in. The line of credit pays that bill (#645).
 
-    With no savings, the sale itself overdraws it. That is #645.
+    A cottage sold the same year puts 5,000 in the account. That money and its cost stay
+    there, and only the LIF's cash is recorded as forced cash.
     """
-    kept = _sale_year(None, time_step=time_step, savings=savings)
-    sold = _sale_year(10_000, time_step=time_step, savings=savings)
-    cash = kept.forced_withdrawal_to_spending
-    assert 0 < cash < 10_000
-    assert sold.forced_withdrawal_to_spending == pytest.approx(0, abs=0.01)
-    assert (sold.credit_facility_balance - kept.credit_facility_balance
-            == pytest.approx(cash, abs=0.01))
-    assert sold.non_reg_balance == pytest.approx(
-        kept.non_reg_balance + cash - 10_000, abs=0.01)
-    assert sold.non_reg_acb == pytest.approx(
-        kept.non_reg_acb + cash - 10_000, abs=0.01)
-
-
-def test_it_pays_no_more_than_the_sale_of_the_home_leaves():
-    """The home is settled before the cash arrives, and leaves the account 4,000
-    below zero. The cash fills that hole first, and the rest pays."""
-    costs = 4_000 + _sale_year(
-        None, time_step='yearly', home_sale_costs=0).principal_sale_proceeds_invested
-    sold = _sale_year(None, time_step='yearly', home_sale_costs=costs)
-    assert sold.principal_sale_proceeds_invested == pytest.approx(-4_000, abs=0.01)
-    after_tax = sold.lif_withdrawal - sold.forced_withdrawal_tax
-    assert after_tax > 4_000
-    assert sold.solvency_shortfall > 0
+    short = None if cottage_brings is None else -cottage_brings
+    even = _sale_year(None, time_step='yearly', home_sale_costs=0)
+    costs = even.principal_sale_proceeds_invested
+    even = _sale_year(None, time_step='yearly', home_sale_costs=costs)
+    sold = _sale_year(short, time_step='yearly', home_sale_costs=costs + 8_000)
+    brought = cottage_brings or 0
+    assert sold.sale_proceeds_invested == pytest.approx(brought)
     assert sold.forced_withdrawal_to_spending == pytest.approx(
-        after_tax - 4_000, abs=0.01)
-    assert sold.non_reg_balance == pytest.approx(0, abs=0.01)
+        sold.lif_withdrawal - sold.forced_withdrawal_tax, abs=0.01)
+    assert (sold.credit_facility_balance - even.credit_facility_balance
+            == pytest.approx(8_000, abs=0.01))
+    assert sold.non_reg_balance == pytest.approx(even.non_reg_balance + brought, abs=0.01)
+    assert sold.non_reg_acb == pytest.approx(even.non_reg_acb + brought, abs=0.01)
+    assert sold.principal_sale_proceeds_invested == 0
+    assert sold.sale_bill == pytest.approx(8_000, abs=0.01)
 
 
 def test_the_conversion_year_forces_nothing_out():

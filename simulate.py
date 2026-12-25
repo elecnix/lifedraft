@@ -36,6 +36,7 @@ from itertools import product
 from html import escape
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from liquidation_waterfall import pay_was_not_counted
 from scenario_discovery import discover_anchors
 # DP#25 (#998): inject the simulation-layer callables scenario_discovery needs
 # (marginal_rate, strategy types/engine, rate resolvers) so the scenario layer
@@ -224,6 +225,8 @@ def _print_top_plan_warning(ranking: Ranking) -> None:
               f"{solvency['first_ruin_year']} of the projection, ${solvency['uncovered_shortfall']:,.0f} in all.")
     if solvency['unchecked_reason'] is not None:
         said = ("Unpaid obligations were not checked" if not solvency['engaged']
+                else "This is not a firm answer" if pay_was_not_counted(
+                    solvency['unchecked_reason'])
                 else "Some costs were left out")
         print(f"  {said}: {solvency['unchecked_reason']}")
 
@@ -1167,9 +1170,10 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
                            objective: ObjectiveFunction) -> Tuple[List[Dict], List[Dict]]:
     """Run scipy continuous optimization for LTV and allocations.
 
-    Returns the plans the engine evaluated and the searches it refused. The
+    Returns the plans the engine evaluated and the refinances it refused. The
     plans are the current mortgage under each strategy, then the refinance that
-    strategy's search ended on, each labelled as what it is. A refused search
+    strategy's search ended on, each labelled as what it is. The refusals are the
+    smallest loan that each search tried and could not have (#838). A refusal
     has a ``label``, an ``ltv`` and a ``reason``, and never any figures: the
     current mortgage beside it is another plan, not its result (DP#32).
 
@@ -1247,26 +1251,31 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
                     return row
 
                 current.append(evaluate_plan("Current mortgage"))
+                current[-1]['search_compared_a_refinance'] = found.compared_a_refinance
                 ltv = found.optimal_params['ltv']
+                refusals = dict(found.refused)
                 cash_out = ltv * config.house_value - config.mortgage_balance
-                if cash_out <= 0:
-                    # Below the current loan-to-value nothing is refinanced, so
-                    # the search ended on the current mortgage itself.
-                    continue
-                name = f"Refinance to {ltv:.1%}"
-                try:
-                    row = evaluate_plan(name, cash_out=cash_out, ltv=ltv,
-                                        refinance_amortization_years=refinance_years)
-                except Exception as error:
-                    reason = refinance_refusal(error)
-                    if reason is None:
-                        raise
-                    refused.append({'label': f"{label} | {name}", 'ltv': ltv,
-                                    'reason': reason})
-                    continue
-                row['search_converged'] = found.convergence
-                row['search_evaluations'] = found.n_evaluations
-                refinanced.append(row)
+                # Below the current loan-to-value nothing is refinanced: the search
+                # ended on the current mortgage itself.
+                if cash_out > 0 and ltv not in refusals:
+                    try:
+                        row = evaluate_plan(f"Refinance to {ltv:.1%}", cash_out=cash_out,
+                                            ltv=ltv,
+                                            refinance_amortization_years=refinance_years)
+                    except Exception as error:
+                        reason = refinance_refusal(error)
+                        if reason is None:
+                            raise
+                        refusals[ltv] = reason
+                    else:
+                        row['search_converged'] = found.convergence
+                        row['search_evaluations'] = found.n_evaluations
+                        refinanced.append(row)
+                if refusals:
+                    # The smallest loan refused, once for each search.
+                    smallest = min(refusals)
+                    refused.append({'label': f"{label} | Refinance to {smallest:.1%}",
+                                    'ltv': smallest, 'reason': refusals[smallest]})
 
     # Equal scores keep this order, so a refinance has to beat the mortgage the
     # household already has: a search starts at a refinance, and where the score
@@ -1306,6 +1315,15 @@ def print_scipy_report(ranking: Ranking, refused: Sequence[Dict] = ()):
     print(f"\n{'=' * 120}")
     print("🏠  OPTIMIZER RESULTS — Continuous loan-to-value search")
     print(f"{'=' * 120}")
+    if refused and not any(row.result['cash_out'] > 0
+                           or row.result['search_compared_a_refinance']
+                           for row in ranking.rows):
+        # Issue #838: the current mortgage is not the best of several plans here.
+        print(f"\n  ⛔ NO REFINANCE COULD BE COMPARED with the current mortgage: the "
+              f"engine refused every one that the {len(refused)} searches tried.")
+        print(f"     A smaller one that wasn't tried may be allowed. The table lists the "
+              f"smallest refusal of each search.")
+        return
     _print_ranking_basis(ranking)
     
     print(f"\n  🎯 BEST PLAN FOUND (scipy search and the current mortgage)")
@@ -1322,10 +1340,10 @@ def print_scipy_report(ranking: Ranking, refused: Sequence[Dict] = ()):
     _print_top_plan_warning(ranking)
     
     if refused:
-        print(f"\n     ⚠️  The engine refused the refinance {len(refused)} of the searches "
-              f"ended on.")
-        print(f"        A smaller one may be allowed and better: the search did not "
-              f"evaluate it. The table lists each refusal.")
+        print(f"\n     ⚠️  In {len(refused)} of the searches, the engine refused a refinance "
+              f"that was tried.")
+        print(f"        A smaller one that wasn't tried may be allowed and better. The "
+              f"table lists the smallest refusal of each search.")
     if opt_cash <= 0:
         print(f"\n     ⛔ OPTIMIZER SAYS: NO CASH-OUT")
         print(f"        Of the plans evaluated, the current mortgage at {opt_ltv:.1%} "

@@ -302,11 +302,13 @@ def test_the_fix_reaches_the_trajectory_where_the_identity_engages():
     $27,290.65 over 46 years. Issue #306 later moved the absolute figure to
     10,015,463.607122667 by booking the RRSP refund as TFSA and non-registered cash;
     issue #576 moves it to 10,716,126.736362115 by keeping study-year RESP
-    withdrawals in the projection. The mechanism under test (the corrected tax
-    reaching the trajectory) is unchanged.
+    withdrawals in the projection. Issue #639 moves it to 10,725,233.112681072:
+    in retired years, the forced RRIF withdrawal now pays the OAS it takes back,
+    where investments used to be sold, with tax. The mechanism under test (the
+    corrected tax reaching the trajectory) is unchanged.
     """
     cfg = golden_household_config()
     cfg['household_budget'] = {'living_costs': 60_000}
     results = _run(cfg)
 
-    assert results[-1].total_assets == 10_716_126.736362115
+    assert results[-1].total_assets == 10_725_233.112681072

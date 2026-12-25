@@ -41,6 +41,7 @@ from typing import Callable, Dict, List, Optional
 # it imports directly from simulation_config rather than the simulation engine.
 from simulation_config import SimulationConfig
 from year_result import YearResult
+from liquidation_waterfall import bill_charged_without_the_pay
 # DP#25 (issue #232): the net-benefit arithmetic lives HERE (it is the
 # max_net_benefit objective's fn). Its jurisdiction-dependent legs resolve
 # through two channels, both keeping objective.py countries-free (DP#25/#732,
@@ -1133,7 +1134,10 @@ def _probability_success(results: List[YearResult], cfg: Dict) -> float:
         ``after_tax_income + drawdown_net_delivered >= debt_service +
         living_costs + contributions`` was breached (issue #679). A year the
         solvency rule did not run (no living costs and no other bill to check
-        -- DP#16) has ``solvency_shortfall`` ≈ 0 and is NOT a failure.
+        -- DP#16) has ``solvency_shortfall`` ≈ 0 and is NOT a failure. Neither
+        is a sale's bill that savings or credit paid in full, when the pay
+        wasn't counted because the living costs aren't declared (#645): the
+        household declared no target that it could miss.
 
     The plan SUCCEEDS iff NO year failed. This is a per-path binary -- the
     deterministic GridOptimizer scores a scenario 1.0 or 0.0, and
@@ -1152,7 +1156,9 @@ def _probability_success(results: List[YearResult], cfg: Dict) -> float:
     or ``max_net_benefit`` to rank a target-less household.
     """
     for r in results:
-        if r.drawdown_shortfall > _SUCCESS_TOL or r.solvency_shortfall > _SUCCESS_TOL:
+        breached = r.solvency_shortfall > _SUCCESS_TOL and (
+            r.ruined or not bill_charged_without_the_pay(r))
+        if r.drawdown_shortfall > _SUCCESS_TOL or breached:
             return 0.0
     return 1.0
 

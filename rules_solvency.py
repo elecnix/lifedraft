@@ -547,11 +547,13 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # zero-as-fallback pattern: nothing is coerced, and an explicitly-zero
     # obligation is indistinguishable from an absent one only because neither
     # leaves anything to charge.
-    if (ctx.living_costs <= 0
-            and seg_charged <= 0.0
-            and purchase_outflow <= 0.0
-            and carrying_cost_outflow <= 0.0
-            and dated_cash_spent <= 0.0):
+    nothing_else_declared = (
+        ctx.living_costs <= 0
+        and seg_charged <= 0.0
+        and purchase_outflow <= 0.0
+        and carrying_cost_outflow <= 0.0
+        and dated_cash_spent <= 0.0)
+    if nothing_else_declared and ws.sale_bill <= 0.0:
         return False
     # Issue #195: the gate just DECIDED the identity runs this year -- stamp
     # that fact here, once, so the reporting fold
@@ -737,8 +739,9 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Issue #513: the principal repaid by a declared prepayment is cash that
     # left the household this year, exactly as the contributions it displaced
     # were. 0.0 unless a prepayment is dated this year (DP#32).
+    # Issue #645: so is what a property's sale didn't cover.
     required = (debt_service + ws.loan_prepayment_cash + spending_outflow
-                + contributions)
+                + contributions + ws.sale_bill)
 
     # epic #795 bite 3: ctx.after_tax_income is the PRE-credit after-tax
     # income the prologue now passes (the credit moved into the registered
@@ -778,20 +781,23 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.solvency_contributions = contributions
 
     shortfall = required - available
-    if not ws.any_retired and shortfall > 0 and ws.forced_withdrawal_reinvested > 0:
-        # Issue #601: a LIF opened early forces cash out while everybody still
-        # works. No retirement spending target exists yet, so apply_rrif_minimum
-        # put all of it in non-reg. This is where the year's need is known: the
-        # cash pays it first, before any reserve, credit or sale. It arrived this
-        # year at book value, so taking it back realizes no gain. A property sale
-        # since then that cost more than it brought in used some of it first. The
-        # account can also have been below zero before the cash arrived, after
-        # such a sale of the home or in an earlier year (#645). What is left of
-        # the shortfall goes to the waterfall below.
-        used_by_sale = max(0.0, -ws.sale_proceeds_invested)
-        paid = min(shortfall,
-                   max(0.0, ws.forced_withdrawal_reinvested - used_by_sale),
-                   max(0.0, ws.new_nonreg_bal))
+    if not ws.living_costs_known:
+        # Issue #645: without declared living costs, nobody can tell how much of the
+        # pay is left. So the pay can't make the bill of a sale disappear.
+        shortfall = max(shortfall, ws.sale_bill)
+    if nothing_else_declared:
+        # Only the bill made this year be checked. It must not bring in costs that no
+        # other year is charged, such as the mortgage payments.
+        shortfall = min(shortfall, ws.sale_bill)
+    if shortfall > 0 and ws.forced_withdrawal_reinvested > 0:
+        # Issues #601 and #639: apply_rrif_minimum gave the forced RRIF and LIF
+        # cash to the retirement spending target first, which `available` already
+        # counts, and put the rest in non-reg. Only that rest is used here. It
+        # pays what the year still owes, such as a mortgage payment, before any
+        # reserve, credit or sale. It arrived this year at book value, so taking
+        # it back realizes no gain. What is left of the shortfall goes to the
+        # waterfall below.
+        paid = min(shortfall, ws.forced_withdrawal_reinvested)
         ws.new_nonreg_bal -= paid
         ws.new_nonreg_acb -= paid
         ws.forced_withdrawal_reinvested -= paid
