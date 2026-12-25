@@ -261,7 +261,7 @@ def to_internal_config(doc: Dict) -> Dict:
     estate_cfg = _map_estate(doc, primary_id, spouse_id)
     household_budget_out = map_household_budget(doc)
     reserve_out = map_emergency_reserve(doc, spouse_id)
-    legacy_cash_flows = map_cash_flows(doc, mortgage, start_year)
+    legacy_cash_flows = map_cash_flows(doc, mortgage, start_year, couple_list)
 
     # Issue #139: the general one-time transaction-cost/credit mechanism.
     # A refinance_origination LUMP at year 0 -> a signed net year-0 cost
@@ -451,7 +451,7 @@ def to_internal_config(doc: Dict) -> Dict:
     if registered_contributions:
         legacy["registered_contributions"] = registered_contributions
 
-    installment_plans = map_installments(doc)
+    installment_plans = map_installments(doc, couple_list)
     if installment_plans:
         legacy["installments"] = installment_plans
 
