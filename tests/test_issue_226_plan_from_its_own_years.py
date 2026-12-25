@@ -54,7 +54,9 @@ _POTS = {
     "Deposit": "deposit_product_balance"}
 _NO_YEARS = "This run kept no yearly results"
 _LOANS = "Sources & Uses of Funds"
-_DASH = "A dash means that the results don't record what went in."
+_DASH = "A dash means that the plan pays no new money in there."
+_OWN_ROW = ("The emergency reserve and a deposit have their own row, so an account that contains "
+            "one is shown without it.")
 # What the plan used to say of every household, whatever its results.
 _SAID_OF_EVERYONE = ("deduct now", "deduct immediately", "lower MTR", "HELOC investment",
                      "Refund applied to HELOC paydown", "80% LTV")
@@ -273,7 +275,8 @@ def test_one_adults_plan_has_no_spouse(command):
 def test_a_pot_that_holds_nothing_has_no_row(command):
     page = command("one adult").page
     assert [pot for pot in _POTS if _rows_of(page, pot)] == []
-    assert _DASH not in _plan(page)[0]
+    text, _ = _plan(page)
+    assert _DASH not in text and _OWN_ROW not in text
 
 
 def test_the_plan_shows_no_contribution_room(command):
@@ -309,6 +312,13 @@ def test_the_plan_only_says_what_the_results_say(command):
     assert run.plans[0]["deduct_later"]
     assert "RRSP Deduction: Spaced over years" in text
     assert [said for said in _SAID_OF_EVERYONE if said in text] == []
+
+
+def test_the_page_does_not_claim_to_name_everything_that_changes_a_balance(command):
+    """Money can also come from a sale, a collapsed RESP or a forced withdrawal."""
+    text, _ = _plan(command("one adult").page)
+    assert ("Other things change the balance too, such as growth, withdrawals, grants, "
+            "tax refunds and the proceeds of a sale.") in text
 
 
 # ── what the plan borrows, and rows the commands' own functions return ──────
@@ -373,24 +383,31 @@ def test_each_pot_that_holds_money_is_listed(pot):
     assert [name for name, key in _POTS.items() if year[key] > 0] == [pot]
     page = _page(cfg, [plan])
     assert _not_listed(page, plan) == {}
-    # The engine records what goes into the first pot only.
+    # Only the first pot takes new money.
     paid = _money(year["sm_readvanced"]) if borrows else "—"
     assert _rows_of(page, pot) == [[pot, paid], [pot, paid, _money(year[_POTS[pot]])]]
-    assert (_DASH in _plan(page)[0]) is not borrows
+    text, _ = _plan(page)
+    assert (_OWN_ROW in text) is (pot in ("Emergency reserve", "Deposit"))
+    assert (_DASH in text) is not borrows
 
 
-def test_the_accounts_of_the_rest_of_the_family_are_said_to_be_missing(command):
-    """They aren't in the couple's total either."""
-    said = "The accounts of children and of other adults aren't listed."
+def test_the_accounts_of_the_rest_of_the_family_are_said_to_be_missing():
+    """They aren't in the couple's total either. Only those with money are named."""
+    def missing(cfg, rows):
+        return re.findall(r"The accounts of .*? aren't listed\.", _plan(_page(cfg, rows))[0])
+
     doc = with_accounts()
     doc["decisions"]["horizon"]["until_age"] = 46
     couple = input_contract.to_internal_config(doc)
     family = input_contract.to_internal_config(_add_accumulator_adult(doc))
-    assert said in _plan(_page(family, _optimize(family)))[0]
-    rows = _optimize(couple)
-    assert said not in _plan(_page(couple, rows))[0]
-    rows[0]["year_by_year"][0]["child_accounts"][0]["tfsa_balance"] = 5_000.0
-    assert said in _plan(_page(couple, rows))[0]
+    rows, with_adult = _optimize(couple), _optimize(family)
+    assert missing(couple, rows) == []
+    assert missing(family, with_adult) == ["The accounts of other adults aren't listed."]
+    for plan in (rows[0], with_adult[0]):
+        plan["year_by_year"][0]["child_accounts"][0]["tfsa_balance"] = 5_000.0
+    assert missing(couple, rows) == ["The accounts of children aren't listed."]
+    assert missing(family, with_adult) == [
+        "The accounts of children and of other adults aren't listed."]
 
 
 def test_a_drawn_line_is_ready_to_invest(household):
@@ -525,6 +542,8 @@ def test_a_plan_that_only_borrows_again_has_a_table_of_loans(household, undrawn)
     assert again > 0
     page = _page(household, [undrawn[True]])
     assert _LOANS in _plan(page)[0]
+    assert [cells[:2] for cells in _rows_of(page, "Repaid Principal Borrowed Again")] == [
+        ["Repaid Principal Borrowed Again", _money(again)]]
     assert _ready_to_invest(page) == _money(again)
 
 
