@@ -135,9 +135,10 @@ def _opening_loan(doc: Dict, prop: Dict, couple: List[str], start_year: int,
 
     Its share of the loan is the borrowers', not the property's owners'. Several
     mortgages on the property are added together, year by year. The payments are the
-    declared ones. ``None`` when nothing is owed.
+    declared ones. ``None`` when nothing is owed. ``renewed_from`` is the first year in
+    which one of them is renewed while it is still owed.
     """
-    amount, by_year = 0.0, {}
+    amount, by_year, renewals = 0.0, {}, []
     for debt in doc.get("liabilities", []):
         if (debt["kind"] not in ("mortgage", "heloc") or debt["balance"]["amount"] <= 0
                 or debt.get("collateral") != prop["id"]):
@@ -168,16 +169,22 @@ def _opening_loan(doc: Dict, prop: Dict, couple: List[str], start_year: int,
                 f"{12 * monthly:,.0f} a year don't cover its interest of "
                 f"{balance * debt['rate']:,.0f}. Correct its balance, rate or payment.")
         amount += balance * share
-        for year in _annual_amortization_schedule(
-                balance * share, debt["rate"], debt["amortization"]["years"],
-                start_year, projection_years, monthly=monthly * share):
+        schedule = _annual_amortization_schedule(
+            balance * share, debt["rate"], debt["amortization"]["years"],
+            start_year, projection_years, monthly=monthly * share)
+        renewal = max(start_year, int(debt["renewal_date"][:4]))
+        renewals += [renewal for year in schedule if year["year"] == renewal]
+        for year in schedule:
             total = by_year.setdefault(year["year"], dict.fromkeys(year, 0.0))
             total.update({name: total[name] + figure for name, figure in year.items()
                           if name != "year"}, year=year["year"])
     if amount <= 0:
         return None
-    return {"mortgage_amount": amount, "origination_year": start_year,
+    loan = {"mortgage_amount": amount, "origination_year": start_year,
             "schedule": [by_year[year] for year in sorted(by_year)]}
+    if renewals:
+        loan["renewed_from"] = min(renewals)
+    return loan
 
 
 def _refuse_a_loan_on_someone_elses_property(doc: Dict, prop: Dict,
@@ -269,8 +276,9 @@ def _map_owned_properties(doc: Dict, primary_id: str,
             entry["has_an_unused_line"] = True
         if opening_loan is not None:
             entry["opening_loan"] = opening_loan
-        # The couple's share of the value and of the cost, and how much of it belongs to the first adult. The equity, the
-        # sale, the yearly costs and the estate all read them (#760).
+        # The couple's share of the value and of the cost, and how much of it belongs
+        # to the first adult. The equity, the sale, the yearly costs and the estate all
+        # read them (#760).
         #
         # `acb` is a bare number or null. A null means "no gain yet": a property
         # bought at its value has a cost equal to its value, never 0 (DP#32). The
@@ -515,8 +523,9 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         # INCOME (gross rent - operating expenses, ITA/CRA T776) taxable at the
         # owner's marginal rate, and the mortgage interest on it is DEDUCTIBLE
         # (ITA s.20(1)(c)) because the property earns income. Carry the declared
-        # T776 facts, the yearly schedule of its mortgage, and the couple's OWNER->ROLE split so the fold can attribute
-        # the income/deduction to each taxed member. `rental` is emitted only
+        # T776 facts, the yearly schedule of its mortgage, and the couple's
+        # OWNER->ROLE split so the fold can attribute the income/deduction to each
+        # taxed member. `rental` is emitted only
         # for a kind=rental property that actually declares `rental` facts;
         # absent otherwise, so a cottage (kind=recreational) carries equity only
         # and every non-rental household round-trips byte-identically (DP#32).

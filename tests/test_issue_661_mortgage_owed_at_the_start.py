@@ -22,14 +22,14 @@ def _owned(kind='recreational', loan=None, **kwargs):
                      loans=[home_loan()] + ([] if loan is None else [loan]))
 
 
-@pytest.fixture(scope='module')
-def free():
-    return run(_owned())
+both_modes = pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
 
 
-def test_it_is_repaid_every_year(free):
+@both_modes
+def test_it_is_repaid_every_year(time_step):
     """1,000 a month leaves 288,000 after a year and 180,000 after ten."""
-    owing = run(_owned(loan=owed_at_the_start()))
+    free = run(_owned(), time_step=time_step)
+    owing = run(_owned(loan=owed_at_the_start()), time_step=time_step)
     for n, year in enumerate(range(START, START + 10), start=1):
         assert owing[year].debt_service - free[year].debt_service == pytest.approx(
             12_000, abs=0.01), year
@@ -79,11 +79,13 @@ def test_the_yearly_result_and_the_state_owe_the_same():
     assert last.total_assets == pytest.approx(simulation._state.total_assets(), abs=0.01)
 
 
-def test_the_interest_of_a_rental_is_paid_once_and_lowers_the_tax():
+@both_modes
+def test_the_interest_of_a_rental_is_paid_once_and_lowers_the_tax(time_step):
     """300,000 at 5% costs 15,000 the first year. It is inside the 24,000 paid and
     comes off the taxed rent, and not off the cash a second time."""
     loan = {**owed_at_the_start(monthly=2_000), 'rate': 0.05}
-    clear, owing = run(_owned('rental'))[START], run(_owned('rental', loan=loan))[START]
+    clear = run(_owned('rental'), time_step=time_step)[START]
+    owing = run(_owned('rental', loan=loan), time_step=time_step)[START]
     interest = owing.second_property_mortgage_interest
     assert 14_000 < interest <= 15_000
     assert owing.debt_service - clear.debt_service == pytest.approx(24_000, abs=0.01)
@@ -105,7 +107,9 @@ def test_two_mortgages_on_one_property_are_added():
 
 def test_it_is_not_taken_for_the_mortgage_of_a_home_that_has_none():
     clear = run(household(second_property(bought=False)))
-    owing = run(household(second_property(bought=False), loans=[owed_at_the_start()]))
+    doc = household(second_property(bought=False), loans=[owed_at_the_start()])
+    assert not config(doc).mortgage_balance
+    owing = run(doc)
     assert owing[START].debt_service - clear[START].debt_service == pytest.approx(
         12_000, abs=0.01)
     assert owing[START].total_debt - clear[START].total_debt == pytest.approx(
@@ -185,3 +189,22 @@ def test_a_personal_loan_secured_by_the_cottage_is_refused():
             if name not in ('renewal_date', 'term_start_date')}
     with pytest.raises(ContractAdaptationError, match="second_loan.*collateral='second'"):
         config(_owned(loan={**loan, 'kind': 'personal_loan'}))
+
+
+@pytest.mark.parametrize('renewal, monthly, sold, said', [
+    ('2030-09-01', 1_000, None, True),     # owed until 2050
+    ('2024-09-01', 1_000, None, True),     # a date already past
+    ('2040-09-01', 1_000, None, False),    # after the ten years of the projection
+    ('2030-09-01', 10_000, None, False),   # repaid in 2028
+    ('2030-09-01', 1_000, 2029, False),    # sold before it renews
+    ('2030-09-01', 1_000, 2032, True),
+], ids=['owed', 'past', 'later', 'repaid', 'sold before', 'sold after'])
+def test_the_report_says_that_a_renewal_changes_nothing(renewal, monthly, sold, said):
+    doc = _owned(loan={**owed_at_the_start(monthly=monthly), 'renewal_date': renewal})
+    born = next(int(p['birth_date'][:4]) for p in doc['people'] if p['id'] == 'p1')
+    doc['decisions']['horizon'] = {'person': 'p1', 'until_age': START + 9 - born}
+    if sold is not None:
+        cottage, = (prop for prop in doc['properties'] if prop['id'] == 'second')
+        cottage['sale'] = {'year': sold, 'selling_costs': None}
+    shown = [limit.id for limit in active_approximations(config(doc).to_dict())]
+    assert ('second_mortgage_keeps_its_rate' in shown) == said

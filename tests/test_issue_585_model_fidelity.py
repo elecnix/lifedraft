@@ -448,6 +448,8 @@ class TestCaveatVocabularyIsCoveredOrAllowlisted(unittest.TestCase):
 # (delete or change the anchored code) and this test goes red until the
 # registry entry is removed too.
 _CODE_ANCHORS = {
+    'second_mortgage_keeps_its_rate': (
+        'contract_property.py', 'balance * share, debt["rate"], debt["amortization"]["years"]'),
     'line_on_another_property_is_unused': (
         'contract_liabilities.py', '_find_liability(not_elsewhere, "heloc")'),
     'rental_land_loss_left_out': (

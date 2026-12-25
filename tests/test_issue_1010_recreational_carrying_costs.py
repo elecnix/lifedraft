@@ -315,7 +315,7 @@ class CarryingCostOutflowIsCharged(unittest.TestCase):
 
     def test_outflow_starts_at_purchase_year_not_before(self):
         # Bought in 2031: nothing before, the full carrying cost from 2031 on.
-        # The purchase year ALSO charges the down-payment outflow (net_equity =
+        # The purchase year ALSO charges the down-payment outflow (the whole
         # value, since no mortgage originated) through the same waterfall, so
         # that year's delta is down payment + carrying cost; later years carry
         # cost only.

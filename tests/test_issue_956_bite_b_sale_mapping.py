@@ -7,10 +7,9 @@ in the calendar year of ``sale.date``, rather than being held to the horizon.
 These tests lock the MECHANICAL foundation layer only:
 
   - the mapper emits ``entry["sale"] = {"year", "selling_costs"}`` with the
-    couple's share applied, and carries ``value_share`` / ``secured_share`` /
-    ``acb_share`` so the tax + proceeds layer built on top can price the
-    disposition gain (value_share - acb_share) and the debt retired
-    (secured_share);
+    couple's share applied, and carries ``value_share`` / ``acb_share`` so the
+    tax + proceeds layer built on top can price the disposition gain
+    (value_share - acb_share). The mortgage is a debt of its own (#661);
   - a property with NEITHER ``appreciation_rate`` NOR ``sale`` round-trips
     byte-identically to #692/#696 (DP#32 -- none of the share fields are
     emitted, no ``sale`` key);
@@ -46,9 +45,9 @@ import contract_property
 
 def _doc_with_cottage(sale=None, appreciation_rate=None, acb=500000):
     """Minimal contract doc: the couple (p1/p2) jointly owns a cottage worth
-    500k with a 300k mortgage secured against it, so net_equity is 200k at the
-    couple's 100% share. ``acb`` defaults to 500k (bought at value: no accrued
-    gain yet); pass a different number to model a gain. Optional ``sale`` and
+    500k with a 300k mortgage secured against it, at the couple's 100% share.
+    ``acb`` defaults to 500k (bought at value: no accrued gain yet); pass a
+    different number to model a gain. Optional ``sale`` and
     ``appreciation_rate`` are attached when given."""
     prop = {
         "id": "cottage",

@@ -539,6 +539,26 @@ register(Approximation(
 ))
 
 
+def _renews_while_owed(prop: dict) -> bool:
+    renewed_from = prop.get('opening_loan', {}).get('renewed_from')
+    sale = prop.get('sale')
+    return renewed_from is not None and (sale is None or sale['year'] > renewed_from)
+
+
+register(Approximation(
+    id='second_mortgage_keeps_its_rate',
+    summary=("The mortgage on a cottage or a rental keeps its declared rate and payment "
+             "after its renewal date, until it is repaid"),
+    biased_figure="the property's interest and payments, and what is left to repay",
+    direction=Direction.UNKNOWN,
+    detail=("The renewal date is declared, but not the rate that follows it. If the loan "
+            "renews at a higher rate, it costs more and is repaid later than shown here. "
+            "At a lower rate, it is the reverse."),
+    issue='#785',
+    applies=lambda ctx: any(map(_renews_while_owed, ctx.cfg.get('properties', []))),
+))
+
+
 register(Approximation(
     id='estate_is_a_point_in_time_valuation',
     summary=("The estate is valued at ONE date — the projection horizon — so the interval "

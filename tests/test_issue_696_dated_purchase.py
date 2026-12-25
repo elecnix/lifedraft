@@ -14,7 +14,7 @@ closing costs) is BOUGHT that year, not held from year 0:
     not yet exist (``simulation_state._property_equity_for_year``, and the rental
     gate in ``simulation._rental_income_for``);
   - in the purchase year the household funds the DOWN PAYMENT (the couple's
-    net_equity = value less the mortgage originated against it) plus the couple's
+    share of the value, less the mortgage originated against it) plus the couple's
     share of CLOSING COSTS, drawn through the solvency liquidation waterfall
     (``simulation_rules.apply_solvency``) -- a real, fully-sourced outflow, never
     a clamped reduction of contributions that could let the payment vanish;
@@ -137,8 +137,8 @@ class PurchaseReachesInternalConfig(unittest.TestCase):
 
     def test_closing_costs_taken_at_the_couples_share(self):
         """A property the couple owns HALF of (a child owns the other half): the
-        couple funds only its share of the closing costs, the same share its
-        net_equity is taken at (#692)."""
+        couple funds only its share of the closing costs, as for the value
+        (#692)."""
         half_owner = {"joint": [{"person": "p1", "pct": 0.25},
                                 {"person": "p2", "pct": 0.25},
                                 {"person": "ca", "pct": 0.5}]}
@@ -224,7 +224,7 @@ class RentalIncomeStartsAtPurchaseYear(unittest.TestCase):
 
 class DownPaymentAndClosingCostsAreCharged(unittest.TestCase):
     """Money conservation (DP#18): the purchase-year cash outflow -- the DOWN
-    PAYMENT (net_equity) plus CLOSING COSTS -- is charged in full to the cash-flow
+    PAYMENT plus CLOSING COSTS -- is charged in full to the cash-flow
     identity (``apply_solvency``), which funds it from real inflows/assets. It is
     charged EXACTLY ONCE, in the purchase year alone, and never clamped away (the
     defect the issue calls out: reducing contributions floors at zero and lets a
@@ -237,7 +237,7 @@ class DownPaymentAndClosingCostsAreCharged(unittest.TestCase):
         contract_schema.validate_contract(self.base)
 
     def test_full_outflow_is_charged_in_the_purchase_year_only(self):
-        # value 300000, mortgage 240000 -> down payment (net_equity) 60000;
+        # value 300000, mortgage 240000 -> down payment 60000;
         # closing costs 20000 -> total purchase outflow 80000.
         without = _run(self.base)
         with_buy = _run(_add_cottage(

@@ -501,9 +501,10 @@ def apply_second_property_mortgage(ws: YearWorkingState,
     fold claims.
 
     Absence-safe (DP#32): a household with no financed property (the golden
-    fixture: nothing is owed on any second property) has an all-zero opening balance list and no financing block on
-    any property -- the rule is a strict no-op, every output stays at its
-    seeded 0.0, and the golden invariant is unchanged by construction.
+    fixture: nothing is owed on any second property) has an all-zero opening
+    balance list and no financing block on any property -- the rule is a strict
+    no-op, every output stays at its seeded 0.0, and the golden invariant is
+    unchanged by construction.
 
     Independent of every rule above (it reads only the opening balances +
     ``ctx.config.properties`` + ``ctx.calendar_year``); runs before

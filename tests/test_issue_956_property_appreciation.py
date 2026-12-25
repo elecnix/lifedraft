@@ -7,7 +7,7 @@ This is the lever that makes a purchase-TIMING sweep meaningful — without it a
 property is a static cash-drain and any "when to buy" ranking is misleading.
 
 These tests lock: the compounding math and its ownership-year base; absence-
-safety (no/zero rate ⇒ the static #692 net_equity, so the golden fixture is
+safety (no/zero rate ⇒ the static #692 value, so the golden fixture is
 unmoved — DP#32); the mapper carrying value/mortgage shares separately ONLY when
 a rate is declared (byte-identical round-trip otherwise); and that the rate is a
 sweepable contract leaf.
@@ -76,6 +76,7 @@ def _doc_with_cottage(appreciation_rate=None):
             "owner": {"joint": [{"person": "p1", "pct": 0.5}, {"person": "p2", "pct": 0.5}]},
             "id": "cottage_mortgage", "balance": {"amount": 300000}, "rate": 0.05,
             "amortization": {"years": 20, "payment_monthly": 1980},
+            "renewal_date": "2030-09-01",
         }],
     }
 

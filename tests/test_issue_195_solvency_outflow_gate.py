@@ -12,13 +12,13 @@ identity, so in a household that never declares
 `household_budget.living_costs`, every real third-party outflow that exists
 only as a term of that identity is silently never charged:
 
-  - #696  a dated mid-horizon PROPERTY PURCHASE (net_equity + closing costs),
+  - #696  a dated mid-horizon PROPERTY PURCHASE (down payment + closing costs),
   - #1010 a non-principal property's recurring CARRYING COSTS,
   - #760  dated `expense_segments`,
   - #142  management fees.
 
 The balance-sheet side of the same declared facts still lands (the property's
-`net_equity` enters `total_assets` via
+value enters `total_assets` via
 `simulation_state._property_equity_for_year`), so the household is credited
 equity it never paid for and carries assets whose costs never leave. Money
 is invented from nothing (DP#18 violated) -- the exact shape this engine was
@@ -217,10 +217,9 @@ class TestCarryingCostsChargedWithoutLivingCosts(unittest.TestCase):
 
 class TestPurchaseOutflowChargedWithoutLivingCosts(unittest.TestCase):
     """#696 mid-horizon purchase in a household that declares NO living
-    costs. On main the property's net_equity is credited in the purchase
-    year while the down payment + closing costs are never charged: the
-    household acquires real property for free (+net_equity at the fold's
-    end)."""
+    costs. Before the fix the property's value was credited in the purchase
+    year while the down payment + closing costs were never charged: the
+    household acquired real property for free."""
 
     def setUp(self):
         self.with_purchase = _run(_household([_bought_property()]))
@@ -238,8 +237,8 @@ class TestPurchaseOutflowChargedWithoutLivingCosts(unittest.TestCase):
     def test_money_is_conserved_terminal_wealth_is_lower_with_purchase(self):
         """A purchase converts portfolio dollars into property equity at a
         net LOSS of the closing costs (plus liquidation drag): the buyer must
-        end strictly below the twin that never bought. On main the buyer ends
-        ABOVE by exactly the credited net_equity -- free property.
+        end strictly below the twin that never bought. Before the fix the buyer
+        ended ABOVE by exactly the property's value -- free property.
 
         Quantitative, not directional: the charged outflow is equity +
         closing costs, but the equity does not LEAVE the household -- it

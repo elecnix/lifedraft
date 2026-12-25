@@ -4,7 +4,7 @@ in its sale year -- net proceeds invested, disposition taxed, money conserved.
 
 This is the correctness-critical layer built ON TOP of the mechanical
 foundation (the schema ``sale`` leaf, the mapper carrying
-``sale``/``value_share``/``secured_share``/``acb_share``/``owner_roles``/
+``sale``/``value_share``/``acb_share``/``owner_roles``/
 ``designated_principal_residence_years``, and ``_property_equity_for_year``
 gating equity to 0 from the sale year on). See
 ``test_issue_956_bite_b_sale_mapping.py`` for the foundation layer's tests.
@@ -16,10 +16,10 @@ The crux this file verifies is the CONSERVATION IDENTITY (the spec's gate):
             simulation_state._property_equity_for_year's appreciation branch
             computes, so a property sold at its appreciated value realizes
             exactly the equity it would have contributed had it been held);
-  E      = P_gross - secured_share            (the equity on the balance sheet);
+  E      = P_gross - debt                     (the equity on the balance sheet);
   T      = capital-gains tax on (P_gross - acb_share), apportioned by the PRE
            taxable_fraction, banded against the owner's taxable income;
-  P_net  = P_gross - secured_share - selling_costs - T;
+  P_net  = P_gross - debt - selling_costs - T;
   Δtotal_assets (sell vs hold, in the sale year) = P_net - E = -(selling_costs + T).
 
 Money is conserved: the equity converted to investable cash, less the friction
@@ -63,7 +63,7 @@ import contract_schema
 # is calendar year 2026 + i. A sale dated 2031 fires in results[5]; results[0..4]
 # are strictly before it. Round numbers (DP#4/DP#15): the couple (p1/p2) jointly
 # owns a cottage worth 500k with a 400k ACB (a 100k accrued gain) and NO
-# mortgage secured against it (secured_share = 0, the cleanest conservation
+# mortgage secured against it (debt = 0, the cleanest conservation
 # test -- P_net = P_gross - selling_costs - T with no debt retired). No PRE
 # designation -> the gain is fully taxable (taxable_fraction = 1.0).
 _SALE_2031 = {"date": "2031-06-30", "selling_costs": 25000}
@@ -106,7 +106,7 @@ def _add_cottage(doc, sale=None, appreciation_rate=None, mortgage_balance=0):
     """Append a couple-owned (p1/p2 50/50) recreational cottage with a 100k
     accrued gain (value 500k, ACB 400k) and an optional dated ``sale``. An
     optional mortgage secured against it (``mortgage_balance`` > 0) exercises
-    the debt-retired (secured_share) leg of the conservation identity. An
+    the debt-retired leg of the conservation identity. An
     optional ``appreciation_rate`` exercises the appreciated-P_gross leg."""
     doc = copy.deepcopy(doc)
     prop = {
@@ -166,7 +166,7 @@ class SaleIsAbsenceSafe(unittest.TestCase):
         engine: the rule never fires (no sale declared), so every year's
         total_assets is unchanged."""
         hold = _run(_add_cottage(_base_doc()))
-        # The cottage contributes its static net_equity (500k - 0 mortgage)
+        # The cottage contributes its static value (500k)
         # every year from year 0 (no purchase, no sale, no appreciation) --
         # the rule does not touch it. Sanity: year-0 total_assets includes
         # the cottage's 500k equity at the couple's 100% share.
@@ -224,8 +224,8 @@ class ConservationIdentityHoldsExactly(unittest.TestCase):
         """The crux: in the sale year, the sell household's total_assets is
         lower than the hold household's by EXACTLY selling_costs +
         disposition_tax -- the friction that left the household. The property's
-        equity (P_gross - secured_share) is replaced by the after-tax net
-        proceeds P_net = P_gross - secured_share - selling_costs - T, so
+        equity (P_gross - debt) is replaced by the after-tax net
+        proceeds P_net = P_gross - debt - selling_costs - T, so
         Δtotal_assets = P_net - E = -(selling_costs + T), byte-exact."""
         n = _SALE_YEAR_INDEX
         selling_costs = float(_COTTAGE_SELLING_COSTS)
@@ -265,21 +265,21 @@ class ConservationIdentityHoldsExactly(unittest.TestCase):
                 "the AMT base")
 
     def test_proceeds_invested_equals_net_proceeds(self):
-        """The net proceeds P_net = P_gross - secured_share - selling_costs - T
+        """The net proceeds P_net = P_gross - debt - selling_costs - T
         are invested into non-reg (surfaced on YearResult.sale_proceeds_
-        invested). With no mortgage (secured_share = 0), no appreciation
+        invested). With no mortgage (debt = 0), no appreciation
         (P_gross = value_share = 500k), selling_costs 25k, and the crystallized
         tax, P_net = 500k - 0 - 25k - T."""
         n = _SALE_YEAR_INDEX
         p_gross = float(_COTTAGE_VALUE)         # no appreciation
-        secured_share = 0.0                      # no mortgage
+        debt = 0.0                              # no mortgage
         selling_costs = float(_COTTAGE_SELLING_COSTS)
         tax = self.sell[n].sale_disposition_tax
-        expected_p_net = p_gross - secured_share - selling_costs - tax
+        expected_p_net = p_gross - debt - selling_costs - tax
         self.assertAlmostEqual(
             self.sell[n].sale_proceeds_invested, expected_p_net, places=4,
             msg=f"sale_proceeds_invested ({self.sell[n].sale_proceeds_invested}) "
-                f"!= P_net = P_gross {p_gross} - secured {secured_share} - "
+                f"!= P_net = P_gross {p_gross} - debt {debt} - "
                 f"selling_costs {selling_costs} - tax {tax} = {expected_p_net}")
 
 
@@ -343,7 +343,7 @@ class ProceedsGrowAfterTheSaleYear(unittest.TestCase):
 
 
 # ──────────────────────────────────────────────────────────────────────────
-# 4. The conservation identity with a mortgage (secured_share leg) and with
+# 4. The conservation identity with a mortgage (debt leg) and with
 #    appreciation (P_gross leg): the spec's identity holds across both legs.
 # ──────────────────────────────────────────────────────────────────────────
 
@@ -422,8 +422,8 @@ class ConservationHoldsAcrossBothLegs(unittest.TestCase):
         # A cottage appreciating at 3%, sold in 2031 (year index 5), owned
         # from 2026 (start_year) -> 5 years held -> P_gross = 500k * 1.03^5.
         prop = {
-            'net_equity': 500000.0, 'value_share': 500000.0,
-            'secured_share': 0.0, 'acb_share': 400000.0,
+            'value_share': 500000.0,
+            'acb_share': 400000.0,
             'appreciation_rate': 0.03,
             'sale': {'year': 2031, 'selling_costs': 25000.0,
                       'owner_roles': {'primary': 0.5, 'spouse': 0.5},
@@ -529,8 +529,8 @@ class PreDesignationAndEdgeCases(unittest.TestCase):
         sale year (the rule's absence-safe no-op for every pre-/post-sale
         year and every property held to the horizon -- DP#32)."""
         prop = {
-            'net_equity': 200000.0, 'value_share': 500000.0,
-            'secured_share': 0.0, 'acb_share': 400000.0,
+            'value_share': 500000.0,
+            'acb_share': 400000.0,
             'sale': {'year': 2031, 'selling_costs': 25000.0,
                       'owner_roles': {'primary': 0.5, 'spouse': 0.5},
                       'designated_principal_residence_years': []},
@@ -554,8 +554,8 @@ class PreDesignationAndEdgeCases(unittest.TestCase):
         from simulation_state import SimState
         from canada_state_accessors import _default_canada_state
         prop = {
-            'id': 'cottage', 'kind': 'recreational', 'net_equity': 200000.0,
-            'value_share': 500000.0, 'secured_share': 0.0,
+            'id': 'cottage', 'kind': 'recreational',
+            'value_share': 500000.0,
             'acb_share': 400000.0,
             'sale': {'year': 2026, 'selling_costs': 25000.0,
                       'owner_roles': {'primary': 0.5, 'spouse': 0.5},
@@ -598,8 +598,8 @@ class PreDesignationAndEdgeCases(unittest.TestCase):
         from tax_data import default_tax_provider
         brackets = default_tax_provider().get_combined_brackets()
         base_prop = {
-            'net_equity': 200000.0, 'value_share': 500000.0,
-            'secured_share': 0.0, 'acb_share': 400000.0,
+            'value_share': 500000.0,
+            'acb_share': 400000.0,
             'sale': {'year': 2026, 'selling_costs': 25000.0,
                       'owner_roles': {'primary': 0.5, 'spouse': 0.5},
                       'designated_principal_residence_years': []},
