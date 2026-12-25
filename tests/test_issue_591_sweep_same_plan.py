@@ -94,7 +94,7 @@ FULL_OVERLAY = dict(
     investment_return=0.055, ltv=0.3125, inflation=0.03, salary_growth=0.01,
     retirement_age=70, refinance_amortization_years=20,
     emergency_reserve_months=3.0, draw_fraction=0.5, cpp_share=0.5,
-    pension_split_pct=0.25,
+    pension_split_pct=0.25, resp_action="keep",
     deposit_product={
         "id": "deposit", "label": "Deposit", "account_kind": "non_reg",
         "fund_amount": 10000.0, "funding_source": "non_reg",
