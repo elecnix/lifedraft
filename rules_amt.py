@@ -7,13 +7,12 @@ capital gain the AMT base reads.
 
 One module per government program (DP#10).
 
-Split out of ``simulation_rules.py``; the rule body is unchanged.
+Split out of ``simulation_rules.py``.
 """
 
 from __future__ import annotations
 
 from rule_registry import RuleContext, YearWorkingState, rule
-from tax_data import default_tax_provider
 
 
 @rule('amt')
@@ -107,8 +106,8 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # AMT parameters are year-versioned and only defined for a real tax year;
     # a direct unit-test caller that omits calendar_year gets the projection
     # INDEX here (0, 1, ...), which is not a tax year. The live run always
-    # supplies the absolute calendar year (start_year + year), so this only
-    # skips isolated rule-mechanics tests, never a real assessment.
+    # supplies the absolute calendar year (start_year + year). A run that starts
+    # in 2023 has no minimum tax that year: the regime before 2024 isn't modelled.
     if ctx.calendar_year < 2024:
         return False
 
@@ -126,8 +125,16 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     )
 
     province = ctx.config.province
+    # Issue #806: the tables are the household's own, at its inflation rate, and the
+    # start year's when it freezes its brackets. The carry-forward below still counts
+    # calendar years.
     year = ctx.calendar_year
-    provider = default_tax_provider()
+    schedule = ctx.config.tax_schedule
+    provider = schedule.provider
+    tax_year = schedule.tax_year(year)
+    # The minimum tax modelled here is a change of law from 2024, which a freeze
+    # doesn't undo: a run frozen at 2023 uses 2024's exemption beside 2023's brackets.
+    minimum_tax_year = max(tax_year, 2024)
 
     # This year's ordinary taxable income: actual employment income (grown, and
     # pre-net of deductions -- a conservative overstatement that RAISES regular
@@ -178,19 +185,18 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # BASIC federal tax: after the non-refundable credits, before the Quebec
     # abatement -- the figure the minimum amount is measured against (CRA T691,
     # Part 2, line 7, issue #641).
-    # This is exactly the federal side of compute_total_tax; the AMT comparison
-    # is federal-only, so the provincial tax and Quebec refundable credits
+    # The comparison is federal-only, so the provincial tax and Quebec refundable credits
     # (solidarity/QPIP/FSS -- their own deliberate non-wiring, #745) are not part
     # of it and are not computed here.
-    gross_fed = federal_tax_before_abatement(taxable_income, year, province, provider)
+    gross_fed = federal_tax_before_abatement(taxable_income, tax_year, province, provider)
     nr_credits = compute_non_refundable_credits(
-        employment_income, taxable_income, year, province, provider,
+        employment_income, taxable_income, tax_year, province, provider,
     )['total']
     basic_federal_tax = max(0.0, gross_fed - nr_credits)
     # A Quebec resident gets the abatement on whichever of the two is higher (T691,
     # Part 6), so only this share of any difference is paid, and only it comes back.
     share_paid = 1.0 - provider.get_year_data(
-        year, province=province).provincial_abatement
+        tax_year, province=province).provincial_abatement
 
     # Pass the same federal non-refundable credits the regular tax is net of:
     # 50% of them reduce the minimum amount (ITA s.127.531, #747), so both sides
@@ -215,7 +221,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # had never been deducted. 0.0 for a household with no such loss.
         non_capital_loss_deducted=_loss_deducted,
         nonrefundable_credits=nr_credits,
-        params=AMTParameters.for_year(year, provider),
+        params=AMTParameters.for_year(minimum_tax_year, provider),
     )
     surcharge = share_paid * tax['amt_surcharge']
     ws.amt_taxable_income = taxable_income
@@ -242,11 +248,11 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     qc_recovered = 0.0
     qc_room = 0.0
     if province in ('quebec', 'qc'):
-        regular_qc = quebec_tax(taxable_income, year, provider)
+        regular_qc = quebec_tax(taxable_income, tax_year, provider)
         imr = compute_quebec_imr(
             regular_qc_tax=regular_qc,
             adjusted_income=tax['adjusted_income'],
-            params=QuebecIMRParameters.for_year(year, provider),
+            params=QuebecIMRParameters.for_year(minimum_tax_year, provider),
         )
         qc_surcharge = imr['imr_surcharge']
         qc_room = max(0.0, regular_qc - imr['imr_minimum'])
