@@ -391,7 +391,7 @@ def compute_amt(
     DP#8: Parameters passed as data, not read from globals.
 
     Args:
-        regular_tax: Regular federal tax liability after credits and abatement (for AMT comparison)
+        regular_tax: Basic federal tax: after credits, before the Quebec abatement
         adjusted_income: AMT-adjusted taxable income (from amt_adjusted_income)
         params: AMT parameters for the tax year
         nonrefundable_credits: Eligible non-refundable credits; 50% reduces the
@@ -468,8 +468,9 @@ def total_tax_with_amt(
     DP#3: Pure function — same inputs always produce same output.
 
     Args:
-        regular_tax: Regular FEDERAL tax after abatement and credits — the
-            figure the minimum amount is measured against (CRA T691).
+        regular_tax: Basic FEDERAL tax, after credits and before the Quebec
+            abatement — the figure the minimum amount is measured against
+            (CRA T691, Part 2, line 7).
         taxable_income: Taxable income (already net of the RRSP deduction).
         taxable_capital_gains: Taxable (regular-inclusion) capital gains already
             in ``taxable_income``. **This is the dominant AMT trigger.**

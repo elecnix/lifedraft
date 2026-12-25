@@ -122,7 +122,6 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     from countries.canada.tax_calc import (
         compute_non_refundable_credits,
         federal_tax_before_abatement,
-        quebec_abatement_amount,
         quebec_tax,
     )
 
@@ -176,24 +175,28 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         _pre_loss_taxable_income)
     taxable_income = _pre_loss_taxable_income - _loss_deducted
 
-    # Regular FEDERAL tax after the Quebec abatement and federal non-refundable
-    # credits -- the figure the minimum amount is measured against (CRA T691).
+    # BASIC federal tax: after the non-refundable credits, before the Quebec
+    # abatement -- the figure the minimum amount is measured against (CRA T691,
+    # Part 2, line 7, issue #641).
     # This is exactly the federal side of compute_total_tax; the AMT comparison
     # is federal-only, so the provincial tax and Quebec refundable credits
     # (solidarity/QPIP/FSS -- their own deliberate non-wiring, #745) are not part
     # of it and are not computed here.
     gross_fed = federal_tax_before_abatement(taxable_income, year, province, provider)
-    abatement = quebec_abatement_amount(taxable_income, year, province, provider)
     nr_credits = compute_non_refundable_credits(
         employment_income, taxable_income, year, province, provider,
     )['total']
-    federal_after_credits = max(0.0, gross_fed - abatement - nr_credits)
+    basic_federal_tax = max(0.0, gross_fed - nr_credits)
+    # A Quebec resident gets the abatement on whichever of the two is higher (T691,
+    # Part 6), so only this share of any difference is paid, and only it comes back.
+    share_paid = 1.0 - provider.get_year_data(
+        year, province=province).provincial_abatement
 
     # Pass the same federal non-refundable credits the regular tax is net of:
     # 50% of them reduce the minimum amount (ITA s.127.531, #747), so both sides
     # of the max(regular, minimum) comparison carry the credits.
     tax = total_tax_with_amt(
-        regular_tax=federal_after_credits,
+        regular_tax=basic_federal_tax,
         taxable_income=taxable_income,
         taxable_capital_gains=taxable_capital_gains,
         capital_gains_inclusion=inclusion,
@@ -214,7 +217,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         nonrefundable_credits=nr_credits,
         params=AMTParameters.for_year(year, provider),
     )
-    surcharge = tax['amt_surcharge']
+    surcharge = share_paid * tax['amt_surcharge']
     ws.amt_taxable_income = taxable_income
     ws.amt_surcharge = surcharge
 
@@ -222,7 +225,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Recover a carried credit in a year regular tax exceeds the minimum amount,
     # up to that excess. This year's own surcharge is booked as a credit
     # further down, once it is known how much of it was paid (#609).
-    fed_room = max(0.0, federal_after_credits - tax['minimum_amount'])
+    fed_room = share_paid * max(0.0, basic_federal_tax - tax['minimum_amount'])
     fed_recovered, _ = carry_forward_amt_credit(
         ctx.amt_credit_opening, year, 0.0, fed_room,
     )

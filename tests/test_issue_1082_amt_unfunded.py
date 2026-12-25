@@ -43,7 +43,6 @@ from trajectory_invariants import run_invariant
 from countries.canada.amt import AMTParameters, total_tax_with_amt
 from countries.canada.tax_calc import (
     compute_non_refundable_credits, federal_tax_before_abatement,
-    quebec_abatement_amount,
 )
 from tax_data import default_tax_provider
 
@@ -87,13 +86,17 @@ def _run_year(non_reg_balance, non_reg_acb, net_target, **config_over):
 def _expected_federal_surcharge(taxable_income, realized_gain, inclusion,
                                 province='quebec', year=2026):
     """The federal AMT surcharge straight from the amt module at a GIVEN
-    inclusion rate -- the oracle the wired fold must reproduce."""
+    inclusion rate.
+
+    It repeats the rule's formula, so it can't catch an error in that formula. The
+    reference is test_issue_641_minimum_tax_abatement.py, which checks Quebec and
+    Ontario against the CRA's form."""
     provider = default_tax_provider()
     gross_fed = federal_tax_before_abatement(taxable_income, year, province, provider)
-    abatement = quebec_abatement_amount(taxable_income, year, province, provider)
     nr = compute_non_refundable_credits(0, taxable_income, year, province, provider)['total']
-    return total_tax_with_amt(
-        regular_tax=max(0.0, gross_fed - abatement - nr),
+    share_paid = 1.0 - provider.get_year_data(year, province=province).provincial_abatement
+    return share_paid * total_tax_with_amt(
+        regular_tax=max(0.0, gross_fed - nr),
         taxable_income=taxable_income,
         taxable_capital_gains=inclusion * realized_gain,
         capital_gains_inclusion=inclusion,
@@ -113,8 +116,12 @@ class TestUnfundedMinimumTaxIsSurfaced:
         # entire charge vanished; now every dollar of it is reported.
         r = _run_year(non_reg_balance=3_000_000, non_reg_acb=0.0,
                       net_target=3_000_000)
-        assert r.amt_surcharge > 100_000
+        assert r.amt_surcharge > 90_000
+        # Federal: 83.5% x (607,516.77 of minimum - 491,649.99 of basic federal tax)
+        assert r.amt_surcharge == pytest.approx(96_748.76, abs=0.01)
         assert r.qc_imr_surcharge > 100_000
+        # Quebec: 19% x (3,150,000 - 183,680) - 395,096.96 of regular tax
+        assert r.qc_imr_surcharge == pytest.approx(168_503.84, abs=0.01)
         assert r.non_reg_balance == pytest.approx(0.0)
         # Nothing was recovered (this is the year the tax is PAID), so the
         # net charge is the two surcharges -- and NONE of it was fundable.
@@ -123,15 +130,22 @@ class TestUnfundedMinimumTaxIsSurfaced:
         assert r.amt_net_charge == pytest.approx(
             r.amt_surcharge + r.qc_imr_surcharge)
         assert r.amt_unfunded == pytest.approx(r.amt_net_charge)
-        assert r.amt_unfunded > 300_000   # the reported case's order of magnitude
+        # The two together: 96,748.76 + 168,503.84
+        assert r.amt_unfunded == pytest.approx(265_252.60, abs=0.01)
 
     def test_partially_fundable_charge_reports_only_the_unfunded_slice(self):
         # A target that drains the pot to just short of the charge: part of
         # the minimum tax is funded from the pot's last dollars, and ONLY the
         # remainder is reported unfunded.
         r = _run_year(non_reg_balance=3_000_000, non_reg_acb=0.0,
-                      net_target=2_100_000)
-        assert r.amt_net_charge > 0
+                      net_target=2_150_000)
+        # Federal: 83.5% x (561,426.63 of minimum - 454,553.05 of basic federal tax)
+        assert r.amt_surcharge == pytest.approx(89_239.44, abs=0.01)
+        # Quebec: 19% x (2,925,170.07 - 183,680) - 366,150.11 of regular tax
+        assert r.qc_imr_surcharge == pytest.approx(154_733.00, abs=0.01)
+        # The account holds 3,150,000 - 2,925,170.07 = 224,829.93 after the sale.
+        assert r.amt_unfunded == pytest.approx(
+            89_239.44 + 154_733.00 - 224_829.93, abs=0.02)
         assert 0 < r.amt_unfunded < r.amt_net_charge
         # The pot funded everything it could before running dry.
         assert r.non_reg_balance == pytest.approx(0.0)
@@ -173,18 +187,21 @@ class TestUnfundedMinimumTaxIsSurfaced:
 # ---------------------------------------------------------------------------
 class TestInclusionRateIsDeclaredNotHardcoded:
     def test_surcharge_tracks_the_declared_inclusion_rate(self):
-        # Same scenario at the default 0.5 and at a declared 0.75: each run
+        # Same scenario at the default 0.5 and at a declared 0.6: each run
         # must match the amt-module oracle priced at ITS OWN declared rate --
         # impossible if the fold hardcodes 0.5.
         r_half = _run_year(3_000_000, 0.0, 2_500_000)
-        r_three_quarters = _run_year(3_000_000, 0.0, 2_500_000,
-                                     capital_gains_inclusion=0.75)
+        r_declared = _run_year(3_000_000, 0.0, 2_500_000,
+                               capital_gains_inclusion=0.6)
         assert r_half.amt_surcharge == pytest.approx(_expected_federal_surcharge(
             r_half.drawdown_taxable, r_half.realized_capital_gains, 0.5))
-        assert r_three_quarters.amt_surcharge == pytest.approx(
+        assert r_declared.amt_surcharge == pytest.approx(
             _expected_federal_surcharge(
-                r_three_quarters.drawdown_taxable,
-                r_three_quarters.realized_capital_gains, 0.75))
+                r_declared.drawdown_taxable,
+                r_declared.realized_capital_gains, 0.6))
+        # 40% of the gain (1,260,000) is added back, for a minimum of 542,941.77:
+        # 83.5% x (542,941.77 - 491,649.99 of basic federal tax)
+        assert r_declared.amt_surcharge == pytest.approx(42_828.64, abs=0.01)
 
     def test_declared_inclusion_actually_moves_the_assessment(self):
         # The declaration is not inert: raising the inclusion rate raises the

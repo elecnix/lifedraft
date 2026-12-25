@@ -36,7 +36,6 @@ from countries.canada.amt import (
 )
 from countries.canada.tax_calc import (
     compute_non_refundable_credits, federal_tax_before_abatement,
-    quebec_abatement_amount,
 )
 from tax_data import default_tax_provider
 
@@ -80,15 +79,17 @@ def _run_year(non_reg_balance, non_reg_acb, net_target):
 
 
 def _expected_surcharge(taxable_income, realized_gain, province='quebec', year=2026):
-    """The AMT surcharge computed straight from the amt module -- the oracle the
-    wired fold must reproduce."""
+    """The AMT surcharge computed straight from the amt module.
+
+    It repeats the rule's formula, so it can't catch an error in that formula. The
+    reference is test_issue_641_minimum_tax_abatement.py, which checks Quebec and
+    Ontario against the CRA's form."""
     provider = default_tax_provider()
     gross_fed = federal_tax_before_abatement(taxable_income, year, province, provider)
-    abatement = quebec_abatement_amount(taxable_income, year, province, provider)
     nr = compute_non_refundable_credits(0, taxable_income, year, province, provider)['total']
-    federal_after_credits = max(0.0, gross_fed - abatement - nr)
-    return total_tax_with_amt(
-        regular_tax=federal_after_credits,
+    share_paid = 1.0 - provider.get_year_data(year, province=province).provincial_abatement
+    return share_paid * total_tax_with_amt(
+        regular_tax=max(0.0, gross_fed - nr),
         taxable_income=taxable_income,
         taxable_capital_gains=0.5 * realized_gain,
         capital_gains_inclusion=0.5,
@@ -113,6 +114,8 @@ class TestAmtBindsOnLargeRealizedGain:
         assert expected > 0, "the scenario must actually make AMT bite"
         # The fold booked exactly the minimum-tax surcharge the amt module says.
         assert r.amt_surcharge == pytest.approx(expected)
+        # 83.5% x (296,460.65 of minimum - 241,287.74 of basic federal tax)
+        assert r.amt_surcharge == pytest.approx(46_069.37, abs=0.01)
 
     def test_surcharge_reduces_net_worth_versus_a_no_amt_baseline(self):
         # The charged tax is max(regular, AMT): the AMT surcharge is an EXTRA
