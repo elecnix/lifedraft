@@ -10,7 +10,7 @@ not a regenerated baseline (AGENTS.md), so this file drives exactly those six
 branches -- each one a real, reachable path a household can hit.
 
   * output_plugins.py:2426 -- _print_income_scenario_report's "one scenario, nothing
-    to compare" early return.
+    to compare" branch.
   * output_plugins.py:2824 -- _print_structure_report_for_basis's "best STRUCTURE
     changes under job loss" warning.
   * output_plugins.py:3068/3070 -- _print_decumulation_shortfall_report's label
@@ -47,14 +47,17 @@ def _scenario_row(sid, label, structure_id, structure_label, net_benefit):
 
 # ── output_plugins.py:2426 ───────────────────────────────────────────────────
 
-def test_income_scenario_report_single_scenario_is_silent(capsys):
-    """One declared scenario is nothing to compare -- the section is skipped
-    rather than printed with a meaningless 'no change' row."""
+def test_income_scenario_report_single_scenario_has_no_comparison(capsys):
+    """One declared scenario is nothing to compare -- the comparison is skipped
+    rather than printed with a meaningless 'no change' row. The verdict on the
+    household's bills is still printed (#783)."""
     output_plugins._print_income_scenario_report([
         {'income_scenario_id': 'base', 'income_scenario_label': 'Base',
          'strategy': 's', 'deduct_later': False, 'net_benefit': 100.0},
     ])
-    assert capsys.readouterr().out == ''
+    out = capsys.readouterr().out
+    assert 'RECOMMENDATION BY INCOME SCENARIO' not in out
+    assert 'SOLVENCY NOT CHECKED' in out
 
 
 # ── output_plugins.py:2824 ───────────────────────────────────────────────────

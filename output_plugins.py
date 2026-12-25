@@ -218,12 +218,42 @@ def _assumed_spending_notes(rows: List[Dict]) -> List[str]:
     return _shared_notes(rows, 'assumed_spending')
 
 
-def _verdict_notes(rows: List[Dict]) -> List[str]:
-    """What a reader needs beside the yearly check's verdicts: the minimum tax they leave
-    out (#713), where the money for a first home came from (#711), the pensions that rest
-    on no declared amount (#772), then the assumed retirement spending."""
-    return (_shared_notes(rows, 'minimum_tax') + _shared_notes(rows, 'first_home')
-            + _shared_notes(rows, 'public_pension') + _assumed_spending_notes(rows))
+def _verdict_notes(rows: List[Dict], ranked_by: str = 'net benefit') -> List[str]:
+    """The yearly check's verdict on each scenario's first plan (#783), then what a reader
+    needs beside it: the minimum tax it leaves out (#713), where the money for a first home
+    came from (#711), the pensions that rest on no declared amount (#772), then the assumed
+    retirement spending."""
+    return (_bill_verdicts(rows, ranked_by) + _shared_notes(rows, 'minimum_tax')
+            + _shared_notes(rows, 'first_home') + _shared_notes(rows, 'public_pension')
+            + _assumed_spending_notes(rows))
+
+
+def _bill_verdicts(rows: List[Dict], ranked_by: str) -> List[str]:
+    """Whether the plan ranked first pays its bills, one sentence for each income scenario.
+    The rows come in the order of the table that the reader sees, and ``ranked_by`` names the
+    goal behind it: the files rank by net benefit even when the console uses another goal."""
+    sentences = []
+    for row in _first_of_each_scenario(rows).values():
+        if 'solvency' not in row:
+            continue
+        verdict, plan = row['solvency'], f"the plan ranked first by {ranked_by}"
+        if verdict.get('ruined'):
+            said = (f"{plan} leaves bills unpaid from year {verdict['first_ruin_year']} of the "
+                    f"projection, ${verdict['uncovered_shortfall']:,.0f} in all.")
+        elif verdict.get('engaged'):
+            said = f"{plan} pays its bills in every year of the projection."
+        else:
+            said = f"the check could not tell whether {plan} pays its bills."
+        sentences.append(f"{_scenario_of(row)[1]}: {said}")
+    return sentences
+
+
+def _first_of_each_scenario(rows: List[Dict]) -> Dict[str, Dict]:
+    """The first row of each income scenario, by the scenario's id."""
+    first: Dict[str, Dict] = {}
+    for row in rows:
+        first.setdefault(_scenario_of(row)[0], row)
+    return first
 
 
 def _shared_notes(rows: List[Dict], key: str) -> List[str]:
@@ -259,7 +289,8 @@ def _html_code(text: str) -> str:
 # that carries none -- while decumulation owns the shortfall accessors; all
 # three feed the console reports at the foot of this module (#232 slice 3).
 from decumulation import shortfall_of, summarize_drawdown_shortfall  # noqa: E402
-from runway import absent_runway, format_runway as _format_runway_inline  # noqa: E402
+from runway import (  # noqa: E402
+    absent_runway, format_runway as _format_runway_inline, has_income_shock)
 
 
 # =============================================================================
@@ -3080,17 +3111,21 @@ def winners_by_income_scenario(results: List[Dict]) -> List[Dict]:
     return winners
 
 
-def _print_income_scenario_report(results: List[Dict]) -> None:
+def _print_income_scenario_report(results: List[Dict],
+                                  ranked: Optional[List[Dict]] = None,
+                                  ranked_by: str = 'net benefit') -> None:
     """Print the winning strategy under EACH declared income scenario, and
     flag explicitly whether the recommendation changes vs. the first
     (current-income) scenario -- issue #665: "a strategy that is optimal at
     full income and ruinous on EI is the entire point of the feature," and
     the tool must say so, not just rank silently.
 
-    Only prints when the contract declares MORE than one income scenario --
-    a household that never authored decisions.income[] gets the single
-    auto-discovered "current income" scenario and this section is skipped
-    (nothing to compare).
+    The comparison prints only when the contract declares MORE than one income
+    scenario. The solvency section always prints (#783): a household with one
+    scenario has nothing to compare, and still needs to know whether it pays its bills.
+    That section is about the plan ranked first, so ``ranked`` gives the same rows in the
+    order of the ranking, and ``ranked_by`` names its goal. Without ``ranked``, ``results``
+    are already in that order.
 
     Issue #679: a RUINED scenario's terminal figure is NOT printed as a
     dollar amount here. It is replaced by ``RUIN (year N)``, because the
@@ -3104,9 +3139,21 @@ def _print_income_scenario_report(results: List[Dict]) -> None:
     mistaken for an achievable outcome (DP#32: fail loudly).
     """
     winners = winners_by_income_scenario(results)
-    if len(winners) <= 1:
-        return
+    if len(winners) > 1:
+        _print_scenario_comparison(winners)
+    # Only the plan ranked first in each scenario, with the scenarios in declared order.
+    first = _first_of_each_scenario(results if ranked is None else ranked)
+    winners = winners_by_income_scenario([first[w['id']] for w in winners])
+    print()
+    _print_solvency_report(winners, ranked_by)
+    # Issue #758: the months-to-ruin metric, right beside the solvency verdict. A lone
+    # scenario without an income shock has none (#783).
+    if len(winners) > 1 or any(has_income_shock(w['runway']) for w in winners):
+        _print_runway_report(winners)
 
+
+def _print_scenario_comparison(winners: List[Dict]) -> None:
+    """The best plan of each income scenario, side by side."""
     print(f"\n{'=' * 120}")
     print(f"  ⚖️  RECOMMENDATION BY INCOME SCENARIO (decisions.income[] -- issue #665)")
     print(f"{'=' * 120}")
@@ -3144,11 +3191,6 @@ def _print_income_scenario_report(results: List[Dict]) -> None:
         if w['changed_from_base']:
             print(f"    ⚠ Recommendation CHANGES under '{w['label']}': "
                   f"{w['strategy']} (vs. '{base_label}' recommends {base_strategy})")
-
-    print()
-    _print_solvency_report(winners)
-    # Issue #758: the months-to-ruin metric, right beside the solvency verdict.
-    _print_runway_report(winners)
 
 
 def winners_by_structure_scenario(results: List[Dict]) -> List[Dict]:
@@ -3796,8 +3838,14 @@ def _print_decumulation_shortfall_report(results: List[Dict], cfg: Dict) -> None
     print(f"  📉  DECUMULATION SHORTFALL (issue #707) -- did the money last?")
     print(f"{'=' * 120}")
     if not exhausted:
-        print(f"  ✅ No shortfall: every scenario that drew down met its net "
-              f"spending target from its own assets through the horizon.")
+        if any('solvency' in r and r['solvency'].get('ruined') for r in results):
+            print("  Every scenario that drew down met its net spending target from its own "
+                  "assets through the horizon.")
+            print("     This covers only those withdrawals: a plan here leaves other bills "
+                  "unpaid.")
+        else:
+            print(f"  ✅ No shortfall: every scenario that drew down met its net "
+                  f"spending target from its own assets through the horizon.")
         for note in _assumed_spending_notes(engaged):
             print(f"     {note}")
         print()
@@ -3855,7 +3903,7 @@ def _objective_name_for_results(results: List[Dict]) -> Optional[str]:
     return best.get('objective_name')
 
 
-def _print_solvency_report(winners: List[Dict]) -> None:
+def _print_solvency_report(winners: List[Dict], ranked_by: str = 'net benefit') -> None:
     """Issue #679's actual deliverable: solvency as a FIRST-CLASS output.
 
     "Months of runway, the year the money runs out, and what the household
@@ -3873,7 +3921,7 @@ def _print_solvency_report(winners: List[Dict]) -> None:
     if not engaged:
         print(f"  ℹ️  SOLVENCY NOT CHECKED -- {_unchecked_reasons(winners, 'solvency', 'unchecked_reason')}")
         print(f"      This is NOT a finding of solvency.")
-        for note in _verdict_notes(winners):
+        for note in _verdict_notes(winners, ranked_by):
             print(f"      {note}")
         print()
         return
@@ -3899,7 +3947,7 @@ def _print_solvency_report(winners: List[Dict]) -> None:
         print(f"  {w['label']:<28} {runway:>10} {first_txt:>15} {ruin_txt:>10} "
               f"${tax:>16,.0f} ${loss:>14,.0f}")
     for note in (_unchecked_notes(winners, 'solvency', 'unchecked_reason')
-                 + _verdict_notes(winners)):
+                 + _verdict_notes(winners, ranked_by)):
         print(f"  {note}")
 
     for w in engaged:

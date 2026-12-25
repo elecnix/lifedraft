@@ -3425,7 +3425,9 @@ def main():
     if estate_is_declared(cfg):
         _print_estate_ranking(results_sorted, results)
 
-    _print_income_scenario_report(results)
+    _print_income_scenario_report(
+        results, results_sorted,
+        ranked_by='net benefit' if objective is MAX_NET_BENEFIT else objective.name)
 
     # Issue #473: asset-location placement as an optimizable dimension.
     _record_asset_location(cfg, args.input, objective)

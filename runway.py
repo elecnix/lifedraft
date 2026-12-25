@@ -170,6 +170,10 @@ def _start_of_year(calendar_year: int) -> date:
     return date(calendar_year, 1, 1)
 
 
+NO_SHOCK_METHOD = ("n/a — no income shock declared (runway measures time from "
+                   "a shock; this scenario has none)")
+
+
 @dataclass(frozen=True)
 class RunwayResult:
     """The months-to-insolvency metric for ONE simulated trajectory under
@@ -329,7 +333,8 @@ def compute_runway(results: Sequence,
     # Issue #625: without every year's living costs, only a ruin can be read.
     reason = unchecked_reason(results)
     if reason is not None and ruin_year_idx is None:
-        return RunwayResult(engaged=False, unengaged_reason=reason)
+        return RunwayResult(engaged=False, unengaged_reason=reason,
+                            method="n/a" if shock_date is not None else NO_SHOCK_METHOD)
 
     # ── Caveats carried from the WORKING-LIFE forced-liquidation events ─
     # (Retirement-year forced sales are the drawdown / mortgage-gap, not a
@@ -357,8 +362,7 @@ def compute_runway(results: Sequence,
             stress_begins_months=None,
             survives_horizon_months=None,
             interpolated=False,
-            method="n/a — no income shock declared (runway measures time from "
-                   "a shock; this scenario has none)",
+            method=NO_SHOCK_METHOD,
             first_ruin_year=ruin_year_idx,
             first_shortfall_year=shortfall_year_idx,
             relies_on_credit_facility=relies_on_credit,
@@ -600,6 +604,12 @@ def _days(n: int):
     return timedelta(days=n)
 
 
+def has_income_shock(rw: Dict) -> bool:
+    """Whether the scenario behind this runway declares an income shock."""
+    method = rw.get('method')
+    return method is None or 'no income shock' not in method
+
+
 def absent_runway() -> Dict:
     """The un-engaged runway dict for a synthetic/older ranking row that
     carries no ``runway`` (issue #758).
@@ -634,10 +644,7 @@ def format_runway(rw: Dict) -> str:
     if not rw.get('engaged'):
         return "UNCHECKED"
     runway = rw.get('runway_months')
-    method = rw.get('method')
-    if method is None:
-        method = ''
-    if 'no income shock' in method:
+    if not has_income_shock(rw):
         return "n/a (no shock)"
     if runway is None:
         floor = rw.get('survives_horizon_months')
