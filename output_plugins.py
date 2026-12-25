@@ -3545,6 +3545,7 @@ _LIQUIDATION_SOURCE_LABELS = {
     'registered': 'RRSP/RRIF (fully taxable)',
     'lif': 'LIF (fully taxable)',
     'fhsa': 'FHSA (fully taxable)',
+    'borrowed_portfolio': 'Investments bought with borrowed money',
 }
 
 _TAXED_ACCOUNT_NAMES = {'registered': 'RRSP', 'lif': 'LIF', 'fhsa': 'FHSA'}
@@ -3873,11 +3874,17 @@ def _print_solvency_report(winners: List[Dict]) -> None:
                 if src in by_source and by_source[src] > 0:
                     label = _LIQUIDATION_SOURCE_LABELS.get(src, src)
                     print(f"       {label:<36} ${by_source[src]:>14,.0f} (gross drawn)")
+            if verdict.num('forced_sale_loan_repaid') > 0:
+                print(f"       ${verdict.num('forced_sale_loan_repaid'):,.0f} of that repaid the loan "
+                      f"behind the borrowed investments.")
         else:
             print(f"       (nothing left to sell -- every source was already empty)")
         if verdict.num('uncovered_shortfall') > 0:
             print(f"     ⛔ UNCOVERED SHORTFALL: ${verdict.num('uncovered_shortfall'):,.0f} -- the waterfall "
                   f"exhausted EVERY source and the household is still short.")
+        for row in verdict.rows('borrowed_to_invest_while_unpaid'):
+            print(f"     ⚠️  Year {row.integer('year')}: borrowed ${row.num('amount'):,.0f} more to invest "
+                  f"while bills went unpaid.")
         if s.get('credit_facility_unrepresentable'):
             # Issue #689. An honest understatement beats a silent one.
             print(f"     ⚠️  RESILIENCE UNDERSTATED (issue #689): the waterfall's second step -- a "

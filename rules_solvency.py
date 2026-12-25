@@ -18,7 +18,13 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple
 
-from liquidation_waterfall import months_covered, reserve_target
+from liquidation_waterfall import (
+    TAXED_SOURCES,
+    LiquidationStep,
+    WaterfallResult,
+    months_covered,
+    reserve_target,
+)
 from owned_accounts import (
     Account, Group, Kind, accounts_in_progress, lif_room_left, store_in_progress)
 from rule_registry import RuleContext, YearWorkingState, rule
@@ -343,6 +349,82 @@ def drawable_liquidation_sources(ws: YearWorkingState,
     ]
 
 
+def _price_borrowed_portfolio(ws: YearWorkingState, ctx: RuleContext, net_need: float,
+                              other_income: float):
+    """The sale of the Smith-Manoeuvre portfolio that leaves ``net_need`` after its share
+    of the loan and the tax, or the sale that leaves the most when none leaves enough."""
+    from countries.canada.retirement_transition import price_sm_unwind
+
+    def sale(share: float, need: float):
+        """Price selling up to ``share`` of the portfolio, with that share of its loan."""
+        return price_sm_unwind(
+            net_need=need, sm_fmv=share * ws.new_sm_investment,
+            sm_acb=share * ws.new_sm_cost_basis, sm_heloc=share * ws.new_sm_heloc,
+            brackets=ctx.year_brackets, other_income=other_income,
+            inclusion_rate=ctx.config.capital_gains_inclusion)
+
+    def leaves(share: float) -> float:
+        return sale(share, float('inf')).net_delivered
+
+    most = 1.0
+    if leaves(1.0) < net_need:
+        # A loan above the cost leaves less than the gain, so the tax on the last dollars
+        # can take more than they bring in. What a sale leaves rises, then falls.
+        low, high = 0.0, 1.0
+        for _ in range(100):
+            left, right = low + (high - low) / 3, high - (high - low) / 3
+            if leaves(left) < leaves(right):
+                low = left
+            else:
+                high = right
+        if leaves(high) > leaves(1.0) + 0.01:
+            most = high
+    return sale(most, net_need)
+
+
+def _then_sell_borrowed_portfolio(ws: YearWorkingState, ctx: RuleContext,
+                                  result: WaterfallResult) -> WaterfallResult:
+    """Issue #722: sell the investments bought with the readvanceable mortgage for what
+    every other source left unpaid, and repay their loan in proportion.
+
+    Outside ``run_waterfall``, whose sources have a constant rate: the gain can cross
+    several brackets. It is added to the household's taxable income of the year, with
+    what the check has just sold. A portfolio that would leave nothing isn't sold.
+    """
+    need = result.remaining_shortfall
+    if not result.ruined or ws.new_sm_investment <= 0.0:
+        return result
+    if ctx.year_brackets is None and ws.new_sm_investment > ws.new_sm_cost_basis:
+        raise ValueError(
+            "the solvency rule needs ctx.year_brackets to price the gain on the "
+            "borrowed portfolio; got None.")
+    sold_before = sum(
+        step.gross_drawn if step.source in TAXED_SOURCES
+        else max(0.0, step.realized_gain) * ctx.config.capital_gains_inclusion
+        for step in result.steps)
+    sale = _price_borrowed_portfolio(
+        ws, ctx, need,
+        ctx.primary_taxable_income + ctx.spouse_taxable_income
+        + ws.drawdown_other_taxable_income + ws.drawdown_taxable + sold_before)
+    if sale.net_delivered <= 0.0:
+        return result
+
+    # Signed, unlike ``sale.realized_gain``: a sale below cost is a loss.
+    gain = sale.gross_sold * (1.0 - ws.new_sm_cost_basis / ws.new_sm_investment)
+    kept = 1.0 - sale.gross_sold / ws.new_sm_investment
+    ws.new_sm_investment = max(0.0, ws.new_sm_investment - sale.gross_sold)
+    ws.new_sm_cost_basis = max(0.0, ws.new_sm_cost_basis * kept)
+    ws.new_sm_heloc = max(0.0, ws.new_sm_heloc - sale.heloc_repaid)
+    remaining = max(0.0, need - sale.net_delivered)
+    return WaterfallResult(
+        shortfall=result.shortfall,
+        steps=result.steps + (LiquidationStep(
+            'borrowed_portfolio', sale.gross_sold, sale.net_delivered, sale.tax, gain,
+            sale.heloc_repaid),),
+        covered=result.shortfall - remaining,
+        remaining_shortfall=remaining, ruined=remaining > 1e-6)
+
+
 @rule('solvency')
 def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """The cash-flow identity (issue #679), enforced every year, and what
@@ -359,7 +441,8 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     (capital-gains tax, realised losses reported honestly) -> TFSA ->
     registered (fully taxable, at whatever this year's rate is -- the
     worst possible time, not a chosen one) -> LIF, up to its yearly legal
-    maximum, and FHSA, both fully taxable (issue #720).
+    maximum, and FHSA, both fully taxable (issue #720) -> the investments of a
+    Smith Manoeuvre, less their share of its loan (issue #722).
 
     Runs LAST in ``RULE_ORDER``: it must see the post-growth,
     post-contribution, post-drawdown state every other rule in this fold
@@ -877,6 +960,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ]
 
     result = run_waterfall(shortfall, sources)
+    result = _then_sell_borrowed_portfolio(ws, ctx, result)
     drawn = {step.source: step.gross_drawn for step in result.steps}
 
     ws.new_emergency_reserve = max(
@@ -944,7 +1028,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.solvency_liquidations = [
         {'source': step.source, 'gross_drawn': step.gross_drawn,
          'net_proceeds': step.net_proceeds, 'tax': step.tax,
-         'realized_gain': step.realized_gain}
+         'realized_gain': step.realized_gain, 'loan_repaid': step.loan_repaid}
         for step in result.steps
     ]
     ws.solvency_ruined = result.ruined

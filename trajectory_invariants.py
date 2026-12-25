@@ -1231,6 +1231,8 @@ def check_cash_flow_solvency_identity(results, ctx):
       4. Every per-step liquidation event's tax/loss sums to the year's
          reported ``forced_liquidation_tax`` / ``forced_liquidation_realized_loss``
          totals (internal consistency of the report).
+      5. What each step sells equals what it pays, its tax and the loan it repays
+         (issue #722).
     """
     start_year = ctx.get('start_year', 0)
     tol = ctx.get('tolerance', 1.0)
@@ -1278,6 +1280,14 @@ def check_cash_flow_solvency_identity(results, ctx):
         events = r.forced_liquidation_events
         events_tax = sum(e['tax'] for e in events)
         events_loss = sum(min(0.0, e['realized_gain']) for e in events)
+        for e in events:
+            used = e['net_proceeds'] + e['tax'] + e['loan_repaid']
+            if abs(e['gross_drawn'] - used) > tol:
+                violations.append(Violation(
+                    year,
+                    f"the sale of {e['source']} brought {e['gross_drawn']:.2f}, but its "
+                    f"bill, tax and loan repayment add up to {used:.2f}",
+                    e['gross_drawn']))
         if abs(events_tax - r.forced_liquidation_tax) > tol:
             violations.append(Violation(
                 year,

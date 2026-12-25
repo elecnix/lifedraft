@@ -1287,7 +1287,8 @@ register(Approximation(
     direction=Direction.UNKNOWN,
     detail=("simulation_rules.apply_solvency builds the sources list as "
             "emergency_reserve -> revolving_credit -> non_reg -> tfsa -> registered -> "
-            "lif -> fhsa. "
+            "lif -> fhsa, then the investments bought with a readvanceable mortgage, "
+            "less their share of its loan (#722). "
             "Reordering the shared #679 waterfall is out of scope for #758 (it would "
             "move the golden invariant and the ruin model is shared), so the runway "
             "number uses the engine's order and the difference is disclosed here. "

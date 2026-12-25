@@ -75,11 +75,13 @@ class LiquidationStep:
     net_proceeds: float
     tax: float = 0.0
     realized_gain: float = 0.0
+    # What the sale repaid of the loan that bought the investments (issue #722).
+    loan_repaid: float = 0.0
 
     @property
     def cost(self) -> float:
-        """What this step cost beyond the dollar it delivered -- almost
-        always the tax remitted (gross_drawn - net_proceeds)."""
+        """What this step took beyond the dollar it delivered: the tax, and the
+        loan it repaid (gross_drawn - net_proceeds)."""
         return self.gross_drawn - self.net_proceeds
 
 
@@ -369,6 +371,7 @@ def summarize_solvency(results: Sequence) -> Dict:
             'runway_months_at_start': 0.0, 'reserve_months_at_first_shortfall': 0.0,
             'reserve_target_at_first_shortfall': 0.0,
             'forced_liquidation_gross_by_source': {}, 'forced_liquidation_tax': 0.0,
+            'forced_sale_loan_repaid': 0.0, 'borrowed_to_invest_while_unpaid': [],
             'forced_liquidation_realized_loss': 0.0, 'uncovered_shortfall': 0.0,
             'credit_facility_unrepresentable': False,
             'unchecked_reason': unchecked_reason(results),
@@ -380,6 +383,7 @@ def summarize_solvency(results: Sequence) -> Dict:
     engaged = reason is None or bool(ruined_rows)
 
     by_source: Dict[str, float] = {}
+    loan_repaid = 0.0
     for r in shortfall_rows:
         # DP#32: no `or []`. YearResult.forced_liquidation_events is a
         # default_factory=list field -- an empty list is a real value (a
@@ -388,6 +392,7 @@ def summarize_solvency(results: Sequence) -> Dict:
         for ev in getattr(r, 'forced_liquidation_events', ()):
             src = ev.get('source', '?')
             by_source[src] = by_source.get(src, 0.0) + ev.get('gross_drawn', 0.0)
+            loan_repaid += ev.get('loan_repaid', 0.0)
 
     first_short = shortfall_rows[0] if shortfall_rows else None
 
@@ -410,6 +415,12 @@ def summarize_solvency(results: Sequence) -> Dict:
         'reserve_target_at_first_shortfall': (
             getattr(first_short, 'emergency_reserve_target', 0.0) if first_short else 0.0),
         'forced_liquidation_gross_by_source': by_source,
+        # Issue #722: the part of those sales that repaid the borrowed portfolio's loan,
+        # and the ruined years in which the plan still borrowed more to invest.
+        'forced_sale_loan_repaid': loan_repaid,
+        'borrowed_to_invest_while_unpaid': [
+            {'year': r.year, 'amount': r.sm_readvanced} for r in ruined_rows
+            if getattr(r, 'sm_readvanced', 0.0) > 0],
         'forced_liquidation_tax': sum(
             getattr(r, 'forced_liquidation_tax', 0.0) for r in results),
         # Negative (or 0.0). A forced sale below cost basis is a real loss and is

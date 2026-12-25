@@ -50,7 +50,7 @@ _INCOME_FIRST = {"until_age": 62, "spending": 150_000, "objective": _INCOME}
 _SHORT_WINNER = {"until_age": 88, "spending": 190_000, "objective": _INCOME}
 # With a home-equity line and no declared objective, some plans that run short
 # keep a larger net benefit than plans that do not.
-_SHORT_AMONG_FUNDED = {"until_age": 85, "spending": 190_000, "heloc": True}
+_SHORT_AMONG_FUNDED = {"until_age": 88, "spending": 170_000, "heloc": True}
 # No plan funds this: every one leaves obligations unpaid, and only some also
 # run short of retirement spending.
 _ALL_RUINED = {"until_age": 88, "spending": 240_000}

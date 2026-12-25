@@ -1039,6 +1039,8 @@ class TestRuinedScenarioCannotReportAnUnqualifiedTerminalFigure(unittest.TestCas
                     {'non_reg': 40_000} if ruined else {}),
                 'forced_liquidation_tax': 6_000.0 if ruined else 0.0,
                 'forced_liquidation_realized_loss': -9_000.0 if ruined else 0.0,
+                'forced_sale_loan_repaid': 0.0,
+                'borrowed_to_invest_while_unpaid': [],
                 'uncovered_shortfall': 25_000.0 if ruined else 0.0,
                 'credit_facility_unrepresentable': ruined,
             },

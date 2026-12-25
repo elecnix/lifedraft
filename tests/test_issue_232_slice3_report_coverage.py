@@ -110,6 +110,8 @@ def test_solvency_report_names_an_empty_waterfall(capsys):
             # Issue #483: summarize_solvency always emits these; a partial
             # dict would render a $0 forced-sale tax nobody computed.
             'forced_liquidation_tax': 0.0,
+            'forced_sale_loan_repaid': 0.0,
+            'borrowed_to_invest_while_unpaid': [],
             'forced_liquidation_realized_loss': 0.0,
             'shortfall_years': 1,
             'uncovered_shortfall': 0.0,

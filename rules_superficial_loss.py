@@ -87,7 +87,8 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
                + ws.loan_prepayment_realized_gain))
     repurchase = (ws.non_reg_alloc
                   + ws.principal_sale_proceeds_invested
-                  + ws.sm_readvanced)
+                  # A borrowed portfolio that was sold entirely isn't held any more.
+                  + (ws.sm_readvanced if ws.new_sm_investment > 0.0 else 0.0))
     substitutes_declared = bool(ctx.config.superficial_loss_substitute_pairs)
 
     denied, pended, released, new_pending = classify_window(
@@ -105,6 +106,11 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.superficial_loss_released = released
     ws.superficial_loss_position_adjustment = denied + pended - released
     if denied > 0.0:
-        ws.new_nonreg_acb += denied
+        if ws.new_nonreg_bal <= 0.0 and ws.new_sm_investment > 0.0:
+            # Issue #722: the yearly check empties the non-registered account before it
+            # sells the borrowed portfolio, so what was bought back is in that portfolio.
+            ws.new_sm_cost_basis += denied
+        else:
+            ws.new_nonreg_acb += denied
 
     return denied > 0.0 or pended > 0.0 or released > 0.0

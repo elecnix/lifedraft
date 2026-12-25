@@ -201,8 +201,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  32: #601 made `solvency` a second writer of rrif_after_tax_to_spending and
     #      forced_withdrawal_reinvested. Before anyone retires, only that rule
     #      knows the year's need, so it moves the LIF cash from reinvested to spent.
-    assert multi_module_writers == 32, (
-        f"expected 32 multi-module-writer fields, got {multi_module_writers}"
+    #  34: #722 lets `solvency` sell the borrowed portfolio, so it is a second writer of
+    #      new_sm_investment and new_sm_cost_basis (new_sm_heloc already had two).
+    assert multi_module_writers == 34, (
+        f"expected 34 multi-module-writer fields, got {multi_module_writers}"
     )
 
 
