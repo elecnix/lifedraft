@@ -327,7 +327,7 @@ def test_row_without_its_candidate_raises(run, under_test, missing):
     bare = {"label": "Bare row", "net_benefit": 1000.0, "resp_cash_out": 0,
             "strategy_id": "chosen", "cash_out": 0.0, "mortgage_rate": DECLARED_RATE,
             "retirement_age": 70, "objective_name": MAX_NET_BENEFIT.name,
-            "objective_score": 1000.0, "exhausted": False, **missing}
+            "objective_score": 1000.0, "exhausted": False, "ruined": False, **missing}
     with pytest.raises(ValueError, match="Bare row.*candidate"):
         run(household, [bare])
 
