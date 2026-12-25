@@ -1742,7 +1742,8 @@ class HtmlReport(OutputReport):
         """The accounts to list, as (label, contribution, balances to add up).
 
         Together they are everything in ``total_assets`` but the equity in
-        properties. The contribution is None where the engine doesn't record it.
+        properties. The contribution is None where the plan pays no new money in: the LIF
+        only receives what leaves the LIRA, and the others only grow or shrink.
         ``years`` are the years shown. A household without a spouse has no
         spouse's accounts to list. If those years do have money in one, it is
         still listed.
@@ -1758,6 +1759,8 @@ class HtmlReport(OutputReport):
             ('RESP', 'contributions.resp', ('resp_balance',)),
             ('Non-registered', 'contributions.non_reg', ('non_reg_balance',)),
             ('Borrowed again to invest', 'sm_readvanced', ('sm_investment_balance',)),
+            # The reserve's None must change once a plan can refill it. Today the engine
+            # ignores the reserve's `replenish_priority`.
             ('LIRA', None, ('lira_balance',)),
             ('LIF', None, ('lif_balance',)),
             ('Emergency reserve', None, ('emergency_reserve_balance',)),
@@ -1775,16 +1778,21 @@ class HtmlReport(OutputReport):
 
     @staticmethod
     def _plan_notes(years: List[Fields], accounts: List[Tuple]) -> str:
-        """What the tables of ``years`` leave out, or nothing if they are complete."""
+        """What a reader of the tables of ``years`` must know, or nothing."""
         notes = []
         if any(paid is None for _, paid, _ in accounts):
-            notes.append("A dash means that the results don't record what went in.")
-        if any(person.num(f'{kind}_balance')
-               for year in years
-               for family, kinds in (('child_accounts', ('rrsp', 'tfsa', 'fhsa', 'non_reg')),
-                                     ('extra_adult_accounts', ('rrsp', 'tfsa')))
-               for person in year.rows(family) for kind in kinds):
-            notes.append("The accounts of children and of other adults aren't listed.")
+            notes.append("A dash means that the plan pays no new money in there.")
+        if any(label in ('Emergency reserve', 'Deposit') for label, _, _ in accounts):
+            notes.append("The emergency reserve and a deposit have their own row, so an "
+                         "account that contains one is shown without it.")
+        family = [
+            who for who, key, kinds in (
+                ('children', 'child_accounts', ('rrsp', 'tfsa', 'fhsa', 'non_reg')),
+                ('other adults', 'extra_adult_accounts', ('rrsp', 'tfsa')))
+            if any(person.num(f'{kind}_balance')
+                   for year in years for person in year.rows(key) for kind in kinds)]
+        if family:
+            notes.append(f"The accounts of {' and of '.join(family)} aren't listed.")
         return f"<p style=\"color: #666;\">{' '.join(notes)}</p>" if notes else ""
 
     def _render_plan_years(self, years: List[Fields]) -> str:
@@ -1836,7 +1844,7 @@ class HtmlReport(OutputReport):
     </table>
 
     <h3 style="margin-top: 30px; color: #0f3460;">{title} — Contributions and Balances</h3>
-    <p style="color: #666; margin-bottom: 15px;">What the plan pays into each account in the year, and what the account holds at the end of it. Growth, withdrawals, grants and tax refunds change the balance too.</p>
+    <p style="color: #666; margin-bottom: 15px;">What the plan pays into each account in the year, and what the account holds at the end of it. Other things change the balance too, such as growth, withdrawals, grants, tax refunds and the proceeds of a sale.</p>
     {year_tables}
     {self._plan_notes(shown, accounts)}"""
 
