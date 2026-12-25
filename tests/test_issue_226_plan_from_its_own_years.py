@@ -326,6 +326,21 @@ def test_money_in_a_spouses_account_is_shown_even_without_a_spouse(command, hous
     _assert_years_are_the_rows(_page(command("one adult").cfg, rows), rows[0])
 
 
+def test_money_that_comes_after_the_years_shown_adds_no_row(command):
+    """The page shows ten years. Here an FHSA first holds money in year 11."""
+    run = command("one adult")
+    plan = copy.deepcopy(run.plans[0])
+    years = (plan["year_by_year"] * 10)[:10]
+    plan["year_by_year"] = [*years, {**years[-1], "primary_fhsa": 8_000.0}]
+    assert _rows_of(_page(run.cfg, [plan]), "FHSA") == []
+
+
+def test_a_plan_of_one_year_is_titled_year_1(household):
+    rows = _optimize(household)
+    rows[0]["year_by_year"] = rows[0]["year_by_year"][:1]
+    assert "Year 1 — Contributions and Balances" in _plan(_page(household, rows))[0]
+
+
 def test_a_run_without_yearly_results_says_so(household):
     rows = _optimize(household, include_year_by_year=False)
     assert not rows[0]["year_by_year"]
