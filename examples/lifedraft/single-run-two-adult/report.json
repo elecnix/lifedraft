@@ -2,8 +2,8 @@
   "engine_entry": "input_contract.load_and_map -> SimulationConfig.from_dict -> FamilySimulation(config, adapter=CanadaAdapter(config)).run()",
   "mode": "simulate",
   "projection": {
-    "full_report_bytes": 397683,
-    "full_report_digest": "sha256:bbd4961493c68526f0e5978d22786fa17701dab96804da4ee0404dcdec032105",
+    "full_report_bytes": 398983,
+    "full_report_digest": "sha256:9d3a29e7a1550512666fb8a04df26a0745810d21651cca1d5addace5f4cd85d5",
     "function": "tools/examples.py::project_simulation",
     "series_columns": [
       "year",
@@ -1169,6 +1169,7 @@
     "capital_loss_allowed": 0,
     "capital_loss_carryforward": 0,
     "capital_loss_offset_priced": 0,
+    "capital_loss_refund": 0.0,
     "cca_claimed": 0.0,
     "consumer_loan_balance": 0.0,
     "consumer_loan_interest": 0.0,
