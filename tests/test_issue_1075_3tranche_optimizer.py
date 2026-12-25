@@ -626,6 +626,7 @@ class TestCashBackConditionalOnHouseAmount(unittest.TestCase):
             'income_scenario_label': 'Stay at current jobs',
             'strategy': 'readvance_priority', 'deduct_later': False,
             'net_benefit': 7_500_000,
+            'objective_score': 7_500_000,
             'solvency': {'engaged': True, 'ruined': False},
             'structure_revolving_share': None,
             'structure_readvanceable': True,

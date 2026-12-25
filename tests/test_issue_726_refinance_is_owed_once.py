@@ -451,7 +451,7 @@ def _printed(capsys, amounts, advance, line_draw, moved, cash_out=83_000):
            "structure_debt_moved": moved, "structure_deductible": advance,
            "income_scenario_id": "stay", "income_scenario_label": "Stay",
            "strategy": "Balanced", "deduct_later": False, "draw_fraction": 0.0,
-           "net_benefit": 1.0, "future_value": 1.0, "total_debt": 0.0}
+           "net_benefit": 1.0, "objective_score": 1.0, "future_value": 1.0, "total_debt": 0.0}
     _print_structure_report_for_basis([row])
     return capsys.readouterr().out
 

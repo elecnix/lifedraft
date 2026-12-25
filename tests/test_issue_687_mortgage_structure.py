@@ -538,7 +538,9 @@ class TestStructureRankingPureLogic(unittest.TestCase):
             'structure_id': structure_id, 'structure_label': structure_label,
             'income_scenario_id': income_id, 'income_scenario_label': income_label,
             'strategy': 'balanced', 'deduct_later': False, 'net_benefit': net_benefit,
-            'solvency': {'engaged': engaged, 'ruined': ruined, 'first_ruin_year': 2 if ruined else None},
+            'objective_score': net_benefit,
+            'solvency': {'engaged': engaged, 'ruined': ruined, 'first_ruin_year': 2 if ruined else None,
+                         'uncovered_shortfall': 1_000.0 if ruined else 0.0},
         }
 
     def test_ranking_can_change_between_income_scenarios(self):

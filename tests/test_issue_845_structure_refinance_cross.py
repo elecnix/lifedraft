@@ -426,6 +426,7 @@ def _row(basis_id, basis_label, cash_out, ltv, structure_id, structure_label,
         "structure_revolving_share": share, "structure_readvanceable": None,
         "income_scenario_id": "current", "income_scenario_label": "Current income",
         "strategy": "balanced", "deduct_later": False, "net_benefit": net_benefit,
+        "objective_score": net_benefit,
         "solvency": {"engaged": True, "ruined": False}, "draw_fraction": 0.0,
     }
 

@@ -42,6 +42,7 @@ def _scenario_row(sid, label, structure_id, structure_label, net_benefit):
         # fixture that omits them models a row no caller could hand it.
         'deduct_later': False,
         'net_benefit': net_benefit,
+        'objective_score': net_benefit,
     }
 
 

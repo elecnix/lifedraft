@@ -358,6 +358,7 @@ class TestStructureRankingStatesItsLeverage:
             'structure_basis_ltv': 0.375, 'structure_basis_cash_out': 0.0,
             'income_scenario_id': 'current', 'income_scenario_label': 'Current income',
             'strategy': 'balanced', 'deduct_later': False, 'net_benefit': 100000.0,
+            'objective_score': 100000.0,
             'solvency': {'engaged': True, 'ruined': False}, 'draw_fraction': 0.0,
         }
         rows = []
