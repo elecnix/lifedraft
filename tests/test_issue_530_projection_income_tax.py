@@ -307,11 +307,13 @@ def test_the_fix_reaches_the_trajectory_where_the_identity_engages():
     issue #576 moves it to 10,716,126.736362115 by keeping study-year RESP
     withdrawals in the projection. Issue #350 moves it to 10,711,636.106765248: a federal
     credit is worth 83.5% of its amount in Quebec, so two adults pay $829.43 more a year
-    at first. The mechanism under test (the corrected tax
-    reaching the trajectory) is unchanged.
+    at first. Issue #792 moves it to 10,712,349.552108157, up 713.45, with Quebec's
+    official 11.70% dividend credit: 125.88 by year 15, as for golden, then growth, plus
+    slightly less tax on the shares sold in retirement. The mechanism under test (the
+    corrected tax reaching the trajectory) is unchanged.
     """
     cfg = golden_household_config()
     cfg['household_budget'] = {'living_costs': 60_000}
     results = _run(cfg)
 
-    assert results[-1].total_assets == 10_711_636.106765248
+    assert results[-1].total_assets == 10_712_349.552108157
