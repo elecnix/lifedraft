@@ -1,10 +1,9 @@
 """Issue #822: the best plan of each category, retirement age and RESP choice is the first
 one of the main ranking.
 
-Every case runs the real ``compare-scenarios`` and reads its screen and its reports. The
-savers of ``_issue_819_household`` show it with the engine's own plans: the one with the best
-net benefit leaves bills unpaid, and another one of the same category pays. The other cases
-give made-up results to plans of the shipped example, for what those savers can't show.
+Every case runs the real ``compare-scenarios`` on the shipped example and reads its screen
+and its reports, with made-up results for the plans. For the retirement ages,
+``test_compare_scenarios_ranking.py`` also has a household with the engine's own results.
 """
 import contextlib
 import io
@@ -19,7 +18,7 @@ import input_contract
 import output_paths
 import output_plugins
 import simulate
-from _issue_819_household import minimal_example, savers_with_a_fully_mortgaged_home
+from _example_doc import minimal_example
 from objective import MAX_NET_BENEFIT, MIN_AFTER_TAX_ESTATE
 from ranking import format_score
 
@@ -128,39 +127,23 @@ _PLAIN = "No Refinance, no Readvanceable, no Stagger"
 _PLAIN_IN_REPORTS = "No Refinance No No"
 
 
-def _savers():
-    """The savers with a fully mortgaged home, who declare that they won't refinance.
-
-    They have no line of credit, and without one the command only runs the refinance
-    options that the household declares. With none declared, it would build no plan."""
-    doc = savers_with_a_fully_mortgaged_home()
-    doc["decisions"]["mortgage"]["refinance_options"] = [
-        {"id": "no_refi", "label": "No refinance", "cash_out": 0, "amortization_years": 18}]
-    return doc
-
-
-def _best_that_pays(plans):
-    """The best plan without a refinance that pays everything. The one with the best net
-    benefit must leave bills unpaid, or the case shows nothing."""
-    plans = [p for p in plans if p["cash_out"] == 0 and not p["deduct_later"]]
-    assert max(plans, key=lambda p: p["net_benefit"])["ruined"]
-    return max((p for p in plans if not p["ruined"]), key=lambda p: p["objective_score"])
+# These two use made-up results because of #702: the savers of ``_issue_819_household`` only
+# show it between two savings plans that they declare, and ``compare-scenarios`` never tries
+# the savings plans that a household declares.
+@pytest.mark.parametrize("fails", ["unpaid", "short"])
+def test_a_category_shows_the_plan_that_pays(made_up, fails):
+    ran = made_up(_plan(900.0, fails), _plan(500.0))
+    assert _screen_line(ran.printed, _PLAIN).split() == ["$", "500"]
+    assert f"{_PLAIN_IN_REPORTS}: $500</div>" in ran.html
 
 
-def test_a_category_shows_the_plan_that_pays(compared):
-    ran = compared(_savers())
-    amount = f"{_best_that_pays(ran.plans)['net_benefit']:,.0f}"
-    assert _screen_line(ran.printed, _PLAIN).split() == ["$", amount]
-    assert f"{_PLAIN_IN_REPORTS}: ${amount}</div>" in ran.html
-
-
-def test_a_category_follows_the_household_s_objective(compared):
-    ran = compared(_savers(), _LEAVE_LESS)
-    best = _best_that_pays(ran.plans)
-    amount, score = f"{best['net_benefit']:,.0f}", format_score(best["objective_score"])
-    assert _screen_line(ran.printed, _PLAIN).split() == ["$", amount, "score", score]
+def test_a_category_follows_the_household_s_objective(made_up):
+    ran = made_up(_plan(900.0, score=-900.0), _plan(500.0, score=-650.0),
+                  objective=MIN_AFTER_TAX_ESTATE)
+    score = format_score(-650.0)
+    assert _screen_line(ran.printed, _PLAIN).split() == ["$", "500", "score", score]
     assert _section(ran.printed, "BEST PER CATEGORY").count(_BASIS) == 1
-    assert f"{_PLAIN_IN_REPORTS}: ${amount} (score {score})</div>" in ran.html
+    assert f"{_PLAIN_IN_REPORTS}: $500 (score {score})</div>" in ran.html
     assert _categories(ran.html).count(_BASIS) == 1
 
 
