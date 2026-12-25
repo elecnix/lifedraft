@@ -476,18 +476,20 @@ _POT_OF_KIND = {"lif": _LOCKED_IN_POT}
 _REGISTERED_COMPOSITION_KINDS = ("rrsp", "tfsa", "fhsa", "lira")
 
 
-def _blend_registered_holdings(accs: List[Dict]) -> List[Dict]:
-    """Combine several same-kind registered accounts' holdings into ONE
-    balance-weighted holdings list (issue #917).
+def _blend_holdings_by_balance(accs: List[Dict]) -> List[Dict]:
+    """Combine the holdings of several accounts of one kind into ONE
+    balance-weighted holdings list (issues #917 and #622).
 
-    The engine holds a single rrsp/tfsa pot (a couple's two rrsp accounts are
-    summed into one balance), so their two composition declarations must blend
-    into one. Each account contributes its holdings scaled by its share of the
-    pot's total balance, so the blended foreign intensity is the true
-    dollar-weighted average -- not the concatenated SUM, which would double a
-    per-unit rate when both accounts hold the same product. When every balance
-    is 0 the pot is empty and the rate is inert either way; the accounts are
-    then weighted equally so the composition stays well-defined (no div-by-0).
+    The engine holds a single pot per kind (a couple's two rrsp accounts, or
+    its two taxable accounts, are summed into one balance), so their two
+    composition declarations must blend into one. Each account contributes its
+    holdings scaled by its share of the pot's total balance, so the blended
+    foreign intensity is the true dollar-weighted average -- not the
+    concatenated SUM, which would double a per-unit rate when both accounts
+    hold the same product. When every balance is 0 the pot is empty and the
+    rate is inert either way; the accounts are then weighted equally so the
+    composition stays well-defined (no div-by-0).
+    The shares are those of the opening balances and stay fixed for the run.
     """
     total = sum(a["balance"]["amount"] for a in accs)
     n = len(accs)
@@ -521,7 +523,7 @@ def _registered_composition_accounts(doc: Dict, products: Dict) -> Dict[str, Dic
         # Issue #671: a LIRA that declares no holdings still counts in the
         # balance the holdings of a LIF are weighed against, and the reverse.
         accs = pot if kind == _LOCKED_IN_POT else declared
-        accounts_in[kind] = {"holdings": _blend_registered_holdings(accs)}
+        accounts_in[kind] = {"holdings": _blend_holdings_by_balance(accs)}
     if not accounts_in:
         return {}
     # Lazy countries.canada import (mirrors this adapter's fonds_ftq import):
@@ -839,22 +841,19 @@ def map_account_pots(doc: Dict, as_of: str) -> tuple:
     # that DECLARE an acb; if every non_reg account has acb=null (unknown),
     # the household cost_basis is None too -- an unknown mixed with a known
     # number is not a number (DP#32: don't fabricate precision that isn't
-    # there). Holdings are combined from every account (weights are
-    # per-holding fractions of THAT account's balance; blending across
-    # accounts as one combined holdings list is the existing PortfolioConfig
-    # shape's only representation of "the household's non-reg composition").
+    # there). A holding's weight is a fraction of ITS account, so the
+    # accounts are blended by balance (issue #622). A cash account holds no
+    # fund and earns its own interest (#498), so it takes no part in the blend.
     non_reg_accounts = [a for a in doc.get("accounts", []) if a["kind"] == "non_reg"]
     portfolio_cfg: Dict[str, Any] = {}
     if non_reg_accounts:
+        invested = [a for a in non_reg_accounts if a.get("nature") != "cash"]
         declared_acbs = [a["acb"] for a in non_reg_accounts if a.get("acb") is not None]
         portfolio_cfg["accounts"] = {
             "non_reg": {
                 "balance": sum(a["balance"]["amount"] for a in non_reg_accounts),
                 "cost_basis": sum(declared_acbs) if len(declared_acbs) == len(non_reg_accounts) else None,
-                "holdings": [
-                    {"product": h["product"], "weight": h["weight"]}
-                    for acc in non_reg_accounts for h in acc.get("holdings", [])
-                ],
+                "holdings": _blend_holdings_by_balance(invested),
             }
         }
     products = doc["assumptions"]["products"]  # both schema-required (may be {})
