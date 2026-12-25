@@ -916,6 +916,9 @@ class YearWorkingState:
     # not the gain with the loss floored away). The negative side is still
     # reported separately in ``solvency_realized_loss``.
     solvency_realized_gain: float = 0.0
+    # Issue #556: what the emergency sales add to the year's taxable income, from
+    # any account. ``sell_for_cash`` adds to it, and apply_amt counts it.
+    solvency_taxable: float = 0.0
     solvency_liquidations: list = field(default_factory=list)
     solvency_credit_facility_unrepresentable: bool = False
     solvency_ruined: bool = False

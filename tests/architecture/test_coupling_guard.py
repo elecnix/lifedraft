@@ -200,8 +200,9 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      (rrif_minimum), sale_taxable_by_owner (the sales of the year),
     #      oas_taken_back_by_owner (retirement_drawdown, rrif_minimum and solvency)
     #      and solvency_oas_taken_back (solvency, for the reports).
-    assert total_fields == 300, (
-        f"expected 300 ws fields, got {total_fields} -- the scanner missed "
+    #  301: #556 added solvency_taxable, written by solvency for the minimum tax.
+    assert total_fields == 301, (
+        f"expected 301 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )

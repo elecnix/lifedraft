@@ -454,6 +454,7 @@ def _book_sale(ws: YearWorkingState, ctx: 'RuleContext', plan: DrawdownResult) -
         store_in_progress(ws, accounts)
     ws.oas_income -= plan.oas_clawback
     ws.solvency_oas_taken_back += plan.oas_clawback
+    ws.solvency_taxable += plan.taxable_withdrawn
     # Signed (#140): the minimum tax and the loss ledger need a loss as well as a gain.
     ws.solvency_realized_gain += plan.realized_capital_gain + plan.realized_capital_loss
     from_lif = {role: taken[key] for (kind, role), key in _LAST_RESORT_KEYS.items()
