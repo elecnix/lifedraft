@@ -115,6 +115,14 @@ def _first_plan(run, where):
     return re.search(r"(?:^  1 +|<td>1</td><td>|^\| 1 \| )([a-z_]+)", line)[1]
 
 
+def _recommendation(run):
+    """The screen's table of the best plan for each job choice: what stands above its
+    first row, and the row of each job."""
+    section = run.estate.split("RECOMMENDATION BY INCOME SCENARIO", 1)[1]
+    rows = list(re.finditer(r"^  (?:Stay|Move) .*$", section, flags=re.MULTILINE))[:2]
+    return section[:rows[0].start()], [row[0] for row in rows]
+
+
 def _best_plan_per_job(run, where):
     """The first plan of each job choice, by the job's label."""
     if where == "json":
@@ -177,6 +185,22 @@ def test_each_job_choice_has_the_same_best_plan_on_the_screen_and_in_each_report
     best = {"Stay": "no_readvance", "Move": "no_readvance"}
     assert _best_plan_per_job(run, where) == best
     assert _best_plan_per_job(run, "recommendation") == best
+
+
+def test_the_recommendation_for_each_job_choice_shows_what_it_is_ranked_on(optimized):
+    """``tfsa`` has the better net benefit and pays everything too, so without its score
+    the choice of ``no_readvance`` looks wrong."""
+    above, rows = _recommendation(optimized("--objective", _LEAVE_LESS, jobs=True))
+    assert above.count(_BASIS) == 1
+    assert "Score" in above
+    assert [row.split()[-1] for row in rows] == ["-4,933.47", "-4,933.47"]
+
+
+def test_under_net_benefit_the_recommendation_shows_neither(optimized):
+    above, rows = _recommendation(optimized(jobs=True))
+    assert "Ranked by" not in above
+    assert "Score" not in above
+    assert [row.split()[-1] for row in rows] == ["4,974", "4,974"]
 
 
 def test_a_job_choice_is_not_recommended_a_plan_that_leaves_bills_unpaid(optimized):
