@@ -56,10 +56,13 @@ def record_sale_gain(ws: YearWorkingState, role: str, taxable: float) -> None:
 
 
 def record_sale_loss(ws: YearWorkingState, role: str, loss: float, sold: float, account: str) -> None:
-    """Issue #140: what ``sold`` dollars of ``account`` ('non_reg' or 'borrowed') lost, whole. ``role`` is the adult
+    """Issue #140: what ``sold`` dollars of ``account`` ('non_reg' or 'borrowed') lost, whole. Only the investments
+    can lose: the cash of the account is part of the sale, but not of what a purchase matches. ``role`` is the adult
     that a gain from the same sale is taxed to. The ``superficial_loss`` rule decides whether
     the loss counts."""
     if loss > 0:
+        if account == 'non_reg':
+            sold *= 1 - ws.non_reg_cash_share
         ws.sale_losses = ws.sale_losses + [{'owner': role, 'amount': loss, 'sold': sold,
                                            'account': account}]
 

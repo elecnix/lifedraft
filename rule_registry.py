@@ -833,6 +833,9 @@ class YearWorkingState:
     drawdown_realized_capital_loss: float = 0.0
     # Issue #140: the losses of the year's sales, each with its owner (record_sale_loss).
     sale_losses: list = field(default_factory=list)
+    # Issue #140: what RESP money and a tax refund invested in the non-registered account after
+    # the year's growth, so at the price of the end of the year.
+    invested_after_growth: float = 0.0
     # Issue #707: the NET spending that the planned withdrawals didn't pay, in a year
     # when what is left can't pay it either. Set in
     # rules_drawdown._settle_rrif_spending_slice; threaded onto

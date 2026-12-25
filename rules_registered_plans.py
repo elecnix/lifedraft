@@ -269,6 +269,7 @@ def _reinvest_study_withdrawals(ws: YearWorkingState, ctx: RuleContext,
     ws.new_tfsa_sp_bal += allocation.spouse_tfsa
     ws.new_nonreg_bal += allocation.non_reg
     ws.new_nonreg_acb += allocation.non_reg
+    ws.invested_after_growth += allocation.non_reg
     ws.new_rrsp_room = max(
         0.0, ws.new_rrsp_room - allocation.primary_rrsp
         - allocation.spousal_rrsp)
@@ -429,6 +430,7 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 cash_proceeds = contrib_i + collapse['net_aip']
                 ws.new_nonreg_bal += cash_proceeds
                 ws.new_nonreg_acb += cash_proceeds
+                ws.invested_after_growth += cash_proceeds
                 bal = 0.0
                 contrib_i = 0.0
                 cesg_i = 0.0

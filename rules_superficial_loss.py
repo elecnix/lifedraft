@@ -33,14 +33,19 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     - ``ws.non_reg_alloc``: the year's contribution to the non-registered account;
     - ``ws.principal_sale_proceeds_invested``: the proceeds of the home (#956 bite E);
+    - ``ws.forced_withdrawal_reinvested``: what is left of a RRIF or LIF minimum (#140);
+    - ``ws.invested_after_growth``: RESP money and the RRSP refund (#140);
     - ``ws.sm_readvanced``: the readvance invested in the borrowed portfolio.
 
     Sales are made at the price of the end of the year, so a loss held since last year and a
     contribution made before the year's growth are restated at that price, with the change in
     price of the account that sold or bought. An account can't deny more than it still holds.
 
-    Other money that buys investments isn't counted yet (#140): what is left of a RRIF minimum,
-    a tax refund, RESP money, or the price of a rental (#754).
+    What comes back at the very end of the year, from a loss or a minimum tax paid before, is
+    compared by ``deny_held_losses``. The price of a sold rental isn't counted yet (#754).
+
+    The cash of the account is neither bought back nor sold at a loss. A dollar that enters or
+    leaves the account is the same part cash as the account.
 
     Identity of property is evaluated by DECLARATION, not by ticker:
     ``ctx.config.superficial_loss_substitute_pairs`` non-empty asserts the
@@ -72,14 +77,19 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # the year settles both (#828).
     losses = ws.sale_losses
     # The two accounts don't have the same cash share, fee or declared return.
-    price = {'non_reg': ws.non_reg_price_factor, 'borrowed': ws.taxable_price_factor}
+    # The value of cash doesn't change, so the rest of the account moved more than the whole.
+    invested = 1 - ws.non_reg_cash_share
+    price = {'non_reg': 1 + (ws.non_reg_price_factor - 1) / invested if invested > 0 else 1.0,
+             'borrowed': ws.taxable_price_factor}
     opening = [{**loss, 'sold': loss['sold'] * price[loss['account']]}
                for loss in ws.opening_superficial_loss_pending]
     # A home that sells for less than it owes takes money out of the account (#645), and that
     # isn't a purchase.
     bought = {
-        'non_reg': max(0.0, min(ws.new_nonreg_bal, ws.non_reg_alloc * ws.non_reg_price_factor
-                                + max(0.0, ws.principal_sale_proceeds_invested))),
+        'non_reg': invested * max(0.0, min(
+            ws.new_nonreg_bal,
+            ws.non_reg_alloc * price['non_reg'] + max(0.0, ws.principal_sale_proceeds_invested)
+            + ws.forced_withdrawal_reinvested + ws.invested_after_growth)),
         'borrowed': min(ws.new_sm_investment, ws.sm_readvanced * ws.taxable_price_factor)}
     substitutes_declared = bool(ctx.config.superficial_loss_substitute_pairs)
     window = classify_window(
@@ -118,7 +128,7 @@ def deny_held_losses(ws: YearWorkingState, ctx: RuleContext, invested: float) ->
     held = ws.new_superficial_loss_pending
     if not held or invested <= 0:
         return
-    window = classify_window(losses=held, opening_held=[], bought={'non_reg': invested},
+    window = classify_window(losses=held, opening_held=[], bought={'non_reg': invested * (1 - ws.non_reg_cash_share)},
                              substitutes_declared=False, year=ctx.calendar_year)
     ws.new_superficial_loss_pending = window.held
     for owner, denied in window.denied.items():

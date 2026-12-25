@@ -13,6 +13,7 @@ Split out of ``simulation_rules.py``; the rule body is unchanged.
 from __future__ import annotations
 
 from rule_registry import RuleContext, YearWorkingState, rule
+from rules_superficial_loss import deny_held_losses
 from tax_data import default_tax_provider
 
 
@@ -289,6 +290,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         refund = -net_charge
         ws.new_nonreg_bal += refund
         ws.new_nonreg_acb += refund
+        deny_held_losses(ws, ctx, refund)
 
     # ── Credits carried out ──
     # Only tax that was paid comes back later (#609). Credits recovered this

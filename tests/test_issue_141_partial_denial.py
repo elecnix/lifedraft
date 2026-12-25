@@ -165,10 +165,10 @@ def test_a_held_loss_follows_the_price_of_the_account_that_sold(mode, account, p
 @MODES
 def test_interest_on_cash_does_not_raise_the_price(mode):
     """The whole account is cash that pays 3%. 12,000 is added, and the borrowed portfolio lost
-    20,000 on 50,000 sold last year. A deposit counts as a purchase for now (#140)."""
+    20,000 on 50,000 sold last year. A deposit isn't a purchase of investments (#140)."""
     row = run(mode, sale=[0], account_non_reg_cash={'rate': 0.03, 'balance': 400_000.0},
               held=[{'amount': 20_000.0, 'sold': 50_000.0, 'account': 'borrowed'}])[0]
-    assert row.superficial_loss_denied == pytest.approx(20_000 * 12_000 / 50_000)
+    assert row.superficial_loss_denied == 0
 
 
 @pytest.mark.parametrize('declared, message', [

@@ -938,6 +938,7 @@ def apply_rrsp_refund_heloc_paydown(ws: YearWorkingState, ctx: RuleContext) -> b
     to_cash -= to_tfsa_sp
     ws.new_nonreg_bal += to_cash
     ws.new_nonreg_acb += to_cash
+    ws.invested_after_growth += to_cash
     return rrsp_refund > 0
 
 @rule('sm_unwind')

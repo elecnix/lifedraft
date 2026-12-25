@@ -41,8 +41,9 @@ The engine also misses a purchase in December before a sale in January.
 also have different returns or fees. A loss made in one and bought back in the other is then
 compared at two prices, which moves the denied part by the ratio of the two.
 
-A purchase is a contribution to the household's non-registered account, the invested
-proceeds of its home, or a readvance invested in the borrowed portfolio. A spouse's purchase
+A purchase is a contribution to the household's non-registered account, any other money that it
+invests there (the proceeds of its home, what is left of a RRIF minimum, a tax refund or RESP
+money), or a readvance invested in the borrowed portfolio. A spouse's purchase
 counts too, because spouses are affiliated persons (s.251.1). The engine doesn't track each
 security, so it compares by DECLARATION (see below), not by ticker.
 

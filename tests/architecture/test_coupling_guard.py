@@ -195,8 +195,9 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  314: #828 added withdrawal_tax_by_owner, capital_loss_refund, capital_loss_settled and
     #       property_gains_by_owner.
     #  315: #721 added closed_deposit.
-    assert total_fields == 315, (
-        f"expected 315 ws fields, got {total_fields} -- the scanner missed "
+    #  316: #140 added invested_after_growth.
+    assert total_fields == 316, (
+        f"expected 316 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -210,8 +211,9 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  35: #141 made superficial_loss add a denied loss to new_sm_cost_basis, when the borrowed
     #      portfolio is what bought back.
     #  36: #721. The deposit grows in rules_growth.py, and rules_solvency.py takes money out.
-    assert multi_module_writers == 36, (
-        f"expected 36 multi-module-writer fields, got {multi_module_writers}"
+    #  37: #140. RESP money and the RRSP refund both add to invested_after_growth.
+    assert multi_module_writers == 37, (
+        f"expected 37 multi-module-writer fields, got {multi_module_writers}"
     )
 
 
@@ -299,8 +301,10 @@ def test_seam_inventory(inventory: _Inventory):
     #  64: #828. `capital_loss` compares the year's tax with and without the losses, so it reads
     #      the property sales and the interest deduction, and `amt` reads what it settled. The scan
     #      names only the last rule that writes a field, so it shows the rentals and not the home.
-    assert len(seam_pairs) == 64, (
-        f"expected 64 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  65: #140. `superficial_loss` reads what the RRSP refund invested. The scan names only the
+    #      last rule that writes the field, so it doesn't show the RESP.
+    assert len(seam_pairs) == 65, (
+        f"expected 65 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

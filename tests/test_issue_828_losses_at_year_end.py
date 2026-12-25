@@ -50,9 +50,10 @@ def kept_rental():
 
 
 def run(mode, *, members=None, investments=(0.0, 0.0), past=None, held=(), bills=(), spending=0.0,
-        years=1, living_costs=1.0, borrowed=None, **config):
+        years=1, living_costs=1.0, borrowed=None, credit=None, **config):
     """A Quebec couple. ``investments`` is their value and their cost. ``bills`` are paid once,
-    one a year. ``past`` is the taxable part of older losses, by adult."""
+    one a year. ``past`` is the taxable part of older losses, by adult. ``credit`` is a minimum
+    tax paid before, which can come back."""
     built = SimulationConfig(**{**dict(
         projection_years=years, start_year=2026, investment_return=0.0, inflation=0.0, salary_growth=0.0,
         non_reg_yield_rate=0.0, province='quebec', house_value=0, mortgage_balance=0, margin_available=0,
@@ -70,6 +71,8 @@ def run(mode, *, members=None, investments=(0.0, 0.0), past=None, held=(), bills
         canada['sm_investment_balance'], canada['sm_investment_cost_basis'] = borrowed
         canada['readvance_heloc_balance'] = 0.0
     canada['capital_loss_carryforward'] = dict(past or {})
+    if credit is not None:
+        canada['amt_credit_buckets'] = [credit]
     canada['superficial_loss_pending'] = [{'year': 2025, **entry} for entry in held]
     return simulation.run()
 
