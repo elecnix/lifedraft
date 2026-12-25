@@ -81,7 +81,7 @@ from contract_accounts import _map_account_overrides, _map_non_reg_cash, map_acc
 from contract_assumptions import (
     apply_rate_path_reconciliation, apply_spending_reconciliation,
     map_assumptions, map_emergency_reserve, map_household_budget,
-    map_retirement,
+    map_retirement, refuse_years_outside_the_plan,
 )
 from contract_decisions import (
     map_borrow_to_invest, map_contribution_strategies, map_declared_objective,
@@ -170,6 +170,9 @@ def to_internal_config(doc: Dict) -> Dict:
         projection_years = max(1, horizon_end - start_year + 1)
     else:
         projection_years = 100
+
+    refuse_years_outside_the_plan(doc["assumptions"]["return_model"], start_year,
+                                  projection_years)
 
     principal = _find_property(doc, "principal")
     mortgage, heloc, credit_facility = resolve_liability_facilities(doc, principal)

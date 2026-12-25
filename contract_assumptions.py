@@ -156,6 +156,29 @@ def map_assumptions(doc: Dict, start_year: int) -> tuple:
     return assumptions_cfg, resp_account_settings
 
 
+def refuse_years_outside_the_plan(return_model: Dict, start_year: int,
+                                  years: int) -> None:
+    """Refuse a crash after the end of the plan, or fewer random returns than
+    the plan has years (issue #866). The engine would earn the baseline rate or
+    the mean in those years, without a word."""
+    where = "assumptions/return_model"
+    kind = return_model["type"]
+    if kind == "stressed" and return_model["crash_year"] >= years:
+        crash_year = return_model["crash_year"]
+        last = start_year + years - 1
+        message = (f"{where}/crash_year: {crash_year} is past the end of the plan. "
+                   f"It counts years from the start: 0 is {start_year} and "
+                   f"{years - 1} is {last}.")
+        if start_year <= crash_year <= last:
+            message += f" For a crash in {crash_year}, type {crash_year - start_year}."
+        raise ContractAdaptationError(message)
+    if (kind in ("stochastic", "mean_reverting") and "n_years" in return_model
+            and return_model["n_years"] < years):
+        raise ContractAdaptationError(
+            f"{where}/n_years: {return_model['n_years']} is shorter than the plan: "
+            f"at least {years} years are needed.")
+
+
 def apply_rate_path_reconciliation(assumptions_cfg: Dict[str, Any], assumptions: Dict,
                                   mortgage: Optional[Dict],
                                   heloc: Optional[Dict]) -> None:
