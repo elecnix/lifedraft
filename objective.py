@@ -197,12 +197,16 @@ def objective_cfg(config: SimulationConfig) -> Dict:
     }
 
 
+# A reserve set aside in one of these is taxed at death like the rest of the account.
+_TAXED_RESERVE_HOSTS = ('rrsp', 'fhsa', 'fhsa_spouse')
+
+
 def _net_benefit_estate(results: List[YearResult], cfg: Dict):
     """The terminal ``EstateResult`` compute_net_benefit prices its registered
     and SM-sleeve legs from, or ``None`` when there is nothing to price
     (issue #290, DP#9).
 
-    Registered balances (own / spousal / spouse RRSP, LIF, LIRA) and the SM
+    Registered balances (own / spousal / spouse RRSP, LIF, LIRA, FHSA) and the SM
     sleeve are priced as the terminal deemed disposition (ITA s.146(8.8) /
     s.146.3(6) / s.70(5)) through the SAME ``compute_estate`` call
     ``max_after_tax_estate`` makes (``_estate_call_args``), honouring the
@@ -236,7 +240,11 @@ def _net_benefit_estate(results: List[YearResult], cfg: Dict):
             "Each owner's balance is taxed on that owner's own return; a "
             "YearResult carrying only the total cannot be split, and pricing it "
             "at $0 would be the silent tax-free RRSP of issue #290 (DP#32).")
-    registered_gross = per_owner_rrsp + final.lif_balance + final.lira_balance
+    # The reserve keeps the tax of the account it was set aside in (#774).
+    taxed_reserve = (final.emergency_reserve_balance
+                     if final.emergency_reserve_held_in in _TAXED_RESERVE_HOSTS else 0.0)
+    registered_gross = (per_owner_rrsp + final.lif_balance + final.lira_balance
+                        + final.primary_fhsa + final.spouse_fhsa + taxed_reserve)
     needs_estate = registered_gross > 0.0 or final.sm_investment_balance > 0.0
     if not needs_estate:
         return None
@@ -482,6 +490,7 @@ _UNDECLARED_ESTATE_DEFAULTS = {
     'spousal_rollover': True,          # what the old docstring CLAIMED it did
     'primary_dies_first': True,
     'registered_rolled_fraction': 0.0,  # ...but what the old code actually DID:
+    'fhsa_rolled_fraction': 0.0,
     'non_reg_rolled_fraction': 0.0,     # two separate returns (see estate.py)
     'tfsa_successor_holder': True,
     'non_reg_primary_share': 0.5,       # the hardcoded 50/50 guess
@@ -852,10 +861,14 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     # spouse's RRSP + spousal RRSP) map, via the couple/plan mapper, onto the
     # death-ordered pair of returns -- byte-identical to the old first/second
     # split (a multi-generation household would assemble a longer list here).
+    held_in, reserve = final.emergency_reserve_held_in, final.emergency_reserve_balance
     members = _couple_terminal_returns(
-        registered_primary=final.primary_rrsp + final.lif_balance + final.lira_balance,
+        registered_primary=(final.primary_rrsp + final.lif_balance + final.lira_balance
+                            + (reserve if held_in == 'rrsp' else 0.0)),
         registered_spouse=final.spouse_rrsp + final.spousal_rrsp,
         plan=plan,
+        fhsa_primary=final.primary_fhsa + (reserve if held_in == 'fhsa' else 0.0),
+        fhsa_spouse=final.spouse_fhsa + (reserve if held_in == 'fhsa_spouse' else 0.0),
     )
     resp_args = {}
     if final.resp_balance > 0.0:
@@ -875,6 +888,8 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
         'non_reg_acb': final.non_reg_acb,
         'house_equity': house_equity,
         'debts': other_debt,
+        'cash': (final.deposit_product_balance
+                 + (0.0 if held_in in _TAXED_RESERVE_HOSTS else reserve)),
         'brackets': brackets,
         'plan': plan,
         # Issue #1031: the Smith-Manoeuvre investment SLEEVE -- a leveraged

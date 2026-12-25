@@ -541,8 +541,25 @@ def _net_benefit_objective_active(ctx: FidelityContext) -> bool:
 
 
 register(Approximation(
+    id='fhsa_taxed_at_its_owners_rate',
+    summary=("Money left in an FHSA is taxed as if it were the owner's last income. The heir "
+             "or the estate really pays that tax, at a rate the document doesn't give"),
+    biased_figure='what the heirs receive, and the net benefit',
+    direction=Direction.UNKNOWN,
+    detail=("A surviving spouse can move an FHSA to an RRSP or a RRIF without tax, and the "
+            "estate counts that. Any other heir is taxed on its whole value, at their own "
+            "rate (\"Death and FHSAs\", Canada Revenue Agency)."),
+    issue='#774',
+    applies=lambda ctx: any(
+        'fhsa_balance' in member or 'fhsa_room_accumulated' in member
+        for member in ctx.cfg.get('family', {}).get('members', [])
+        if member.get('role') in ('primary', 'spouse')),
+))
+
+
+register(Approximation(
     id='net_benefit_registered_tax_at_horizon',
-    summary=("net_benefit prices the RRSP / RRIF / spousal RRSP / LIF / LIRA balances as "
+    summary=("net_benefit prices the RRSP / RRIF / spousal RRSP / LIF / LIRA / FHSA balances as "
              "a deemed disposition AT THE PROJECTION HORIZON, via the same estate path as "
              "max_after_tax_estate: it treats the horizon as the date of death, so it does "
              "not model a pre-death drawdown that would spread that income over "
@@ -565,8 +582,7 @@ register(Approximation(
              "(4) undeclared estate elections fall back to "
              "objective._UNDECLARED_ESTATE_DEFAULTS (see "
              "'estate_elections_not_declared'); "
-             "(5) the FHSA balance is still counted at face value with no terminal tax; "
-             "(6) the leg is the estate's REGISTERED component only: on each terminal "
+             "(5) the leg is the estate's REGISTERED component only: on each terminal "
              "return the estate runs the registered income through the brackets from "
              "$0 and stacks the capital gains on top, while net_benefit prices the "
              "non-reg pot with its own marginal_rate -- so an election that shifts "

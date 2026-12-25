@@ -496,6 +496,15 @@ class YearResult:
     # you wanted 12"); 0.0 when no reserve is declared -- a hard, stated
     # zero, never an assumed-away one (DP#32).
     emergency_reserve_months_covered: float = 0.0
+    # The account the reserve was set aside in, which decides its tax at death
+    # (#774): 'rrsp' is the primary's, 'fhsa' and 'fhsa_spouse' say whose FHSA.
+    # None when it is held outside every declared account.
+    emergency_reserve_held_in: Optional[str] = None
+
+    # ── Balances the estate also needs (issue #774) ────────────────────
+    primary_fhsa: float = 0.0
+    spouse_fhsa: float = 0.0
+    deposit_product_balance: float = 0.0
 
     # ── Revolving credit facility (issue #689) ──────────────────────────
     # `liabilities[kind=line_of_credit]` -- a revolving, interest-only

@@ -48,7 +48,8 @@ _REGISTERED_KINDS = frozenset({"rrsp", "spousal_rrsp", "rrif", "lira", "lif",
 
 def _weighted_rolled_fraction(doc: Dict, person_id: Optional[str],
                               kinds, overrides: Dict[str, bool],
-                              default_rollover: bool) -> float:
+                              default_rollover: bool,
+                              when_empty: float = 0.0) -> float:
     """The balance-weighted fraction of ``person_id``'s accounts of ``kinds``
     that actually roll to the surviving spouse.
 
@@ -59,8 +60,8 @@ def _weighted_rolled_fraction(doc: Dict, person_id: Optional[str],
     end -- so it is folded in here, by balance, and the estate model consumes a
     FRACTION rather than a flag (see EstatePlan's docstring).
 
-    Returns 0.0 when the person holds nothing of these kinds (nothing to roll --
-    a real zero, not a defaulted one).
+    Returns ``when_empty`` when the person holds nothing of these kinds at the start.
+    An FHSA can be filled later, so it then follows the household's choice (#774).
     """
     if person_id is None:
         return 0.0
@@ -80,7 +81,7 @@ def _weighted_rolled_fraction(doc: Dict, person_id: Optional[str],
         if rolls:
             rolled += amount
     if total <= 0:
-        return 0.0
+        return when_empty
     return rolled / total
 
 
@@ -299,6 +300,9 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
     first_id = primary_id if primary_dies_first else spouse_id
     registered_rolled = _weighted_rolled_fraction(
         doc, first_id, _REGISTERED_KINDS, overrides, default_rollover)
+    fhsa_rolled = _weighted_rolled_fraction(
+        doc, first_id, {"fhsa"}, overrides, default_rollover,
+        when_empty=float(default_rollover))
     non_reg_rolled = _weighted_rolled_fraction(
         doc, first_id, {"non_reg"}, overrides, default_rollover)
 
@@ -458,6 +462,7 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
         "spousal_rollover": default_rollover,
         "primary_dies_first": primary_dies_first,
         "registered_rolled_fraction": registered_rolled,
+        "fhsa_rolled_fraction": fhsa_rolled,
         "non_reg_rolled_fraction": non_reg_rolled,
         "tfsa_successor_holder": tfsa_successor,
         "non_reg_primary_share": non_reg_primary_share,
