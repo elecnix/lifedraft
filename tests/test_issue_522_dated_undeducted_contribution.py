@@ -118,7 +118,7 @@ def _run(cfg):
     """The real fold, with the strategy contributing NOTHING, so every RRSP
     refund comes from declared money and the seeded opening position."""
     with mock.patch('strategy.StrategyEngine.allocate',
-                    return_value=AllocationResult()), \
+                    side_effect=lambda *_, **__: AllocationResult()), \
          mock.patch('rules_registered_plans._reinvest_study_withdrawals'):
         return FamilySimulation(cfg, adapter=CanadaAdapter(cfg),
                                 deduct_later=False).run()
