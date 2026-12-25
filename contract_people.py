@@ -819,6 +819,7 @@ def _map_member(doc: Dict, person_id: str, role: str,
     pension = benefits.get("employer_pension")
     if pension:
         member["pension_income_annual"] = pension["annual_amount"]
+        member["pension_indexed"] = pension["indexed"]
 
     # Issue #650: a FUTURE, pre-claim CPP/OAS entitlement -- the number off a
     # Service Canada statement for a person who has NOT started drawing yet.

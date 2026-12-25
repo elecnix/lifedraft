@@ -65,7 +65,6 @@ def _run_sizing_rule(members, retirement, sim_year=START_YEAR,
         base_primary_income=sim._primary_income,
         base_spouse_income=sim._spouse_income,
         year_brackets=sim.brackets,
-        tax_indexation_rate=sim.tax_provider.indexation_rate,
     )
     fired = RULES['retirement_income'](ws, ctx)
     return ws, fired

@@ -18,6 +18,7 @@ Produces:
 """
 
 from tax_data import default_tax_provider
+from dataclasses import replace
 import json
 import numpy as np
 import pandas as pd
@@ -31,6 +32,7 @@ from simulation import SimulationConfig
 from scenario_overlay import ScenarioOverlay, apply_overlay
 from optimize import run_optimization
 from return_model import ReturnModel, ReturnEngine, StochasticReturn
+from dollars import in_dollars_of, price_growth
 import contract_schema
 
 
@@ -64,9 +66,9 @@ def run_scenario(config: SimulationConfig, overlay: ScenarioOverlay) -> Dict:
     Per DP#5, overlays are uncertain parameters that layer on top of anchor
     decisions — they modify, not replace.
 
-    When inflation is specified in the overlay, the model uses real returns:
-    - Real return = nominal return - inflation (for investment compounding)
-    - HELOC rate stays nominal (it's a contract rate)
+    The projection runs on the declared return, and its amounts grow with inflation
+    (issue #649). The net benefit is then converted to dollars of the document's date,
+    so that two runs with different inflation can be compared. Inflation counts once.
 
     Args:
         config: Base SimulationConfig (loaded from input.json via from_json).
@@ -81,28 +83,21 @@ def run_scenario(config: SimulationConfig, overlay: ScenarioOverlay) -> Dict:
     base_dict = config.to_dict()
     derived_dict = apply_overlay(base_dict, overlay)
 
-    # Adjust for inflation: use real return for investment compounding
-    # HELOC rate stays nominal (contract rate)
-    # DP#14: When overlay specifies inflation, compute real return.
-    # When overlay does not specify inflation, fall back to config.inflation.
-    # #260: write the real return into return_model — the single source of truth the
-    # engine actually reads. apply_overlay always materializes a fixed return_model
-    # whenever overlay.investment_return is set, so the block is present here.
     inflation = overlay.inflation if overlay.inflation is not None else config.inflation
-    if inflation > 0 and overlay.investment_return is not None:
-        derived_dict['return_model']['rate'] = overlay.investment_return - inflation
+    growth = price_growth(replace(config, inflation=inflation))
 
     # Use the modular optimization engine
     results = run_optimization(derived_dict, include_year_by_year=False)  # score-only caller — skip year_by_year serialization, #1058
     investment_return = overlay.investment_return if overlay.investment_return is not None else config.investment_return
     heloc_rate = overlay.mortgage_rate
+    real_return = in_dollars_of(1 + investment_return, -1, growth) - 1
 
     if not results:
         return {
             'investment_return': investment_return,
             'heloc_rate': heloc_rate,
             'inflation': inflation,
-            'real_return': investment_return - inflation,
+            'real_return': real_return,
             'net_benefit': 0,
             'strategy': 'none',
             'sm_savings': 0,
@@ -114,8 +109,9 @@ def run_scenario(config: SimulationConfig, overlay: ScenarioOverlay) -> Dict:
         'investment_return': investment_return,
         'heloc_rate': heloc_rate,
         'inflation': inflation,
-        'real_return': investment_return - inflation,
-        'net_benefit': best['net_benefit'],
+        'real_return': real_return,
+        'net_benefit': in_dollars_of(
+            best['net_benefit'], 1 - config.projection_years, growth),
         'strategy': best['strategy'],
         'sm_savings': best.get('sm_10yr_savings', 0),
         'rrsp_savings': best.get('rrsp_total_savings', 0),
@@ -479,7 +475,7 @@ def print_sensitivity_report(config: SimulationConfig, cfg_dict: Dict = None):
     tornado = tornado_data(config, base_investment_return, base_heloc_rate, base_inflation)
     base_net = tornado.iloc[0]['base_net']
 
-    print(f"\n  Base case ({base_investment_return*100:.0f}% return, {base_heloc_rate*100:.1f}% HELOC, {base_inflation*100:.1f}% inflation): ${base_net:,.0f}\n")
+    print(f"\n  Base case ({base_investment_return*100:.0f}% return, {base_heloc_rate*100:.1f}% HELOC, {base_inflation:.1%} inflation): ${base_net:,.0f}\n")
     print(f"  {'Variable':<25s} {'Low Impact':>15s} {'High Impact':>15s} {'Spread':>12s}")
     print(f"  {'-'*70}")
 
@@ -561,7 +557,7 @@ def print_sensitivity_report(config: SimulationConfig, cfg_dict: Dict = None):
 
     for real_ret in [0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08]:
         for inflation in [0.015, 0.025, 0.04]:
-            nominal = real_ret + inflation
+            nominal = in_dollars_of(1 + real_ret, 1, inflation) - 1
             overlay = ScenarioOverlay(
                 label=f"real-{real_ret:.2f}-{inflation:.3f}",
                 investment_return=nominal,
@@ -570,7 +566,7 @@ def print_sensitivity_report(config: SimulationConfig, cfg_dict: Dict = None):
             )
             r = run_scenario(config, overlay)
             sm_worth = "✓" if r.get('sm_savings', r.get('sm_10yr_savings', 0)) > 0 else "✗"
-            print(f"  {real_ret*100:>11.1f}% {nominal*100:>7.1f}% {inflation*100:>9.1f}% "
+            print(f"  {real_ret*100:>11.1f}% {nominal*100:>7.1f}% {inflation:>10.1%} "
                   f"${r['net_benefit']/1000:>12.0f}k {sm_worth:>10s}")
 
     # 5. MONTE CARLO

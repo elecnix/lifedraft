@@ -38,6 +38,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 from copy import deepcopy
 
+from dollars import in_dollars_of
+
 from countries.canada.retirement import (
     oas_clawback,
     get_oas_annual_max, get_oas_clawback_threshold,  # DP#20 year-versioned
@@ -544,9 +546,9 @@ def project_pension_split_retirement(
         # Age and inflation
         a_age += 1
         b_age += 1
-        expenses *= (1 + inflation)
-        a_oas *= (1 + inflation)
-        b_oas *= (1 + inflation)
+        expenses = in_dollars_of(expenses, 1, inflation)
+        a_oas = in_dollars_of(a_oas, 1, inflation)
+        b_oas = in_dollars_of(b_oas, 1, inflation)
 
         results.append({
             'year': sim_year,

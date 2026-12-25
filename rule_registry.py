@@ -111,7 +111,8 @@ class RuleContext:
     spouse_income_pre: float = 0.0
     primary_retired: bool = False
     spouse_retired: bool = False
-    # Year-0 (base) gross employment incomes per member -- the stable
+    # Year-0 (base) gross employment incomes per member, in this year's
+    # dollars (issue #649) -- the stable
     # pre-retirement standard of living the NET replacement target is sized
     # against (pre_gross/pre_net in the transition). Distinct from
     # *_income_pre, which are this year's salary-GROWN figures.
@@ -122,10 +123,6 @@ class RuleContext:
     # import simulation._year_brackets_for (which would be a circular
     # simulation_rules -> simulation import, DP#25).
     year_brackets: Optional[List[Dict]] = None
-    # DP#20: the tax-data indexation rate, used to index an explicit OAS
-    # override forward from start_year. Passed as a scalar (not the whole
-    # tax_provider) to keep RuleContext jurisdiction-agnostic.
-    tax_indexation_rate: float = 0.0
     # Issue #1020 (S04 Step 1): the PRIOR year's GIS-countable income
     # (CPP + pension + RRSP/RRIF drawdown + LIF + employment -- everything
     # taxable EXCEPT OAS, per ``gis_benefit``'s ``net_income`` contract and

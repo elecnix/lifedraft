@@ -56,6 +56,7 @@ from jurisdiction import (
 )
 
 # Import config classes from the new module to break cycles
+from dollars import amounts_of_the_year, in_dollars_of, price_growth
 from scenario_overlay import ScenarioOverlay, build_overlay_config
 from loan_prepayment import (
     carve_from_savings, check_loan_prepayments_runnable, mortgage_lump_sums,
@@ -1579,7 +1580,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     )
     from rules_solvency import dated_cash_in_year
 
-    cfg = ctx.config
+    # Issue #649: every amount below is in this year's dollars.
+    cfg = amounts_of_the_year(ctx.config, year)
     salary_growth = cfg.salary_growth
     sim_year = ctx.start_year + year
 
@@ -2257,10 +2259,11 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             spouse_income_pre=spouse_income_pre,
             primary_retired=p_retired,
             spouse_retired=s_retired,
-            base_primary_income=ctx.primary_income,
-            base_spouse_income=ctx.spouse_income,
+            base_primary_income=in_dollars_of(
+                ctx.primary_income, year, price_growth(ctx.config)),
+            base_spouse_income=in_dollars_of(
+                ctx.spouse_income, year, price_growth(ctx.config)),
             year_brackets=year_brackets,
-            tax_indexation_rate=ctx.tax_provider.indexation_rate,
             # Issue #761: compresses the discretionary portion of living_costs
             # under a shock when a split is declared (see apply_solvency).
             income_shock_active=income_shock_active,
@@ -2675,7 +2678,7 @@ class FamilySimulation:
             # Issue #295: index future-year bracket thresholds/limits by the
             # configured inflation assumption instead of freezing at base year.
             if self.config.inflation is not None:
-                provider.indexation_rate = self.config.inflation
+                provider.indexation_rate = price_growth(self.config)
             self._lazy_tax_provider = provider
         return self._lazy_tax_provider
     
@@ -2964,8 +2967,10 @@ class FamilySimulation:
         primary_member = next((m for m in cfg.family_members if m.get('role') == 'primary'), {})
         spouse_member = next((m for m in cfg.family_members if m.get('role') == 'spouse'), {})
 
-        for year in range(cfg.projection_years):
+        for year in range(self.config.projection_years):
             sim_year = self.start_year + year
+            # Issue #649: every amount below is in this year's dollars.
+            cfg = amounts_of_the_year(self.config, year)
 
             # ── Compute incomes for this year (issue #674: dated
             # income_segments, not just the base salary-grown flat amount) ──
@@ -3429,10 +3434,11 @@ class FamilySimulation:
                     spouse_income_pre=spouse_income_pre,
                     primary_retired=p_retired,
                     spouse_retired=s_retired,
-                    base_primary_income=self._primary_income,
-                    base_spouse_income=self._spouse_income,
+                    base_primary_income=in_dollars_of(
+                        self._primary_income, year, price_growth(self.config)),
+                    base_spouse_income=in_dollars_of(
+                        self._spouse_income, year, price_growth(self.config)),
                     year_brackets=year_brackets,
-                    tax_indexation_rate=self.tax_provider.indexation_rate,
                     # Issue #761: compresses the discretionary portion of
                     # living_costs under a shock when a split is declared.
                     income_shock_active=income_shock_active,

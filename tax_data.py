@@ -849,6 +849,12 @@ class TaxDataProvider:
         cpp_base = replace(base, **base.cpp_published_ahead.get(cpp_year, {}))
         cpp_factor = (1 + indexation_rate) ** (target_year - cpp_year)
 
+        def published(name: str) -> float:
+            amount = getattr(base, name)
+            if amount == 0 and base.year in _OAS_FALLBACK_BY_YEAR:
+                return _OAS_FALLBACK_BY_YEAR[base.year].get(name, 0)
+            return amount
+
         def escalate_brackets(brackets: List[TaxBracket]) -> List[TaxBracket]:
             return [
                 TaxBracket(
@@ -878,6 +884,11 @@ class TaxDataProvider:
             qpp_max_benefit_65=round(base.qpp_max_benefit_65 * factor, 2) if base.qpp_max_benefit_65 else 0,
             qpp_survivor_flat_rate=round(base.qpp_survivor_flat_rate * factor, 2) if base.qpp_survivor_flat_rate else 0,
             fhsa_limit=round(base.fhsa_limit * factor, 2) if base.fhsa_limit else 0,
+            # Issue #649: OAS, its recovery threshold and the GIS follow prices too.
+            # The GIS exemption is a fixed amount in the law.
+            **{name: round(published(name) * factor, 2) for name in (
+                'oas_annual_max', 'oas_annual_max_75plus', 'oas_clawback_threshold',
+                'gis_max_single', 'gis_max_coupled')},
             basic_personal_amount=round(base.basic_personal_amount * factor, 2) if base.basic_personal_amount else 0,
             bpa_phaseout_threshold=round(base.bpa_phaseout_threshold * factor, 2) if base.bpa_phaseout_threshold else 0,
             bpa_phaseout_end=round(base.bpa_phaseout_end * factor, 2) if base.bpa_phaseout_end else 0,

@@ -36,6 +36,7 @@ from tax_calculator import (
     marginal_rate, tax_on_income,
     effective_tax_rate,
 )
+from dollars import in_dollars_of
 from tax_data import default_tax_provider
 
 
@@ -55,7 +56,7 @@ import warnings as _warnings
 
 
 def _year_versioned_lookup(year: int, fallback_key: str,
-                           provider_method: str, label: str) -> float:
+                           provider_method: str, label: str, provider=None) -> float:
     """Look up a year-versioned CRA/Service Canada value (DP#9, DP#20).
 
     Single parameterized implementation shared by every year-versioned
@@ -70,6 +71,8 @@ def _year_versioned_lookup(year: int, fallback_key: str,
         fallback_key: Key into a CPP_OAS_BY_YEAR year record.
         provider_method: Name of the TaxDataProvider getter for this value.
         label: Human-readable name used in the ValueError message.
+        provider: The household's own TaxDataProvider, which projects a later year
+            at its inflation (issue #649). None uses the shared default one.
 
     Returns:
         The year-versioned value.
@@ -77,8 +80,9 @@ def _year_versioned_lookup(year: int, fallback_key: str,
     if year in CPP_OAS_BY_YEAR:
         return CPP_OAS_BY_YEAR[year][fallback_key]
     try:
-        from tax_data import default_tax_provider
-        provider = default_tax_provider()
+        if provider is None:
+            from tax_data import default_tax_provider
+            provider = default_tax_provider()
         val = getattr(provider, provider_method)(year)
         if val > 0:
             return val
@@ -87,7 +91,7 @@ def _year_versioned_lookup(year: int, fallback_key: str,
     raise ValueError(f"Unknown year {year} for {label}. Update CPP_OAS_BY_YEAR or TaxDataProvider.")
 
 
-def get_oas_annual_max(year: int) -> float:
+def get_oas_annual_max(year: int, provider=None) -> float:
     """Get the OAS maximum annual amount for ages 65-74, year-versioned (DP#20).
 
     Uses TaxDataProvider for year-specific data with CPP_OAS_BY_YEAR
@@ -103,7 +107,7 @@ def get_oas_annual_max(year: int) -> float:
         OAS annual maximum amount for ages 65-74
     """
     return _year_versioned_lookup(
-        year, "oas_annual_max", "get_oas_annual_max", "OAS annual max (65-74)")
+        year, "oas_annual_max", "get_oas_annual_max", "OAS annual max (65-74)", provider)
 
 
 def get_oas_annual_max_75plus(year: int) -> float:
@@ -126,7 +130,7 @@ def get_oas_annual_max_75plus(year: int) -> float:
         "OAS annual max (75+)")
 
 
-def get_oas_clawback_threshold(year: int) -> float:
+def get_oas_clawback_threshold(year: int, provider=None) -> float:
     """Get the OAS clawback (recovery tax) threshold, year-versioned (DP#20).
 
     Uses TaxDataProvider for year-specific data with CPP_OAS_BY_YEAR
@@ -142,7 +146,7 @@ def get_oas_clawback_threshold(year: int) -> float:
     """
     return _year_versioned_lookup(
         year, "oas_clawback_threshold", "get_oas_clawback_threshold",
-        "OAS clawback threshold")
+        "OAS clawback threshold", provider)
 GIS_ANNUAL_MAX_SINGLE = 1726  # 2026: GIS maximum for single pensioner (source: Service Canada)
 GIS_ANNUAL_MAX_COUPLED = 10384 # 2026: GIS maximum for coupled pensioner (source: Service Canada)
 GIS_INCOME_EXEMPTION = 4000    # 2026: GIS income exemption (first $4K of other income ignored)
@@ -154,7 +158,7 @@ GIS_INCOME_EXEMPTION = 4000    # 2026: GIS income exemption (first $4K of other 
 import warnings as _gis_warnings
 
 
-def get_gis_max_single(year: int) -> float:
+def get_gis_max_single(year: int, provider=None) -> float:
     """Get the GIS annual maximum for a single pensioner, year-versioned (DP#20, issue #330).
 
     Uses TaxDataProvider for year-specific data with CPP_OAS_BY_YEAR
@@ -169,10 +173,10 @@ def get_gis_max_single(year: int) -> float:
         GIS annual maximum for a single pensioner.
     """
     return _year_versioned_lookup(
-        year, "gis_max_single", "get_gis_max_single", "GIS max single")
+        year, "gis_max_single", "get_gis_max_single", "GIS max single", provider)
 
 
-def get_gis_max_coupled(year: int) -> float:
+def get_gis_max_coupled(year: int, provider=None) -> float:
     """Get the GIS annual maximum for a coupled pensioner, year-versioned (DP#20, issue #330).
 
     Uses TaxDataProvider for year-specific data with CPP_OAS_BY_YEAR
@@ -187,7 +191,7 @@ def get_gis_max_coupled(year: int) -> float:
         GIS annual maximum for a coupled pensioner.
     """
     return _year_versioned_lookup(
-        year, "gis_max_coupled", "get_gis_max_coupled", "GIS max coupled")
+        year, "gis_max_coupled", "get_gis_max_coupled", "GIS max coupled", provider)
 
 
 def get_cpp_max_pensionable(year: int) -> float:
@@ -417,7 +421,7 @@ def oas_amount_for_age(age: int, year: int = None, defer_months: int = 0) -> flo
 
 
 def gis_benefit(net_income: float, is_coupled: bool = False,
-                year: int = 2026) -> Dict:
+                year: int = 2026, provider=None) -> Dict:
     """Calculate GIS (Guaranteed Income Supplement) benefit.
 
     Pure function (DP#3): same inputs -> same output.
@@ -441,7 +445,8 @@ def gis_benefit(net_income: float, is_coupled: bool = False,
         year_data = CPP_OAS_BY_YEAR[year]
         max_gis = year_data["gis_max_coupled"] if is_coupled else year_data["gis_max_single"]
     else:
-        max_gis = get_gis_max_coupled(year) if is_coupled else get_gis_max_single(year)
+        max_gis = (get_gis_max_coupled(year, provider) if is_coupled
+                   else get_gis_max_single(year, provider))
 
     # GIS is reduced by 50% of income above the exemption
     countable_income = max(0, net_income - GIS_INCOME_EXEMPTION)
@@ -1262,10 +1267,10 @@ def project_retirement(
         if state.birth_year is None:
             state.age += 1
         # else: age is recomputed at top of loop from age_in(sim_year)
-        state.annual_expenses *= (1 + inflation)
+        state.annual_expenses = in_dollars_of(state.annual_expenses, 1, inflation)
 
         # OAS increases with inflation
-        state.oas_annual *= (1 + inflation)
+        state.oas_annual = in_dollars_of(state.oas_annual, 1, inflation)
 
     return results
 
