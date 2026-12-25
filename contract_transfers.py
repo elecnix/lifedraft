@@ -24,6 +24,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError
+from contract_people import _owner_shares
 
 
 def _map_private_loans(doc: Dict) -> List[Dict[str, Any]]:
@@ -286,11 +287,35 @@ def _map_first_home_purchases(doc: Dict, child_ids: set,
     return out
 
 
+def _refuse_owner_outside_the_couple(block: str, entry: Dict, couple: List[str],
+                                     remedy: str) -> None:
+    """Refuse a dated amount that belongs to someone else than the couple.
+
+    The engine has one pot of savings, the couple's, so the amount of a child,
+    of another adult or of an unknown person would be paid from it or added to
+    it (issue #651)."""
+    outside = [p for p in _owner_shares(entry["owner"]) if p not in couple]
+    if not outside:
+        return
+    followed = ("one of the two adults" if len(couple) > 1 else "the adult")
+    raise ContractAdaptationError(
+        f"{block} entry {entry['id']!r} belongs to {', '.join(map(repr, outside))}, who isn't "
+        f"{followed} whose money this projection follows ({', '.join(map(repr, couple))}). "
+        f"The amount would be added to or taken from the couple's savings. {remedy} "
+        f"Otherwise, remove the entry (issue #651).")
+
+
 def map_cash_flows(doc: Dict, mortgage: Optional[Dict],
-                   start_year: int) -> List[Dict[str, Any]]:
+                   start_year: int, couple: List[str]) -> List[Dict[str, Any]]:
     """``cash_flows[]`` -> the internal dated cash-flow list, plus the
     mortgage's declared origination cash-back as its OWN first-year entry
-    (issue #1075)."""
+    (issue #1075). A flow with no owner is the couple's; one that belongs to
+    someone outside the couple is refused (issue #651)."""
+    for flow in doc.get("cash_flows", []):
+        if flow["owner"] is not None:
+            _refuse_owner_outside_the_couple(
+                "cash_flows", flow, couple,
+                "If the couple pays or receives it, set its owner to null or to one of them.")
     # Issue #1075 (data-model half): a kind=mortgage tranche's declared
     # lender cash-back (e.g. $1,200 for a $600k+ house tranche) is an
     # UPFRONT cash inflow at origination -- credited as an
@@ -342,14 +367,15 @@ def map_cash_flows(doc: Dict, mortgage: Optional[Dict],
     return legacy_cash_flows
 
 
-def map_installments(doc: Dict) -> List[Dict[str, Any]]:
+def map_installments(doc: Dict, couple: List[str]) -> List[Dict[str, Any]]:
     """``installments[]`` -> the fixed-term, zero-interest payment plans the
     engine services alongside the mortgage and the consumer loans (#759).
 
     Neither a liability (no drawable facility, no collateral, no prepayment)
     nor a living cost (finite, and NON-compressible under stress). A stated
-    rate, a ``non_discretionary: false``, or a start date before the snapshot
-    are each refused loudly rather than coerced to the supported value."""
+    rate, a ``non_discretionary: false``, a start date before the snapshot, or
+    an owner outside the couple (issue #651) are each refused loudly rather
+    than coerced to the supported value."""
     # ── issue #759: fixed-term, zero-interest installment obligations ──
     # A medical/dental/education payment plan: an up-front lump already paid
     # (not modelled -- it is before the snapshot), then N equal monthly
@@ -390,6 +416,9 @@ def map_installments(doc: Dict) -> List[Dict[str, Any]]:
     # every plan here is already schema-valid.
     installment_plans: List[Dict[str, Any]] = []
     for plan in doc.get("installments", []):
+        _refuse_owner_outside_the_couple(
+            "installments", plan, couple,
+            "If the couple pays it, set its owner to one of them or to both.")
         rate = plan["rate"]
         if rate != 0:
             raise ContractAdaptationError(

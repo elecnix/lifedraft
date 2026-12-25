@@ -655,7 +655,7 @@ CONSUMED = {
 
     # ── cash_flows[] ──
     "cash_flows[].id": ("contract_transfers.py", "for cf in doc.get(\"cash_flows\", [])"),
-    "cash_flows[].owner": ("contract_transfers.py", "for cf in doc.get(\"cash_flows\", [])"),
+    "cash_flows[].owner": ("contract_transfers.py", "for p in _owner_shares(entry[\"owner\"])"),
     "cash_flows[].date": ("contract_transfers.py", "\"year\": int(cf[\"date\"][:4])"),
     "cash_flows[].amount": ("contract_transfers.py", "\"amount\": cf[\"amount\"]"),
     "cash_flows[].tax_treatment": ("contract_transfers.py", "\"non-taxable\" if cf[\"tax_treatment\"] == \"tax_free\" else \"post-tax\""),
