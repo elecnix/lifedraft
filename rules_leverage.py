@@ -30,7 +30,8 @@ from decumulation import SPENDING_GAP_ROUNDING
 from tax_data import default_tax_provider
 
 from rule_registry import RuleContext, YearWorkingState, rule
-from rules_retirement_income import record_sale_gain
+from rules_drawdown import income_before_the_withdrawal, income_so_far
+from rules_retirement_income import record_oas_paid_by_sale, record_sale_gain, tax_of_the_year
 
 logger = logging.getLogger(__name__)
 
@@ -803,8 +804,8 @@ def apply_heloc_interest_servicing(ws: YearWorkingState, ctx: RuleContext) -> bo
     ``sm_heloc=0`` because this sale SERVICES INTEREST (a cash outflow), it
     does not repay HELOC principal. The sale is GROSSED UP so the after-tax
     proceeds cover the interest (the tax is funded from the proceeds, so the
-    pot shrinks by MORE than the cash delivered). The gain's taxable slice
-    stacks on the year's taxable income for the year-end AMT comparison
+    pot shrinks by MORE than the cash delivered). The gain is taxed on top
+    of the first adult's income so far (#787), and reaches the year-end AMT comparison
     (apply_amt reads ``heloc_servicing_realized_gain`` / ``heloc_servicing_taxable``);
     the tax itself is paid once here (via the gross-up), never re-charged.
     """
@@ -814,50 +815,23 @@ def apply_heloc_interest_servicing(ws: YearWorkingState, ctx: RuleContext) -> bo
         ws.heloc_servicing_funded = 0.0
         return False
 
-    # The household's already-recognized taxable income this year: employment
-    # (accumulation) + CPP/pension + the drawdown's taxable slice (retirement).
-    # This is the SAME base sm_unwind stacks on (``drawdown_other_taxable_income
-    # + drawdown_taxable``), extended with employment income for the
-    # accumulation phase where this rule fires (sm_unwind runs in retirement,
-    # where employment is zero and the two expressions coincide). One spelling
-    # of the stacking base for both legs.
-    other_income = (ctx.primary_taxable_income + ctx.spouse_taxable_income
-                    + ws.drawdown_other_taxable_income + ws.drawdown_taxable)
-
     def _service_from_pot(fmv_before: float, acb_before: float,
                           net_need: float):
         """Sell ``net_need`` cash out of one capital pot, realizing and taxing
         the gain, reducing ACB proportionally. Returns
         ``(new_fmv, new_acb, realized_gain, tax, net_delivered)``.
 
-        Reuses ``price_sm_unwind`` (DP#9 -- one spelling of the disposition
-        arithmetic). Raises if ``ctx.year_brackets`` is None -- a capital gain
-        is being priced and a silent 0% flat fallback (DP#32 fabricated zero)
-        is refused, mirroring ``property_disposition``'s guard."""
-        # Caller invariant: ``net_need > 0`` and ``fmv_before > 0`` (each leg
-        # guards ``if from_X > 0.0`` before calling), so price_sm_unwind is
-        # reached with a real pot to sell.
-        # D6: refuse a silent 0% flat fallback (DP#32 fabricated zero) when
-        # ``ctx.year_brackets`` is None, mirroring ``property_disposition``'s
-        # guard. Gated on ``fmv_before > acb_before`` because a no-gain
-        # disposition (ACB == FMV, e.g. a freshly-funded pot) has nothing to
-        # under-tax -- the tax is legitimately 0 there.
-        if ctx.year_brackets is None and fmv_before > acb_before:
-            raise ValueError(
-                "heloc_interest_servicing rule needs ctx.year_brackets to "
-                "price the capital gain on a forced disposition; got None (the "
-                "prologue resolves these for the marginal rates -- a direct "
-                "caller must pass them too).")
+        The first adult's gain, on top of their income so far (#787). The deduction of
+        this very interest isn't known yet, so it isn't counted."""
         from countries.canada.retirement_transition import price_sm_unwind
         unwind = price_sm_unwind(
-            net_need=net_need,
-            sm_fmv=fmv_before,
-            sm_acb=acb_before,
-            sm_heloc=0.0,
-            brackets=ctx.year_brackets,
-            other_income=other_income,
-            inclusion_rate=ctx.config.capital_gains_inclusion,
-        )
+            net_need, fmv_before, acb_before, 0.0, tax_of_the_year(ws, ctx),
+            {role: income_before_the_withdrawal(ws, ctx, role, 0.0)
+             for role in ('primary', 'spouse')},
+            inclusion_rate=ctx.config.capital_gains_inclusion)
+        record_sale_gain(ws, 'primary',
+                         unwind.realized_gain * ctx.config.capital_gains_inclusion)
+        record_oas_paid_by_sale(ws, {'primary': unwind.oas_given_back})
         f = (unwind.gross_sold / fmv_before if fmv_before > 0 else 0.0)
         new_fmv = max(0.0, fmv_before - unwind.gross_sold)
         new_acb = max(0.0, acb_before - f * acb_before)
@@ -984,19 +958,14 @@ def apply_sm_unwind(ws: YearWorkingState, ctx: RuleContext) -> bool:
     Gated by ``ws.liquidate_to_target`` (the opt-in die-with-zero mode): absent
     or False -> strict no-op -> byte-identical (DP#32). A household with no SM
     sleeve (``new_sm_investment`` == 0) -> nothing to unwind -> no-op. The SM
-    gain is priced stacking on the household's already-recognized taxable
-    income (``drawdown_other_taxable_income + drawdown_taxable`` -- the
-    discretionary draw + forced RRIF + CPP/pension); the OAS clawback the SM
-    gain could trigger is NOT modelled here (a noted approximation -- the
-    deep-retirement unwind typically lands above the clawback threshold
-    already, and the discretionary drawdown's clawback machinery is the one
-    spelling of that tax, not duplicated here, DP#9).
+    gain is taxed on top of the first adult's income so far, and the sale also
+    pays for the OAS that it takes back (issue #787).
 
     Money conservation (DP#18): the SM balance drops by ``gross_sold``, the
     HELOC drops by ``heloc_repaid``, the tax leaves the household, and
-    ``net_delivered`` (``gross_sold - tax - heloc_repaid``) flows to spending
-    via ``drawdown_net_delivered`` -- so the balance sheet's net assets drop by
-    exactly ``tax + net_delivered`` (the HELOC repayment is an asset-for-debt
+    ``net_delivered`` (what is left after the tax, the OAS taken back and the loan)
+    flows to spending via ``drawdown_net_delivered`` -- so the balance sheet's net
+    assets drop by exactly ``tax + OAS taken back + net_delivered`` (the HELOC repayment is an asset-for-debt
     swap within the balance sheet, net-zero on net assets). The proportional
     HELOC repayment couples the asset and its financing so both drain to zero
     together as the sleeve unwinds (terminal SM == 0 -> terminal HELOC == 0).
@@ -1010,21 +979,13 @@ def apply_sm_unwind(ws: YearWorkingState, ctx: RuleContext) -> bool:
         return False
 
     from countries.canada.retirement_transition import price_sm_unwind
-    # The household's already-recognized taxable income this year: the
-    # discretionary drawdown's taxable slice + the forced RRIF minimum +
-    # CPP/pension (all household totals). The SM capital gain stacks on top so
-    # it is priced at the marginal band it lands in.
-    other_income = ws.drawdown_other_taxable_income + ws.drawdown_taxable
+    # The gain belongs to the first adult, who deducts this loan's interest.
     unwind = price_sm_unwind(
-        net_need=shortfall,
-        sm_fmv=ws.new_sm_investment,
-        sm_acb=ws.new_sm_cost_basis,
-        sm_heloc=ws.new_sm_heloc,
-        brackets=ctx.year_brackets,
-        other_income=other_income,
-        inclusion_rate=ctx.config.capital_gains_inclusion,
-        flat_rate=ws.retiree_marginal_rate,
-    )
+        shortfall, ws.new_sm_investment, ws.new_sm_cost_basis, ws.new_sm_heloc,
+        tax_of_the_year(ws, ctx),
+        {role: income_so_far(ws, ctx, role) for role in ('primary', 'spouse')},
+        inclusion_rate=ctx.config.capital_gains_inclusion)
+    record_oas_paid_by_sale(ws, {'primary': unwind.oas_given_back})
     # price_sm_unwind always sells a positive gross when called (sm_fmv > 0
     # and net_need > 0 -- the rule's early returns guarantee both), so
     # gross_sold > 0 here by construction; no defensive zero guard (a dead

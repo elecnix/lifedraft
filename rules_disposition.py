@@ -5,11 +5,13 @@ NON-principal property) and ``principal_disposition`` (#956 bite E -- the
 principal residence, which flows via house_value/mortgage/HELOC rather than
 ``config.properties`` and so cannot be sold by bite B's rule).
 
-They share the disposition arithmetic: ``_disposition_gain_tax`` (gain banded
-against the owners' taxable income, apportioned by the principal-residence
-designation) and ``_disposition_cca_recapture_tax`` (a rental's UCC recapture).
+They share the disposition arithmetic: ``_taxable_gain_by_owner`` (the gain,
+apportioned by the principal-residence designation), ``_cca_income_by_owner`` (a
+rental's depreciation taken back) and ``_taxes_on_a_property``, which prices both
+on top of each owner's income so far, with the OAS that they take back (#787).
 Keeping the two rules with the one shared tax core is what makes the
-conservation identity -- assets drop by EXACTLY selling costs + tax -- a single
+conservation identity -- assets drop by EXACTLY selling costs + tax + OAS taken
+back -- a single
 reviewable claim (DP#9: one spelling, not two).
 
 Split out of ``simulation_rules.py``; the rule bodies are unchanged.
@@ -17,10 +19,16 @@ Split out of ``simulation_rules.py``; the rule bodies are unchanged.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
 from rule_registry import RuleContext, YearWorkingState, rule
-from rules_retirement_income import record_sale_gain, record_sale_income
+from rules_drawdown import income_before_the_withdrawal, income_so_far
+from rules_retirement_income import (
+    record_oas_paid_by_sale, record_sale_gain, record_sale_income, tax_of_the_year,
+)
+
+if TYPE_CHECKING:
+    from countries.canada.withdrawal_tax import CoupleTax, Income
 
 
 def _taxable_gain_by_owner(gain: float, sale: Dict[str, Any],
@@ -69,8 +77,8 @@ def _taxable_gain_by_owner(gain: float, sale: Dict[str, Any],
 # (selling_costs + disposition tax), the equity converted to investable cash
 # less the friction that genuinely left the household. Pure (DP#3): a function
 # of the property's appreciated gross value, its secured mortgage, its ACB,
-# the PRE designation, the selling costs, the owner's taxable income (for
-# gain banding), and the year's brackets -- nothing read off ``self``.
+# the PRE designation, the selling costs, each owner's income so far, and
+# the couple's tax for the year -- nothing read off ``self``.
 #
 # The conservation identity (verified by tests/test_issue_956_bite_b_sale_core):
 #   P_gross  = value_share * (1+appreciation_rate)^(sale_year - owned_from)
@@ -79,58 +87,42 @@ def _taxable_gain_by_owner(gain: float, sale: Dict[str, Any],
 #             computes, so a property sold at its appreciated value realizes
 #             exactly the equity it would have contributed had it been held);
 #   E       = P_gross - secured_share      (the equity on the balance sheet);
-#   T       = capital-gains tax on (P_gross - acb_share), apportioned by the
-#             PRE taxable_fraction, banded against the owner's taxable income;
+#   T       = the tax on (P_gross - acb_share), apportioned by the PRE
+#             taxable_fraction, on top of the owner's income so far, plus the
+#             OAS that it takes back;
 #   P_net   = P_gross - secured_share - selling_costs - T;
 #   Δtotal_assets (sell vs hold, in the sale year) = P_net - E = -(selling_costs + T).
 # Money is conserved: the equity converted to investable cash, less the
 # friction that genuinely left the household (third-party costs + government
 # tax). The money-conservation invariant (trajectory_invariants.py) passes.
-def _disposition_gain_tax(
-        gain: float, sale: Dict[str, Any], cal_year: int, brackets: list,
-        primary_taxable_income: float, spouse_taxable_income: float,
-) -> float:
-    """The PRE-apportioned, per-owner-banded capital-gains tax on a
-    disposition's ``gain`` (proceeds - ACB, 100%) -- the SHARED spine both
-    ``_property_disposition_for`` (Bite B, non-principal) and
-    ``_principal_disposition_for`` (Bite E, principal) compose (DP#9: one
-    spelling of the gain-banding math, not two near-clones).
+def _taxes_on_a_property(couple_tax: 'CoupleTax', incomes: Dict[str, 'Income'],
+                         gains: Dict[str, float], depreciation: Dict[str, float],
+                         oas_booked: Dict[str, float]) -> Tuple[float, Dict[str, float]]:
+    """Issue #787: what a sold property adds to the couple's tax, and the OAS that it takes
+    back from each owner. ``gains`` are taxable parts and ``depreciation`` is what was
+    claimed, or a loss below zero. One return taxes both, so they are priced together.
 
-    The gain is apportioned by the PRE ``taxable_fraction`` (ITA s.40(2)(b)):
-    a property designated for its whole ownership -> ~0 tax; a property with
-    no designation -> fully taxable (``taxable_fraction = 1.0``). The
-    designation is capped at the sale year (a property sold mid-horizon cannot
-    designate years after its sale). The denominator is the FAMILY window
-    (issue #969) -- the span across ALL the couple's designated properties --
-    when the sale carries ``family_pre_window`` (a household with >=2
-    designated properties), so a second property's gain is priced against the
-    same family horizon the estate path uses, not its own span in isolation
-    (which over-shelters it). Absent ``family_pre_window`` (the common
-    one-property household, or no designation declared anywhere) the
-    property's OWN designation span is the denominator -- byte-identical to
-    the single-property path (DP#9: one spelling of the family window, shared
-    with ``input_contract._family_pre_window``).
+    A loss lowers the tax, and gives back at most the OAS that the year already took."""
+    from countries.canada.withdrawal_tax import added_tax
+    after = dict(incomes)
+    # An owner who isn't in ``incomes`` is an error, never an untaxed gain.
+    for kind, by_owner in (('taxable_gains', gains), ('other', depreciation)):
+        for role, amount in by_owner.items():
+            after[role] = after[role].plus(kind, amount)
+    taxes = added_tax(couple_tax, incomes, after)
+    return (sum(tax.income_tax for tax in taxes.values()),
+            {role: max(tax.oas_given_back, -oas_booked.get(role, 0.0))
+             for role, tax in taxes.items()})
 
-    Canada has no joint filing, so a jointly-owned property's gain is split
-    per owner (``owner_roles`` -- each role's fraction is its declared % of
-    the property; the fractions sum to ``couple_share``, so weighting the
-    couple-share gain by ``role_frac/couple_share`` recovers each owner's
-    share), and each share bands against THAT owner's taxable income (the
-    marginal rate the gain lands in). Reuses
-    ``estate.tax_on_capital_gain_at_death`` exactly (DP#9).
 
-    DP#25: ``countries.canada`` is imported lazily inside this helper (this
-    module keeps no jurisdiction import at top level).
-    """
-    from countries.canada.estate import tax_on_capital_gain_at_death
-    disposition_tax = 0.0
-    for role, taxable in _taxable_gain_by_owner(gain, sale, cal_year).items():
-        disposition_tax += tax_on_capital_gain_at_death(
-            fmv=taxable, acb=0.0, brackets=brackets,
-            other_income=(primary_taxable_income if role == 'primary'
-                          else spouse_taxable_income),
-            inclusion_rate=1.0)
-    return disposition_tax
+def _with_rent(ctx: RuleContext, role: str, income: 'Income', interest: float) -> 'Income':
+    """A retired owner's rent and loan interest, which their other sales leave out (#329).
+    ``interest`` is what they deduct, and their pensions may have absorbed part of it."""
+    retired, taxable = ((ctx.primary_retired, ctx.primary_taxable_income) if role == 'primary'
+                        else (ctx.spouse_retired, ctx.spouse_taxable_income))
+    if not retired:
+        return income
+    return income.plus('other', max(0.0, taxable - (interest - income.interest_paid)))
 
 
 def _cca_income_by_owner(prop: Dict[str, Any], p_gross: float,
@@ -157,85 +149,12 @@ def _cca_income_by_owner(prop: Dict[str, Any], p_gross: float,
             for role, frac in owner_roles.items() if frac > 0.0}
 
 
-def _disposition_cca_recapture_tax(
-        prop: Dict[str, Any], p_gross: float, cal_year: int, brackets: list,
-        primary_taxable_income: float, spouse_taxable_income: float,
-        opening_rental_ucc: Dict[str, float]) -> float:
-    """The CCA recapture / terminal-loss tax on a sold rental that elected
-    CCA (issue #968, ITA s.13(1) / s.20(16)) -- the disposition-side clawback
-    the estate path's ``objective._cca_recapture_for`` assumes this rule prices
-    (see issue #964: a sold rental is skipped at the deemed disposition BECAUSE
-    its recapture was realized here, at the sale).
-
-    A rental that claimed CCA depreciated a declining-balance UCC below its
-    capital cost. On sale, proceeds up to the original capital cost that EXCEED
-    the remaining UCC are RECAPTURED as ordinary income (100% inclusion -- taxed
-    WORSE than the 50%-inclusion capital gain on the same property); the
-    symmetric case -- UCC still above the (cost-capped) proceeds -- is a
-    TERMINAL LOSS deductible against ordinary income. Recapture and terminal
-    loss are mutually exclusive (at most one is non-zero).
-
-    The recapture is ORDINARY income, so -- unlike the capital gain in
-    ``_disposition_gain_tax`` (50% inclusion, banded via
-    ``tax_on_capital_gain_at_death``) -- it is taxed at each owner's marginal
-    rate stacked on top of their EXISTING taxable income (the incremental
-    ``tax_on_income(other_income + share) - tax_on_income(other_income)``, the
-    same stacking idiom the gain-band helper uses). A terminal loss is the
-    mirror: a tax SAVING at the owner's marginal rate (a negative incremental
-    tax, floored at zero overall so a loss in a no-tax year yields no refund
-    here -- the engine does not model loss carry-back/carry-forward).
-
-    DP#9: reuses ``countries.canada.cca.recapture_on_disposition`` (the SAME
-    primitive the estate path consumes) -- one spelling of the recapture math.
-    Consumes ``recapture``/``terminal_loss`` only, NEVER its ``capital_gain``:
-    the gain is taxed separately by ``_disposition_gain_tax`` on the (p_gross -
-    acb_share) base, and re-adding it here would double-tax (the primitive
-    returns ``capital_gain`` only for symmetry).
-
-    Proceeds for the recapture ceiling are ``p_gross`` (the couple's
-    appreciated gross value at the sale year -- the SAME figure the estate path
-    uses via ``cca['fmv_at_disposition']`` at death, so a mid-horizon sale and
-    a deemed disposition share one property valuation). The UCC is the couple's
-    OPENING UCC for the sale year (``opening_rental_ucc[prop_id]``, the UCC
-    immediately before the mid-year disposition -- the closing UCC of the prior
-    year, threaded through ``jurisdiction_state``); a property whose CCA ledger
-    has no carried balance falls back to its declared ``opening_ucc`` (the
-    first-year case), mirroring ``objective._cca_recapture_for``'s fallback
-    exactly (DP#9).
-
-    The couple-level recapture/terminal-loss is split per owner in the SAME
-    ``owner_roles`` proportion the gain is split (``frac/couple_share``
-    recovers each owner's share of the property), and each share bands against
-    THAT owner's taxable income. Returns 0.0 for a non-rental sale or a rental
-    without a CCA election (the absence-safe no-op, DP#32 -- a rental that
-    never elected CCA has nothing to recapture).
-    """
-    from tax_calculator import tax_on_income
-    tax = 0.0
-    for role, amount in _cca_income_by_owner(prop, p_gross, opening_rental_ucc).items():
-        other_income = (primary_taxable_income if role == 'primary'
-                        else spouse_taxable_income)
-        if amount > 0.0:
-            # 100%-inclusion ordinary income stacked on the owner's return.
-            tax += (tax_on_income(other_income + amount, brackets)
-                    - tax_on_income(other_income, brackets))
-        else:
-            # A deductible terminal loss: a marginal tax saving (a negative
-            # contribution). Floored per-owner at the tax already on the
-            # owner's return so a loss in a no-tax year yields no refund here
-            # (the engine does not model loss carry-back/carry-forward).
-            base_tax = tax_on_income(other_income, brackets)
-            saving = base_tax - tax_on_income(max(0.0, other_income + amount),
-                                               brackets)
-            tax -= min(saving, base_tax)
-    return tax
-
-
 def _property_disposition_for(
         prop: Dict[str, Any], cal_year: int, start_year: int,
-        brackets: list, primary_taxable_income: float, spouse_taxable_income: float,
+        couple_tax: 'CoupleTax', incomes: Dict[str, 'Income'],
         opening_rental_ucc: Optional[Dict[str, float]] = None,
-) -> Dict[str, float]:
+        oas_booked: Optional[Dict[str, float]] = None,
+) -> Dict[str, Any]:
     """Compute one sold property's disposition figures for ``cal_year`` (its
     sale year): ``p_gross``, ``p_net``, ``disposition_tax``, ``realized_gain``,
     and the per-owner gain shares. Returns zeros when ``cal_year`` is not this
@@ -244,7 +163,8 @@ def _property_disposition_for(
     sale = prop.get('sale')
     if sale is None or sale['year'] != cal_year:
         return {'p_gross': 0.0, 'p_net': 0.0, 'disposition_tax': 0.0,
-                'realized_gain': 0.0, 'gain_by_owner': {}, 'depreciation_by_owner': {}}
+                'realized_gain': 0.0, 'gain_by_owner': {}, 'depreciation_by_owner': {},
+                'oas_by_owner': {}}
     if opening_rental_ucc is None:
         opening_rental_ucc = {}  # a direct unit-test caller (no UCC ledger)
     # P_gross: the appreciated gross value at the sale year, the SAME value
@@ -265,30 +185,18 @@ def _property_disposition_for(
     secured_share = prop['secured_share']
     selling_costs = sale['selling_costs']
 
-    # PRE-apportioned, per-owner-banded capital-gains tax on the realized
-    # gain (shared spine, DP#9 -- one spelling of the gain-banding math).
     realized_gain = max(0.0, p_gross - acb_share)
-    disposition_tax = _disposition_gain_tax(
-        realized_gain, sale, cal_year, brackets,
-        primary_taxable_income, spouse_taxable_income)
-    # Issue #968: CCA recapture on a rental SALE. A rental that claimed CCA
-    # owes recapture (ITA s.13(1), 100%-inclusion ordinary income) -- real tax
-    # the v1 scope skipped for lack of the sale-year UCC. The opening UCC is
-    # now threaded onto YearWorkingState (the UCC immediately before the
-    # mid-year disposition), so the recapture/terminal-loss is priced here,
-    # on top of the capital-gain tax above. Consumes recapture/terminal_loss
-    # only, never the primitive's capital_gain (the gain path above already
-    # taxes it -- DP#9). 0.0 for a non-rental sale or a rental with no CCA
-    # election (absence-safe, DP#32).
-    disposition_tax += _disposition_cca_recapture_tax(
-        prop, p_gross, cal_year, brackets,
-        primary_taxable_income, spouse_taxable_income, opening_rental_ucc)
-    p_net = p_gross - secured_share - selling_costs - disposition_tax
+    gains = _taxable_gain_by_owner(realized_gain, sale, cal_year)
+    depreciation = _cca_income_by_owner(prop, p_gross, opening_rental_ucc)
+    disposition_tax, oas_by_owner = _taxes_on_a_property(
+        couple_tax, incomes, gains, depreciation, oas_booked or {})
+    p_net = (p_gross - secured_share - selling_costs - disposition_tax
+             - sum(oas_by_owner.values()))
     return {'p_gross': p_gross, 'p_net': p_net,
             'disposition_tax': disposition_tax, 'realized_gain': realized_gain,
-            # Issue #691: the income that the two taxes above were charged on.
-            'gain_by_owner': _taxable_gain_by_owner(realized_gain, sale, cal_year),
-            'depreciation_by_owner': _cca_income_by_owner(prop, p_gross, opening_rental_ucc)}
+            'gain_by_owner': gains, 'depreciation_by_owner': depreciation,
+            'oas_by_owner': oas_by_owner}
+
 
 @rule('property_disposition')
 def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
@@ -341,7 +249,8 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     saving) when the sold property is a rental that elected CCA -- 100%-
     inclusion ordinary income (ITA s.13(1)) priced on the opening UCC at the
     sale year (threaded onto ``ws.opening_rental_ucc``), split per owner and
-    banded against each owner's taxable income. The estate path skips a sold
+    taxed with the gain, on top of each owner's income so far. ``T`` includes the
+    OAS that the sale takes back (#787). The estate path skips a sold
     rental's recapture at the deemed disposition (issue #964) BECAUSE this
     rule prices it here; before #968 that skip left the recapture taxed
     nowhere. The recapture is real tax leaving the household, so it enters
@@ -370,26 +279,19 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if not props_in_sale_year:
         return False
 
-    brackets = ctx.year_brackets
-    if brackets is None:
-        # A property IS sold this year but no brackets were passed to band the
-        # gain against -- a caller error, not a silent zero (DP#32); raise
-        # rather than under-tax the gain. The prologue resolves these for the
-        # marginal rates, so the live fold always passes them.
-        raise ValueError(
-            "property_disposition rule needs ctx.year_brackets to band the "
-            "disposition gain; got None (the prologue resolves these for the "
-            "marginal rates -- a direct caller must pass them too).")
-
+    couple_tax = tax_of_the_year(ws, ctx)
     from countries.canada.withdrawal_tax import Income
+    deducted = {'primary': ws.sm_interest_deduction, 'spouse': 0.0}
     total_p_net = 0.0
     total_tax = 0.0
     total_gain = 0.0
     for prop in props_in_sale_year:
+        # A second property sold this year is taxed on top of the first one.
+        incomes = {role: _with_rent(ctx, role, income_so_far(ws, ctx, role), interest)
+                   for role, interest in deducted.items()}
         figures = _property_disposition_for(
-            prop, cal_year, config.start_year, brackets,
-            ctx.primary_taxable_income, ctx.spouse_taxable_income,
-            ws.opening_rental_ucc)
+            prop, cal_year, config.start_year, couple_tax, incomes,
+            ws.opening_rental_ucc, ws.oas_taken_back_by_owner)
         p_net = figures['p_net']
         # Inject the net proceeds into non-reg POST-GROWTH (this rule runs
         # after non_reg_growth), establishing fresh ACB. The proceeds replace
@@ -405,6 +307,7 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # Ordinary income: the whole of it counts, and it isn't a gain (#787).
         for role, amount in figures['depreciation_by_owner'].items():
             record_sale_income(ws, role, Income(other=amount))
+        record_oas_paid_by_sale(ws, figures['oas_by_owner'])
 
     ws.sale_proceeds_invested = total_p_net
     ws.sale_disposition_tax = total_tax
@@ -414,9 +317,9 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
 def _principal_disposition_for(
         sale: Dict[str, Any], cal_year: int,
         mortgage_balance: float, heloc_balance: float, sm_heloc: float,
-        brackets: list, primary_taxable_income: float,
-        spouse_taxable_income: float,
-        start_year: Optional[int] = None) -> Dict[str, float]:
+        couple_tax: Optional['CoupleTax'], incomes: Dict[str, 'Income'],
+        start_year: Optional[int] = None,
+        oas_booked: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
     """Compute the principal residence's disposition figures for ``cal_year``
     (its sale year): ``discharged_debt``, ``disposition_tax``,
     ``realized_gain``, ``p_net``. Returns all zeros when ``cal_year`` is
@@ -436,11 +339,9 @@ def _principal_disposition_for(
     AMORTIZES in the engine (unlike a non-principal property's static
     ``secured_share``), so a snapshot would under-state the retired debt and
     break the conservation identity. The gain (``value_share - acb_share``)
-    is apportioned by the PRE taxable_fraction (ITA s.40(2)(b)) and banded
-    against each owner's taxable income, reusing
-    ``estate.tax_on_capital_gain_at_death`` exactly (DP#9 -- one spelling of
-    the gain-banding math, not a second). ``P_net = value_share -
-    discharged_debt - selling_costs - T``.
+    is apportioned by the PRE taxable_fraction (ITA s.40(2)(b)) and taxed on
+    top of each owner's income so far. ``P_net = value_share -
+    discharged_debt - selling_costs - T``, where T includes the OAS taken back.
 
     Issue #963 (epic #956 bite F): when the sale carries an
     ``appreciation_rate`` (the principal declared one), the sale realizes
@@ -456,7 +357,8 @@ def _principal_disposition_for(
     if cal_year < syear:
         # Pre-sale: the home is held, nothing is discharged, no proceeds.
         return {'discharged_debt': 0.0, 'disposition_tax': 0.0,
-                'realized_gain': 0.0, 'p_net': 0.0, 'gain_by_owner': {}}
+                'realized_gain': 0.0, 'p_net': 0.0, 'gain_by_owner': {},
+                'oas_by_owner': {}}
     # The home + its mortgage + any HELOC/SM secured against it leave the
     # balance sheet from the sale year on. The discharged debt is the LIVE
     # year-N balance (the mortgage amortizes; a config snapshot would be
@@ -470,7 +372,8 @@ def _principal_disposition_for(
         # resurrect a paid-off mortgage. No proceeds/tax/gain to price (the
         # sale settled once, in its sale year).
         return {'discharged_debt': discharged_debt, 'disposition_tax': 0.0,
-                'realized_gain': 0.0, 'p_net': 0.0, 'gain_by_owner': {}}
+                'realized_gain': 0.0, 'p_net': 0.0, 'gain_by_owner': {},
+                'oas_by_owner': {}}
     # ── The sale year: price the disposition ONCE. ──
     # Issue #963 (epic #956 bite F): when the principal declares an
     # `appreciation_rate`, the sale realizes the APPRECIATED gross value at
@@ -499,20 +402,17 @@ def _principal_disposition_for(
         value_share = value_share * ((1.0 + rate) ** years)
     acb_share = sale['acb_share']
     selling_costs = sale['selling_costs']
-    # PRE-apportioned, per-owner-banded capital-gains tax on the realized gain
-    # (the SHARED spine, DP#9 -- one spelling of the gain-banding math, the
-    # same helper Bite B's _property_disposition_for composes). A principal
-    # designated for its whole ownership -> ~0 tax; a principal with no
-    # designation -> fully taxable.
     realized_gain = max(0.0, value_share - acb_share)
-    disposition_tax = _disposition_gain_tax(
-        realized_gain, sale, cal_year, brackets,
-        primary_taxable_income, spouse_taxable_income)
-    p_net = value_share - discharged_debt - selling_costs - disposition_tax
+    gains = _taxable_gain_by_owner(realized_gain, sale, cal_year)
+    disposition_tax, oas_by_owner = _taxes_on_a_property(
+        couple_tax, incomes, gains, {}, oas_booked or {})
+    p_net = (value_share - discharged_debt - selling_costs - disposition_tax
+             - sum(oas_by_owner.values()))
     return {'discharged_debt': discharged_debt,
             'disposition_tax': disposition_tax,
             'realized_gain': realized_gain, 'p_net': p_net,
-            'gain_by_owner': _taxable_gain_by_owner(realized_gain, sale, cal_year)}
+            'gain_by_owner': gains, 'oas_by_owner': oas_by_owner}
+
 
 @rule('principal_disposition')
 def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
@@ -607,23 +507,19 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # Pre-sale: the home is held, nothing is discharged, no proceeds.
         return False
 
-    brackets = ctx.year_brackets
-    if brackets is None and cal_year == sale['year']:
-        # The principal IS sold this year but no brackets were passed to band
-        # the gain -- a caller error, not a silent zero (DP#32); raise rather
-        # than under-tax the gain. The no-sale / pre-sale / post-sale paths do
-        # NOT need brackets (no gain to band) and do not raise.
-        raise ValueError(
-            "principal_disposition rule needs ctx.year_brackets to band the "
-            "disposition gain in the sale year; got None (the prologue "
-            "resolves these for the marginal rates -- a direct caller must "
-            "pass them too).")
+    # Only the year of the sale has a tax to price.
+    couple_tax, incomes = None, {}
+    if cal_year == sale['year']:
+        couple_tax = tax_of_the_year(ws, ctx)
+        deducted = {'primary': ws.sm_interest_deduction, 'spouse': 0.0}
+        incomes = {role: _with_rent(
+            ctx, role, income_before_the_withdrawal(ws, ctx, role, interest), interest)
+            for role, interest in deducted.items()}
 
     figures = _principal_disposition_for(
         sale, cal_year, ws.new_mortgage_balance, ws.new_heloc_balance,
-        ws.new_sm_heloc, brackets if brackets is not None else [],
-        ctx.primary_taxable_income, ctx.spouse_taxable_income,
-        start_year=ctx.config.start_year)
+        ws.new_sm_heloc, couple_tax, incomes,
+        start_year=ctx.config.start_year, oas_booked=ws.oas_taken_back_by_owner)
     discharged_debt = figures['discharged_debt']
     # Force-zero the discharged secured debt: the home + its mortgage + any
     # HELOC/SM secured against it leave the balance sheet from the sale year
@@ -653,6 +549,7 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ws.principal_sale_realized_gain = figures['realized_gain']
         for role, amount in figures['gain_by_owner'].items():
             record_sale_gain(ws, role, amount)
+        record_oas_paid_by_sale(ws, figures['oas_by_owner'])
     # Post-sale years: only the debt-zeroing fires (above) -- no proceeds,
     # tax, or gain to price (the sale settled once, in its sale year).
     return True

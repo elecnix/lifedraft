@@ -180,6 +180,7 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 ws.federal_non_capital_loss_nondrawdown_tax_saving = (
                     deduction_value(_prior_slice_income, _prior_remainder,
                                     federal))
+    _price_the_minimum_above_earlier_sales(ws, ctx)
     if ws.drawdown_net_target <= 0:
         return False
 
@@ -250,11 +251,14 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     else:
         retiree = 'spouse' if ctx.spouse_retired and not ctx.primary_retired else 'primary'
         fill = {retiree: (ws.drawdown_bracket_target, ws.drawdown_bracket_fill_base)}
-    # Nothing is withdrawn yet, so this is what the withdrawal is taxed on top of.
-    incomes = {role: income_before_sales(ws, role) for role in fill}
+    # Nothing is withdrawn yet. A sale earlier in the year counts (#787).
+    incomes = {role: pension_and_sales(ws, role) for role in fill}
     # No target is no limit. Without a base, the room starts from the income besides OAS.
+    sold = {role: ws.sale_income_by_owner[role].besides_oas
+            if role in ws.sale_income_by_owner else 0.0 for role in fill}
     bracket_room = {
-        role: max(0.0, target - (incomes[role].besides_oas if base is None else base))
+        role: max(0.0, target - (incomes[role].besides_oas if base is None
+                                 else base + sold[role]))
         for role, (target, base) in fill.items() if target is not None}
     # Issue #1002: the LIF statutory maximum caps the DISCRETIONARY LIF draw
     # so the forced minimum (apply_lira_lif, already taken and recorded on
@@ -286,6 +290,7 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ws.drawdown_net_target, order, draw_canada, ws.new_nonreg_bal,
         ws.new_nonreg_acb, tax_of_the_year(ws, ctx), incomes,
         bracket_room=bracket_room,
+        oas_booked=ws.oas_taken_back_by_owner,
         lif_max_withdrawal=lif_discretionary_ceiling,
         cg_loss_offset=cg_loss_offset,
         rrif_owners=rrif_owners(ws))
@@ -306,7 +311,8 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Issue #825: what the draw added to each adult's income, so that the forced RRIF
     # minimum (apply_rrif_minimum, later in the fold) is taxed on top of it.
     ws.drawdown_income_by_owner = plan.income_added
-    ws.oas_taken_back_by_owner = dict(plan.oas_clawback_by_owner)
+    for role, amount in plan.oas_clawback_by_owner.items():
+        _add(ws.oas_taken_back_by_owner, role, amount)
 
     # Issue #363 PR 2: book the OAS clawback the taxable draw triggered. The
     # draw grossed up to REPLACE the clawed OAS (plan.net_delivered already
@@ -352,13 +358,79 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     return plan.total_withdrawn > 0
 
 
-def income_before_sales(ws: YearWorkingState, role: str) -> 'Income':
-    """``role``'s income once the planned withdrawal is made: pensions, less the interest that
-    they absorbed, and that withdrawal."""
+def _price_the_minimum_above_earlier_sales(ws: YearWorkingState, ctx: RuleContext) -> None:
+    """Issue #787: the forced minimum was counted on before anything was sold. A home sold with
+    a gain, or investments sold for interest or for a loan, raise its tax, and the planned
+    withdrawal covers the difference.
+
+    It doesn't cover the OAS that the minimum takes back. No year does, with a sale or
+    without: that needs the minimum and the withdrawal priced together."""
+    if not ws.sale_income_by_owner or not ws.expected_minimum_by_owner:
+        return
+    from rules_registered_plans import lif_minimum_of
+    minimum = ws.expected_minimum_by_owner
+    from_lif = {role: lif_minimum_of(ws.forced_lif_by_owner, role) for role in minimum}
+    interest = {'primary': ws.interest_in_pension_base, 'spouse': 0.0}
+    without = forced_minimum_tax(
+        ws, ctx, {role: pension_income(ws, role, interest[role]) for role in minimum},
+        minimum, from_lif)
+    # Nothing is withdrawn yet, so this adds the earlier sales alone.
+    above = forced_minimum_tax(
+        ws, ctx, {role: pension_and_sales(ws, role) for role in minimum}, minimum, from_lif)
+    ws.forced_rrif_after_tax -= sum(
+        above[role].income_tax - without[role].income_tax for role in minimum)
+    ws.drawdown_net_target = max(
+        0.0, ws.drawdown_net_target_pre_rrif - ws.forced_rrif_after_tax)
+
+
+def income_before_the_withdrawal(ws: YearWorkingState, ctx: RuleContext, role: str,
+                                 interest: float) -> 'Income':
+    """What a sale made before the planned withdrawal is taxed on top of: ``role``'s pensions
+    or taxable pay, less ``interest`` that they deduct, and the year's earlier sales."""
+    from countries.canada.withdrawal_tax import Income
+    if ctx.primary_retired if role == 'primary' else ctx.spouse_retired:
+        income = pension_income(ws, role)
+        income = income.plus('interest_paid', min(interest, income.besides_oas))
+    else:
+        income = Income(pay=_pay_after_deductions(ws, ctx, role, interest))
+    return income + ws.sale_income_by_owner[role] if role in ws.sale_income_by_owner else income
+
+
+def _pay_after_deductions(ws: YearWorkingState, ctx: RuleContext, role: str,
+                          interest: float) -> float:
+    pay = ctx.primary_taxable_income if role == 'primary' else ctx.spouse_taxable_income
+    return max(0.0, pay - ws.rrsp_deducted_by_owner.get(role, 0.0) - interest)
+
+
+def pension_and_sales(ws: YearWorkingState, role: str) -> 'Income':
+    """``role``'s pensions, less the interest that they absorbed, the planned withdrawal once
+    it is made, and the year's other sales."""
     income = pension_income(ws, role, ws.interest_in_pension_base if role == 'primary' else 0.0)
-    if role in ws.drawdown_income_by_owner:
-        income += ws.drawdown_income_by_owner[role]
+    for taken_out in (ws.drawdown_income_by_owner, ws.sale_income_by_owner):
+        if role in taken_out:
+            income += taken_out[role]
     return income
+
+
+def income_so_far(ws: YearWorkingState, ctx: RuleContext, role: str) -> 'Income':
+    """Issue #691: the income that ``role``'s sales after the planned withdrawal are taxed on
+    top of.
+
+    A retired adult starts from QPP and pension, as the planned withdrawal does. A
+    working adult starts from this year's taxable income, less the RRSP deductions
+    claimed and the interest deducted. Both add what the year already took out or
+    sold for them.
+
+    What this leaves out, as the planned withdrawal does: a retired adult's rent, loan
+    interest received and RRSP deductions, and Quebec's limit on the interest that a
+    borrower deducts."""
+    income = pension_and_sales(ws, role)
+    if not (ctx.primary_retired if role == 'primary' else ctx.spouse_retired):
+        # The first adult is the one who deducts the interest.
+        interest = ws.sm_interest_deduction if role == 'primary' else 0.0
+        income = income._replace(qpp_cpp=0.0, employer_pension=0.0, interest_paid=0.0,
+                                 pay=_pay_after_deductions(ws, ctx, role, interest))
+    return income.plus('rrif_or_lif', ws.forced_taxable_by_owner.get(role, 0.0))
 
 
 def rrif_owners(ws: YearWorkingState) -> FrozenSet[str]:
@@ -515,7 +587,7 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     lif_s = lif_minimum_of(ws.forced_lif_by_owner, 'spouse')
     forced = {'primary': forced_primary + lif_p, 'spouse': forced_spouse + lif_s}
     taxes = forced_minimum_tax(
-        ws, ctx, {role: income_before_sales(ws, role) for role in forced}, forced,
+        ws, ctx, {role: pension_and_sales(ws, role) for role in forced}, forced,
         {'primary': lif_p, 'spouse': lif_s})
 
     # Issue #691: an emergency sale later this year starts above all this.

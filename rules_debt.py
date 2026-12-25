@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from rule_registry import RuleContext, YearWorkingState, rule
+from rules_retirement_income import record_sale_gain
 
 
 @rule('mortgage')
@@ -274,8 +275,9 @@ def _sell_non_reg_for(ws: YearWorkingState, ctx: RuleContext, pre: Dict[str, Any
     ws.loan_prepayment_realized_gain += step.realized_gain
     # The slice that is taxable income this year. A loss is not: it reaches the
     # carry-forward pool through the signed gain above.
-    ws.loan_prepayment_taxable += (max(0.0, step.realized_gain)
-                                   * ctx.config.capital_gains_inclusion)
+    taxable = max(0.0, step.realized_gain) * ctx.config.capital_gains_inclusion
+    ws.loan_prepayment_taxable += taxable
+    record_sale_gain(ws, 'primary', taxable)
 
 
 # Issue #759: the date-scheduled payment math for a fixed-term installment

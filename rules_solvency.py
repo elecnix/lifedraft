@@ -23,7 +23,7 @@ from member_config import find_member_by_role
 from owned_accounts import (
     Group, Kind, accounts_in_progress, lif_room_left, store_in_progress)
 from rule_registry import RuleContext, YearWorkingState, rule
-from rules_drawdown import income_before_sales, rrif_owners
+from rules_drawdown import income_so_far, rrif_owners
 from rules_retirement_income import record_sale_income, tax_of_the_year
 
 if TYPE_CHECKING:
@@ -66,35 +66,6 @@ def _fhsa_buyers(ctx: 'RuleContext') -> set:
     return {p['buyer'] for p in ctx.config.first_home_purchases
             if p['year'] == ctx.calendar_year}
 
-
-def income_so_far(ws: YearWorkingState, ctx: 'RuleContext', role: str) -> 'Income':
-    """Issue #691: the income that ``role``'s emergency sale is taxed on top of.
-
-    A retired adult starts from QPP and pension, as the planned withdrawal does. A
-    working adult starts from this year's taxable income, less the RRSP deductions
-    claimed and the interest deducted. Both add what the year already took out or
-    sold for them.
-
-    What this leaves out, as the planned withdrawal does: a retired adult's rent, loan
-    interest received and RRSP deductions, and Quebec's limit on the interest that a
-    borrower deducts."""
-    if role == 'primary':
-        retired, start = ctx.primary_retired, ctx.primary_taxable_income
-        # The pot that these two sold is the first adult's, as is the interest.
-        interest = ws.sm_interest_deduction
-        gains = ws.heloc_servicing_taxable + ws.loan_prepayment_taxable
-    else:
-        retired, start = ctx.spouse_retired, ctx.spouse_taxable_income
-        interest = gains = 0.0
-    income = income_before_sales(ws, role)
-    if not retired:
-        income = income._replace(qpp_cpp=0.0, employer_pension=0.0, interest_paid=0.0, pay=max(
-            0.0, start - ws.rrsp_deducted_by_owner.get(role, 0.0) - interest))
-    income = income.plus('taxable_gains', gains).plus(
-        'rrif_or_lif', ws.forced_taxable_by_owner.get(role, 0.0))
-    if role in ws.sale_income_by_owner:
-        income += ws.sale_income_by_owner[role]
-    return income
 
 
 # Issue #760: the ANNUAL amount a dated, finite-term living-cost segment
@@ -755,6 +726,9 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                             + ws.management_fee)
         available = (ctx.after_tax_income + ws.drawdown_net_delivered
                      + ws.cpp_income + ws.oas_income + ws.pension_income
+                     # Issue #787: a sale paid for the OAS it took back out of its
+                     # proceeds, so that part isn't missing from the year's cash.
+                     + ws.oas_paid_by_sales
                      + dated_cash_received  # Issue #625
                      + ctx.borrowed_investment + ctx.free_cash_invested
                      # Issue #576: the EAP/PSE proceeds of a study-year RESP

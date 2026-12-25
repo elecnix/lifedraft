@@ -56,7 +56,8 @@ import input_contract as ic
 from simulation_config import SimulationConfig
 from simulation import FamilySimulation
 from countries.canada.cca import recapture_on_disposition
-from rules_disposition import _disposition_cca_recapture_tax
+from countries.canada.withdrawal_tax import BracketTax, Income
+from rules_disposition import _cca_income_by_owner, _taxes_on_a_property
 from tax_data import default_tax_provider
 
 from test_input_contract import _load_example, _two_generation_subset
@@ -316,7 +317,7 @@ class SoldRentalRecapturedAtSaleNotAtDeath(unittest.TestCase):
 # 5. A rental SOLD BELOW its remaining UCC crystallizes a TERMINAL LOSS
 #    (ITA s.20(16)) -- a deductible ordinary-income loss that LOWERS the
 #    sale-year disposition tax (the mirror of recapture). Covers the
-#    terminal-loss branch of ``_disposition_cca_recapture_tax`` (L3559-3563).
+#    terminal-loss branch of ``_cca_income_by_owner`` (L3559-3563).
 # ──────────────────────────────────────────────────────────────────────────
 
 class TerminalLossOnRentalSoldBelowUCC(unittest.TestCase):
@@ -437,8 +438,7 @@ class CCAElectionButNotSaleYearMeansNoRecapture(unittest.TestCase):
 
 
 # ──────────────────────────────────────────────────────────────────────────
-# 7. The recapture helper's early-return / skip branches (L3531 / L3540 /
-#    L3545) -- direct unit tests of ``_disposition_cca_recapture_tax`` with
+# 7. The recapture helper's early-return / skip branches -- direct unit tests of ``_cca_income_by_owner`` with
 #    synthetic property dicts. These branches are defensive guards the
 #    engine's contract mapping keeps live (a sale with no couple-owner shares,
 #    a break-even sale, an owner role whose declared share is zero) and are
@@ -447,7 +447,7 @@ class CCAElectionButNotSaleYearMeansNoRecapture(unittest.TestCase):
 # ──────────────────────────────────────────────────────────────────────────
 
 class RecaptureHelperBranches(unittest.TestCase):
-    """The three defensive branches of ``_disposition_cca_recapture_tax`` the
+    """The three defensive branches of ``_cca_income_by_owner`` the
     engine-level sale tests do not reach: the empty-owner-roles early return
     (L3531, ``couple_share <= 0``), the break-even early return (L3540,
     recapture AND terminal_loss both 0), and the zero-fraction-owner skip
@@ -471,15 +471,20 @@ class RecaptureHelperBranches(unittest.TestCase):
             "sale": {"year": _SALE_YEAR, "owner_roles": owner_roles},
         }
 
+    def _tax(self, prop, proceeds):
+        """What the depreciation taken back costs owners paid 80,000 and 60,000."""
+        return _taxes_on_a_property(
+            BracketTax(_SALE_YEAR, self._brackets),
+            {"primary": Income(pay=80000.0), "spouse": Income(pay=60000.0)},
+            {}, _cca_income_by_owner(prop, proceeds, {}), {})[0]
+
     def test_empty_owner_roles_returns_zero(self):
         """L3531: a sale whose ``owner_roles`` sum to zero (no couple owner has
         a positive declared share -- e.g. a property owned entirely by a
         non-couple member the engine does not tax) returns 0.0 -- there is no
         taxed owner to band the recapture against."""
         prop = self._cca_prop(owner_roles={})
-        tax = _disposition_cca_recapture_tax(
-            prop, 380000.0, _SALE_YEAR, self._brackets,
-            80000.0, 60000.0, {})
+        tax = self._tax(prop, 380000.0)
         self.assertEqual(
             tax, 0.0,
             "a sale with no couple-owner shares (couple_share <= 0) returns "
@@ -493,9 +498,7 @@ class RecaptureHelperBranches(unittest.TestCase):
         prop = self._cca_prop(owner_roles={"primary": 0.5, "spouse": 0.5},
                               opening_ucc=300000.0)
         # proceeds = UCC = 300k -> cost-capped proceeds 300k = UCC -> both zero.
-        tax = _disposition_cca_recapture_tax(
-            prop, 300000.0, _SALE_YEAR, self._brackets,
-            80000.0, 60000.0, {})
+        tax = self._tax(prop, 300000.0)
         self.assertEqual(
             tax, 0.0,
             "a break-even sale (proceeds = UCC) has no recapture and no "
@@ -509,17 +512,13 @@ class RecaptureHelperBranches(unittest.TestCase):
         prop = self._cca_prop(owner_roles={"primary": 0.5, "spouse": 0.0},
                               opening_ucc=300000.0)
         # proceeds = cost = 380k -> recapture = 80k (cost - UCC), all on primary.
-        tax_with_zero_spouse = _disposition_cca_recapture_tax(
-            prop, 380000.0, _SALE_YEAR, self._brackets,
-            80000.0, 60000.0, {})
+        tax_with_zero_spouse = self._tax(prop, 380000.0)
         # The same sale with the spouse at 0.5 (a real share) splits the 80k
         # across both owners -- a DIFFERENT tax (the spouse bands against their
         # own, lower taxable income). The zero-spouse run prices ONLY primary.
         prop_full = self._cca_prop(owner_roles={"primary": 0.5, "spouse": 0.5},
                                    opening_ucc=300000.0)
-        tax_full = _disposition_cca_recapture_tax(
-            prop_full, 380000.0, _SALE_YEAR, self._brackets,
-            80000.0, 60000.0, {})
+        tax_full = self._tax(prop_full, 380000.0)
         self.assertGreater(
             tax_with_zero_spouse, 0.0,
             "the primary's share of the 80k recapture is priced (the zero-"

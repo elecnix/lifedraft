@@ -41,7 +41,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import input_contract as ic
 from simulation_config import SimulationConfig
 from simulation import FamilySimulation
-from rules_disposition import _disposition_gain_tax
+from countries.canada.withdrawal_tax import BracketTax, Income
+from rules_disposition import _taxable_gain_by_owner, _taxes_on_a_property
 from countries.canada.pre_designation import (
     designated_years, family_window_years, family_year_conflict,
     taxable_gain_fraction)
@@ -124,9 +125,15 @@ def _flat_brackets():
     ]
 
 
+def _gain_tax(gain, sale, brackets):
+    """What two owners with no other income pay on this gain in 2031."""
+    return _taxes_on_a_property(BracketTax(2031, brackets), {'primary': Income(), 'spouse': Income()},
+                                _taxable_gain_by_owner(gain, sale, 2031), {}, {})[0]
+
+
 # ── the tax law, in isolation (the family window is the denominator) ───────
 class FamilyWindowIsTheDenominator(unittest.TestCase):
-    """``_disposition_gain_tax`` prices a sold property's gain against the
+    """``_taxable_gain_by_owner`` prices a sold property's gain against the
     FAMILY window (issue #969), not the property's own span in isolation."""
 
     def test_family_window_overrides_the_property_own_span(self):
@@ -148,10 +155,8 @@ class FamilyWindowIsTheDenominator(unittest.TestCase):
         del sale_own["family_pre_window"]
         gain = 500_000.0  # the cottage's full couple-share gain
         brackets = _flat_brackets()
-        tax_family = _disposition_gain_tax(
-            gain, sale_family, 2031, brackets, 0.0, 0.0)
-        tax_own = _disposition_gain_tax(
-            gain, sale_own, 2031, brackets, 0.0, 0.0)
+        tax_family = _gain_tax(gain, sale_family, brackets)
+        tax_own = _gain_tax(gain, sale_own, brackets)
         # The family window shelters LESS (45% taxable) than the own-span
         # (0% taxable), so the tax is strictly higher -- the fix moves the
         # number in the honest direction.
@@ -171,8 +176,7 @@ class FamilyWindowIsTheDenominator(unittest.TestCase):
             "designated_principal_residence_years": _periods([(2017, 2026)]),
         }
         gain = 500_000.0
-        tax = _disposition_gain_tax(
-            gain, sale, 2031, _flat_brackets(), 0.0, 0.0)
+        tax = _gain_tax(gain, sale, _flat_brackets())
         # 10 designated years over a 10-year own span -> fully exempt.
         self.assertEqual(tax, 0.0)
 

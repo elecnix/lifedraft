@@ -224,10 +224,7 @@ class RuleContext:
     # + net rental income - deductible interest - CCA, the dollars the
     # pre-credit tax above is computed on) -- passed so the property_disposition
     # rule can band a sold property's capital gain against the owner's actual
-    # taxable income (the marginal rate the gain lands in), reusing
-    # estate.tax_on_capital_gain_at_death's ``other_income`` argument exactly
-    # as the terminal-estate path does (DP#9 -- one spelling of the gain-banding
-    # math, not a second). Canada has no joint filing, so a jointly-owned
+    # taxable income. Canada has no joint filing, so a jointly-owned
     # property's gain is split per owner and each share bands against that
     # owner's own taxable income. 0.0 for a no-income member (the golden
     # household's pre-retirement years price the gain at the lowest bracket).
@@ -681,7 +678,7 @@ class YearWorkingState:
     margin_heloc_interest_serviced: float = 0.0
     heloc_interest_unfunded: float = 0.0
     # Issue #1069: the slice of the serviced interest the pots ACTUALLY
-    # delivered (net of the gross-up tax), accumulated independently by each
+    # delivered (net of the sale's tax and of the OAS it takes back), accumulated independently by each
     # disposition leg. Together with ``heloc_interest_unfunded`` (the
     # remainder) it closes the conservation identity the trajectory invariant
     # checks every year: charged = capitalized + funded + unfunded.
@@ -793,6 +790,10 @@ class YearWorkingState:
     # off the first adult's base.
     employer_pension_by_owner: Dict[str, float] = field(default_factory=dict)
     interest_in_pension_base: float = 0.0
+    #: The RRIF and LIF minimums that retirement_income counted on to pay for spending (#787).
+    expected_minimum_by_owner: Dict[str, float] = field(default_factory=dict)
+    #: The OAS that sales took back and paid for out of their proceeds (#787).
+    oas_paid_by_sales: float = 0.0
     any_retired: bool = False
     retirement_spending_target: float = 0.0
     # Issue #1009: opt-in "die-with-(near)-zero" drawdown mode. When True the

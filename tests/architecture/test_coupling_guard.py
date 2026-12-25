@@ -43,28 +43,6 @@ guard asserts the producer precedes the consumer in ``RULE_ORDER``:
   appearing before any consumer is sufficient.  The first-writer /
   last-reader check is the strongest sound test that avoids false positives on
   legitimate multi-writer incremental feeds.
-
-### The one known read-before-write (DP#32, not a violation)
-
-``heloc_interest_servicing`` (pos 19) reads ``ws.drawdown_taxable`` before any
-writer (writers at 26/27/28).  This is a **legitimate** read of the field's
-default ``0.0``: in the accumulation phase no drawdown has fired, so the tax
-base is correctly 0.0.  The comment on the rule explicitly says "the
-accumulation phase where this rule fires."  The multi-writer check does NOT
-flag this because the first writer (26) still precedes the last pure consumer
-of the field (34) -- the seam from ``retirement_drawdown`` to ``amt`` is what
-matters, not the zero-default read that happens to fire first.
-
-If this read were genuinely broken (the consumer needed the writer's value),
-the multi-writer check would still catch it: the first writer (26) would need
-to precede the last reader (19) -- 26 > 19 -- which it doesn't, so the check
-would fire.  The fact that it doesn't fire here is the check saying "no
-pure consumer reads this field before all writers have run" -- i.e., the
-zero-default read is not the value any *consumer* depends on.
-
-This is not an allowlist entry: it is the natural consequence of checking
-first-writer / last-reader for multi-writer fields, which is the correct
-invariant for incremental feeds.  No exception list is needed.
 """
 
 from __future__ import annotations
@@ -206,8 +184,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      sale_income_by_owner, by kind of income, replace the two drawdown_taxable_*
     #      fields and sale_taxable_by_owner. employer_pension_by_owner and
     #      interest_in_pension_base replace the two retiree_marginal_rate_* fields.
-    assert total_fields == 301, (
-        f"expected 301 ws fields, got {total_fields} -- the scanner missed "
+    #  303: #787 added oas_paid_by_sales, read by solvency, and expected_minimum_by_owner,
+    #      written by retirement_income and read by retirement_drawdown.
+    assert total_fields == 303, (
+        f"expected 303 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -216,8 +196,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      knows the year's need, so it moves the LIF cash from reinvested to spent.
     #  33: #805 made `sm_unwind` lower drawdown_shortfall, which rrif_minimum wrote
     #      before that sale paid its part of the gap.
-    assert multi_module_writers == 33, (
-        f"expected 33 multi-module-writer fields, got {multi_module_writers}"
+    #  34: #787 made retirement_drawdown correct forced_rrif_after_tax, which
+    #      retirement_income worked out before the year's first sales.
+    assert multi_module_writers == 34, (
+        f"expected 34 multi-module-writer fields, got {multi_module_writers}"
     )
 
 
@@ -283,8 +265,14 @@ def test_seam_inventory(inventory: _Inventory):
     #      solvency (the interest deducted) and heloc_interest_servicing -> solvency
     #      (the gain sold to pay interest). It lowers oas_income, so solvency becomes
     #      the last writer before amt, and rrif_minimum -> amt goes away.
-    assert len(seam_pairs) == 68, (
-        f"expected 68 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  65: #787 taxes every sale on its owner's income so far, which one helper in
+    #      rules_drawdown.py adds up. This scan stays in a rule's own file, so it no longer
+    #      sees solvency read what four rules put there, and test_income_is_known_before_a_sale_is_taxed holds
+    #      their order. heloc_interest_servicing also stops reading two bases (retirement_income
+    #      -> heloc_interest_servicing goes away), and sm_interest gains two sales that
+    #      deduct the interest: principal_disposition and property_disposition.
+    assert len(seam_pairs) == 65, (
+        f"expected 65 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 
@@ -432,6 +420,41 @@ _REFUND_AFTER_CONTRIBUTIONS = (
     ("rrsp_ledger", "new_ledger", "rrsp_deduction"),
     ("rrsp_deduction", "rrsp_deduction_savings", "rrsp_refund_heloc_paydown"),
 )
+
+
+#: What each sale's tax starts from, by the rule that writes it (#691, #787). The scan can't
+#: see these reads: they are in rules_drawdown.income_so_far, outside the rules' own files.
+_INCOME_BEFORE_A_SALE = {
+    'heloc_interest_servicing': ('retirement_income', 'rrsp_deduction'),
+    'principal_disposition': ('retirement_income', 'rrsp_deduction', 'sm_interest',
+                              'heloc_interest_servicing'),
+    'loan_prepayment': ('retirement_income', 'rrsp_deduction', 'sm_interest',
+                        'heloc_interest_servicing', 'principal_disposition'),
+    'retirement_drawdown': ('retirement_income', 'heloc_interest_servicing',
+                            'principal_disposition', 'loan_prepayment'),
+    'sm_unwind': ('rrsp_deduction', 'sm_interest', 'loan_prepayment', 'retirement_drawdown',
+                  'rrif_minimum'),
+    'property_disposition': ('rrsp_deduction', 'sm_interest', 'loan_prepayment',
+                             'retirement_drawdown', 'rrif_minimum', 'sm_unwind'),
+    'solvency': ('rrsp_deduction', 'sm_interest', 'heloc_interest_servicing',
+                 'principal_disposition', 'loan_prepayment', 'retirement_drawdown',
+                 'rrif_minimum', 'sm_unwind', 'property_disposition'),
+}
+
+
+def _taxed_too_early(order):
+    """The sales that ``order`` taxes before the income under them is known."""
+    at = {name: i for i, name in enumerate(order)}
+    return [(before, sale) for sale, needed in _INCOME_BEFORE_A_SALE.items()
+            for before in needed if at[before] > at[sale]]
+
+
+def test_income_is_known_before_a_sale_is_taxed():
+    assert _taxed_too_early(sr.RULE_ORDER) == []
+    # A sale moved ahead of the interest it deducts is caught.
+    order = [name for name in sr.RULE_ORDER if name != 'loan_prepayment']
+    order.insert(order.index('sm_interest'), 'loan_prepayment')
+    assert ('sm_interest', 'loan_prepayment') in _taxed_too_early(order)
 
 
 def test_the_refund_is_chained_after_contributions(inventory: _Inventory):

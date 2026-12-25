@@ -1750,10 +1750,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # Issue #956 bite B (sale-core): each taxed member's TAXABLE INCOME base
     # (the dollars the pre-credit tax above is computed on), passed so the
     # registered property_disposition rule can band a sold property's capital
-    # gain against the owner's actual taxable income (the marginal rate the
-    # gain lands in), reusing estate.tax_on_capital_gain_at_death's
-    # ``other_income`` argument exactly as the terminal-estate path does
-    # (DP#9). 0.0 for a no-income member.
+    # gain against the owner's actual taxable income. 0.0 for a no-income member.
     primary_taxable_income = _adult_tax['primary']['taxable_income']
     spouse_taxable_income = _adult_tax['spouse']['taxable_income']
     # Issue #813: the family-loan interest is an INTRA-HOUSEHOLD transfer

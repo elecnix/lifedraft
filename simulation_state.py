@@ -2220,8 +2220,7 @@ class YearInputs:
     spouse_tax_before: float = 0.0
     # Issue #956 bite B (sale-core): each taxed member's taxable income base,
     # passed to the registered property_disposition rule so a sold property's
-    # gain bands against the owner's actual taxable income (DP#9 -- reuses
-    # estate.tax_on_capital_gain_at_death's ``other_income`` argument).
+    # gain is taxed on top of the owner's actual taxable income.
     primary_taxable_income: float = 0.0
     spouse_taxable_income: float = 0.0
 

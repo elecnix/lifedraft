@@ -232,7 +232,7 @@ class YearResult:
     heloc_servicing_realized_gain: float = 0.0
     heloc_servicing_tax: float = 0.0
     # Issue #1069: what the pots actually DELIVERED toward the serviced
-    # interest (net of the gross-up tax), accumulated leg by leg. With
+    # interest (net of the sale's tax and of the OAS it takes back), accumulated leg by leg. With
     # ``heloc_interest_unfunded`` it closes the serviced-slice identity:
     # heloc_interest_serviced == heloc_servicing_funded +
     # heloc_interest_unfunded, asserted every year by the run-path invariant.
@@ -277,8 +277,9 @@ class YearResult:
     # base sees a real realized base from the property disposition too.
     realized_capital_gains: float = 0.0
     # Issue #956 bite B (sale-core): the net proceeds (P_net) invested into
-    # non-reg this year from declared property SALES, and the capital-gains
-    # tax (T) those sales crystallized (net of the PRE apportionment). The tax
+    # non-reg this year from declared property SALES, and the income tax (T)
+    # those sales crystallized (net of the PRE apportionment). The OAS that they
+    # take back is paid from the proceeds too, and is in ``oas_clawback``. The tax
     # is already netted out of P_net (the household receives the after-tax
     # proceeds); surfaced here for transparency (DP#32), NOT added to the
     # year's ordinary income-tax base (the tax is computed once, in T). Both
@@ -293,7 +294,8 @@ class YearResult:
     # SM-HELOC -- the debt leg of the net_assets conservation identity). The
     # principal's value is NOT in total_assets (it flows via house_value /
     # charge math), so the conservation identity is on NET_ASSETS
-    # (Δnet_assets = V - selling_costs - T), not total_assets. Surfaced for
+    # (Δnet_assets = V - selling_costs - T - the OAS taken back, which is in
+    # ``oas_clawback``), not total_assets. Surfaced for
     # transparency (DP#32); NOT added to the ordinary income-tax base (the
     # tax is computed once, in T). All 0.0 in every year no principal is sold
     # (the golden household -- DP#32).

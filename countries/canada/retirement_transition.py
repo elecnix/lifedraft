@@ -41,7 +41,7 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Dict, FrozenSet, List, Optional
 
-from countries.canada.withdrawal_tax import Income, smallest_sale
+from countries.canada.withdrawal_tax import Income, added_tax, smallest_sale
 
 if TYPE_CHECKING:
     from countries.canada.withdrawal_tax import CoupleTax
@@ -570,106 +570,59 @@ class SmUnwindResult:
     capital gain (taxed), the proceeds repay the readvanceable HELOC that
     financed it, and the NET (after tax + HELOC repayment) funds the spending
     shortfall the ordinary financial drawdown could not cover. Money-conserving:
-    ``net_delivered == gross_sold - tax - heloc_repaid``.
+    ``net_delivered == gross_sold - tax - oas_given_back - heloc_repaid``.
     """
     gross_sold: float = 0.0          # SM portfolio proceeds (FMV sold)
     tax: float = 0.0                 # capital-gains income tax on the realized gain
+    oas_given_back: float = 0.0      # the OAS that the gain takes back (#787)
     heloc_repaid: float = 0.0        # SM HELOC principal repaid from the proceeds
-    net_delivered: float = 0.0       # proceeds - tax - heloc_repaid (to spending)
+    net_delivered: float = 0.0       # what is left of the proceeds (to spending)
     realized_gain: float = 0.0       # pre-inclusion realized gain (proceeds - ACB)
 
 
-def price_sm_unwind(net_need: float, sm_fmv: float, sm_acb: float,
-                     sm_heloc: float, brackets: Optional[List[Dict]],
-                     other_income: float, inclusion_rate: float = 0.5,
-                     flat_rate: float = 0.40) -> SmUnwindResult:
-    """Price selling a slice of the SM sleeve to deliver ``net_need`` after
-    capital-gains tax and a PROPORTIONAL repayment of the SM HELOC (issue #1017).
+def price_sm_unwind(net_need: float, sm_fmv: float, sm_acb: float, sm_heloc: float,
+                    couple_tax: 'CoupleTax', incomes: Dict[str, Income], *,
+                    owner: str = 'primary', inclusion_rate: float = 0.5) -> SmUnwindResult:
+    """Sell as little of one portfolio as leaves ``net_need``, once the sale has paid its
+    tax, the OAS it takes back and its share of the loan (issues #1017 and #787).
 
-    The HELOC is repaid in proportion to the fraction of the sleeve sold: sell
-    fraction ``f = gross_sold / sm_fmv`` of the portfolio, repay ``f * sm_heloc``
-    of the loan. This couples the asset and its financing so both drain to zero
-    together as the sleeve is unwound -- the leveraged position is closed out,
-    not left as $520k of debt riding to death against a sold asset (DP#18:
-    the overlay's money flow must conserve, and the HELOC principal the sale
-    retires is a real liability reduction, not a free default).
+    Selling a fraction of the portfolio repays the same fraction of ``sm_heloc``, up to what
+    the sale leaves after tax, so the investments and their loan run out together. The gain
+    is ``owner``'s, on top of ``incomes``. When the need can't be reached, everything is sold
+    and ``net_delivered`` is what remains, down to 0.
 
-    The capital gain (``gross_sold * gain_frac``, where ``gain_frac`` is the
-    sleeve's accrued-gain fraction) is included at ``inclusion_rate`` and priced
-    at its REAL marginal cost through the progressive ``brackets``, stacking on
-    ``other_income`` (the household's already-recognized taxable income this
-    year -- the discretionary drawdown + forced RRIF + CPP/pension). Solved by
-    binary search because the progressive tax makes ``net(gross)`` non-linear;
-    ``net(gross)`` is monotonic increasing so the search is well-posed.
-
-    Money conservation: ``net_delivered = gross_sold - tax - heloc_repaid``.
-    If selling the WHOLE sleeve still cannot deliver ``net_need`` (the sleeve is
-    too small, or underwater with ``sm_heloc > sm_fmv``), the whole sleeve is
-    sold and ``net_delivered`` is whatever remains (possibly 0) -- a loud,
-    honest shortfall, not a fabricated fill (DP#32).
-
-    Args:
-        net_need: the after-tax NET dollars the decumulation still needs after
-            the ordinary financial drawdown exhausted every drawable account.
-        sm_fmv: SM portfolio fair market value (the ``sm_investment_balance``
-            sleeve).
-        sm_acb: SM portfolio adjusted cost base (``sm_investment_cost_basis``).
-        sm_heloc: the SM readvance line debt financing the sleeve.
-        brackets: combined federal+provincial brackets (progressive pricing).
-        other_income: taxable income the SM gain stacks on top of.
-        inclusion_rate: capital-gains inclusion (default 0.5).
-        flat_rate: deprecated flat fallback when no brackets.
-
-    Returns:
-        SmUnwindResult. All zero when ``net_need <= 0`` or ``sm_fmv <= 0``
-        (no shortfall, or no sleeve to unwind) -- inert (DP#32).
-    """
+    ``gross_sold = tax + oas_given_back + heloc_repaid + net_delivered``."""
     if net_need <= 0.0 or sm_fmv <= 0.0:
         return SmUnwindResult()
-    gain_frac = ((sm_fmv - sm_acb) / sm_fmv) if sm_fmv > 0 else 0.0
-    gain_frac = max(0.0, gain_frac)
-    # Proportional HELOC repayment: selling fraction f of the sleeve retires
-    # f * sm_heloc of the loan. Capped at the proceeds (you cannot repay more
-    # debt than the sale raised -- the underwater case sm_heloc > sm_fmv).
-    heloc_frac = (sm_heloc / sm_fmv) if sm_fmv > 0 else 0.0
+    gain_frac = max(0.0, (sm_fmv - sm_acb) / sm_fmv)
+    loan_frac = sm_heloc / sm_fmv
 
-    def _net_of_gross(gross: float):
-        """Returns (net_delivered, tax) for selling ``gross`` of the sleeve."""
-        taxable_gain = gross * gain_frac * inclusion_rate
-        if brackets:
-            from tax_calculator import tax_on_income
-            tax = (tax_on_income(other_income + taxable_gain, brackets)
-                    - tax_on_income(other_income, brackets))
-        else:
-            tax = taxable_gain * max(0.0, min(0.95, flat_rate))
-        heloc_repaid = min(gross * heloc_frac, max(0.0, gross - tax))
-        return gross - tax - heloc_repaid, tax, heloc_repaid
+    def costs(sold):
+        """The income tax, the OAS given back and the loan repaid."""
+        after = {**incomes, owner: incomes[owner].plus(
+            'taxable_gains', sold * gain_frac * inclusion_rate)}
+        taxes = added_tax(couple_tax, incomes, after).values()
+        income_tax = sum(tax.income_tax for tax in taxes)
+        oas = sum(tax.oas_given_back for tax in taxes)
+        return income_tax, oas, min(sold * loan_frac, max(0.0, sold - income_tax - oas))
 
-    full_net, full_tax, full_heloc = _net_of_gross(sm_fmv)
-    if full_net <= net_need or full_net <= 0.0:
-        # The whole sleeve cannot deliver the need (or delivers nothing):
-        # sell it all, take the honest residual. realized_gain at full sale.
-        gross = sm_fmv
-        net, tax, heloc_repaid = full_net, full_tax, full_heloc
-    else:
-        # Binary-search the gross that delivers exactly net_need. net(gross) is
-        # monotonic increasing (each extra dollar sold adds (1 - heloc_frac)
-        # less its marginal tax, both >= 0), so the search is well-posed.
-        lo, hi = 0.0, sm_fmv
-        for _ in range(64):
-            mid = 0.5 * (lo + hi)
-            n, _, _ = _net_of_gross(mid)
-            if n < net_need:
-                lo = mid
-            else:
-                hi = mid
-        gross = 0.5 * (lo + hi)
-        net, tax, heloc_repaid = _net_of_gross(gross)
+    def cash_left(sold):
+        """What is left if the sale repaid the loan's whole share. Below 0, it says by how
+        much, so that the search takes longer steps when a sale costs more than it brings."""
+        income_tax, oas, _ = costs(sold)
+        return sold - income_tax - oas - sold * loan_frac
 
+    # Each dollar sold repays its share of the loan before it leaves any cash.
+    most_cash = couple_tax.most_cash_per_dollar - loan_frac
+    gross = sm_fmv if most_cash <= 0.0 else smallest_sale(
+        net_need, sm_fmv, cash_left, most_cash, couple_tax.year)[0]
+    tax, oas_given_back, heloc_repaid = costs(gross)
+    net = gross - tax - oas_given_back - heloc_repaid
     realized_gain = gross * gain_frac
     return SmUnwindResult(
         gross_sold=gross,
-        tax=max(0.0, tax),
+        tax=tax,
+        oas_given_back=oas_given_back,
         heloc_repaid=heloc_repaid,
         net_delivered=max(0.0, net),
         realized_gain=realized_gain,

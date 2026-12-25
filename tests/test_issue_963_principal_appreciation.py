@@ -43,6 +43,7 @@ import input_contract as ic
 from simulation_config import SimulationConfig
 from simulation import FamilySimulation
 from rules_leverage import _principal_value_for_year
+from countries.canada.withdrawal_tax import BracketTax
 from rules_disposition import _principal_disposition_for
 from charge_limits import charge_room_for_readvance
 from objective import compute_after_tax_estate
@@ -413,8 +414,7 @@ class SaleRealizesAppreciatedValue(unittest.TestCase):
                 "appreciation_rate": 0.03}
         figures = _principal_disposition_for(
             sale, 2031, mortgage_balance=300_000.0, heloc_balance=0.0,
-            sm_heloc=0.0, brackets=[], primary_taxable_income=0.0,
-            spouse_taxable_income=0.0, start_year=2026)
+            sm_heloc=0.0, couple_tax=BracketTax(2031, []), incomes={}, start_year=2026)
         expected_value = 650_000.0 * 1.03 ** (2031 - 2026)
         self.assertAlmostEqual(figures['realized_gain'],
                               expected_value - 650_000.0, places=4)
@@ -426,8 +426,7 @@ class SaleRealizesAppreciatedValue(unittest.TestCase):
                 "value_share": 650_000.0, "acb_share": 400_000.0}
         figures = _principal_disposition_for(
             sale, 2031, mortgage_balance=300_000.0, heloc_balance=0.0,
-            sm_heloc=0.0, brackets=[], primary_taxable_income=0.0,
-            spouse_taxable_income=0.0)  # no start_year
+            sm_heloc=0.0, couple_tax=BracketTax(2031, []), incomes={})  # no start_year
         self.assertAlmostEqual(figures['realized_gain'], 250_000.0, places=6)
 
     def test_helper_appreciation_without_start_year_raises(self):
@@ -441,8 +440,7 @@ class SaleRealizesAppreciatedValue(unittest.TestCase):
         with self.assertRaises(ValueError):
             _principal_disposition_for(
                 sale, 2031, mortgage_balance=300_000.0, heloc_balance=0.0,
-                sm_heloc=0.0, brackets=[], primary_taxable_income=0.0,
-                spouse_taxable_income=0.0)  # no start_year -> raises
+                sm_heloc=0.0, couple_tax=BracketTax(2031, []), incomes={})  # no start_year -> raises
 
 
 # ============================================================================

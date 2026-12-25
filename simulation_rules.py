@@ -264,9 +264,8 @@ RULE_ORDER: tuple = (
     # debt (`new_mortgage_balance`, `new_heloc_balance`, `new_sm_heloc`) so
     # the home + its mortgage + any HELOC/SM secured against it leave the
     # balance sheet; in the sale year it ALSO computes the PRE-apportioned
-    # disposition gain (reusing estate.tax_on_capital_gain_at_death +
-    # pre_designation.taxable_gain_fraction, DP#9), bands it against the
-    # owners' taxable income, and injects the net proceeds `P_net = V -
+    # disposition gain (pre_designation.taxable_gain_fraction, DP#9), taxes
+    # it on top of each owner's income so far (#787), and injects the net proceeds `P_net = V -
     # discharged_debt - selling_costs - T` into non-reg POST-GROWTH (non_reg_
     # growth already ran, so P_net does not compound in the sale year -- the
     # conservation identity on net_assets holds exactly). The SM investment
@@ -301,7 +300,8 @@ RULE_ORDER: tuple = (
     # secured mortgage, selling costs, and disposition tax) are invested into
     # non-reg POST-GROWTH (this rule runs after non_reg_growth, so P_net does
     # not compound in the sale year -- the conservation identity
-    # Δtotal_assets = -(selling_costs + T) holds exactly), the realized gain
+    # Δtotal_assets = -(selling_costs + T) holds exactly, with the OAS taken
+    # back in T), the realized gain
     # is surfaced for the year-end AMT base, and the disposition tax is
     # surfaced for transparency. Runs AFTER every account-growth / drawdown
     # rule (the gain bands against the owner's taxable income, already on the

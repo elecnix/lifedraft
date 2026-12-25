@@ -55,6 +55,16 @@ def record_sale_gain(ws: YearWorkingState, role: str, taxable: float) -> None:
     record_sale_income(ws, role, Income(taxable_gains=taxable))
 
 
+def record_oas_paid_by_sale(ws: YearWorkingState, by_owner: Dict[str, float]) -> None:
+    """Book the OAS that a sale took back, and that its own proceeds have paid (#787). The
+    household receives less OAS, and the yearly check counts the proceeds in its place."""
+    for role, amount in by_owner.items():
+        ws.oas_income -= amount
+        ws.oas_paid_by_sales += amount
+        ws.oas_taken_back_by_owner[role] = amount + (
+            ws.oas_taken_back_by_owner[role] if role in ws.oas_taken_back_by_owner else 0.0)
+
+
 def forced_minimum_tax(ws: YearWorkingState, ctx: RuleContext, income: Dict[str, 'Income'],
                        forced: Dict[str, float], from_lif: Dict[str, float]) -> Dict[str, 'Tax']:
     """What the RRIF and LIF minimums add to each adult's tax, on top of ``income``.
@@ -290,8 +300,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # (forced_minimum_tax) and the per-spouse bases built below, then netted
     # into the shortfall. See the #1001 block after the per-spouse bases.
     net_shortfall = net_shortfall_pre_rrif
-    # DEPRECATED flat-rate fallback (#579). Only the sale of the borrowed portfolio
-    # (`price_sm_unwind`) reads it, when no bracket table is available.
+    # DEPRECATED flat rate (#579). No sale is priced with it any more (#787).
     draw_rate = marginal_rate(cpp + pension + net_shortfall, year_brackets)
 
     # `other_taxable_income` is the taxable income the progressive draw stacks
@@ -448,6 +457,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
                           + ws.opening_spousal_rrsp_balance) * rrif_min_rate_spouse
                          if rrif_min_rate_spouse > 0 else 0.0) + lif_s
         if (forced_primary > 0.0 or forced_spouse > 0.0):
+            ws.expected_minimum_by_owner = {'primary': forced_primary, 'spouse': forced_spouse}
             taxes = forced_minimum_tax(
                 ws, ctx, {role: pension_income(ws, role) for role in ('primary', 'spouse')},
                 {'primary': forced_primary, 'spouse': forced_spouse},

@@ -479,7 +479,7 @@ class TestHelocInterestServicingDisposition:
         ws.new_nonreg_acb = 400_000.0
         ws.new_sm_investment = 0.0
         ws.new_sm_cost_basis = 0.0
-        with pytest.raises(ValueError, match="year_brackets"):
+        with pytest.raises(ValueError, match="no tax brackets"):
             RULES['heloc_interest_servicing'](ws, _ctx(year_brackets=None))
 
 

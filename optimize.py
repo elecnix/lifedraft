@@ -70,8 +70,7 @@ from countries.canada.cashout_optimizer import compute_min_extraction, print_cas
 #
 # The guard that ENFORCES this is not test_unreached_rule_modules.py -- that one
 # only asks that SOME public entry point of countries.canada.estate be reached,
-# which rules_disposition._disposition_gain_tax already satisfies by calling
-# tax_on_capital_gain_at_death (deleting this import alone leaves it 6/6 green).
+# which a single call to any function of that module satisfies.
 # The enforcing test is
 # tests/test_jurisdiction_agnostic.py::TestObjectiveNoCanadaImports::
 # test_estate_is_statically_reached_from_production, which pins compute_estate

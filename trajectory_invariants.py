@@ -1154,7 +1154,7 @@ def check_heloc_interest_fully_accounted(results, ctx):
     ``opening_heloc_balance * heloc_rate`` and splits it into the capitalized
     slice (what the charge had room for) and the cash-serviced remainder;
     ``apply_heloc_interest_servicing`` then splits the serviced slice into
-    what the pots actually delivered (net of the gross-up tax) and the
+    what the pots actually delivered (net of the sale's tax and of the OAS it takes back) and the
     unfunded remainder. Both splits are surfaced on ``YearResult``, so the
     two conservation identities are checkable directly, in the fold, on every
     production run (DP#18/DP#32) -- which is what makes this invariant the

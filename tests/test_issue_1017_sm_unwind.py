@@ -128,28 +128,39 @@ class TestSmUnwindDrainsTheSleeve:
             f"terminal SM HELOC {final.sm_heloc_balance:.2f} -- the loan was "
             f"not repaid as the sleeve unwound (debt riding to death)")
 
-    def test_sm_unwind_repays_the_heloc_from_sale_proceeds(self):
+    def test_sm_unwind_repays_the_heloc_from_sale_proceeds(self, monkeypatch):
+        from rule_registry import RULES
+        unwind, oas_paid = RULES['sm_unwind'], []
+
+        def watched(ws, ctx):
+            before = ws.oas_paid_by_sales
+            fired = unwind(ws, ctx)
+            oas_paid.append(ws.oas_paid_by_sales - before)
+            return fired
+        monkeypatch.setitem(RULES, 'sm_unwind', watched)
         rs = _run_with_sm_sleeve(*_sm_unwind_config(liquidate=True))
         # Across the unwind years the cumulative HELOC repayment equals the
         # opening SM HELOC (the whole loan is retired as the sleeve unwinds),
         # and every unwind year is money-conserving: net_delivered + tax +
-        # heloc_repaid == gross_sold (within float).
+        # the OAS that the sale takes back (#787) + heloc_repaid == gross_sold.
         total_heloc_repaid = sum(r.sm_unwind_heloc_repaid for r in rs)
         opening_heloc = 200_000.0
         assert abs(total_heloc_repaid - opening_heloc) < 1.0, (
             f"cumulative HELOC repayment {total_heloc_repaid:.2f} != opening "
             f"HELOC {opening_heloc:.2f} -- the loan was not fully retired as "
             f"the sleeve unwound")
-        for r in rs:
+        assert len(oas_paid) == len(rs)
+        for r, oas in zip(rs, oas_paid):
             if r.sm_unwind_proceeds > 0:
-                # money conservation: proceeds = tax + heloc_repaid + net
+                # money conservation: proceeds = tax + OAS + heloc_repaid + net
                 assert abs(r.sm_unwind_proceeds
                            - r.sm_unwind_tax
+                           - oas
                            - r.sm_unwind_heloc_repaid
                            - r.sm_unwind_net_delivered) < 0.5, (
                     f"year {r.year}: SM unwind not money-conserving "
                     f"(proceeds {r.sm_unwind_proceeds:.2f} != tax "
-                    f"{r.sm_unwind_tax:.2f} + heloc "
+                    f"{r.sm_unwind_tax:.2f} + OAS {oas:.2f} + heloc "
                     f"{r.sm_unwind_heloc_repaid:.2f} + net "
                     f"{r.sm_unwind_net_delivered:.2f})")
 
@@ -217,42 +228,35 @@ class TestSmUnwindIsInertWithoutLiquidateOrSleeve:
 class TestPriceSmUnwindHelper:
     """The pure pricing helper: money conservation, progressive tax, the
     proportional HELOC repayment, and the edge cases the integration path
-    never reaches (no shortfall, no brackets, an underwater sleeve)."""
+    never reaches (no shortfall, an underwater sleeve)."""
 
-    def _brackets(self):
+    def _couple(self, income):
+        """The couple's tax, and the first adult with this much other income."""
+        from countries.canada.withdrawal_tax import BracketTax, Income
         from tax_data import default_tax_provider
-        return default_tax_provider().get_combined_brackets()
+        return (BracketTax(2026, default_tax_provider().get_combined_brackets()),
+                {'primary': Income(other=income)})
 
     def test_no_shortfall_or_no_sleeve_is_inert(self):
         from countries.canada.retirement_transition import price_sm_unwind
         # No shortfall -> nothing to sell.
         r = price_sm_unwind(0.0, 5_000_000, 500_000, 520_000,
-                            self._brackets(), other_income=0.0)
+                            *self._couple(0.0))
         assert r.gross_sold == 0.0 and r.net_delivered == 0.0
         # No sleeve -> nothing to sell.
         r = price_sm_unwind(400_000, 0.0, 0.0, 0.0,
-                            self._brackets(), other_income=0.0)
+                            *self._couple(0.0))
         assert r.gross_sold == 0.0 and r.net_delivered == 0.0
 
     def test_money_conservation_proceeds_equal_tax_plus_heloc_plus_net(self):
         from countries.canada.retirement_transition import price_sm_unwind
         r = price_sm_unwind(300_000, 2_000_000, 1_000_000, 200_000,
-                            self._brackets(), other_income=50_000)
+                            *self._couple(50_000))
         assert r.gross_sold > 0.0
         assert abs(r.gross_sold - r.tax - r.heloc_repaid - r.net_delivered) < 0.5
         # The net delivers the need (the sleeve can cover it) up to the need.
         assert r.net_delivered <= 300_000 + 0.5
         assert r.net_delivered > 1.0
-
-    def test_flat_rate_fallback_when_no_brackets(self):
-        """The no-brackets branch (deprecated flat fallback) still prices a
-        sensible tax and conserves money."""
-        from countries.canada.retirement_transition import price_sm_unwind
-        r = price_sm_unwind(200_000, 2_000_000, 1_000_000, 200_000,
-                            None, other_income=50_000, flat_rate=0.40)
-        assert r.gross_sold > 0.0
-        assert r.tax > 0.0
-        assert abs(r.gross_sold - r.tax - r.heloc_repaid - r.net_delivered) < 0.5
 
     def test_underwater_sleeve_repays_heloc_and_delivers_zero_net(self):
         """When the HELOC exceeds the FMV (sm_heloc > sm_fmv), selling the
@@ -263,7 +267,7 @@ class TestPriceSmUnwindHelper:
         # $1M sleeve financed by $1.2M HELOC (underwater), no gain (ACB==FMV)
         # so tax is zero and the cap binds at the proceeds.
         r = price_sm_unwind(500_000, 1_000_000, 1_000_000, 1_200_000,
-                            self._brackets(), other_income=0.0)
+                            *self._couple(0.0))
         # The whole sleeve is sold (it cannot deliver the need).
         assert abs(r.gross_sold - 1_000_000) < 1.0
         # HELOC repaid is capped at the proceeds (tax is 0, no gain).
@@ -274,7 +278,7 @@ class TestPriceSmUnwindHelper:
     def test_realized_gain_tracks_the_accrued_gain_fraction(self):
         from countries.canada.retirement_transition import price_sm_unwind
         r = price_sm_unwind(100_000, 2_000_000, 1_000_000, 200_000,
-                            self._brackets(), other_income=50_000)
+                            *self._couple(50_000))
         # realized_gain = gross_sold * (fmv - acb) / fmv (the gain fraction).
         expected = r.gross_sold * (2_000_000 - 1_000_000) / 2_000_000
         assert abs(r.realized_gain - expected) < 0.5

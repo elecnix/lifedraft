@@ -83,7 +83,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import input_contract as ic
 from simulation_config import SimulationConfig
 from simulation import FamilySimulation
+from countries.canada.withdrawal_tax import BracketTax, Income
 from rules_disposition import _principal_disposition_for
+
+
+def _incomes(first, second):
+    return {'primary': Income(pay=first), 'spouse': Income(pay=second)}
+
 
 from test_input_contract import _load_example, _two_generation_subset
 import contract_errors
@@ -513,8 +519,7 @@ class ConservationHoldsAcrossBothLegs(unittest.TestCase):
         # discharged, no proceeds).
         figures = _principal_disposition_for(
             sale, 2030, mortgage_balance=300_000.0, heloc_balance=50_000.0,
-            sm_heloc=0.0, brackets=[], primary_taxable_income=0.0,
-            spouse_taxable_income=0.0)
+            sm_heloc=0.0, couple_tax=BracketTax(2026, []), incomes=_incomes(0.0, 0.0))
         self.assertEqual(figures['discharged_debt'], 0.0)
         self.assertEqual(figures['disposition_tax'], 0.0)
         self.assertEqual(figures['realized_gain'], 0.0)
@@ -537,8 +542,8 @@ class ConservationHoldsAcrossBothLegs(unittest.TestCase):
         }
         figures = _principal_disposition_for(
             sale, 2026, mortgage_balance=300_000.0, heloc_balance=50_000.0,
-            sm_heloc=0.0, brackets=brackets,
-            primary_taxable_income=130_000.0, spouse_taxable_income=50_000.0)
+            sm_heloc=0.0, couple_tax=BracketTax(2026, brackets),
+            incomes=_incomes(130_000.0, 50_000.0))
         # No designation -> fully taxable -> non-zero tax on the 250k gain.
         self.assertGreater(
             figures['disposition_tax'], 0.0,
@@ -571,32 +576,32 @@ class ConservationHoldsAcrossBothLegs(unittest.TestCase):
             'primary': 0.5, 'spouse': 0.5, 'extra': 0.0}
         f1 = _principal_disposition_for(
             base_sale, 2026, mortgage_balance=300_000.0, heloc_balance=0.0,
-            sm_heloc=0.0, brackets=brackets,
-            primary_taxable_income=130_000.0, spouse_taxable_income=50_000.0)
+            sm_heloc=0.0, couple_tax=BracketTax(2026, brackets),
+            incomes=_incomes(130_000.0, 50_000.0))
         f2 = _principal_disposition_for(
             sale_with_zero, 2026, mortgage_balance=300_000.0, heloc_balance=0.0,
-            sm_heloc=0.0, brackets=brackets,
-            primary_taxable_income=130_000.0, spouse_taxable_income=50_000.0)
+            sm_heloc=0.0, couple_tax=BracketTax(2026, brackets),
+            incomes=_incomes(130_000.0, 50_000.0))
         self.assertAlmostEqual(
             f1['disposition_tax'], f2['disposition_tax'], places=6,
             msg="a 0-share owner role should be skipped (no phantom tax, no "
                 "division by zero)")
 
     def test_disposition_gain_tax_zero_couple_share_is_zero_tax(self):
-        """The shared gain-banding spine ``_disposition_gain_tax`` returns 0
+        """The shared pricing ``_taxes_on_a_property`` returns 0
         when the owner_roles sum to 0 (no taxable owner -- a defensive guard
         the mapper never produces, but the helper must handle without dividing
         by zero). A sale with empty owner_roles -> couple_share = 0 -> 0 tax,
         regardless of the gain."""
-        from rules_disposition import _disposition_gain_tax
+        from rules_disposition import _taxable_gain_by_owner, _taxes_on_a_property
         sale = {
             'year': 2026, 'selling_costs': 30_000.0,
             'owner_roles': {},   # no owners -> couple_share = 0
             'designated_principal_residence_years': [],
         }
-        tax = _disposition_gain_tax(
-            250_000.0, sale, 2026, brackets=[],
-            primary_taxable_income=130_000.0, spouse_taxable_income=50_000.0)
+        tax, _ = _taxes_on_a_property(
+            BracketTax(2026, []), _incomes(130_000.0, 50_000.0),
+            _taxable_gain_by_owner(250_000.0, sale, 2026), {}, {})
         self.assertEqual(
             tax, 0.0,
             "a sale with no taxable owners (couple_share = 0) must return 0 "
@@ -620,8 +625,7 @@ class ConservationHoldsAcrossBothLegs(unittest.TestCase):
         # sale settled once, in its sale year).
         figures = _principal_disposition_for(
             sale, 2032, mortgage_balance=0.0, heloc_balance=0.0, sm_heloc=0.0,
-            brackets=[], primary_taxable_income=0.0,
-            spouse_taxable_income=0.0)
+            couple_tax=BracketTax(2026, []), incomes=_incomes(0.0, 0.0))
         self.assertEqual(figures['discharged_debt'], 0.0)
         self.assertEqual(figures['p_net'], 0.0)
         self.assertEqual(figures['disposition_tax'], 0.0)
@@ -667,7 +671,7 @@ class ConservationHoldsAcrossBothLegs(unittest.TestCase):
                           year_brackets=None)   # the missing-brackets case
         with self.assertRaises(ValueError) as cm:
             RULES['principal_disposition'](ws, ctx)
-        self.assertIn('year_brackets', str(cm.exception))
+        self.assertIn('no tax brackets', str(cm.exception))
 
 
 # ──────────────────────────────────────────────────────────────────────────

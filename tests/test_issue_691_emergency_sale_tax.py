@@ -13,7 +13,8 @@ import pytest
 
 from rule_registry import RULES, YearWorkingState
 from countries.canada.withdrawal_tax import Income
-from rules_solvency import income_so_far as income_before_a_sale, sell_for_cash
+from rules_drawdown import income_so_far as income_before_a_sale
+from rules_solvency import sell_for_cash
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from tax_calculator import tax_on_income
@@ -46,10 +47,10 @@ def first_year(mode, members, *, spending=0, expense=0, pot=(0, 0), order=('tfsa
                **config):
     balance, cost = pot
     portfolio = {'accounts': {'non_reg': {'balance': balance, 'cost_basis': cost}}}
-    config = {'savings_rate': 0.0, **config}
+    config = {'savings_rate': 0.0, 'house_value': 0, 'non_reg_yield_rate': 0.0, **config}
     return FamilySimulation(SimulationConfig(
-        projection_years=1, start_year=2026, investment_return=0.0, non_reg_yield_rate=0.0, inflation=0.0,
-        salary_growth=0.0, house_value=0, mortgage_balance=0, mortgage_rate=0.05, amortization_years=25,
+        projection_years=1, start_year=2026, investment_return=0.0, inflation=0.0,
+        salary_growth=0.0, mortgage_balance=0, mortgage_rate=0.05, amortization_years=25,
         margin_available=0, children=[], time_step=mode, living_costs=living_costs, family_members=members,
         portfolio_data=portfolio, cash_flows=[{'year': 2026, 'amount': -expense}] if expense else [],
         retirement_data={'spending_target': spending, 'oas_annual_max': OAS, 'oas_clawback_threshold': OAS_THRESHOLD,
@@ -157,13 +158,12 @@ def test_a_forced_minimum_counts_in_the_income(mode):
 
 @MODES
 def test_a_sold_cottages_gain_counts_in_the_income(mode):
-    """Its taxable half is income of its owner before the emergency sale. The cottage's own tax starts at 0, not
-    above the pension: that is how property sales work today, and this test doesn't say that it's right."""
+    """Its taxable half is income of its owner, above their pension and before the emergency sale."""
     cottage = {'id': 'cottage', 'value_share': 200_000, 'acb_share': 100_000, 'secured_share': 0.0, 'net_equity': 200_000,
                'sale': {'year': 2026, 'selling_costs': 0.0, 'owner_roles': {'primary': 1.0},
                         'designated_principal_residence_years': []}}
     year = first_year(mode, couple(first={'rrsp_balance': 500_000}), spending=INCOME, expense=300_000, properties=[cottage])
-    assert year.sale_disposition_tax == pytest.approx(tax(0, 50_000), abs=0.02)
+    assert year.sale_disposition_tax == pytest.approx(tax(16_000, 50_000), abs=0.02)
     assert year.forced_liquidation_tax == pytest.approx(tax(16_000 + 50_000, sale(year)['gross_drawn']), abs=0.02)
 
 
@@ -246,15 +246,13 @@ def test_one_persons_locked_rrsp_does_not_hold_back_the_others(mode):
 @pytest.mark.parametrize('retired, base', [(False, 100_000), (True, 16_000)])
 @pytest.mark.parametrize('role, already, change', [
     ('primary', {'drawdown_income_by_owner': {'primary': Income(rrsp=7_000)}}, 7_000),
-    ('primary', {'heloc_servicing_taxable': 7_000}, 7_000),
-    ('primary', {'loan_prepayment_taxable': 7_000}, 7_000),
     ('primary', {'forced_taxable_by_owner': {'primary': 7_000, 'spouse': 900}}, 7_000),
     ('primary', {'sale_income_by_owner': {'primary': Income(taxable_gains=7_000), 'spouse': Income(other=900)}}, 7_000),
     ('primary', {'drawdown_income_by_owner': {'spouse': Income(rrsp=7_000)}}, 0),
     ('spouse', {'drawdown_income_by_owner': {'spouse': Income(rrsp=7_000)}}, 7_000),
     ('spouse', {'forced_taxable_by_owner': {'primary': 900, 'spouse': 7_000}}, 7_000),
     ('spouse', {'sale_income_by_owner': {'primary': Income(taxable_gains=900), 'spouse': Income(other=7_000)}}, 7_000),
-    ('spouse', {'heloc_servicing_taxable': 7_000, 'loan_prepayment_taxable': 7_000}, 0)])
+    ('spouse', {'sale_income_by_owner': {'primary': Income(taxable_gains=7_000)}}, 0)])
 def test_what_the_year_already_took_out_comes_first(retired, base, role, already, change):
     assert income_so_far(retired, role, **already) == base + change
 

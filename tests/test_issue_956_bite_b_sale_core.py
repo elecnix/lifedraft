@@ -48,8 +48,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import input_contract as ic
 from simulation_config import SimulationConfig
 from simulation import FamilySimulation
+from countries.canada.withdrawal_tax import BracketTax, Income
 from rules_disposition import _property_disposition_for
 from simulation_state import _property_equity_for_year
+
+
+def _incomes(first, second):
+    return {'primary': Income(pay=first), 'spouse': Income(pay=second)}
+
 
 from test_input_contract import _load_example, _two_generation_subset
 import contract_schema
@@ -448,8 +454,7 @@ class ConservationHoldsAcrossBothLegs(unittest.TestCase):
         # depend on brackets or taxable income -- only on value_share, rate,
         # and the sale year vs owned_from.)
         figures = _property_disposition_for(
-            prop, 2031, 2026, brackets=[], primary_taxable_income=0.0,
-            spouse_taxable_income=0.0)
+            prop, 2031, 2026, BracketTax(2026, []), _incomes(0.0, 0.0))
         self.assertAlmostEqual(
             figures['p_gross'], 500000.0 * 1.03 ** 5, places=4,
             msg="P_gross should equal the appreciated value at the sale year "
@@ -543,8 +548,7 @@ class PreDesignationAndEdgeCases(unittest.TestCase):
         }
         # Year before the sale -> all zeros.
         figures = _property_disposition_for(
-            prop, 2030, 2026, brackets=[], primary_taxable_income=0.0,
-            spouse_taxable_income=0.0)
+            prop, 2030, 2026, BracketTax(2026, []), _incomes(0.0, 0.0))
         self.assertEqual(figures['p_gross'], 0.0)
         self.assertEqual(figures['p_net'], 0.0)
         self.assertEqual(figures['disposition_tax'], 0.0)
@@ -593,7 +597,7 @@ class PreDesignationAndEdgeCases(unittest.TestCase):
                           year_brackets=None)   # the missing-brackets case
         with self.assertRaises(ValueError) as cm:
             RULES['property_disposition'](ws, ctx)
-        self.assertIn('year_brackets', str(cm.exception))
+        self.assertIn('no tax brackets', str(cm.exception))
 
     def test_zero_share_owner_is_skipped(self):
         """An owner role with a 0 share (defensive: the mapper filters 0-share
@@ -615,11 +619,9 @@ class PreDesignationAndEdgeCases(unittest.TestCase):
         prop_with_zero['sale']['owner_roles'] = {
             'primary': 0.5, 'spouse': 0.5, 'extra': 0.0}
         f1 = _property_disposition_for(
-            base_prop, 2026, 2026, brackets,
-            primary_taxable_income=100000.0, spouse_taxable_income=50000.0)
+            base_prop, 2026, 2026, BracketTax(2026, brackets), _incomes(100000.0, 50000.0))
         f2 = _property_disposition_for(
-            prop_with_zero, 2026, 2026, brackets,
-            primary_taxable_income=100000.0, spouse_taxable_income=50000.0)
+            prop_with_zero, 2026, 2026, BracketTax(2026, brackets), _incomes(100000.0, 50000.0))
         self.assertAlmostEqual(
             f1['disposition_tax'], f2['disposition_tax'], places=6,
             msg="a 0-share owner role should be skipped (no phantom tax, no "

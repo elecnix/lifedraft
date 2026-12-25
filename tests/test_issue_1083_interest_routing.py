@@ -414,6 +414,6 @@ class TestNoDoubleCount:
             "the no-brackets caller must get the flat-rate fallback "
             "(remainder x primary_marginal_rate)")
         # The part that the pension absorbed stays visible, by kind.
-        from rules_drawdown import income_before_sales
-        income = income_before_sales(ws, 'primary')
+        from rules_drawdown import pension_and_sales
+        income = pension_and_sales(ws, 'primary')
         assert (income.qpp_cpp, income.interest_paid, income.besides_oas) == (2_400.0, 2_400.0, 0.0)
