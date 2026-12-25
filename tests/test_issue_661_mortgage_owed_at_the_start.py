@@ -177,3 +177,11 @@ def test_the_couples_loan_on_someone_elses_property_loads_once_corrected():
         12_000, abs=0.01)
     assert owing[START].total_debt - clear[START].total_debt == pytest.approx(
         288_000, abs=0.01)
+
+
+def test_a_personal_loan_secured_by_the_cottage_is_refused():
+    """Only a mortgage is repaid as the cottage's own loan. The message names this one."""
+    loan = {name: value for name, value in owed_at_the_start().items()
+            if name not in ('renewal_date', 'term_start_date')}
+    with pytest.raises(ContractAdaptationError, match="second_loan.*collateral='second'"):
+        config(_owned(loan={**loan, 'kind': 'personal_loan'}))

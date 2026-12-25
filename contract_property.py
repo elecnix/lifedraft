@@ -139,7 +139,8 @@ def _opening_loan(doc: Dict, prop: Dict, couple: List[str], start_year: int,
     """
     amount, by_year = 0.0, {}
     for debt in doc.get("liabilities", []):
-        if debt.get("collateral") != prop["id"] or debt["balance"]["amount"] <= 0:
+        if (debt["kind"] not in ("mortgage", "heloc") or debt["balance"]["amount"] <= 0
+                or debt.get("collateral") != prop["id"]):
             continue
         if debt["kind"] == "heloc":
             raise ContractAdaptationError(
@@ -148,8 +149,6 @@ def _opening_loan(doc: Dict, prop: Dict, couple: List[str], start_year: int,
                 f"The document doesn't say how it is repaid. Declare it as a mortgage "
                 f"on {prop['id']!r} instead (kind `mortgage`), with its rate and its "
                 f"`amortization`: the years of repayment and the monthly payment.")
-        if debt["kind"] != "mortgage":
-            continue
         if prop.get("purchase") is not None:
             raise ContractAdaptationError(
                 f"The mortgage {debt['id']!r} is already owed on {prop['id']!r}, which is "
