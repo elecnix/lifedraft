@@ -17,6 +17,7 @@ import input_contract
 import model_fidelity
 import optimize
 import output_paths
+import output_plugins
 import simulate
 from contract_errors import ContractAdaptationError
 from objective import MAX_NET_BENEFIT
@@ -86,8 +87,8 @@ def optimized(tmp_path, monkeypatch, capsys):
         source, report = tmp_path / "input.json", tmp_path / "report.json"
         source.write_text(json.dumps(_document(*options)))
         loans = []
-        show = optimize._print_ltv_exploration
-        monkeypatch.setattr(optimize, "_print_ltv_exploration",
+        show = output_plugins._print_ltv_exploration
+        monkeypatch.setattr(output_plugins, "_print_ltv_exploration",
                             lambda rows: (loans.extend(rows), show(rows)))
         monkeypatch.setattr(sys, "argv", ["optimize.py", "--input", str(source),
                                           "--json", str(report)])
