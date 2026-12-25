@@ -201,6 +201,7 @@ class ContradictionIsNeverSilentTest(unittest.TestCase):
         # Issue #483: a report renders rows the engine produced; this fixture
         # carries the keys every result row has.
         results = [{"label": "base", "strategy": "base", "net_benefit": 0.0,
+                    "objective_score": 0.0,
                     "cash_out": 0.0, "ltv": 0.0, "future_value": 0.0,
                     "total_debt": 0.0, "readvanceable_mortgage": False,
                     "deduct_later": False}]

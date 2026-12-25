@@ -25,7 +25,8 @@ CFG = {
 
 def _plan(name, net_benefit, job=None):
     row = {
-        'strategy': name, 'net_benefit': net_benefit, 'future_value': net_benefit + 500_000,
+        'strategy': name, 'net_benefit': net_benefit, 'objective_score': net_benefit,
+        'future_value': net_benefit + 500_000,
         'total_debt': 500_000, 'cash_out': 0, 'ltv': 0.40,
         'readvanceable_mortgage': False, 'deduct_later': False, 'resp_cash_out': 0,
     }

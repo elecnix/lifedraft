@@ -85,10 +85,10 @@ class TestOutputPlugins(unittest.TestCase):
         self.results = [
             {'label': 'No Refinance | Yes (Readvanceable) | No', 'cash_out': 0, 'resp_cash_out': 0,
              'readvanceable_mortgage': True, 'deduct_later': False, 'ltv': 0.13,
-             'net_benefit': 1500000, 'future_value': 1600000, 'total_debt': 300000},
+             'net_benefit': 1500000, 'objective_score': 1500000, 'future_value': 1600000, 'total_debt': 300000},
             {'label': 'Maximum Refinance (80%) | Yes (Readvanceable) | No', 'cash_out': 500000, 'resp_cash_out': 0,
              'readvanceable_mortgage': True, 'deduct_later': False, 'ltv': 0.80,
-             'net_benefit': 1400000, 'future_value': 3000000, 'total_debt': 1600000},
+             'net_benefit': 1400000, 'objective_score': 1400000, 'future_value': 3000000, 'total_debt': 1600000},
         ]
         self.cfg = {
             'family': {'members': [
@@ -412,7 +412,7 @@ class TestMarkdownReportSections(unittest.TestCase):
         """Issue #707: a bankrupt scenario is marked inline so the bare net
         benefit cannot be read as an achievable retirement."""
         results = [_engine_row(
-            label='bust', net_benefit=500000,
+            label='bust', net_benefit=500000, objective_score=500000,
             drawdown_shortfall={'exhausted': True,
                                 'first_shortfall_year': 2041})]
         output = MarkdownReport(results, self._cfg()).render()
@@ -438,11 +438,11 @@ class TestMarkdownReportSections(unittest.TestCase):
         """The RESP table renders EAP and Collapse rows (with their Δ-vs-keep
         verdicts) when those variants are present alongside a keep row."""
         results = [
-            _engine_row(label='Keep', net_benefit=1000000),
+            _engine_row(label='Keep', net_benefit=1000000, objective_score=1000000),
             _engine_row(label='RESP EAP', resp_cash_out=50000,
-                        net_benefit=1010000),
+                        net_benefit=1010000, objective_score=1010000),
             _engine_row(label='RESP Collapse', resp_cash_out=50000,
-                        net_benefit=990000),
+                        net_benefit=990000, objective_score=990000),
         ]
         output = MarkdownReport(results, self._cfg()).render()
         self.assertIn("## RESP Cash-Out Analysis", output)
@@ -496,12 +496,14 @@ class TestRunwaySection(unittest.TestCase):
             _engine_row(label='Base income', strategy='Base',
                         income_scenario_id='base',
                         income_scenario_label='Base income',
-                        net_benefit=1_000_000, total_debt=200_000,
+                        net_benefit=1_000_000, objective_score=1_000_000,
+                        total_debt=200_000,
                         runway=ruined),
             _engine_row(label='Optimistic income', strategy='Optimistic',
                         income_scenario_id='opt',
                         income_scenario_label='Optimistic income',
-                        net_benefit=1_100_000, total_debt=200_000,
+                        net_benefit=1_100_000, objective_score=1_100_000,
+                        total_debt=200_000,
                         runway=survives),
         ]
 
@@ -689,7 +691,7 @@ class TestPerMemberSavingsPlan(unittest.TestCase):
     def _results(self):
         return [{'label': 'Scenario A', 'cash_out': 0,
                  'readvanceable_mortgage': False, 'deduct_later': False,
-                 'ltv': 0.60, 'net_benefit': 500000,
+                 'ltv': 0.60, 'net_benefit': 500000, 'objective_score': 500000,
                  'future_value': 1000000, 'total_debt': 300000}]
 
     def _cfg_with_child_saver(self):

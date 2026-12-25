@@ -58,6 +58,7 @@ def test_named_stale_room_is_accepted_and_disclosed_on_every_report_surface():
     cfg = input_contract.to_internal_config(doc)
     results = [{
         "label": "base", "strategy": "base", "net_benefit": 0.0,
+        "objective_score": 0.0,
         "cash_out": 0.0, "ltv": 0.0, "future_value": 0.0,
         "total_debt": 0.0, "readvanceable_mortgage": False,
         "deduct_later": False,

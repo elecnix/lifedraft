@@ -106,7 +106,7 @@ _RESULTS = [
     # result row; the reports read them loudly, so a fixture missing them models
     # a row no caller could hand the report.
     {'label': 'A', 'net_benefit': 100000, 'future_value': 200000, 'total_debt': 0,
-     'ltv': 0.0, 'objective_name': 'max_net_benefit',
+     'ltv': 0.0, 'objective_name': 'max_net_benefit', 'objective_score': 100000,
      'cash_out': 0.0, 'readvanceable_mortgage': False, 'deduct_later': False},
 ]
 

@@ -689,7 +689,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
     # ── output_plugins: TXT/JSON/HTML runway rendering ─────────────────
     def _runway_results(self):
         return [
-            {'label': 'Stay', 'net_benefit': 1_000_000, 'ltv': 0.0,
+            {'label': 'Stay', 'net_benefit': 1_000_000, 'objective_score': 1_000_000, 'ltv': 0.0,
              'future_value': 2_000_000, 'total_debt': 500_000,
              'cash_out': 0.0, 'readvanceable_mortgage': False,
              'deduct_later': False,
@@ -703,7 +703,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
                         'first_shortfall_year': None,
                         'relies_on_credit_facility': False,
                         'drew_registered': False, 'unengaged_reason': None}},
-            {'label': 'Job loss', 'net_benefit': 800_000, 'ltv': 0.0,
+            {'label': 'Job loss', 'net_benefit': 800_000, 'objective_score': 800_000, 'ltv': 0.0,
              'future_value': 1_800_000, 'total_debt': 500_000,
              'cash_out': 0.0, 'readvanceable_mortgage': False,
              'deduct_later': False,
@@ -761,7 +761,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
         cfg = {'assumptions': {},
                'family': {'members': [{'role': 'primary', 'gross_income': 1}]},
                'property': {'house_value': 1, 'mortgage_balance': 0}}
-        results = [{'label': 'x', 'net_benefit': 1, 'ltv': 0.0,
+        results = [{'label': 'x', 'net_benefit': 1, 'objective_score': 1, 'ltv': 0.0,
                     'future_value': 1, 'total_debt': 0, 'runway': None,
                     'cash_out': 0.0, 'readvanceable_mortgage': False,
                     'deduct_later': False}]
@@ -774,7 +774,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
         cfg = {'assumptions': {},
                'family': {'members': [{'role': 'primary', 'gross_income': 1}]},
                'property': {'house_value': 1, 'mortgage_balance': 0}}
-        results = [{'label': 'x', 'net_benefit': 1, 'ltv': 0.0,
+        results = [{'label': 'x', 'net_benefit': 1, 'objective_score': 1, 'ltv': 0.0,
                     'future_value': 1, 'total_debt': 0,
                     'cash_out': 0.0, 'readvanceable_mortgage': False,
                     'deduct_later': False}]
@@ -788,7 +788,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
         cfg = {'assumptions': {},
                'family': {'members': [{'role': 'primary', 'gross_income': 1}]},
                'property': {'house_value': 1, 'mortgage_balance': 0}}
-        results = [{'label': 'shock', 'net_benefit': 1, 'ltv': 0.0,
+        results = [{'label': 'shock', 'net_benefit': 1, 'objective_score': 1, 'ltv': 0.0,
                     'future_value': 1, 'total_debt': 0,
                     'cash_out': 0.0, 'readvanceable_mortgage': False,
                     'deduct_later': False,
@@ -810,7 +810,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
         # Results carry the `runway` key but with a None value (an
         # older/synthetic row) -> _runway_by_scenario returns [] and the
         # NOT-CHECKED notice fires (the defensive branch).
-        results = [{'label': 'x', 'net_benefit': 1, 'ltv': 0.0,
+        results = [{'label': 'x', 'net_benefit': 1, 'objective_score': 1, 'ltv': 0.0,
                     'future_value': 1, 'total_debt': 0, 'runway': None,
                     'cash_out': 0.0, 'readvanceable_mortgage': False,
                     'deduct_later': False}]

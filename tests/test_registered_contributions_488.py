@@ -344,13 +344,14 @@ class TestScheduleReport:
         # Issue #483: the Markdown renderer reads the same engine row keys as
         # its siblings, so the fixture carries them.
         row = {'label': 'toy', 'strategy': 'toy', 'net_benefit': 1.0,
+               'objective_score': 1.0,
                'cash_out': 0.0, 'ltv': 0.0, 'future_value': 0.0,
                'total_debt': 0.0, 'readvanceable_mortgage': False,
                'deduct_later': False,
                'deduction_schedule': summarize_deduction_schedule(cfg, r, False)}
         lines = _deduction_schedule_lines([row])
         assert lines[1] == '  (#1 scenario: toy)'
-        assert _deduction_schedule_lines([{'label': 'x', 'net_benefit': 1.0}]) == []
+        assert _deduction_schedule_lines([{'label': 'x', 'net_benefit': 1.0, 'objective_score': 1.0}]) == []
         _print_deduction_schedule_report([row])
         assert 'BEST RRSP DEDUCTION SCHEDULE' in capsys.readouterr().out
         md = MarkdownReport([row], _map(_doc(_contrib())), title='t').render()

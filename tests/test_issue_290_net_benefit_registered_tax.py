@@ -597,8 +597,10 @@ def test_estate_ranking_console_text_describes_what_net_benefit_prices(capsys):
     import optimize
     results = [
         {'strategy': 'a', 'deduct_later': False, 'net_benefit': 900_000,
+         'objective_name': 'max_net_benefit', 'objective_score': 900_000,
          'after_tax_estate': 700_000},
         {'strategy': 'b', 'deduct_later': True, 'net_benefit': 800_000,
+         'objective_name': 'max_net_benefit', 'objective_score': 800_000,
          'after_tax_estate': 750_000},
     ]
     results_sorted = sorted(results, key=lambda r: r['net_benefit'], reverse=True)
@@ -607,3 +609,5 @@ def test_estate_ranking_console_text_describes_what_net_benefit_prices(capsys):
     assert 'ESTIMATED pre-death withdrawal tax' not in out
     assert "prices your registered plans' rollover" in out
     assert 'THE TWO OBJECTIVES DISAGREE' in out
+    assert '      net_benefit ranks first:          a\n' in out
+    assert '      max_after_tax_estate ranks first: b 📋\n' in out

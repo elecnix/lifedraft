@@ -264,6 +264,7 @@ def _report_result_dicts():
           'first_shortfall_gap': 0.0, 'shortfall_years': 0, 'total_unmet': 0.0}
     return [
         {'label': 'Solvent plan', 'net_benefit': 500_000, 'future_value': 500_000,
+         'objective_score': 500_000,
          'total_debt': 0, 'ltv': 0.0, 'objective_name': 'max_net_benefit',
          'drawdown_shortfall': ok, 'exhausted': False, 'deduct_later': False,
          'strategy': 'a', 'cash_out': 0, 'primary_income': None,
@@ -273,6 +274,7 @@ def _report_result_dicts():
          # a result row, so the old key here was silently unread.
          'readvanceable_mortgage': False},
         {'label': 'Bankrupt plan', 'net_benefit': 1_200_000, 'future_value': 1_200_000,
+         'objective_score': 1_200_000,
          'total_debt': 0, 'ltv': 0.0, 'objective_name': 'max_net_benefit',
          'drawdown_shortfall': short, 'exhausted': True, 'deduct_later': False,
          'strategy': 'b', 'cash_out': 0, 'primary_income': None,

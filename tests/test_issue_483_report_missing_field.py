@@ -208,7 +208,8 @@ class TestZeroIsStillAValue(unittest.TestCase):
     (DP#32), only ABSENCE is a defect."""
 
     def test_real_zero_net_benefit_renders_as_zero(self):
-        results = [_result(net_benefit=0.0), _result(net_benefit=1000.0)]
+        results = [_result(net_benefit=0.0, objective_score=0.0),
+                   _result(net_benefit=1000.0, objective_score=1000.0)]
         out = _render(OutputFormat.TEXT, results)
         self.assertRegex(out, r'\$\s+0\b')
 
