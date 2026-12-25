@@ -156,6 +156,32 @@ def couple_saving_in_a_tfsa_or_an_fhsa(payment=24_000):
     return doc
 
 
+def savers_with_a_home():
+    """The couple above, with a home, a small mortgage and an unused line of 150,000.
+
+    They can compare two mortgage structures, or draw 50,000 to invest. Without borrowing,
+    the FHSA plan leaves bills unpaid and the TFSA plan pays: the mortgage only takes
+    811.59 more, and the TFSA plan had 4,973.93 left."""
+    doc = couple_saving_in_a_tfsa_or_an_fhsa()
+    home = couple_with_an_unused_home_equity_line()
+    doc['properties'] = home['properties']
+    doc['liabilities'] += [x for x in home['liabilities'] if x['kind'] in ('mortgage', 'heloc')]
+    line, = (x for x in doc['liabilities'] if x['kind'] == 'heloc')
+    decisions = doc['decisions']
+    decisions['mortgage'] = {
+        'renewal_options': [],
+        'refinance_options': [
+            {'id': 'no_refi', 'label': 'No refinance', 'cash_out': 0, 'amortization_years': 18}],
+        'structure_options': [
+            {'id': 'all_mortgage', 'label': 'All mortgage', 'revolving_share': 0.0},
+            {'id': 'readvanceable', 'label': 'Readvanceable', 'revolving_share': 0.0, 'readvanceable': True,
+             'revolving_rate': 0.05, 'revolving_rate_type': 'variable'}]}
+    decisions['borrow_to_invest'] = [
+        {'id': 'draw', 'label': 'Draw 50,000', 'source': line['id'], 'amount': 50_000,
+         'target_account': 'non_reg'}]
+    return doc
+
+
 def main_ranking(doc):
     """The plans of optimize.py's main ranking, in the order optimize.py returns them."""
     import optimize
