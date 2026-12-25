@@ -382,6 +382,12 @@ def _holding(pot):
         if pot == "Deposit":
             pool, = (a for a in doc["accounts"] if a["kind"] == "non_reg")
             pool["balance"]["amount"] = pool["acb"] = 60_000
+            # enumerate_overlays needs a mortgage, and a refinance choice when there is no line.
+            example = _shipped_example()
+            doc["liabilities"] = [x for x in example["liabilities"] if x["kind"] == "mortgage"]
+            doc["decisions"]["mortgage"]["refinance_options"] = [
+                option for option in example["decisions"]["mortgage"]["refinance_options"]
+                if option["cash_out"] == 0]
             doc["decisions"]["deposit_products"] = [{
                 "id": "gic", "label": "GIC", "account_kind": "non_reg", "fund_amount": 50_000,
                 "funding_source": "non_reg", "tax_character": "interest",
@@ -444,6 +450,8 @@ def test_a_childs_money_is_said_to_be_missing(kind):
         child["incomes"] = [{"id": "ca_job", "kind": "employment", "amount": 10_000,
                              "from": "2026-01-01", "to": None}]
         doc["assumptions"]["savings_rate"] = 0.1
+        # The couple saves too, and an RESP needs what was paid for a child of 16.
+        doc["accounts"] += [a for a in _shipped_example()["accounts"] if a["kind"] == "resp"]
     else:
         doc["accounts"].append(account(kind, "ca", 5_000))
     cfg = input_contract.to_internal_config(doc)
