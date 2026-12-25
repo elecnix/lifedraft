@@ -168,8 +168,8 @@ class OwnedAccounts:
 
         if config is not None:
             stored = canada.get('child_accounts', [])
-            if stored and len(stored) != len(config.children):
-                raise ValueError(f'{len(stored)} children have accounts in the state, and the '
+            if len(stored) != len(config.children):
+                raise ValueError(f'the state holds {len(stored)} children\'s accounts, and the '
                                  f'config has {len(config.children)} children')
             for i, (child, e) in enumerate(zip(config.children, stored)):
                 pid = _child_id(child, i)
@@ -225,8 +225,13 @@ class OwnedAccounts:
     # ── Changing: each returns a new collection ──────────────────────────────
 
     def with_balance(self, account_id: str, new_balance: float) -> 'OwnedAccounts':
-        """For growth, fees and withdrawals. New money goes through ``contribute``."""
-        return self._with_account(replace(self._account(account_id), balance=new_balance))
+        """For what changes only the balance, such as growth. New money goes through
+        ``contribute``. Non-registered money is refused: a sale also changes its cost
+        base, and there is no way to do that here yet."""
+        account = self._account(account_id)
+        if account.kind is Kind.NON_REG:
+            raise ValueError(f'{account_id} has a cost base that must change with its balance')
+        return self._with_account(replace(account, balance=new_balance))
 
     def with_limits(self, person_id: str, kind: Kind, limits: Limits) -> 'OwnedAccounts':
         """For the new room of each year."""

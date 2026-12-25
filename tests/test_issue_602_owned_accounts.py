@@ -188,7 +188,9 @@ def test_without_a_config_no_group_can_be_read():
     # None and a name can't be sorted; the message must still name both.
     (COUPLE_CONFIG, _stores(adult_rrsp={None: _adults(x=1)['adult_rrsp']['x'], **_adults(p9=1)['adult_rrsp']}),
      "None, 'p9'"),
-    (COUPLE_CONFIG, _stores(child_accounts=[_child(0)]), '1 children'),
+    (COUPLE_CONFIG, _stores(child_accounts=[_child(0)]), 'state holds 1 .* config has 0'),
+    # Not "no room": the engine stores an entry for every child, even an empty one.
+    (dataclasses.replace(COUPLE_CONFIG, children=[{'id': 'c1'}]), _stores(), 'state holds 0 .* config has 1'),
     (dataclasses.replace(COUPLE_CONFIG, children=[{'id': 'p2'}]), _stores(), 'share an id')])
 def test_a_state_that_does_not_match_its_config_is_an_error(config, state, why):
     """Otherwise the money is left out, or lands on someone else."""
@@ -327,6 +329,13 @@ def test_a_new_balance_or_new_limits_change_one_entry_only():
     january = accounts.with_limits('p2', Kind.TFSA, Limits(room=7_005))
     assert january.capacity(COUPLE, Kind.TFSA) == 7_012
     assert january.total(COUPLE) == accounts.total(COUPLE)
+
+
+def test_a_new_balance_is_refused_for_non_registered_money():
+    """After a withdrawal, the old cost base would hide part of the taxable gain."""
+    state = simulation_state.SimState(non_reg_balance=1_000, non_reg_acb=800)
+    with pytest.raises(ValueError, match='cost base'):
+        OwnedAccounts.from_state(state, COUPLE_CONFIG).with_balance('non_reg', 500)
 
 
 def test_an_unknown_account_or_person_is_an_error():
