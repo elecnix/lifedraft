@@ -7,10 +7,12 @@ Every expected amount is calculated by hand in the test. The home is worth 650,0
 import pytest
 
 import input_contract
+import optimize
 from calculator_household import SELL, START, both, config, household, money
 from charge_limits import ChargeLimitExceededError
 from config_serde import config_to_dict
 from model_fidelity import FidelityContext, active_approximations
+from output_plugins import _situation_summary
 from objective import compute_after_tax_estate, objective_cfg
 from scenario_overlay import apply_ltv_overlay, max_refinance_ltv
 from simulation import FamilySimulation
@@ -188,3 +190,28 @@ def test_the_report_says_that_the_second_limit_is_our_assumption():
     assert findings == ["Counts 50% of the home: your document says that others own the rest."]
     assert 'our assumption, not a legal rule' in note.detail
     assert _note(_doc(owner=None)) == []
+
+
+DRAWN = 'a home-equity line with a drawn balance, or a secured line of credit'
+SHARE = "the couple's own share of the home"
+
+
+@pytest.mark.parametrize('loans, owner, cash_out, causes', [
+    ([_mortgage(HALF)], HALF, 200_000, [SHARE]),
+    ([_mortgage(), _line('line_of_credit')], None, 300_000, [DRAWN]),
+    ([_mortgage(HALF), _line('line_of_credit')], HALF, 100_000, [DRAWN, SHARE]),
+    ([_mortgage()], None, 400_000, []),
+], ids=['the share', 'a line', 'both', 'neither'])
+def test_the_reports_give_the_largest_refinance_and_what_lowers_it(
+        loans, owner, cash_out, causes, capsys):
+    """80% of the home is 520,000: 400,000 above the 120,000 owed on it."""
+    cfg = input_contract.to_internal_config(_doc(*loans, owner=owner))
+    highest = max_refinance_ltv(cfg)
+    optimize._print_headline_basis(cfg, highest)
+    printed = capsys.readouterr().out
+    assert [cause for cause in (DRAWN, SHARE) if cause in printed] == causes
+    assert ('lower the maximum from 80% (cash-out $400,000)' in printed) == bool(causes)
+
+    header = _situation_summary(cfg)
+    assert header['max_cash_out'] == pytest.approx(cash_out)
+    assert header['max_refinance_ltv'] == highest

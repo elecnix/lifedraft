@@ -30,8 +30,10 @@ from html import escape
 from typing import Dict, List, Optional, Any, Tuple
 
 import model_fidelity
+from charge_limits import cash_out_to_reach, format_ltv
 from home_debt import owed_by_others
 from report_fields import Fields
+from scenario_overlay import max_refinance_ltv
 
 
 # Issue #483 (DP#32): the reporting layer reads every displayed value through
@@ -548,7 +550,8 @@ def _situation_summary(cfg: Dict, *, report: str = 'report') -> Dict:
     margin = prop.opt_num('margin_available', absent=0.0, reason=NO_PROPERTY_REASON)
     # The loan-to-value counts the whole debt on the home (#696).
     on_the_home = mortgage + owed_by_others(prop.raw().get('home_debt_of_others', []))
-    max_cashout = max(0, house_value * 0.80 - on_the_home)
+    max_ltv = max_refinance_ltv({'property': prop.raw()})
+    max_cashout = cash_out_to_reach(max_ltv, house_value=house_value, mortgage=on_the_home)
 
     primary_rrsp = _declared('rrsp_room_accumulated', 'primary', primary)
     spouse_rrsp = _declared('rrsp_room_accumulated', 'spouse', spouse)
@@ -567,7 +570,8 @@ def _situation_summary(cfg: Dict, *, report: str = 'report') -> Dict:
         'mortgage_balance': mortgage,
         'margin_available': margin,
         'ltv_current': on_the_home / house_value if house_value else 0,
-        'cash_out_80': max_cashout,
+        'max_refinance_ltv': max_ltv,
+        'max_cash_out': max_cashout,
         'total_registered_room': total_registered,
         'rrsp_room': primary_rrsp + spouse_rrsp,
         'tfsa_room': primary_tfsa + spouse_tfsa,
@@ -1401,8 +1405,8 @@ class HtmlReport(OutputReport):
         <div class="stat-value">${info['margin_available']:,.0f}</div>
       </div>
       <div class="stat">
-        <div class="stat-label">Refinance Cash-Out (80%)</div>
-        <div class="stat-value">${info['cash_out_80']:,.0f}</div>
+        <div class="stat-label">Refinance Cash-Out ({format_ltv(info['max_refinance_ltv'])})</div>
+        <div class="stat-value">${info['max_cash_out']:,.0f}</div>
       </div>
       <div class="stat stat-good">
         <div class="stat-label">Registered Room</div>
@@ -2426,7 +2430,8 @@ class MarkdownReport(OutputReport):
                 ["Current Mortgage", f"${info['mortgage_balance']:,.0f}"],
                 ["Current Loan-to-Value", f"{info['ltv_current']:.1%}"],
                 ["Margin Available", f"${info['margin_available']:,.0f}"],
-                ["Refinance Cash-Out (80%)", f"${info['cash_out_80']:,.0f}"],
+                [f"Refinance Cash-Out ({format_ltv(info['max_refinance_ltv'])})",
+                 f"${info['max_cash_out']:,.0f}"],
                 ["Registered Room", f"${info['total_registered_room']:,.0f}"],
                 ["Min Loan-to-Value to Fill", f"{info['min_ltv']:.1%}"],
                 ["RESP Balance", f"${info['resp_balance']:,.0f}"],

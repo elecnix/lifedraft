@@ -22,7 +22,7 @@ key the ENGINE reads, or it evaporates silently.
 import logging
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Dict, Optional
+from typing import TYPE_CHECKING, Dict, List, Optional
 
 from charge_limits import (
     ChargeLimitExceededError,
@@ -440,13 +440,30 @@ def _other_claims_on_the_charge(prop: dict) -> dict:
 
 
 def max_refinance_ltv(cfg: dict) -> float:
-    """The loan-to-value of this household's largest refinance: its ``ltv_max``,
-    or less when other debts already use part of the charge."""
-    prop = cfg.get('property', {})
+    """The loan-to-value of this household's largest refinance: its ``ltv_max``, or
+    less when its other debts or its share of the home leave less (#657, #768)."""
+    return _refinance_ltv(cfg.get('property', {}))
+
+
+def _refinance_ltv(prop: dict, **without) -> float:
     return highest_refinance_ltv(
         ltv_max=prop.get('ltv_max', OSFI_B20_CHARGE_LTV_MAX),
         house_value=prop.get('house_value', 0),
-        **_other_claims_on_the_charge(prop))
+        **{**_other_claims_on_the_charge(prop), **without})
+
+
+def what_lowers_the_refinance(cfg: dict) -> List[str]:
+    """Why ``max_refinance_ltv`` is under the household's ``ltv_max``. A cause is named
+    when removing it would allow a larger refinance."""
+    prop = cfg.get('property', {})
+    highest = _refinance_ltv(prop)
+    causes = []
+    if _refinance_ltv(prop, drawn=0.0, secured_credit_limit=0.0) > highest:
+        causes.append("a home-equity line with a drawn balance, or a secured line of credit")
+    if _refinance_ltv(prop, home_share=1.0) > highest:
+        causes.append(f"the couple's own share of the home, {100 * prop['home_share']:.4g}% "
+                      f"(our assumption, not a legal rule)")
+    return causes
 
 
 def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:

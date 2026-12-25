@@ -220,7 +220,7 @@ def test_every_loan_to_value_counts_the_other_part():
     summary = _situation_summary(cfg)
     assert summary['mortgage_balance'] == 60_000
     assert summary['ltv_current'] == pytest.approx(whole)
-    assert summary['cash_out_80'] == pytest.approx(400_000)
+    assert summary['max_cash_out'] == pytest.approx(400_000)
     refinanced = apply_overlay(cfg, ScenarioOverlay(
         label='more', cash_out=400_000, mortgage_rate=0.0, refinance_amortization_years=25))
     assert refinanced['property']['ltv_max'] == pytest.approx(0.8)

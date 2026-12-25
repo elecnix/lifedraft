@@ -40,7 +40,7 @@ from config_access import (
     resolve_heloc_rate,
 )
 from scenario_overlay import (ScenarioOverlay, build_overlay_config, max_refinance_ltv,
-                              refinance_amortization_fallback)
+                              refinance_amortization_fallback, what_lowers_the_refinance)
 from simulation_config import SimulationConfig
 from year_result import YearResult
 from member_config import find_member_by_role  # DP#25 (#998): data-layer helper
@@ -872,10 +872,11 @@ def _print_headline_basis(cfg: Dict, ltv_max: float) -> None:
           f"{format_ltv(ltv_max)} (cash-out ${_cashout_for_ltv(cfg, ltv_max):,.0f})")
     print(f"{'=' * 120}")
     if lowered:
-        print(f"  ⚠️  The home already secures other debts, which lower the maximum from "
+        print(f"  ⚠️  Limits that lower the maximum from "
               f"{without_other_debts:.0%} (cash-out "
               f"${_cashout_for_ltv(cfg, without_other_debts):,.0f}):")
-        print(f"      a home-equity line with a drawn balance, or a secured line of credit.")
+        for cause in what_lowers_the_refinance(cfg):
+            print(f"      - {cause}")
     declared = cfg.get('scenarios', {}).get('refinance', [])
     if declared:
         print(f"  ⚠️  BASIS: ltv_max — NOT the {len(declared)} option(s) you declared at")

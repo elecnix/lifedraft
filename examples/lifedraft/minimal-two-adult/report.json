@@ -265,8 +265,8 @@
     }
   ],
   "projection": {
-    "full_report_bytes": 16004356,
-    "full_report_digest": "sha256:821ffe1846fc7331cca69fdf7d467f6795b20de6ad0e783eaf7f60a308d08e6a",
+    "full_report_bytes": 16004387,
+    "full_report_digest": "sha256:471748b8f734551997049cb396874341e2b5eb0180c69ff8bcef18e27aabf25d",
     "function": "tools/examples.py::project_report",
     "key_year_columns": [
       "year",
@@ -1076,11 +1076,12 @@
     }
   ],
   "situation": {
-    "cash_out_80": 180000.0,
     "house_value": 650000.0,
     "investment_return": 0.07,
     "ltv_current": 0.5230769230769231,
     "margin_available": 150000.0,
+    "max_cash_out": 180000.0,
+    "max_refinance_ltv": 0.8,
     "min_cashout": 0,
     "min_ltv": 0.5230769230769231,
     "mortgage_balance": 340000.0,
