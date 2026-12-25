@@ -196,7 +196,8 @@ def objective_cfg(config: SimulationConfig) -> Dict:
         'properties': config.properties,
         'zev_purchases': config.zev_purchases,
         'tax': {'province': config.province, 'start_year': config.start_year,
-                'price_growth': price_growth(config)},
+                'price_growth': price_growth(config),
+                'frozen_brackets': config.frozen_brackets},
         'estate': config.estate_data,
     }
 
@@ -639,6 +640,14 @@ def _terminal_calendar_year(results: List[YearResult], cfg: Dict) -> int:
     return 2026
 
 
+def _tax_table_year(results: List[YearResult], cfg: Dict) -> int:
+    """The year whose brackets price the end of the projection (issue #649): its last
+    year, or its first when the household froze its brackets, as the projection does."""
+    if cfg.get('tax', {}).get('frozen_brackets'):
+        return cfg['tax']['start_year']
+    return _terminal_calendar_year(results, cfg)
+
+
 def _qc_provincial_brackets(terminal_cal_year: int, cfg: Dict) -> Optional[list]:
     """The PROVINCIAL slice of the terminal-year brackets (#1035).
 
@@ -672,7 +681,7 @@ def _terminal_brackets(results: List[YearResult], cfg: Dict) -> list:
     tax_cfg = cfg.get('tax', {}) or {}
     province = tax_cfg.get('province', 'quebec')
     return household_tax_provider(cfg).get_combined_brackets(
-        _terminal_calendar_year(results, cfg), province)
+        _tax_table_year(results, cfg), province)
 
 
 def _cca_recapture_for(final: YearResult, cfg: Dict,
@@ -926,7 +935,7 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
         # anything -> byte-identical estate (DP#32).
         'qc_carry_forward': final.sm_qc_carry_forward,
         'qc_provincial_brackets': _qc_provincial_brackets(
-            terminal_cal_year, cfg),
+            _tax_table_year(results, cfg), cfg),
     }
 
 

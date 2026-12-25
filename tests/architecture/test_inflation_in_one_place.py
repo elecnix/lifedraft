@@ -4,6 +4,9 @@ An OAS amount given by the household was already multiplied by inflation inside 
 Growing it at the start of the year as well would have counted inflation twice, and the
 result would have looked plausible. This guard reads the syntax tree of every engine
 file and refuses arithmetic on an inflation rate anywhere else.
+
+It doesn't see a growth taken as the ratio of two years of a published table. The minimum
+tax grows its exemption that way (``countries/canada/amt.py``), which is issue #806.
 """
 import ast
 from pathlib import Path
