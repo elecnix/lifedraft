@@ -1038,6 +1038,23 @@ def _resp_choice(plan: Fields) -> str:
     return 'keep'
 
 
+def _resp_balance(cfg: Dict, *, report: str) -> float:
+    """What the household's RESP holds, 0 without one."""
+    accounts = Fields(cfg, report=report, where='base_cfg').opt_mapping(
+        'accounts', reason=NOT_DECLARED_REASON)
+    return accounts.opt_num('resp_current_balance', absent=0.0, reason=NOT_DECLARED_REASON)
+
+
+def has_resp_comparison(results: List[Dict], cfg: Dict, *, report: str) -> bool:
+    """Whether the screen and the reports compare the RESP choices: there is money in
+    the RESP, and at least one plan cashes it in (#848)."""
+    if _resp_balance(cfg, report=report) <= 0:
+        return False
+    choices = {_resp_choice(Fields(r, report=report, where=f'results[{i}]'))
+               for i, r in enumerate(results)}
+    return bool({'eap', 'collapse'} & choices)
+
+
 def _resp_cashout_comparison(results: List[Dict], cfg: Dict, *,
                              report: str = 'report') -> List[Dict]:
     """Compare RESP keep vs EAP vs collapse for each loan that was run, each by its
@@ -1053,14 +1070,13 @@ def _resp_cashout_comparison(results: List[Dict], cfg: Dict, *,
     default.
     """
     rows: List[Dict] = []
-    base = Fields(cfg, report=report, where='base_cfg')
-    accounts = base.opt_mapping('accounts', reason=NOT_DECLARED_REASON)
-    resp_balance = accounts.opt_num('resp_current_balance', absent=0.0,
-                                    reason=NOT_DECLARED_REASON)
-    if resp_balance <= 0:
+    if not has_resp_comparison(results, cfg, report=report):
         return rows
 
     # Tax info for reporting
+    resp_balance = _resp_balance(cfg, report=report)
+    accounts = Fields(cfg, report=report, where='base_cfg').opt_mapping(
+        'accounts', reason=NOT_DECLARED_REASON)
     composition = accounts.opt_mapping('resp_composition', reason=(
         RESP_COMPOSITION_DERIVED_REASON))
     contributions = composition.opt_num(
@@ -1083,8 +1099,6 @@ def _resp_cashout_comparison(results: List[Dict], cfg: Dict, *,
     viewed = [Fields(r, report=report, where=f'results[{i}]')
               for i, r in enumerate(ranked)]
     choices = [_resp_choice(f) for f in viewed]
-    if not {'eap', 'collapse'} & set(choices):
-        return rows
     for cash_out, ltv in sorted({f.num('cash_out'): f.num('ltv') for f in viewed}.items()):
         first: Dict[str, Tuple[Dict, Fields]] = {}
         for r, f, choice in zip(ranked, viewed, choices):

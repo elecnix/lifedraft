@@ -53,6 +53,7 @@ from ranking import (
     RankedRow, Ranking, format_score, pays_everything, rank_results, ranked_by, score_gap,
     wins_over)
 from countries.canada.resp_rules import RESPCalculator
+from report_fields import Fields
 from tax_calculator import marginal_rate
 
 
@@ -1010,6 +1011,10 @@ def _age_difference(ranking: Ranking, best: Dict[int, RankedRow], age: int, last
     return f"{gap:+,.2f} score"
 
 
+# What an error calls the printed output, beside the names of the reports.
+_SCREEN = 'compare-scenarios screen'
+
+
 def print_resp_cashout_analysis(ranking: Ranking, base_cfg: dict, n_mtr: float):
     """RESP cash-out decision analysis using actual scenario results."""
     print(f"\n{'=' * 100}")
@@ -1045,12 +1050,13 @@ def print_resp_cashout_analysis(ranking: Ranking, base_cfg: dict, n_mtr: float):
     _print_ranking_basis(ranking)
     
     # Compare per loan that was run: keep vs EAP vs collapse
-    from output_plugins import loan_title
+    from output_plugins import _resp_choice, loan_title
     loans = {row.result['cash_out']: row.result['ltv'] for row in ranking.rows}
     for cash_out, ltv in sorted(loans.items()):
         def first(resp_action: str) -> Optional[RankedRow]:
             return _first_plan(ranking, lambda r: (
-                r['cash_out'] == cash_out and r['resp_action'] == resp_action))
+                r['cash_out'] == cash_out
+                and _resp_choice(Fields(r, report=_SCREEN, where=r['label'])) == resp_action))
 
         best_keep = first('keep')
         if best_keep is None:
@@ -1577,7 +1583,8 @@ def main():
     print_category_comparison(ranking)
     print_optimal_refi_level(results)
     print_retirement_age_comparison(ranking)
-    if any(r.get('resp_cash_out', 0) > 0 for r in results):
+    from output_plugins import has_resp_comparison
+    if has_resp_comparison(results, base_cfg, report=_SCREEN):
         print_resp_cashout_analysis(ranking, base_cfg, n_mtr)
 
     # ── 7. Optional: sensitivity sweep ──
