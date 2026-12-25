@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from rule_registry import RuleContext, YearWorkingState, rule
-from rules_retirement_income import record_sale_gain
+from rules_retirement_income import record_sale_gain, record_sale_income
 
 
 def _taxable_gain_by_owner(gain: float, sale: Dict[str, Any],
@@ -244,7 +244,7 @@ def _property_disposition_for(
     sale = prop.get('sale')
     if sale is None or sale['year'] != cal_year:
         return {'p_gross': 0.0, 'p_net': 0.0, 'disposition_tax': 0.0,
-                'realized_gain': 0.0, 'taxable_by_owner': {}}
+                'realized_gain': 0.0, 'gain_by_owner': {}, 'depreciation_by_owner': {}}
     if opening_rental_ucc is None:
         opening_rental_ucc = {}  # a direct unit-test caller (no UCC ledger)
     # P_gross: the appreciated gross value at the sale year, the SAME value
@@ -283,14 +283,12 @@ def _property_disposition_for(
     disposition_tax += _disposition_cca_recapture_tax(
         prop, p_gross, cal_year, brackets,
         primary_taxable_income, spouse_taxable_income, opening_rental_ucc)
-    # Issue #691: the income that the two taxes above were charged on.
-    taxable = _taxable_gain_by_owner(realized_gain, sale, cal_year)
-    for role, amount in _cca_income_by_owner(prop, p_gross, opening_rental_ucc).items():
-        taxable[role] = amount + (taxable[role] if role in taxable else 0.0)
     p_net = p_gross - secured_share - selling_costs - disposition_tax
     return {'p_gross': p_gross, 'p_net': p_net,
             'disposition_tax': disposition_tax, 'realized_gain': realized_gain,
-            'taxable_by_owner': taxable}
+            # Issue #691: the income that the two taxes above were charged on.
+            'gain_by_owner': _taxable_gain_by_owner(realized_gain, sale, cal_year),
+            'depreciation_by_owner': _cca_income_by_owner(prop, p_gross, opening_rental_ucc)}
 
 @rule('property_disposition')
 def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
@@ -383,6 +381,7 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
             "disposition gain; got None (the prologue resolves these for the "
             "marginal rates -- a direct caller must pass them too).")
 
+    from countries.canada.withdrawal_tax import Income
     total_p_net = 0.0
     total_tax = 0.0
     total_gain = 0.0
@@ -401,8 +400,11 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         total_p_net += p_net
         total_tax += figures['disposition_tax']
         total_gain += figures['realized_gain']
-        for role, amount in figures['taxable_by_owner'].items():
+        for role, amount in figures['gain_by_owner'].items():
             record_sale_gain(ws, role, amount)
+        # Ordinary income: the whole of it counts, and it isn't a gain (#787).
+        for role, amount in figures['depreciation_by_owner'].items():
+            record_sale_income(ws, role, Income(other=amount))
 
     ws.sale_proceeds_invested = total_p_net
     ws.sale_disposition_tax = total_tax
@@ -454,7 +456,7 @@ def _principal_disposition_for(
     if cal_year < syear:
         # Pre-sale: the home is held, nothing is discharged, no proceeds.
         return {'discharged_debt': 0.0, 'disposition_tax': 0.0,
-                'realized_gain': 0.0, 'p_net': 0.0, 'taxable_by_owner': {}}
+                'realized_gain': 0.0, 'p_net': 0.0, 'gain_by_owner': {}}
     # The home + its mortgage + any HELOC/SM secured against it leave the
     # balance sheet from the sale year on. The discharged debt is the LIVE
     # year-N balance (the mortgage amortizes; a config snapshot would be
@@ -468,7 +470,7 @@ def _principal_disposition_for(
         # resurrect a paid-off mortgage. No proceeds/tax/gain to price (the
         # sale settled once, in its sale year).
         return {'discharged_debt': discharged_debt, 'disposition_tax': 0.0,
-                'realized_gain': 0.0, 'p_net': 0.0, 'taxable_by_owner': {}}
+                'realized_gain': 0.0, 'p_net': 0.0, 'gain_by_owner': {}}
     # ── The sale year: price the disposition ONCE. ──
     # Issue #963 (epic #956 bite F): when the principal declares an
     # `appreciation_rate`, the sale realizes the APPRECIATED gross value at
@@ -510,7 +512,7 @@ def _principal_disposition_for(
     return {'discharged_debt': discharged_debt,
             'disposition_tax': disposition_tax,
             'realized_gain': realized_gain, 'p_net': p_net,
-            'taxable_by_owner': _taxable_gain_by_owner(realized_gain, sale, cal_year)}
+            'gain_by_owner': _taxable_gain_by_owner(realized_gain, sale, cal_year)}
 
 @rule('principal_disposition')
 def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
@@ -649,7 +651,7 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ws.principal_sale_proceeds_invested = p_net
         ws.principal_sale_disposition_tax = figures['disposition_tax']
         ws.principal_sale_realized_gain = figures['realized_gain']
-        for role, amount in figures['taxable_by_owner'].items():
+        for role, amount in figures['gain_by_owner'].items():
             record_sale_gain(ws, role, amount)
     # Post-sale years: only the debt-zeroing fires (above) -- no proceeds,
     # tax, or gain to price (the sale settled once, in its sale year).
