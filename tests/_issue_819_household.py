@@ -7,7 +7,7 @@ personal loan of 24,000 is due that year, and the mortgage takes 811.59.
 They can refinance their home for 100,000 or not. Without it, 60,000 - 17,816 + 24,000
 + 811.59 - 45,000 = 21,995.59 stays unpaid. With it, everything is paid.
 
-Run from the root of the repository, to rank both choices:
+Run from the root of the repository, to rank the choices in simulate.py and in optimize.py:
 
     PYTHONPATH=. python tests/_issue_819_household.py
 
@@ -71,6 +71,36 @@ def couple_with_an_unpaid_loan():
     return doc
 
 
+def couple_with_an_unused_home_equity_line():
+    """The same couple, with a home-equity line of 150,000 they owe nothing on.
+
+    optimize.py shows its refinancing table (``LTV EXPLORATION``) only to a household
+    that can still borrow on its home. The table puts "no refinance" first, with
+    21,995.59 unpaid, and prints no warning."""
+    doc = couple_with_an_unpaid_loan()
+    line = copy.deepcopy(next(x for x in _load_example()['liabilities'] if x['id'] == 'heloc_main'))
+    line['balance']['amount'] = 0
+    line['owner'] = doc['liabilities'][0]['owner']
+    doc['liabilities'].append(line)
+    return doc
+
+
+def refinancing_table(doc):
+    """The plans of optimize.py's refinancing table, best net benefit first.
+
+    Call it from a script with an ``if __name__ == '__main__'`` guard: optimize.py
+    starts worker processes, and each one imports that script again."""
+    import optimize
+    from input_contract import load_and_map
+    from objective import MAX_NET_BENEFIT
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / 'couple.json'
+        path.write_text(json.dumps(doc), encoding='utf-8')
+        plans = optimize.explore('ltv', load_and_map(str(path)), str(path), objective=MAX_NET_BENEFIT)
+    return sorted((p for p in plans if not p.get('refinance_refused')), key=lambda p: -p['net_benefit'])
+
+
 def ranked_plans(doc):
     """The plans simulate.py builds for ``doc``, ranked by net benefit."""
     import simulate
@@ -89,7 +119,8 @@ def ranked_plans(doc):
 
 
 def main():
-    """The best plan of each refinance option."""
+    """The best plan of each refinance option in simulate.py, then of each amount
+    borrowed in optimize.py's refinancing table."""
     shown = set()
     for row in ranked_plans(couple_with_an_unpaid_loan()):
         plan = row.result
@@ -99,6 +130,15 @@ def main():
         print({'rank': row.rank, 'cash_out': plan['cash_out'], 'score': round(row.score, 2),
                'ruined': plan['ruined'], 'exhausted': row.exhausted,
                'total_unmet': round(plan['drawdown_shortfall']['total_unmet'], 2),
+               'uncovered_shortfall': round(plan['solvency']['uncovered_shortfall'], 2)})
+    print("optimize.py, refinancing table:")
+    shown = set()
+    for place, plan in enumerate(refinancing_table(couple_with_an_unused_home_equity_line()), 1):
+        if plan['ltv'] in shown:
+            continue
+        shown.add(plan['ltv'])
+        print({'place': place, 'ltv': round(plan['ltv'], 3), 'score': round(plan['net_benefit'], 2),
+               'ruined': plan['ruined'], 'exhausted': plan['exhausted'],
                'uncovered_shortfall': round(plan['solvency']['uncovered_shortfall'], 2)})
 
 
