@@ -149,7 +149,7 @@
           "required": ["start_date", "monthly_amount", "as_of"],
           "properties": {
             "start_date": { "$ref": "#/$defs/date" },
-            "monthly_amount": { "$ref": "#/$defs/money" },
+            "monthly_amount": { "$ref": "#/$defs/money", "description": "The amount received each month. It already depends on the age at the start, so it is paid as declared and never adjusted (#826)." },
             "as_of": { "$ref": "#/$defs/date", "description": "Date of the Service Canada estimate/statement this figure is from." }
           }
         },
