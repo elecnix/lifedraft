@@ -44,28 +44,72 @@ def work_income_that_counts(pay: float) -> float:
     return above - min(above, WORK_HALF_EXEMPT) / 2
 
 
-def income_that_counts(ws, allocations: dict) -> float:
-    """The household's income of the year that lowers next year's supplement.
+ROLES = ('primary', 'spouse')
 
-    The government uses the net income of the tax return, less the OAS and the GIS, so
-    a TFSA withdrawal is left out, and the RRSP deduction and the interest that can be
-    deducted are subtracted. Guide ISP-3550A, "C2 - C3: Income":
+
+def income_by_adult(ws, allocations: dict) -> dict:
+    """The household's income of the closed year, as next year's supplement needs it.
+
+    ``net_income`` is that of the tax return, less the OAS and the GIS, so a TFSA
+    withdrawal is left out, and the RRSP deduction and the interest that can be deducted
+    are subtracted. Guide ISP-3550A, "C2 - C3: Income":
     https://catalogue.servicecanada.gc.ca/apps/EForms/pdf/en/ISP-3550A.pdf
     An emergency sale of savings isn't counted yet (#816).
 
-    ``ws`` is the closed year's working state, and ``allocations`` holds each adult's
-    pay, with the rent and the loan interest already in the taxable income.
+    ``primary`` and ``spouse`` are what an estimate replaces if that adult stops working:
+    the pay that counts and the forced RRIF and LIF payments. None for who had no pay.
+
+    ``allocations`` holds each adult's pay, with the rent and the loan interest already in
+    the taxable income.
     """
-    counted = 0.0
-    for role in ('primary', 'spouse'):
-        pay = allocations.get(f'_{role}_income', 0.0)
-        earned = allocations.get(f'_{role}_earned_income', pay)
-        taxable = allocations.get(f'_{role}_taxable_income', pay)
-        counted += taxable - earned + work_income_that_counts(earned)
-    counted += (ws.cpp_income + ws.pension_income + ws.lif_withdrawal + ws.drawdown_taxable
-                + ws.heloc_servicing_taxable + ws.loan_prepayment_taxable
-                + ws.other_taxable_income)
-    counted -= ws.sm_interest_deduction + sum(c['amount'] for c in ws.deduction_claims)
+    counted = (ws.cpp_income + ws.pension_income + ws.lif_withdrawal + ws.drawdown_taxable
+               + ws.heloc_servicing_taxable + ws.loan_prepayment_taxable
+               + ws.other_taxable_income
+               - ws.sm_interest_deduction - sum(c['amount'] for c in ws.deduction_claims))
+    replaced = {}
+    for role in ROLES:
+        pay, other = _pay_and_other(allocations, role)
+        counted += work_income_that_counts(pay) + other
+        replaced[role] = (work_income_that_counts(pay) + ws.forced_minimums[role]
+                          if pay > 0 else None)
+    return {'net_income': counted, **replaced}
+
+
+def _pay_and_other(allocations: dict, role: str) -> Tuple[float, float]:
+    """One adult's pay, and the rest of the taxable income that ``allocations`` holds."""
+    income = allocations.get(f'_{role}_income', 0.0)
+    pay = allocations.get(f'_{role}_earned_income', income)
+    return pay, allocations.get(f'_{role}_taxable_income', income) - pay
+
+
+def income_after_a_retirement(actual: float, last: dict, this_year: dict) -> float:
+    """``actual``, last year's income that counts, or the estimate when it is lower.
+
+    An adult who stops working can ask that this year's pensions and RRIF payments replace
+    last year's pay. The rest of last year's income stays. "Whichever is to your
+    advantage", form ISP-3041:
+    https://catalogue.servicecanada.gc.ca/apps/EForms/pdf/en/ISP-3041.pdf
+    The government corrects the estimate at year end, which isn't modelled, so the
+    supplement of that year can be too high.
+
+    ``last`` comes from ``income_by_adult``. ``this_year`` holds the pensions and forced payments of each adult who is retired.
+    """
+    stopped = [role for role in this_year if last[role] is not None]
+    # An RRSP deduction was taken on the pay, so it can't lower the pensions.
+    kept = max(0.0, last['net_income'] - sum(last[role] for role in stopped))
+    return min(actual, kept + sum(this_year[role] for role in stopped))
+
+
+def income_known_in_january(allocations: dict, pensions: float, distributions: float) -> float:
+    """Stands for the income of the year before the projection, which nobody declared.
+
+    It uses this year's: pay, pensions, forced payments, net rent, and what savings pay on
+    the balance of January 1. It reads no withdrawal that the supplement could change.
+    """
+    counted = pensions + distributions
+    for role in ROLES:
+        pay, other = _pay_and_other(allocations, role)
+        counted += work_income_that_counts(pay) + other
     return max(0.0, counted)
 
 

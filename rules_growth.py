@@ -298,6 +298,22 @@ def apply_non_reg_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ws.other_taxable_income += pre * cash_share * ctx.config.account_non_reg_cash['rate']
     return pre > 0 and pot_rate != 0
 
+def distributions_due(ws: YearWorkingState, ctx: RuleContext) -> float:
+    """What the savings of January 1 will add to the year's taxable income (#327)."""
+    rate = ctx.non_reg_taxable_distribution_rate
+    cash = ws.non_reg_cash_share
+    due = ws.opening_non_reg_balance * (1 - cash) * rate + ws.opening_sm_investment_balance * rate
+    if cash:
+        due += ws.opening_non_reg_balance * cash * ctx.config.account_non_reg_cash['rate']
+    if ws.opening_emergency_reserve > 0 and ctx.config.emergency_reserve_held_in == 'non_reg':
+        due += ws.opening_emergency_reserve * ctx.config.emergency_reserve_rate
+    if ctx.config.deposit_product is not None:
+        opening = ws.opening_deposit_product_balance
+        due += opening * _deposit_product_after_tax_rate(
+            ctx.config.deposit_product, ctx.year, opening, marginal_rate=0.0)
+    return due
+
+
 @rule('emergency_reserve_growth')
 def apply_emergency_reserve_growth(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """Grow the emergency reserve at its OWN declared instrument rate --

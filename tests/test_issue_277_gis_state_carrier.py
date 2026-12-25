@@ -20,7 +20,8 @@ on BOTH paths (non-vacuity): two folds that agree on $0 GIS are the bug, not a
 pass. The year-0 assertions use a household that is ALREADY retired and 65+ at
 the start, because only for such a household does "no prior year" coerced to
 $0 visibly pay full GIS in year 0 (the default modest household is 55 at the
-start, so a year-0 check on it would be vacuous).
+start, so a year-0 check on it would be vacuous). Since #327 that year uses the
+income known in January instead of paying nothing.
 
 Fixtures are fabricated (DP#4/DP#15): role names, round numbers.
 
@@ -71,10 +72,9 @@ def _modest_cfg(**assumptions) -> SimulationConfig:
 def _retired_at_start_dict(**assumptions) -> dict:
     """The modest household, but the primary is ALREADY 66 and retired at the
     start (birth 1960, retired at 65, no salary). Year 0 has no prior year in
-    the projection, so GIS must be 0.0 there; year 1's prior year is a low
-    retirement year, so GIS must be > 0 from year 1. Coercing "no prior year"
-    to $0 of countable income would pay FULL GIS in year 0 -- this fixture is
-    what makes that mistake visible."""
+    the projection, so its GIS is based on the income known in January (#327).
+    Coercing "no prior year" to $0 of countable income would pay FULL GIS in
+    year 0 -- this fixture is what makes that mistake visible."""
     d = _modest_gis_household()
     d['family']['members'][0].update(
         birth_year=1960, retirement_age=65, gross_income=0)
@@ -160,18 +160,17 @@ def test_grid_fold_matches_run_on_gis_household():
     # 2043; now 138.91 is paid that year, and nothing changes before 2042.
     # #327 moved both: the GIS was 841.09375 in total with the old amounts, and the
     # terminal assets 221,053.6536158821.
-    assert _gis_sum(run_results) == 166681.0219139232
-    assert _gis_sum(grid_results) == 166681.0219139232
-    assert run_results[-1].total_assets == 340604.05996686796
-    assert grid_results[-1].total_assets == 340604.05996686796
+    assert _gis_sum(run_results) == 177769.15228335236
+    assert _gis_sum(grid_results) == 177769.15228335236
+    assert run_results[-1].total_assets == 349570.1358681606
+    assert grid_results[-1].total_assets == 349570.1358681606
 
 
 def test_grid_fold_pays_gis_per_the_rule():
     """Rule-pinned, not parity-pinned (#627: parity alone proves nothing if
-    both folds are wrong). On the Grid path's OWN output: year 0 has no prior
-    year -> 0.0; every retired year i >= 1 pays gis_benefit() of year i-1's
-    countable income -- including the first retired year, whose prior year
-    was a working year with salary."""
+    both folds are wrong). On the Grid path's OWN output: every retired year
+    but the first pays gis_benefit() of the year before's countable income. The
+    first replaces last year's salary (tests/test_issue_327_gis_estimate.py)."""
     cfg = _modest_cfg()
     strategy = _sim(cfg).strategy
     results, _ = GridOptimizer(cfg)._run_simulation(
@@ -183,6 +182,9 @@ def test_grid_fold_pays_gis_per_the_rule():
         r, prior = results[i], results[i - 1]
         if not r.any_retired:
             assert r.gis_income == 0.0, f"year {r.year}: GIS before retirement"
+            continue
+        if not prior.any_retired:
+            assert r.gis_income > 0, "the salary of last year is replaced"
             continue
         cal = cfg.start_year + r.year - 1
         expected = gis_benefit(_countable(prior), year=cal)
@@ -211,7 +213,16 @@ def test_dp_optimizer_baseline_fold_pays_gis():
         r.gis_income for r in grid_results]
 
 
-# ── DP#32: year 0 is a loud "no prior year", on every fold ─────────────────
+# ── DP#32: year 0 has no prior year, on every fold ─────────────────────────
+
+def _assert_year0(cfg, results):
+    """The QPP, and what savings of 10,000 pay: 1.5 % of dividends, counted at
+    138 %, and 1 % of interest."""
+    known = results[0].cpp_income + 10_000 * (0.015 * 1.38 + 0.01)
+    assert results[0].gis_income == pytest.approx(
+        gis_benefit(known, year=cfg.start_year))
+    assert 0 < results[0].gis_income < gis_benefit(0.0, year=cfg.start_year)
+
 
 @pytest.mark.parametrize("time_step,kw", [
     ('annual', {}),
@@ -219,41 +230,34 @@ def test_dp_optimizer_baseline_fold_pays_gis():
     ('monthly', {'lump_sum': 10_000.0}),
     ('monthly', {'free_cash': 10_000.0}),
 ], ids=['annual', 'monthly', 'monthly-lump-sum', 'monthly-free-cash'])
-def test_year0_has_no_prior_year_on_every_fold(time_step, kw):
-    """A household already retired at 66: no GIS in year 0 (no prior year in
-    the projection -- never coerced to $0 income, which would pay full GIS),
-    GIS from year 1."""
+def test_year0_uses_the_income_known_in_january_on_every_fold(time_step, kw):
+    """A household already retired at 66: year 0 has no prior year, and is never
+    coerced to $0 income, which would pay full GIS. Its pension counts (#327)."""
     cfg = SimulationConfig.from_dict(_retired_at_start_dict(time_step=time_step))
     results = _sim(cfg, **kw).run()
     assert results[0].any_retired, "fixture must be retired in year 0"
-    assert results[0].gis_income == 0.0, (
-        f"year 0 paid {results[0].gis_income!r} GIS with no prior year")
-    assert results[1].gis_income > 0, "non-vacuity: GIS must start in year 1"
+    _assert_year0(cfg, results)
 
 
 def test_monthly_lump_sum_does_not_seed_year0_gis():
     """A monthly run that deploys a lump sum in year 0 still sees "no prior
-    year" there. It once ran an extra year-0 step whose countable income could
+    year" there, so it pays what the same run without the lump sum pays. It once ran an extra year-0 step whose countable income could
     have paid GIS in year 0 (issue #278)."""
     cfg = SimulationConfig.from_dict(_retired_at_start_dict(time_step='monthly'))
-    results = _sim(cfg, lump_sum=10_000.0).run()
-    assert results[0].gis_income == 0.0
-    assert any(r.gis_income > 0 for r in results[1:]), "non-vacuity"
+    assert _sim(cfg, lump_sum=10_000.0).run()[0].gis_income == _sim(cfg).run()[0].gis_income
 
 
-def test_grid_year0_has_no_prior_year():
+def test_grid_year0_uses_the_income_known_in_january():
     cfg = SimulationConfig.from_dict(_retired_at_start_dict())
     strategy = _sim(cfg).strategy
     results, _ = GridOptimizer(cfg)._run_simulation(
         cfg, strategy, use_readvanceable=False, deduct_later=False, lump_sum=0.0)
-    assert results[0].gis_income == 0.0
-    assert results[1].gis_income > 0
+    _assert_year0(cfg, results)
 
 
-def test_dp_year0_has_no_prior_year():
-    results = _dp_all_results(SimulationConfig.from_dict(_retired_at_start_dict()))
-    assert results[0].gis_income == 0.0
-    assert results[1].gis_income > 0
+def test_dp_year0_uses_the_income_known_in_january():
+    cfg = SimulationConfig.from_dict(_retired_at_start_dict())
+    _assert_year0(cfg, _dp_all_results(cfg))
 
 
 def test_initial_state_records_no_prior_year():

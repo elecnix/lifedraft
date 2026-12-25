@@ -97,6 +97,8 @@ def _get_lif_conversion_provider():
 # its only writer and its only reader, and both spell it through this one
 # constant, so a read/write spelling drift cannot turn it into a dead write.
 GIS_COUNTABLE_INCOME_KEY = 'gis_countable_income'
+# Issue #327: the same income by adult, for the year one of them stops working.
+GIS_INCOME_BY_ADULT_KEY = 'gis_income_by_adult'
 
 
 def _default_canada_state() -> dict:
@@ -190,6 +192,7 @@ def _default_canada_state() -> dict:
         # year recorded", so the retirement_income rule pays no GIS (DP#32:
         # absence is never coerced to $0 of income, which would pay FULL GIS).
         GIS_COUNTABLE_INCOME_KEY: None,
+        GIS_INCOME_BY_ADULT_KEY: None,
 
         # Issue #784: per-member unused tuition-tax-credit carry-forward. The
         # federal + Quebec tuition credits (#764/#783) are NON-REFUNDABLE;

@@ -9,6 +9,7 @@ https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/tax-free
 import pytest
 
 from countries.canada.gis import gis_benefit
+from countries.canada.retirement import get_oas_annual_max
 from simulation import FamilySimulation, SimulationConfig
 
 FULL = gis_benefit(0, year=2025)
@@ -59,13 +60,13 @@ def test_the_oas_and_the_gis_do_not_count():
 
 
 def test_a_withdrawal_from_a_tfsa_does_not_count():
-    results = _run(spending=20_000, person={"tfsa_balance": 100_000})
+    results = _run(spending=40_000, person={"tfsa_balance": 100_000})
     assert results[0].drawdown_income > 10_000
     assert results[1].gis_income == pytest.approx(FULL)
 
 
 def test_a_withdrawal_from_an_rrsp_counts_in_full():
-    results = _run(spending=20_000, person={"rrsp_balance": 100_000})
+    results = _run(spending=40_000, person={"rrsp_balance": 100_000})
     drawn = results[0].drawdown_taxable
     assert drawn == pytest.approx(results[0].drawdown_income) and drawn > 10_000
     assert results[1].gis_income == pytest.approx(gis_benefit(drawn, year=2025))
@@ -90,7 +91,7 @@ def test_the_minimum_taken_out_of_a_lif_counts():
 
 def test_half_of_the_gain_on_savings_that_are_sold_counts():
     """Savings of 100,000 that cost 60,000: 40 % of each dollar sold is gain."""
-    results = _run(spending=20_000, savings=100_000, cost=60_000)
+    results = _run(spending=40_000, savings=100_000, cost=60_000)
     sold = results[0].drawdown_income
     assert sold > 10_000
     assert results[1].gis_income == pytest.approx(gis_benefit(sold * 0.40 / 2, year=2025))
@@ -165,24 +166,34 @@ def test_the_gain_on_the_home_counts_only_when_it_is_taxable(designated, counted
     assert _counted(results) == pytest.approx(counted)
 
 
-def _worker(pay, **person):
-    """Works in 2024, retired in 2025."""
-    return {"gross_income": pay, "birth_year": 1959, "retirement_age": 66, **person}
+def _with_a_working_spouse(pay, **fields):
+    """The primary works on, and the spouse of 69 receives the supplement."""
+    worker = {"role": "primary", "gross_income": pay, "birth_year": 1964, "retirement_age": 80,
+              "cpp_monthly_estimated": 0, "pension_income_annual": 0,
+              **fields.pop("worker", {})}
+    spouse = {"role": "spouse", "gross_income": 0, "birth_year": 1955, "retirement_age": 65,
+              "cpp_monthly_estimated": 0, "pension_income_annual": 0}
+    return _run(family_members=[worker, spouse], **fields)
 
 
-@pytest.mark.parametrize("pay, counted", [(5_000, 0), (8_000, 1_500), (18_000, 8_000)])
+def _paid_to_the_spouse(counted):
+    return gis_benefit(counted, year=2025, spouse_on_oas=False, full_oas=get_oas_annual_max(2025))
+
+
+@pytest.mark.parametrize("pay, counted", [(5_000, 0), (14_000, 4_500), (30_000, 20_000)])
 def test_part_of_last_years_pay_does_not_count(pay, counted):
-    results = _run(person=_worker(pay))
+    results = _with_a_working_spouse(pay)
     assert results[0].employment_income == pay
-    assert results[1].gis_income == pytest.approx(gis_benefit(counted, year=2025))
+    assert results[1].gis_income == pytest.approx(_paid_to_the_spouse(counted))
 
 
 def test_an_rrsp_deduction_lowers_the_income_that_counts():
     """30,000 of pay counts for 20,000, less what went into the RRSP."""
-    results = _run(person=_worker(30_000, rrsp_room_accumulated=5_000), savings_rate=5 / 30)
+    results = _with_a_working_spouse(30_000, worker={"rrsp_room_accumulated": 5_000},
+                                     savings_rate=5 / 30)
     deducted = sum(claim["amount"] for claim in results[0].deduction_claims)
     assert deducted > 500
-    assert results[1].gis_income == pytest.approx(gis_benefit(20_000 - deducted, year=2025))
+    assert results[1].gis_income == pytest.approx(_paid_to_the_spouse(20_000 - deducted))
 
 
 def test_the_earnings_of_an_unused_resp_count():

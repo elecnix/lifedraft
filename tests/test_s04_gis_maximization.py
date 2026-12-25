@@ -24,13 +24,12 @@ This test asserts (fabricated households, DP#4/DP#15 -- round numbers, role
 names, no real data):
 
   1. A MODEST-asset GIS-eligible single retiree receives NONZERO ``gis_income``
-     in retirement years 2+ (year 1 of retirement's prior year is a working
-     year -> GIS=0 that year, CRA-faithful; from year 2 the prior year is a
-     low retirement year -> GIS kicks in). The GIS amount is the helper's own
-     output on the prior-year countable base, so the fold and the helper agree.
-  2. A HIGH-income household receives ``gis_income == 0`` every year (GIS-
-     ineligible: its income is far above the 23,112 where the supplement of a
-     single person ended at the end of 2026).
+     from its first retirement year, when an estimate replaces last year's pay
+     (#327). From year 2 the GIS amount is the helper's own output on the
+     prior-year countable base, so the fold and the helper agree.
+  2. A HIGH-income household receives it in its first retirement year only, on
+     the estimate of its pension. After that its income is far above the 23,112
+     where the supplement of a single person ended at the end of 2026.
   3. The GOLDEN household (``golden_household_config``) lives off its TFSA from 65
      to 71, but its income stays above the couple's cut-off: no GIS, and its
      terminal ``total_assets`` is byte-exact ``11456781.240301777``.
@@ -161,25 +160,18 @@ class TestGISWiredIntoFold(unittest.TestCase):
     def test_modest_household_receives_nonzero_gis(self):
         """The modest GIS-eligible household receives nonzero gis_income.
 
-        GIS uses the PRIOR-year income test, so the FIRST retirement year (age
-        65) has GIS=0 (prior year was a working year with salary -> countable
-        income above the threshold). From age 66+ the prior year is a low
-        retirement year (CPP + small RRSP drawdown under the threshold) and GIS
-        kicks in. This is the CRA-faithful pattern the preservation maneuver
-        targets.
+        It starts in the first retirement year, at 65: the pension of that year
+        replaces last year's salary (#327).
         """
         results = _run_cfg(_modest_gis_household())
         gis_years = [r for r in results if r.gis_income > 0]
         self.assertGreater(len(gis_years), 0,
                            "modest GIS-eligible household must receive nonzero GIS")
-        # First retirement year (age 65): prior year was working -> GIS == 0.
         # primary birth 1971, start 2026 -> age 65 at year offset 11 (cal 2036).
         r65 = results[10]  # year offset 11 is index 10 (0-based results)
         cal65 = 2026 + r65.year - 1
         self.assertEqual(cal65 - 1971, 65)
-        self.assertEqual(r65.gis_income, 0.0,
-                         "age-65 year's prior year was a working year -> GIS=0")
-        # Age 66+ : GIS > 0 in at least one year.
+        self.assertGreater(r65.gis_income, 0.0)
         r66 = results[11]
         self.assertGreater(r66.gis_income, 0.0,
                             "age-66 year's prior year is a low retirement year -> GIS>0")
@@ -192,12 +184,11 @@ class TestGISWiredIntoFold(unittest.TestCase):
         """
         cfg = _modest_gis_household()
         results = _run_cfg(cfg)
-        # Walk year-by-year; for each retirement year with a prior year, the
-        # GIS paid should equal gis_benefit(prior_countable, year).
+        # The first retirement year uses an estimate (test_issue_327_gis_estimate.py).
         for i in range(1, len(results)):
             r = results[i]
             prior = results[i - 1]
-            if not r.any_retired:
+            if not prior.any_retired:
                 continue
             prior_countable = prior.gis_countable_income
             cal = 2026 + r.year - 1
@@ -215,14 +206,11 @@ class TestGISWiredIntoFold(unittest.TestCase):
                 # total_family_income includes it too.
                 self.assertGreaterEqual(r.total_family_income, r.gis_income)
 
-    def test_high_income_household_gets_zero_gis(self):
-        """A high-income household is GIS-ineligible -> gis_income == 0 always."""
+    def test_high_income_household_gets_gis_only_the_year_it_retires(self):
+        """The estimate holds its pension, not the RRSP withdrawals of that year."""
         results = _run_cfg(_high_income_household())
-        gis_total = sum(r.gis_income for r in results)
-        self.assertEqual(gis_total, 0.0,
-                         "high-income household must receive $0 GIS (ineligible)")
-        for r in results:
-            self.assertEqual(r.gis_income, 0.0)
+        self.assertEqual([r.year for r in results if r.gis_income], [11])
+        self.assertLess(results[10].gis_income, 3_000)
 
     def test_golden_invariant_unchanged(self):
         """From 65 to 71 the golden household lives off its TFSA, which doesn't count

@@ -87,6 +87,14 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     rrif_min_rate_spouse = _rrif_rate(spouse)
     ws.rrif_min_rate_primary = rrif_min_rate_primary
     ws.rrif_min_rate_spouse = rrif_min_rate_spouse
+    # Issue #601: the LIF minimum is forced cash like the RRIF minimum.
+    from rules_registered_plans import lif_minimum_of, planned_lif_minimums
+    lif_minimums = planned_lif_minimums(ws, ctx)
+    forced_primary = (ws.opening_rrsp_balance * rrif_min_rate_primary
+                      + lif_minimum_of(lif_minimums, 'primary'))
+    forced_spouse = ((ws.opening_spouse_rrsp_balance + ws.opening_spousal_rrsp_balance)
+                     * rrif_min_rate_spouse + lif_minimum_of(lif_minimums, 'spouse'))
+    ws.forced_minimums = {'primary': forced_primary, 'spouse': forced_spouse}
 
     p_retired = ctx.primary_retired
     s_retired = ctx.spouse_retired
@@ -154,6 +162,9 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
             if (primary and p_retired) else MemberRetirementIncome())
     ri_s = (member_retirement_income(spouse, sim_year, oas_max, oas_threshold)
             if (spouse and s_retired) else MemberRetirementIncome())
+    # Issue #327: the GIS estimate takes each adult's own pensions, before any split.
+    pensions = {role: member.cpp + member.pension + ws.forced_minimums[role]
+                for role, member in (('primary', ri_p), ('spouse', ri_s))}
     # Issues #711/#712: CPP/QPP sharing + pension income splitting, as ELECTIONS
     # the optimizer sweeps (DP#22/#30), applied here as PURE income transfers
     # between the two retired spouses BEFORE the per-spouse bases below are
@@ -204,17 +215,26 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # ``net_income`` contract), carried in ``SimState.jurisdiction_state
     # ['canada']`` by the pure step (issue #277: written at the close of the
     # prior year, read back into ``ctx`` at the open of this one, so every
-    # fold sees it). A working prior year's salary is part of that base, so
-    # the first retirement year's GIS is sized on a working year's income.
-    # None (no prior year -- projection year 0, or a direct unit-test caller
-    # on a hand-built state) => GIS stays at its seeded 0.0 (DP#32: absence is
-    # a loud no-op, never a silent zero-coercion; a unit test that does not
-    # pass ``prior_gis_countable_income`` is byte-identical to before).
+    # fold sees it). The year an adult stops working, an estimate can replace
+    # their pay (#327). The first year of the projection uses what is known in
+    # January. None in any other year (a hand-built state) => GIS stays at its
+    # seeded 0.0 (DP#32: absence is a loud no-op, never a silent zero-coercion).
     #
     # Only an adult who receives the OAS gets it (#327). The other's income counts too.
     gis = 0.0
     prior_countable = ctx.prior_gis_countable_income
     on_oas = ri_p.on_oas + ri_s.on_oas
+    if on_oas and ctx.year == 0:
+        from countries.canada.gis import income_known_in_january
+        from rules_growth import distributions_due
+        prior_countable = income_known_in_january(
+            ctx.allocations, sum(pensions.values()), distributions_due(ws, ctx))
+    elif on_oas and prior_countable is not None and ws.opening_gis_income_by_adult is not None:
+        from countries.canada.gis import income_after_a_retirement
+        prior_countable = income_after_a_retirement(
+            prior_countable, ws.opening_gis_income_by_adult,
+            {role: pensions[role] for role, retired in (('primary', p_retired),
+                                                        ('spouse', s_retired)) if retired})
     if prior_countable is not None and on_oas:
         from countries.canada.gis import GIS_MAXIMUMS, gis_benefit
         gis = on_oas * gis_benefit(prior_countable, year=sim_year,
@@ -394,19 +414,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     forced_rrif_after_tax = 0.0
     if net_shortfall_pre_rrif > 0.0:
         from countries.canada.retirement_transition import price_forced_rrif_tax
-        from rules_registered_plans import (
-            lif_minimum_of, planned_lif_minimums, working_income_under_forced,
-        )
-        # Issue #601: the LIF minimum is forced cash like the RRIF minimum, so
-        # it covers spending through the same netting.
-        lif_minimums = planned_lif_minimums(ws, ctx)
-        lif_p = lif_minimum_of(lif_minimums, 'primary')
-        lif_s = lif_minimum_of(lif_minimums, 'spouse')
-        forced_primary = (ws.opening_rrsp_balance * rrif_min_rate_primary
-                          if rrif_min_rate_primary > 0 else 0.0) + lif_p
-        forced_spouse = ((ws.opening_spouse_rrsp_balance
-                          + ws.opening_spousal_rrsp_balance) * rrif_min_rate_spouse
-                         if rrif_min_rate_spouse > 0 else 0.0) + lif_s
+        from rules_registered_plans import working_income_under_forced
         if (forced_primary > 0.0 or forced_spouse > 0.0):
             tax_p, claw_p = price_forced_rrif_tax(
                 other_taxable_income=(

@@ -48,6 +48,7 @@ from canada_state_accessors import (
     rebuild_adult_lif, rebuild_adult_lira, rebuild_adult_rrsp, rebuild_adult_tfsa,
     _default_canada_state, _canada_fhsa_limits, _default_heloc_tracing,
     GIS_COUNTABLE_INCOME_KEY,
+    GIS_INCOME_BY_ADULT_KEY,
 )
 
 
@@ -2757,8 +2758,10 @@ def simulate_year_pure(
     # The GIS income test is PRIOR-YEAR. Written UNCONDITIONALLY on every
     # step: new_canada is a shallow copy of last year's dict, so a skipped
     # write would silently carry a stale value forward rather than none.
-    from countries.canada.gis import income_that_counts
-    new_canada[GIS_COUNTABLE_INCOME_KEY] = income_that_counts(ws, allocations)
+    from countries.canada.gis import income_by_adult
+    by_adult = income_by_adult(ws, allocations)
+    new_canada[GIS_INCOME_BY_ADULT_KEY] = by_adult
+    new_canada[GIS_COUNTABLE_INCOME_KEY] = max(0.0, by_adult['net_income'])
 
     # ── Build new state ──
     # Issue #679: emergency_reserve_balance and heloc_balance are read from
