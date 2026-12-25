@@ -208,6 +208,7 @@ def test_the_html_report_follows_the_declared_objective(compare):
     table = run.html.split("Scenarios</h2>", 1)[1]
     basis, first = table.split('<tr class="rank-1">', 1)
     assert f"${rows[0]['net_benefit']:,.0f}</td>" in first.split("</tr>", 1)[0]
+    assert f"<td>{rows[0]['objective_score']:,.2f}</td>" in first.split("</tr>", 1)[0]
     years = re.search(r'id="yby-data">(.*?)</script>', run.html, re.DOTALL)[1]
     assert json.loads(years)[0]["label"] == rows[0]["label"]
     assert f"Ranked by {_INCOME}: a higher score is better." in basis

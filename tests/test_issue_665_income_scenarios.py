@@ -275,13 +275,17 @@ class TestWinnersByIncomeScenario(unittest.TestCase):
     def test_flags_a_change_when_the_winning_strategy_differs(self):
         results = [
             {"income_scenario_id": "stay", "income_scenario_label": "Stay",
-             "strategy": "readvance_priority", "net_benefit": 500000, "deduct_later": False},
+             "strategy": "readvance_priority", "net_benefit": 500000,
+             "objective_score": 500000, "deduct_later": False},
             {"income_scenario_id": "stay", "income_scenario_label": "Stay",
-             "strategy": "no_readvance", "net_benefit": 400000, "deduct_later": False},
+             "strategy": "no_readvance", "net_benefit": 400000,
+             "objective_score": 400000, "deduct_later": False},
             {"income_scenario_id": "job_loss", "income_scenario_label": "Job loss",
-             "strategy": "no_readvance", "net_benefit": 150000, "deduct_later": False},
+             "strategy": "no_readvance", "net_benefit": 150000,
+             "objective_score": 150000, "deduct_later": False},
             {"income_scenario_id": "job_loss", "income_scenario_label": "Job loss",
-             "strategy": "readvance_priority", "net_benefit": 90000, "deduct_later": False},
+             "strategy": "readvance_priority", "net_benefit": 90000,
+             "objective_score": 90000, "deduct_later": False},
         ]
         winners = output_plugins.winners_by_income_scenario(results)
         self.assertEqual(len(winners), 2)
@@ -297,9 +301,11 @@ class TestWinnersByIncomeScenario(unittest.TestCase):
     def test_does_not_flag_a_change_when_the_winner_is_the_same(self):
         results = [
             {"income_scenario_id": "stay", "income_scenario_label": "Stay",
-             "strategy": "readvance_priority", "net_benefit": 500000, "deduct_later": False},
+             "strategy": "readvance_priority", "net_benefit": 500000,
+             "objective_score": 500000, "deduct_later": False},
             {"income_scenario_id": "job_loss", "income_scenario_label": "Job loss",
-             "strategy": "readvance_priority", "net_benefit": 200000, "deduct_later": False},
+             "strategy": "readvance_priority", "net_benefit": 200000,
+             "objective_score": 200000, "deduct_later": False},
         ]
         winners = output_plugins.winners_by_income_scenario(results)
         self.assertFalse(winners[1]["changed_from_base"])
@@ -317,7 +323,7 @@ class TestWinnersByIncomeScenario(unittest.TestCase):
             return {
                 "income_scenario_id": sid, "income_scenario_label": label,
                 "strategy": strategy, "net_benefit": net_benefit,
-                "deduct_later": False,
+                "objective_score": net_benefit, "deduct_later": False,
                 "solvency": {
                     "engaged": True, "ruined": False, "first_ruin_year": None,
                     "first_shortfall_year": None, "shortfall_years": 0,
@@ -345,7 +351,8 @@ class TestWinnersByIncomeScenario(unittest.TestCase):
     def test_single_scenario_has_no_comparison(self):
         results = [
             {"income_scenario_id": "current", "income_scenario_label": "Current income",
-             "strategy": "readvance_priority", "net_benefit": 500000, "deduct_later": False},
+             "strategy": "readvance_priority", "net_benefit": 500000,
+             "objective_score": 500000, "deduct_later": False},
         ]
         winners = output_plugins.winners_by_income_scenario(results)
         self.assertEqual(len(winners), 1)

@@ -4,7 +4,11 @@ does, by the household's own objective.
 The couple of issue #819 saves 8,000 in a TFSA or in an FHSA, and owes a loan payment.
 The FHSA plan leaves part of it unpaid, so it comes last. The TFSA plan ends with 4,973.93
 and ``no_readvance`` with 4,933.47: net benefit puts the first one ahead, and
-``min_after_tax_estate``, which prefers to leave less, the other one.
+``min_after_tax_estate``, which prefers to leave less, the other one. They owe nothing at
+the end, so that score is what they leave with a minus sign.
+
+With ``jobs=True`` they also compare two job choices with the same pay, so each choice has
+the same three plans.
 """
 import contextlib
 import csv
@@ -23,6 +27,8 @@ from _issue_819_household import couple_saving_in_a_tfsa_or_an_fhsa
 
 _LEAVE_LESS = "min_after_tax_estate"
 _BASIS = f"Ranked by {_LEAVE_LESS}: a higher score is better."
+_JOBS = [{"id": "stay", "label": "Stay", "overrides": []},
+         {"id": "move", "label": "Move", "overrides": []}]
 
 
 @pytest.fixture(scope="module")
@@ -30,13 +36,18 @@ def optimized(tmp_path_factory):
     """The real command, once per objective: what it prints and every file it writes."""
     runs = {}
 
-    def run(*flags):
-        if flags in runs:
-            return runs[flags]
+    def run(*flags, jobs=False):
+        key = (flags, jobs)
+        if key in runs:
+            return runs[key]
         out = tmp_path_factory.mktemp("optimize")
         source = out / "input.json"
-        source.write_text(json.dumps(couple_saving_in_a_tfsa_or_an_fhsa()), encoding="utf-8")
-        argv = ["family-optimize", "--input", str(source), "--export-csv", *flags]
+        doc = couple_saving_in_a_tfsa_or_an_fhsa()
+        if jobs:
+            doc["decisions"]["income"] = _JOBS
+        source.write_text(json.dumps(doc), encoding="utf-8")
+        argv = ["family-optimize", "--input", str(source), "--export-csv",
+                "--save-session", str(out / "session.jsonl"), *flags]
         for kind in ("json", "txt", "html", "md"):
             argv += [f"--{kind}", str(out / f"report.{kind}")]
         printed = io.StringIO()
@@ -54,12 +65,13 @@ def optimized(tmp_path_factory):
 
         screen, estate = printed.getvalue().split("RANKED STRATEGIES", 1)[1].split(
             "AFTER-TAX ESTATE", 1)
-        runs[flags] = SimpleNamespace(
+        runs[key] = SimpleNamespace(
             screen=screen, estate=estate, plans=json.loads(read("report.json"))["scenarios"],
             text=read("report.txt"), html=html.unescape(read("report.html")),
             markdown=read("report.md").replace("\\_", "_"),
-            table=rows("strategy_results.csv"), years=rows("strategy_results_year_by_year.csv"))
-        return runs[flags]
+            table=rows("strategy_results.csv"), years=rows("strategy_results_year_by_year.csv"),
+            session=json.loads(read("session.jsonl"))["scenarios"])
+        return runs[key]
 
     return run
 
@@ -68,17 +80,23 @@ def _screen_order(run):
     return re.findall(r"^  \d+ +(\S+)", run.screen, flags=re.MULTILINE)
 
 
+def _ranked_table(run, where):
+    return {
+        "screen": lambda: run.screen,
+        "text": lambda: re.split(r"Top 3 scenarios:|5 best plans for each job choice:", run.text)[1],
+        "html": lambda: re.split(
+            r"(?:Top 3 Scenarios|5 Best Plans for Each Job Choice)</h2>", run.html)[1],
+        "markdown": lambda: re.split(
+            r"## (?:Top 3 Scenarios|5 Best Plans for Each Job Choice)", run.markdown)[1],
+    }[where]()
+
+
 def _above_first_plan(run, where):
-    """A ranked table from its title to its first plan, and that plan's name."""
-    page, title, first = {
-        "screen": (run.screen, "", r"^  1 +(\S+)"),
-        "text": (run.text, "Top 3 scenarios:", r"^  1 +(\S+)"),
-        "html": (run.html, "Top 3 Scenarios</h2>", r"<tr class=\"rank-1\"><td>1</td><td>([^<]+)</td>"),
-        "markdown": (run.markdown, "## Top 3 Scenarios", r"^\| 1 \| (\S+) \|"),
-    }[where]
-    table = page.split(title, 1)[1] if title else page
-    row = re.search(first, table, flags=re.MULTILINE)
-    return table[:row.start()], row[1]
+    """A ranked table from its title to its first plan, and that plan's line."""
+    table = _ranked_table(run, where)
+    first = {"html": r"^ *<tr class=\"rank-1\"><td>1</td>.*$", "markdown": r"^\| 1 \|.*$"}
+    row = re.search(first.get(where, r"^  1 .*$"), table, flags=re.MULTILINE)
+    return table[:row.start()], row[0]
 
 
 def _first_plan(run, where):
@@ -86,12 +104,32 @@ def _first_plan(run, where):
         return run.plans[0]["strategy"]
     if where == "plans csv":
         return run.table[0]["strategy"]
+    if where == "session":
+        return run.session[0]["strategy"]
     if where == "years csv":
         # This file has no name for these plans: the assets say which one it holds.
         assets = float(run.years[0]["total_assets"])
         name, = (p["strategy"] for p in run.plans if p["year_by_year"][0]["total_assets"] == assets)
         return name
-    return _above_first_plan(run, where)[1]
+    _, line = _above_first_plan(run, where)
+    return re.search(r"(?:^  1 +|<td>1</td><td>|^\| 1 \| )([a-z_]+)", line)[1]
+
+
+def _best_plan_per_job(run, where):
+    """The first plan of each job choice, by the job's label."""
+    if where == "json":
+        found = [(p["income_scenario_label"], p["strategy"]) for p in run.plans]
+    elif where == "recommendation":
+        found = re.findall(r"^  (Stay|Move) +([a-z_]+)", run.estate.split(
+            "RECOMMENDATION BY INCOME SCENARIO", 1)[1], flags=re.MULTILINE)
+    else:
+        found = re.findall(r"(?:^  \d+ +|<td>\d+</td><td>|^\| \d+ \| )(Stay|Move)"
+                           r"(?: +| \| |</td><td>)([a-z_]+)",
+                           _ranked_table(run, where), flags=re.MULTILINE)
+    best = {}
+    for job, plan in found:
+        best.setdefault(job, plan)
+    return best
 
 
 def test_the_exported_file_lists_the_plans_in_the_order_of_the_screen(optimized):
@@ -103,7 +141,7 @@ def test_the_exported_file_lists_the_plans_in_the_order_of_the_screen(optimized)
 
 
 @pytest.mark.parametrize("where", [
-    "text", "html", "markdown", "json", "years csv", "plans csv"])
+    "text", "html", "markdown", "json", "years csv", "plans csv", "session"])
 def test_each_file_puts_the_same_plan_first_as_the_screen(optimized, where):
     run = optimized("--objective", _LEAVE_LESS)
     paying = [p for p in run.plans if not p["ruined"]]
@@ -118,9 +156,34 @@ def test_each_ranked_table_names_an_objective_other_than_net_benefit(optimized, 
     assert above.count(_BASIS) == 1
 
 
+@pytest.mark.parametrize("jobs", [False, True])
 @pytest.mark.parametrize("where", ["screen", "text", "html", "markdown"])
-def test_net_benefit_needs_no_such_line(optimized, where):
+def test_each_ranked_table_shows_the_score_that_ordered_it(optimized, where, jobs):
+    above, line = _above_first_plan(optimized("--objective", _LEAVE_LESS, jobs=jobs), where)
+    assert "Score" in above
+    assert "-4,933.47" in line
+
+
+@pytest.mark.parametrize("where", ["screen", "text", "html", "markdown"])
+def test_net_benefit_needs_no_such_line_and_no_score(optimized, where):
     assert "Ranked by" not in getattr(optimized(), where)
+    assert "Score" not in _above_first_plan(optimized(), where)[0]
+
+
+@pytest.mark.parametrize("where", ["text", "html", "markdown", "json"])
+def test_each_job_choice_has_the_same_best_plan_on_the_screen_and_in_each_report(
+        optimized, where):
+    run = optimized("--objective", _LEAVE_LESS, jobs=True)
+    best = {"Stay": "no_readvance", "Move": "no_readvance"}
+    assert _best_plan_per_job(run, where) == best
+    assert _best_plan_per_job(run, "recommendation") == best
+
+
+def test_a_job_choice_is_not_recommended_a_plan_that_leaves_bills_unpaid(optimized):
+    """Under net benefit too: the FHSA plan has the best score and leaves a bill unpaid."""
+    run = optimized(jobs=True)
+    assert max(run.plans, key=lambda p: p["net_benefit"])["strategy"] == "fhsa"
+    assert _best_plan_per_job(run, "recommendation") == {"Stay": "tfsa", "Move": "tfsa"}
 
 
 def test_the_estate_table_names_the_objective_it_disagrees_with(optimized):

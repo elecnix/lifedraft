@@ -358,6 +358,19 @@ class TestScheduleReport:
         assert '## Best RRSP Deduction Schedule' in md
 
 
+def test_the_schedule_is_the_one_of_the_plan_ranked_first():
+    """By the household's objective, not by net benefit (#822)."""
+    from output_plugins import _deduction_schedule_lines
+    cfg, r = _run(_doc(_contrib()))
+    schedule = summarize_deduction_schedule(cfg, r, False)
+    lines = _deduction_schedule_lines([
+        {'label': 'richer', 'net_benefit': 2.0, 'objective_score': 1.0,
+         'deduction_schedule': schedule},
+        {'label': 'chosen', 'net_benefit': 1.0, 'objective_score': 2.0,
+         'deduction_schedule': schedule}])
+    assert lines[1] == '  (#1 scenario: chosen)'
+
+
 def test_optimizer_row_carries_the_schedule_only_when_declared():
     """The ranking row (what optimize.py prints and reports) carries
     ``deduction_schedule`` for a declared contribution and no key otherwise."""

@@ -1029,7 +1029,7 @@ class TestRuinedScenarioCannotReportAnUnqualifiedTerminalFigure(unittest.TestCas
         return {
             'income_scenario_id': sid, 'income_scenario_label': label,
             'strategy': 'balanced', 'net_benefit': net_benefit,
-            'deduct_later': False,
+            'objective_score': net_benefit, 'deduct_later': False,
             'solvency': {
                 'engaged': True, 'ruined': ruined,
                 'first_ruin_year': first_ruin_year,

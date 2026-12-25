@@ -52,7 +52,8 @@ def test_income_scenario_report_single_scenario_is_silent(capsys):
     rather than printed with a meaningless 'no change' row."""
     output_plugins._print_income_scenario_report([
         {'income_scenario_id': 'base', 'income_scenario_label': 'Base',
-         'strategy': 's', 'deduct_later': False, 'net_benefit': 100.0},
+         'strategy': 's', 'deduct_later': False, 'net_benefit': 100.0,
+         'objective_score': 100.0},
     ])
     assert capsys.readouterr().out == ''
 
