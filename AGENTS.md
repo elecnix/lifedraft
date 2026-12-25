@@ -120,7 +120,11 @@ count, not just the named lines.)
 
 ### The golden invariant
 
-The 46-year golden household's terminal `total_assets` is **`11621510.459504452`** (moved by #576,
+The 46-year golden household's terminal `total_assets` is **`11456781.240301777`** (moved by #811,
+which reads the RRIF minimum from the CRA's prescribed factors at the age on January 1, and forces
+nothing out in the year the RRIF is set up. The old table was too low from age 77 on, so more now
+leaves the RRSPs each year from age 78 on: it is taxed, and what is left grows outside the RRSP, so
+terminal assets fell by roughly $165k. It previously read `11621510.459504452`, moved by #576,
 which reinvests the EAP/PSE proceeds of each study-year RESP withdrawal through the #569
 declared room-filling rule — TFSA first when it has at least as much room, then RRSP, then
 non-registered — instead of letting those dollars leave the projection; the golden household's

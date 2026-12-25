@@ -63,55 +63,39 @@ def register_fallback_builder(builder: Callable[[], list]) -> None:
     if builder not in _FALLBACK_BUILDERS:
         _FALLBACK_BUILDERS.append(builder)
 
-# ── CRA RRIF minimum withdrawal rate fallback (DP#2/DP#13, issue #86) ────
-# Per DP#13: these are round-number approximations of CRA-prescribed factors.
-# The exact values come from ITA Reg. 7301 and CRA RC4167.
-# Ages 55-64: 1/(90-age) per CRA RC4167, rounded per industry standard
-# Ages 65+: CRA prescribed factor table
-# These are USED ONLY as fallbacks when TaxDataProvider doesn't have
-# year-specific data. The canonical source is TaxDataProvider.
+# ── RRIF and LIF minimum withdrawal factors (issues #86, #811) ────
+# The factor goes by the age in whole years at the BEGINNING of the year. Below 71,
+# it is 1/(90 - age). From 71, it is the CRA's "All other RRIFs" column; 95 stands
+# for every later age. The CRA page and circular IC78-18, paragraph 14, agree:
+# https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/completing-slips-summaries/t4rsp-t4rif-information-returns/payments/chart-prescribed-factors.html
+# Used when a year's own data declares no factors.
 _CRA_RRIF_FALLBACK_RATES: Dict[int, float] = {
-    55: 0.0286,  # 1/(90-55) = 0.028571
-    56: 0.0294,  # 1/(90-56) = 0.029412
-    57: 0.0303,  # 1/(90-57) = 0.030303
-    58: 0.0313,  # 1/(90-58) = 0.031250 → 0.0313 per industry standard
-    59: 0.0323,  # 1/(90-59) = 0.032258
-    60: 0.0333,  # 1/(90-60) = 0.033333
-    61: 0.0345,  # 1/(90-61) = 0.034483
-    62: 0.0357,  # 1/(90-62) = 0.035714
-    63: 0.0370,  # 1/(90-63) = 0.037037
-    64: 0.0385,  # 1/(90-64) = 0.038462
-    65: 0.0400,
-    66: 0.0417,
-    67: 0.0435,
-    68: 0.0455,
-    69: 0.0476,
-    70: 0.0500,
-    71: 0.0528,  # Mandatory RRIF conversion age
+    **{age: 1 / (90 - age) for age in range(55, 71)},
+    71: 0.0528,
     72: 0.0540,
     73: 0.0553,
     74: 0.0567,
     75: 0.0582,
     76: 0.0598,
-    77: 0.0615,
-    78: 0.0633,
-    79: 0.0652,
-    80: 0.0672,
-    81: 0.0693,
-    82: 0.0716,
-    83: 0.0740,
-    84: 0.0764,
-    85: 0.0790,
-    86: 0.0817,
-    87: 0.0846,
-    88: 0.0876,
-    89: 0.0908,
-    90: 0.0940,
-    91: 0.0974,
-    92: 0.1009,
-    93: 0.1047,
-    94: 0.1087,
-    95: 0.1129,
+    77: 0.0617,
+    78: 0.0636,
+    79: 0.0658,
+    80: 0.0682,
+    81: 0.0708,
+    82: 0.0738,
+    83: 0.0771,
+    84: 0.0808,
+    85: 0.0851,
+    86: 0.0899,
+    87: 0.0955,
+    88: 0.1021,
+    89: 0.1099,
+    90: 0.1192,
+    91: 0.1306,
+    92: 0.1449,
+    93: 0.1634,
+    94: 0.1879,
+    95: 0.2000,
 }
 
 

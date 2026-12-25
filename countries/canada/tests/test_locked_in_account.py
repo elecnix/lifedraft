@@ -115,12 +115,12 @@ class TestLIFMinimumWithdrawal(unittest.TestCase):
 
     def test_minimum_at_95(self):
         min_w = lif_minimum_withdrawal(100000, 95)
-        self.assertAlmostEqual(min_w, 100000 * 0.1129, places=2)
+        self.assertAlmostEqual(min_w, 100000 * 0.20, places=2)
 
     def test_minimum_above_table_uses_highest_rate(self):
-        """Ages above the table use the highest age rate (0.1129 at 95)."""
+        """Ages above the table use the highest age rate (0.20 at 95)."""
         min_w = lif_minimum_withdrawal(100000, 100)
-        self.assertAlmostEqual(min_w, 100000 * 0.1129, places=2)
+        self.assertAlmostEqual(min_w, 100000 * 0.20, places=2)
 
     def test_zero_balance_zero_minimum(self):
         self.assertAlmostEqual(lif_minimum_withdrawal(0, 71), 0)

@@ -369,7 +369,7 @@ def lif_minimum_withdrawal(balance: float, age: int,
     rate = rates.get(age)
     if rate is None:
         # ITA Reg. 7301: for ages not in the table, use 1/(90-age)
-        # For ages >= 90, use the table's highest rate (95: 0.1129)
+        # For ages >= 90, use the table's highest rate (95: 0.20)
         # For ages below the table (e.g., < 55), compute 1/(90-age)
         if age >= max(rates.keys()):
             rate = rates[max(rates.keys())]  # Use highest age's rate

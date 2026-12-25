@@ -448,6 +448,8 @@ class TestCaveatVocabularyIsCoveredOrAllowlisted(unittest.TestCase):
 # (delete or change the anchored code) and this test goes red until the
 # registry entry is removed too.
 _CODE_ANCHORS = {
+    'rrif_minimum_ignores_younger_spouse_election': (
+        'rules_retirement_income.py', 'rrif_rates.get(sim_year - by - 1, 0.20)'),
     # Issue #534: the caveat says grant room accrues only inside the
     # projection, which is what this function implements.
     'resp_grant_room_accrues_only_inside_the_projection': (

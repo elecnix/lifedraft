@@ -290,6 +290,8 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Once the RRSP is a RRIF (required by age 71), the CRA age factor forces
     # a minimum taxable withdrawal each year. We pass the age-based *rate*
     # (0 before conversion) so the pure step applies it to the Jan-1 balance.
+    # Issue #811: the year the RRIF is set up has no minimum, and each later year
+    # uses the age at its beginning.
     # DP#32/#621: an explicit `rrif_conversion_age: 0` is bad input (no RRSP
     # converts to a RRIF at age 0), but it must surface as bad data, not be
     # silently coerced to the statutory default via truthiness.
@@ -303,10 +305,9 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
         by = m.get('birth_year', 0)
         if not by:
             return 0.0
-        age = sim_year - by
-        if age < conv_age:
+        if sim_year - by <= conv_age:
             return 0.0
-        return rrif_rates.get(age, 0.20)
+        return rrif_rates.get(sim_year - by - 1, 0.20)
 
     rrif_min_rate_primary = _rrif_rate(primary, p_retired)
     rrif_min_rate_spouse = _rrif_rate(spouse, s_retired)

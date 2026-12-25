@@ -592,10 +592,20 @@ def check_non_reg_grows(results, ctx):
 # RRIF minimum withdrawal fires from age 71 (should hold on main today).
 # ============================================================================
 
+def _birthdays_before(cal_year, birth_year):
+    """Whole years of age on January 1 of ``cal_year``: the birthdays already had.
+
+    Counted here on purpose, instead of read from the rule, so that a slip in the
+    rule's age shows (#811). A person born in 1950 is 75 when 2026 begins.
+    """
+    return len(range(birth_year + 1, cal_year))
+
+
 @invariant('rrif_minimum_fires_from_71')
 def check_rrif_minimum(results, ctx):
-    """From age 71, the mandatory RRIF minimum (CRA age-factor x Jan-1
-    balance) is drawn whether or not it is needed for spending.
+    """From the year after the owner turns 71, the mandatory RRIF minimum (CRA
+    factor for the age on January 1 x the balance that day) is drawn whether or
+    not it is needed for spending. The year the RRIF is set up owes none.
 
     Needs ``start_year`` and ``primary_birth_year`` in ctx (``spouse_birth_year``
     optional, 0 disables the spouse leg); uses ``TaxDataProvider`` for the
@@ -623,11 +633,11 @@ def check_rrif_minimum(results, ctx):
         if prev is not None:
             rates = provider.get_rrif_min_withdrawal_rates(cal_year)
             expected_min = 0.0
-            age_p = cal_year - primary_birth
+            age_p = _birthdays_before(cal_year, primary_birth)
             if age_p >= 71:
                 expected_min += prev.primary_rrsp * rates.get(age_p, 0.20)
             if spouse_birth:
-                age_s = cal_year - spouse_birth
+                age_s = _birthdays_before(cal_year, spouse_birth)
                 if age_s >= 71:
                     expected_min += (prev.spouse_rrsp + prev.spousal_rrsp) * rates.get(age_s, 0.20)
             if expected_min > tol and r.drawdown_taxable < expected_min - tol:

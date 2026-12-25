@@ -110,7 +110,14 @@ _SPENDS = (230_000, 235_000, 250_000)
 # retire on, so the edge moved from 240,000 to 249,000 for the cash-share
 # variant. The terminal year there leaves $5,914.71 of its RRIF slice unfunded,
 # and liquidating what remains covers $5,127.82 of it.
-_PARTIAL_SPEND = 249_000
+#
+# Issue #811 (the CRA's own RRIF minimums) moved the edge again. It was found by
+# running ``_truncated_at_first_ruin(spend, with_cash=True)`` for every spend from
+# 205,000 to 300,000 in steps of 250 and keeping those whose terminal year has
+# 0 < rrif_slice_covered < rrif_slice_unfunded. Four do: 225,750, 257,750, 271,750
+# and 288,000. The closest to the old value is used: its terminal year leaves
+# $5,853.12 of the slice unfunded, and liquidating what remains covers $3,126.58.
+_PARTIAL_SPEND = 257_750
 
 
 def _truncated_at_first_ruin(spend: int, with_cash: bool):

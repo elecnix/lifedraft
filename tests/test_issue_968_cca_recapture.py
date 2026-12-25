@@ -35,7 +35,7 @@ Acceptance (per the issue):
   - Money conservation holds (the sale-year run invariants, wired into
     ``FamilySimulation.run`` via ``trajectory_invariants``, enforce this on
     every run here).
-  - The golden invariant ``11621510.459504452`` is byte-exact (no rental sale /
+  - The golden invariant ``11456781.240301777`` is byte-exact (no rental sale /
     no CCA -> unchanged by construction -- verified separately in
     ``test_golden_trajectory_581``).
 

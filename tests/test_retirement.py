@@ -94,9 +94,9 @@ class TestRRIFMinimumWithdrawal(unittest.TestCase):
         self.assertAlmostEqual(withdrawal, 500000 * 0.0528, places=0)
 
     def test_age_80(self):
-        """Age 80: 6.72%."""
+        """Age 80: 6.82%."""
         withdrawal = rrif_minimum_withdrawal(500000, 80)
-        self.assertAlmostEqual(withdrawal, 500000 * 0.0672, places=0)
+        self.assertAlmostEqual(withdrawal, 500000 * 0.0682, places=0)
 
     def test_zero_balance(self):
         """Zero balance: zero withdrawal."""

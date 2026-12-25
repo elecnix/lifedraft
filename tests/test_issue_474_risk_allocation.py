@@ -147,7 +147,7 @@ class TestAbsenceIsNoOp:
         assert recommend_allocation(cfg) is None
 
     def test_golden_invariant_unchanged(self):
-        assert _run(golden_household_config())[-1].total_assets == 11621510.459504452
+        assert _run(golden_household_config())[-1].total_assets == 11456781.240301777
 
 
 class TestMainSurfaceRecording:

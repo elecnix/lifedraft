@@ -1865,3 +1865,30 @@ register(Approximation(
     issue='#602',
     applies=_couple_with_a_locked_in_account,
 ))
+
+
+def _older_spouse_reaches_a_rrif_minimum(ctx: FidelityContext) -> bool:
+    """A couple of different ages, whose older member owes a minimum in the run."""
+    births = [m['birth_year'] for m in _adult_rrsp_members(ctx.cfg)
+              if m.get('birth_year')]
+    if len(births) < 2 or births[0] == births[1]:
+        return False
+    assumptions = ctx.cfg.get('assumptions')
+    horizon_age = assumptions.get('horizon_age') if isinstance(assumptions, dict) else None
+    # An unknown horizon is reported, not assumed short (DP#32).
+    return horizon_age is None or births[0] + horizon_age >= min(births) + 72
+
+
+register(Approximation(
+    id='rrif_minimum_ignores_younger_spouse_election',
+    summary=("The minimum a RRIF must pay out always goes by its owner's age. The choice "
+             "to use a younger spouse's age, which lowers it, isn't modelled"),
+    biased_figure='forced RRIF withdrawals of the older spouse, and the tax they bring',
+    direction=Direction.OVERSTATES,
+    detail=("rules_retirement_income applies the prescribed factor for the owner's age on "
+            "January 1. The rules allow a RRIF set up on a younger spouse's age to use that "
+            "age for good. A couple who made that choice would be forced to take out less "
+            "each year."),
+    issue='#811',
+    applies=_older_spouse_reaches_a_rrif_minimum,
+))

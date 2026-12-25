@@ -17,8 +17,8 @@ minimum's after-tax already covers the net target, the discretionary TFSA draw
 is ~0 (not the full net shortfall).
 
 This test builds a fabricated household (DP#4/DP#15 -- round numbers, role-based
-names, no real data) where, in the first RRIF year (age 71), the forced RRIF
-minimum's after-tax proceeds EXCEED the net spending target, and asserts:
+names, no real data) where, in the first year a RRIF minimum is due (age 72), the
+forced RRIF minimum's after-tax proceeds EXCEED the net spending target, and asserts:
 
   1. ``drawdown_net_target`` is ~0 in that year (the RRIF after-tax covers the
      shortfall, so no discretionary draw is sized).
@@ -50,8 +50,8 @@ def _household_with_large_rrif() -> dict:
     the net spending shortfall.
 
     primary born 1976 -> age 50 at start (2026), retires 2041 (age 65), RRIF
-    conversion 2047 (age 71). A $600k RRSP balance at 71 x the age-71 factor
-    (~5.28%) ~= $31.7k gross; after low-bracket tax (the retiree's CPP/pension
+    conversion 2047 (age 71), first minimum 2048 (#811). A $600k RRSP balance x
+    the age-71 factor (~5.28%) ~= $31.7k gross; after low-bracket tax (the retiree's CPP/pension
     base is modest) the after-tax still exceeds the ~$25k net spending
     shortfall. Round numbers, role-based names (DP#4/DP#15)."""
     return {
@@ -102,7 +102,7 @@ def _run(cfg_dict):
 
 
 def test_discretionary_tfsa_draw_is_zero_when_rrif_after_tax_covers_target():
-    """In the first RRIF year (age 71, 2047), the forced RRIF minimum's
+    """In the first year a minimum is due (age 72, 2048), the forced RRIF minimum's
     after-tax proceeds exceed the net spending shortfall, so:
 
     - ``drawdown_net_target`` ~ 0 (the RRIF after-tax covers it -- no
@@ -113,9 +113,13 @@ def test_discretionary_tfsa_draw_is_zero_when_rrif_after_tax_covers_target():
       minimum still fires; only the DISCRETIONARY draw is reduced).
     """
     results = _run(_household_with_large_rrif())
-    # projection year 22 = calendar 2047 = primary age 71 (RRIF conversion).
-    rrif_year = results[21]
-    assert rrif_year.year == 22, f"expected projection year 22, got {rrif_year.year}"
+    # Projection year 22 = calendar 2047 = primary age 71: the RRIF is set up, and
+    # nothing is due that year (#811). Year 23 owes the first minimum.
+    assert results[21].year == 22
+    assert results[21].forced_rrif_withdrawal == 0.0
+    rrif_year = results[22]
+    assert rrif_year.year == 23, f"expected projection year 23, got {rrif_year.year}"
+    assert rrif_year.forced_rrif_withdrawal > 0.0
 
     # (1) The discretionary draw target is ~0 -- the RRIF after-tax covers the
     # net spending shortfall, so no discretionary draw is sized.
@@ -128,7 +132,7 @@ def test_discretionary_tfsa_draw_is_zero_when_rrif_after_tax_covers_target():
     # NO withdrawal. The pre-#1001 engine drew the full net shortfall from TFSA
     # here (TFSA fell by the net shortfall). Assert TFSA did NOT fall -- it grew
     # by approximately one year's return on the prior balance.
-    prev_tfsa = results[20].total_tfsa
+    prev_tfsa = results[21].total_tfsa
     tfsa_delta = rrif_year.total_tfsa - prev_tfsa
     # TFSA should grow by ~6% (no draw). A draw would make the delta materially
     # below the return growth (or negative). Allow a small tolerance for the
@@ -185,8 +189,10 @@ def test_golden_terminal_rose_above_pre_fix_value():
     lowered it from 9816435 to 9709753 because RESP contributions consume
     household wealth, and #306 raised it to 10830487.451331832 because the RRSP
     refund now reaches wealth instead of vanishing, and #576 raised it to
-    11621510.459504452 by keeping study-year RESP withdrawals in the projection), so an absolute-threshold guard like `terminal >
-    9766299` is brittle. The relative guard `terminal_1001_ON >
+    11621510.459504452 by keeping study-year RESP withdrawals in the
+    projection, and #811 lowered it to 11456781.240301777 by forcing the CRA's
+    minimum out of the RRSPs), so an absolute-threshold guard like
+    `terminal > 9766299` is brittle. The relative guard `terminal_1001_ON >
     terminal_1001_OFF` is robust: it checks that #1001's netting still
     produces its intended wealth gain regardless of other baseline moves."""
     from unittest.mock import patch
@@ -242,6 +248,6 @@ def test_golden_terminal_rose_above_pre_fix_value():
         f"(the bug lowered wealth); got #1001-ON={terminal_1001_on!r}, "
         f"#1001-OFF={terminal_1001_off!r}")
     # Re-pin to the exact new value (moved by #1046's RESP funding).
-    assert terminal_1001_on == pytest.approx(11621510.459504452), (
-        f"golden terminal re-pin: expected 11621510.459504452, "
+    assert terminal_1001_on == pytest.approx(11456781.240301777), (
+        f"golden terminal re-pin: expected 11456781.240301777, "
         f"got {terminal_1001_on!r}")

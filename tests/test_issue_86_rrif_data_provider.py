@@ -34,7 +34,7 @@ class TestRRIFRratesFromProvider(unittest.TestCase):
         # Check key ages from CRA RC4167
         self.assertAlmostEqual(rates[65], 0.0400, places=4)
         self.assertAlmostEqual(rates[71], 0.0528, places=4)  # Mandatory conversion age
-        self.assertAlmostEqual(rates[95], 0.1129, places=4)
+        self.assertAlmostEqual(rates[95], 0.2000, places=4)
 
     def test_provider_rates_include_young_ages(self):
         """Provider should include ages 55-64 (early RRIF conversion)."""

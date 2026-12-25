@@ -280,7 +280,7 @@ class TestGoldenInvariantUnchanged(unittest.TestCase):
         from test_golden_trajectory_581 import _run, golden_household_config
         self.assertEqual(
             repr(_run(golden_household_config())[-1].total_assets),
-            "11621510.459504452")
+            "11456781.240301777")
 
     def test_golden_config_defaults_opening_balance_to_zero(self):
         from test_golden_trajectory_581 import golden_household_config
