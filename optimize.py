@@ -891,7 +891,9 @@ def _print_estate_ranking(results_sorted: List[Dict], results: List[Dict]) -> No
     instead of ``net_benefit`` -- printed side by side with the RANKED
     STRATEGIES table above, not as a replacement for it (DP#22: the optimizer
     ranks, it doesn't choose; the two objectives answer different questions
-    and the user picks which one matters to them).
+    and the user picks which one matters to them). As in that table, a plan that
+    runs short or leaves bills unpaid comes after the others, whatever it leaves
+    (#822).
 
     ``net_benefit`` prices the registered balances and the SM sleeve through
     the estate path (#290/#1034), so the registered rollover elections move
@@ -908,6 +910,7 @@ def _print_estate_ranking(results_sorted: List[Dict], results: List[Dict]) -> No
     print(f"  you declared (the non-reg pot's rollover, successor holder, PR designation, insurance).")
     print(f"  This ranks the SAME strategies by max_after_tax_estate: the ITA s.70(5)/s.146(8.8) deemed")
     print(f"  disposition applied to the terminal balance sheet, given those elections.")
+    print("  A plan that runs short or leaves bills unpaid comes after the others, whatever it leaves.")
 
     # Issue #822: what a plan fails to pay decides first here too, so the two tables
     # only disagree when the two objectives do.
