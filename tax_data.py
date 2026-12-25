@@ -823,6 +823,22 @@ class TaxDataProvider:
 
         raise ValueError(f"No tax data for {country}/{province}/{year}")
     
+    def first_year_a_limit_is_stopped(self, province: str, start_year: int,
+                                      last_year: int) -> Optional[int]:
+        """First year in which a fixed bracket limit stops an indexed one, or None.
+
+        The bracket between the two limits is then empty, so the year has fewer
+        brackets than the last published one.
+        """
+        published = self.get_year_data(start_year, 'canada', province)
+        if not published.provincial_fixed_limits:
+            return None
+        for year in range(start_year, last_year + 1):
+            brackets = self.get_year_data(year, 'canada', province).provincial_brackets
+            if len(brackets) < len(published.provincial_brackets):
+                return year
+        return None
+
     def _project_from_base(self, base: TaxYearData, target_year: int,
                              indexation_rate: float = None) -> TaxYearData:
         """Project future tax data from a base year using indexation.
@@ -860,7 +876,10 @@ class TaxDataProvider:
             def limit(amount: float) -> float:
                 if amount in fixed:
                     return amount
-                # An indexed limit stops at the first fixed limit above it.
+                # An indexed limit stops at the first fixed limit above it. That is an
+                # assumption: no published rule says what happens then. Ontario's
+                # 150,000 and 220,000 didn't move in the CRA's payroll formulas
+                # (T4127) for 2025, 2026 and 2027, while its lower limits rose.
                 return min([indexed(amount)] + [f for f in fixed if f > amount > 0])
 
             projected = [

@@ -8,6 +8,7 @@ import pytest
 from countries.canada.income_type import _provincial_dtc_fallback
 from countries.canada.provinces.ontario.ontario_credits import ontario_health_premium
 from countries.canada.tax_calc import compute_total_tax
+from model_fidelity import FidelityContext, active_approximations
 from tax_data import TaxDataProvider
 
 _CRA = "https://www.canada.ca/content/dam/cra-arc/formspubs"
@@ -128,3 +129,34 @@ def test_an_indexed_limit_never_passes_a_fixed_one():
                             provider=provider)['breakdown']['provincial_tax']
     assert tax == pytest.approx(
         first * 0.0505 + (150_000 - first) * 0.0915 + 50_000 * 0.1216, abs=0.01)
+
+
+# No published rule says what happens once the indexed limit reaches 150,000, so
+# a run that gets there says that it assumes one.
+def _run_config(province='ontario', years=30, inflation=0.02, frozen=False):
+    return {
+        'family': {'members': [{'role': 'primary', 'birth_year': 1980,
+                                'gross_income': 100_000}], 'children': []},
+        'assumptions': {'start_year': 2026, 'projection_years': years,
+                        'inflation': inflation, 'frozen_brackets': frozen},
+        'tax': {'province': province},
+    }
+
+
+@pytest.mark.parametrize('config, said', [
+    (_run_config(years=18), True),            # 2026 to 2043
+    (_run_config(years=17), False),           # ends in 2042
+    (_run_config(years=12, inflation=0.04), True),
+    (_run_config(frozen=True), False),        # every year uses the first year's limits
+    (_run_config(province='quebec'), False),
+])
+def test_the_report_states_the_assumption_when_a_run_reaches_that_year(config, said):
+    active = {a.id for a in active_approximations(config)}
+    assert ('ontario_bracket_limit_stops' in active) == said
+
+
+def test_the_finding_names_the_first_year():
+    (approximation,) = [a for a in active_approximations(_run_config())
+                        if a.id == 'ontario_bracket_limit_stops']
+    (finding,) = approximation.findings(FidelityContext(cfg=_run_config()))
+    assert '2043' in finding
