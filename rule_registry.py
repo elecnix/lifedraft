@@ -418,12 +418,13 @@ class YearWorkingState:
     # fixture) -- an absent key is an empty pool, the same
     # absence-is-a-zero-pool contract the tuition carry-forwards use (DP#13:
     # a default for absent input, never a coercion of a supplied value).
-    opening_capital_loss_carryforward: float = 0.0
+    # By adult (#140): a loss lowers only its owner's gains.
+    opening_capital_loss_carryforward: Dict[str, float] = field(default_factory=dict)
     # Issue #141: superficial-loss pending list entering the year -- losses
     # realized in the PRIOR step whose 61-day window is still open (the
     # engine's annualized abstraction of ITA s.53(1)(c); see
     # superficial_loss.py). Each entry is {'year': <calendar step the loss
-    # was realized in>, 'amount': <RAW dollars>}. Lives in
+    # was realized in>, 'owner': <role>, 'amount': <RAW dollars>}. Lives in
     # jurisdiction_state['canada']['superficial_loss_pending']. [] for a
     # household that has never pended a loss (the golden fixture) -- an
     # absent key is an empty ledger, the same absence-safe contract the
@@ -434,7 +435,7 @@ class YearWorkingState:
     # consumers as the fold grows them) ALREADY sheltered from the pool.
     # Written unconditionally by every consumer (0.0 when none), read by the
     # `capital_loss` rule, which lowers the pool by exactly this much.
-    cg_loss_offset_used: float = 0.0
+    cg_loss_offset_used: Dict[str, float] = field(default_factory=dict)
 
     # ── This year's allocations (extracted from ctx.allocations) ──
     p_rrsp: float = 0.0
@@ -823,6 +824,8 @@ class YearWorkingState:
     # Issue #140: the loss, negative, when that sale is below cost. A sale has a gain or a
     # loss, never both.
     drawdown_realized_capital_loss: float = 0.0
+    # Issue #140: the losses of the year's sales, each with its owner (record_sale_loss).
+    sale_losses: list = field(default_factory=list)
     # Issue #707: the NET spending that the planned withdrawals didn't pay, in a year
     # when what is left can't pay it either. Set in
     # rules_drawdown._settle_rrif_spending_slice; threaded onto
@@ -1058,8 +1061,8 @@ class YearWorkingState:
     # pool leaving the year (persisted to jurisdiction_state by the epilogue)
     # and the includable loss added to it. All 0.0 for a household with an empty
     # pool and no realized loss (the golden fixture).
-    new_capital_loss_carryforward: float = 0.0
-    capital_loss_added: float = 0.0
+    new_capital_loss_carryforward: Dict[str, float] = field(default_factory=dict)
+    capital_loss_added: Dict[str, float] = field(default_factory=dict)
 
     # ── superficial_loss rule (issue #141, DP#26) ──
     # ITA s.53(1)(c)/(f): the annualized-window classification the registered
@@ -1089,7 +1092,10 @@ class YearWorkingState:
     # Raw dollars of loss allowed this year: this year's own, when it is not
     # superficial, and the released ones. The `capital_loss` rule adds their
     # includable part to the pool.
-    capital_loss_allowed: float = 0.0
+    capital_loss_allowed: Dict[str, float] = field(default_factory=dict)
+    # Issue #140: each adult's losses of the year, in raw dollars: realized, denied, held and
+    # released.
+    superficial_loss_by_owner: Dict[str, Dict[str, float]] = field(default_factory=dict)
 
     # ── property_disposition rule (issue #956 bite B, DP#26) ──
     # A declared mid-horizon SALE of a property settles in the sale year: the
@@ -1266,8 +1272,7 @@ class YearWorkingState:
             canada.get('child_tuition_carryforwards', []))
         # Issue #140: the opening capital-loss carry-forward pool (includable
         # dollars). See the field's docstring above.
-        ws.opening_capital_loss_carryforward = canada.get(
-            'capital_loss_carryforward', 0.0)
+        ws.opening_capital_loss_carryforward = dict(canada.get('capital_loss_carryforward', {}))
         # Issue #141: the pending superficial-loss ledger (losses realized in
         # the PRIOR step whose window is still open). [] when absent (a
         # household that never pended one) -- DP#13.

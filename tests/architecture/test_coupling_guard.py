@@ -187,8 +187,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  303: #787 added oas_paid_by_sales, read by solvency, and expected_minimum_by_owner,
     #      written by retirement_income and read by retirement_drawdown.
     #  304: #140 added drawdown_realized_capital_loss, the loss of a planned withdrawal.
-    assert total_fields == 304, (
-        f"expected 304 ws fields, got {total_fields} -- the scanner missed "
+    #  306: #140 added sale_losses, each sale's loss with its owner, and
+    #      superficial_loss_by_owner.
+    assert total_fields == 306, (
+        f"expected 306 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -278,8 +280,12 @@ def test_seam_inventory(inventory: _Inventory):
     #      so the rule no longer reads the year's gains.
     #  62: #140 again. A planned withdrawal below cost records its loss, which adds
     #      retirement_drawdown -> superficial_loss.
-    assert len(seam_pairs) == 62, (
-        f"expected 62 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  57: #140 again. The sales record their losses through record_sale_loss, in another
+    #      file, so this scan no longer sees four of them reach `superficial_loss`.
+    #      test_a_sale_records_its_loss_before_the_losses_are_sorted holds their order. Nor
+    #      does it see an item set in a dictionary that `capital_loss` reads.
+    assert len(seam_pairs) == 57, (
+        f"expected 57 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 
@@ -462,6 +468,13 @@ def test_income_is_known_before_a_sale_is_taxed():
     order = [name for name in sr.RULE_ORDER if name != 'loan_prepayment']
     order.insert(order.index('sm_interest'), 'loan_prepayment')
     assert ('sm_interest', 'loan_prepayment') in _taxed_too_early(order)
+
+
+@pytest.mark.parametrize('sale', ['retirement_drawdown', 'loan_prepayment', 'solvency'])
+def test_a_sale_records_its_loss_before_the_losses_are_sorted(sale):
+    """Issue #140: a sale records its loss through ``record_sale_loss``, in another file, so the
+    scan doesn't see that ``superficial_loss`` reads it."""
+    assert sr.RULE_ORDER.index(sale) < sr.RULE_ORDER.index('superficial_loss')
 
 
 def test_the_refund_is_chained_after_contributions(inventory: _Inventory):

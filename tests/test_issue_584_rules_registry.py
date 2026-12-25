@@ -1042,7 +1042,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
     seeded_loss_state = SimState(
         jurisdiction_state={
             'canada': {**_default_canada_state(),
-                       'capital_loss_carryforward': 5_000.0}})
+                       'capital_loss_carryforward': {'primary': 5_000.0}}})
     with trace_firing() as fired:
         simulate_year_pure(
             state=seeded_loss_state,

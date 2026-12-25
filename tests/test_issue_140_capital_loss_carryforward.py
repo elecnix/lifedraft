@@ -85,11 +85,10 @@ class TestCapitalLossRule(unittest.TestCase):
     def test_an_allowed_loss_grows_the_pool(self):
         # $40k raw loss -> $20k includable added.
         ws = YearWorkingState(year=0)
-        ws.capital_loss_allowed = 40_000.0
-        ws.opening_capital_loss_carryforward = 0.0
+        ws.capital_loss_allowed = {'primary': 40_000.0}
         fired = RULES['capital_loss'](ws, self._ctx())
-        assert ws.new_capital_loss_carryforward == pytest.approx(20_000.0)
-        assert ws.capital_loss_added == pytest.approx(20_000.0)
+        assert ws.new_capital_loss_carryforward == {'primary': pytest.approx(20_000.0)}
+        assert ws.capital_loss_added == {'primary': pytest.approx(20_000.0)}
         assert fired is True
 
     def test_an_inclusion_rate_out_of_range_is_refused(self):
@@ -103,20 +102,21 @@ class TestCapitalLossRule(unittest.TestCase):
         ws = YearWorkingState(year=0)
         ws.loan_prepayment_realized_gain = -30_000.0
         ws.sm_unwind_realized_gain = 20_000.0
+        ws.sale_losses = [{'owner': 'primary', 'amount': 30_000.0}]
         RULES['superficial_loss'](ws, self._ctx())
         assert ws.superficial_loss_pended == 30_000.0
-        assert ws.capital_loss_allowed == 0.0
+        assert ws.capital_loss_allowed == {'primary': 0.0}
 
     def test_pricing_consumed_slice_is_settled_once(self):
         # The drawdown's lead tax-free slice used $6k of the $10k pool. The
         # rest of its gain paid its tax, so the other $4k stays.
         ws = YearWorkingState(year=0)
         ws.drawdown_realized_capital_gain = 20_000.0
-        ws.opening_capital_loss_carryforward = 10_000.0
-        ws.cg_loss_offset_used = 6_000.0
+        ws.opening_capital_loss_carryforward = {'primary': 10_000.0}
+        ws.cg_loss_offset_used = {'primary': 6_000.0}
         fired = RULES['capital_loss'](ws, self._ctx())
-        assert ws.new_capital_loss_carryforward == pytest.approx(4_000.0)
-        assert ws.capital_loss_added == 0.0
+        assert ws.new_capital_loss_carryforward == {'primary': pytest.approx(4_000.0)}
+        assert ws.capital_loss_added == {'primary': 0.0}
         assert fired is True
 
     def test_empty_pool_no_dispositions_is_a_strict_noop(self):
@@ -124,8 +124,8 @@ class TestCapitalLossRule(unittest.TestCase):
         # rule reports not-fired (DP#32: a strict no-op, byte-identical).
         ws = YearWorkingState(year=0)
         fired = RULES['capital_loss'](ws, self._ctx())
-        assert ws.new_capital_loss_carryforward == 0.0
-        assert ws.capital_loss_added == 0.0
+        assert ws.new_capital_loss_carryforward == {}
+        assert ws.capital_loss_added == {}
         assert fired is False
 
 
@@ -164,7 +164,7 @@ class TestPersistenceAndSurfacing(unittest.TestCase):
         cfg = SimulationConfig.from_dict(cfg_dict)
         canada = dict(_default_canada_state())
         if seeded_pool:
-            canada['capital_loss_carryforward'] = seeded_pool
+            canada['capital_loss_carryforward'] = {'primary': seeded_pool}
         state = SimState(jurisdiction_state={'canada': canada})
         result, new_state = simulate_year_pure(
             state=state,
@@ -188,7 +188,7 @@ class TestPersistenceAndSurfacing(unittest.TestCase):
         assert result.total_assets == without.total_assets
         assert result.capital_loss_carryforward == 30_000.0
         assert (new_state.jurisdiction_state['canada']
-                ['capital_loss_carryforward']) == 30_000.0
+                ['capital_loss_carryforward']) == {'primary': 30_000.0}
 
     def test_no_pool_no_dispositions_surfaces_zeros(self):
         # The golden path: nothing realized, nothing carried -- every new
@@ -198,7 +198,7 @@ class TestPersistenceAndSurfacing(unittest.TestCase):
         assert result.capital_loss_added == 0.0
         assert result.capital_loss_offset_priced == 0.0
         assert (new_state.jurisdiction_state['canada']
-                ['capital_loss_carryforward']) == 0.0
+                ['capital_loss_carryforward']) == {}
 
 
 class TestWaterfallUnfloored(unittest.TestCase):
@@ -262,11 +262,11 @@ class TestDrawdownPricingSeam(unittest.TestCase):
         plan = plan_drawdown_net(
             10_000, ['non_reg'], canada, non_reg_balance=100_000,
             non_reg_acb=50_000, marginal_rate=0.40,
-            cg_loss_offset=5_000.0)
+            cg_loss_offset={'household': 5_000.0})
         assert plan.net_delivered == pytest.approx(10_000.0)
         assert plan.total_withdrawn == pytest.approx(10_000.0)
         assert plan.taxable_withdrawn == pytest.approx(0.0)
-        assert plan.cg_loss_offset_used == pytest.approx(2_500.0)
+        assert plan.cg_loss_offset_used == {'household': pytest.approx(2_500.0)}
         # The gain is still REALIZED (sheltering is a tax effect, not an
         # erasure): 10k gross x 0.5 gain_frac.
         assert plan.realized_capital_gain == pytest.approx(5_000.0)
@@ -279,10 +279,10 @@ class TestDrawdownPricingSeam(unittest.TestCase):
         plan = plan_drawdown_net(
             10_000, ['non_reg'], canada, non_reg_balance=100_000,
             non_reg_acb=50_000, marginal_rate=0.40,
-            cg_loss_offset=50_000.0)
+            cg_loss_offset={'household': 50_000.0})
         assert plan.net_delivered == pytest.approx(10_000.0)
         assert plan.taxable_withdrawn == pytest.approx(0.0)
-        assert plan.cg_loss_offset_used == pytest.approx(2_500.0)
+        assert plan.cg_loss_offset_used == {'household': pytest.approx(2_500.0)}
 
     def test_partial_shelter(self):
         from _planner import plan_from_numbers as plan_drawdown_net
@@ -292,10 +292,10 @@ class TestDrawdownPricingSeam(unittest.TestCase):
         plan = plan_drawdown_net(
             10_000, ['non_reg'], canada, non_reg_balance=100_000,
             non_reg_acb=50_000, marginal_rate=0.40,
-            cg_loss_offset=1_000.0)
+            cg_loss_offset={'household': 1_000.0})
         # Lead slice: 1k/0.25 = 4k gross delivers 4k tax-free. Remaining
         # 6k net at 1 - 0.25*0.40 = 0.90 net per gross -> 6,666.67 gross.
-        assert plan.cg_loss_offset_used == pytest.approx(1_000.0)
+        assert plan.cg_loss_offset_used == {'household': pytest.approx(1_000.0)}
         assert plan.total_withdrawn == pytest.approx(4_000.0 + 20_000.0 / 3.0)
         assert plan.taxable_withdrawn == pytest.approx(20_000.0 / 3.0 * 0.25)
         assert plan.net_delivered == pytest.approx(10_000.0)
@@ -308,13 +308,13 @@ class TestDrawdownPricingSeam(unittest.TestCase):
         plan = plan_drawdown_net(
             20_000, ['non_reg'], canada, non_reg_balance=10_000,
             non_reg_acb=5_000, marginal_rate=0.40,
-            cg_loss_offset=10_000.0)
+            cg_loss_offset={'household': 10_000.0})
         assert plan.net_delivered == pytest.approx(10_000.0)
         assert plan.total_withdrawn == pytest.approx(10_000.0)
         assert plan.taxable_withdrawn == pytest.approx(0.0)
         # The sheltered slice is the draw's whole taxable slice: 10k gross at
         # gain_frac 0.5 x inclusion 0.5 = 2.5k includable.
-        assert plan.cg_loss_offset_used == pytest.approx(2_500.0)
+        assert plan.cg_loss_offset_used == {'household': pytest.approx(2_500.0)}
         assert plan.realized_capital_gain == pytest.approx(5_000.0)
 
     def test_no_offset_is_byte_identical_to_pre_140(self):
@@ -325,9 +325,9 @@ class TestDrawdownPricingSeam(unittest.TestCase):
             non_reg_acb=50_000, marginal_rate=0.40)
         explicit_zero = plan_drawdown_net(
             10_000, ['non_reg'], canada, non_reg_balance=100_000,
-            non_reg_acb=50_000, marginal_rate=0.40, cg_loss_offset=0.0)
+            non_reg_acb=50_000, marginal_rate=0.40, cg_loss_offset={'household': 0.0})
         assert baseline.total_withdrawn == explicit_zero.total_withdrawn
         assert baseline.taxable_withdrawn == explicit_zero.taxable_withdrawn
         assert baseline.net_delivered == explicit_zero.net_delivered
-        assert explicit_zero.cg_loss_offset_used == 0.0
+        assert explicit_zero.cg_loss_offset_used == {}
 

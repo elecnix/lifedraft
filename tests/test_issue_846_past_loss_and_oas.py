@@ -30,7 +30,7 @@ def first_year(mode, past_losses, spend_more):
         portfolio_data={'accounts': {'non_reg': {'balance': 400_000, 'cost_basis': 0}}},
         retirement_data={'spending_target': income + spend_more, 'oas_annual_max': OAS,
                          'oas_clawback_threshold': OAS_THRESHOLD, 'drawdown_order': ['tfsa', 'non_reg', 'rrsp']}))
-    simulation._state.jurisdiction_state['canada']['capital_loss_carryforward'] = past_losses
+    simulation._state.jurisdiction_state['canada']['capital_loss_carryforward'] = {'primary': past_losses}
     return simulation.run()[0]
 
 
@@ -45,7 +45,7 @@ def test_a_past_loss_protects_no_oas(mode):
 
 
 def sale(incomes, loss, need=60_000.0, pot=400_000.0, **more):
-    return plan_drawdown_net(need, ['non_reg'], {}, pot, 0.0, PRICE, incomes, cg_loss_offset=loss, **more)
+    return plan_drawdown_net(need, ['non_reg'], {}, pot, 0.0, PRICE, incomes, cg_loss_offset={'primary': loss}, **more)
 
 
 def test_the_loss_lowers_the_tax_and_leaves_the_oas_as_it_was():
@@ -69,10 +69,10 @@ def test_the_income_that_a_later_sale_starts_from_holds_the_gain_and_the_loss():
 def test_no_loss_is_used_where_no_income_is_left_to_tax():
     """Interest of 50,000 already covers the gain of 30,000."""
     plan = sale({'primary': Income(interest_paid=50_000)}, 40_000.0)
-    assert (plan.total_withdrawn, plan.cg_loss_offset_used) == (60_000, 0)
+    assert (plan.total_withdrawn, plan.cg_loss_offset_used) == (60_000, {})
 
 
 def test_without_oas_nothing_changes():
     """Covering 30,000 of gain costs nothing, so the sale is what is needed."""
     plan = sale({'primary': Income(qpp_cpp=90_000)}, 30_000.0)
-    assert (plan.total_withdrawn, plan.cg_loss_offset_used) == (60_000, 30_000)
+    assert (plan.total_withdrawn, plan.cg_loss_offset_used) == (60_000, {'primary': 30_000})

@@ -662,6 +662,9 @@ class YearResult:
     capital_loss_carryforward: float = 0.0
     capital_loss_added: float = 0.0
     capital_loss_offset_priced: float = 0.0
+    # The same ledger for each adult, with the losses of the year. See
+    # ``simulation_state._capital_losses_by_owner``. Empty without any loss.
+    capital_losses_by_owner: Dict[str, Dict[str, float]] = field(default_factory=dict)
 
     # Issue #570: federal non-capital losses from deductible charges that
     # exceeded taxable income (ITA s.111(1)(a)). ``federal_non_capital_losses``

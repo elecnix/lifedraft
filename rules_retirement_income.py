@@ -55,6 +55,14 @@ def record_sale_gain(ws: YearWorkingState, role: str, taxable: float) -> None:
     record_sale_income(ws, role, Income(taxable_gains=taxable))
 
 
+def record_sale_loss(ws: YearWorkingState, role: str, loss: float) -> None:
+    """Issue #140: what a sale of investments below cost lost, whole. ``role`` is the adult
+    that a gain from the same sale is taxed to. The ``superficial_loss`` rule decides whether
+    the loss counts."""
+    if loss > 0:
+        ws.sale_losses = ws.sale_losses + [{'owner': role, 'amount': loss}]
+
+
 def record_oas_paid_by_sale(ws: YearWorkingState, by_owner: Dict[str, float]) -> None:
     """Book the OAS that a sale took back, and that its own proceeds have paid (#787). The
     household receives less OAS, and the yearly check counts the proceeds in its place."""

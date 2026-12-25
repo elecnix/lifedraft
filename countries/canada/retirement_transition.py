@@ -353,6 +353,8 @@ class DrawdownResult:
     # ACB. It lowers no tax here. A pot sells at one gain fraction, so a draw
     # reports a gain or a loss, never both.
     realized_capital_loss: float = 0.0
+    # Issue #140: whose loss it is: the adult that a gain from the same sale is taxed to.
+    realized_loss_owner: Optional[str] = None
     # Issue #691: the income tax on each balance key's draw. The OAS recovery
     # tax is not in it: ``oas_clawback`` depends on the whole draw.
     tax_by_balance: Dict[str, float] = None
@@ -362,9 +364,9 @@ class DrawdownResult:
     # that the capital-loss carry-forward pool SHELTERED (delivered tax-free
     # as the lead slice). The caller folds it into the year's pool
     # bookkeeping (the `capital_loss` rule lowers the pool by exactly this
-    # much). 0.0 when no
+    # much), by adult. Empty when no
     # offset was supplied or the draw touched no non-reg.
-    cg_loss_offset_used: float = 0.0
+    cg_loss_offset_used: Dict[str, float] = None
     # Issue #363 PR 4: the taxable draw of each adult, less the past losses it used, under
     # the names that the caller gave in ``incomes``. Its values sum to ``taxable_withdrawn``.
     taxable_by_owner: Dict[str, float] = None
@@ -374,6 +376,8 @@ class DrawdownResult:
     def __post_init__(self):
         if self.income_added is None:
             self.income_added = {}
+        if self.cg_loss_offset_used is None:
+            self.cg_loss_offset_used = {}
         if self.balance_deltas is None:
             self.balance_deltas = {}
         if self.taxable_by_owner is None:
@@ -425,7 +429,7 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str], canada: Dict,
                       bracket_room: Optional[Dict[str, float]] = None,
                       oas_booked: Optional[Dict[str, float]] = None,
                       lif_max_withdrawal: Optional[float] = None,
-                      cg_loss_offset: float = 0.0,
+                      cg_loss_offset: Optional[Dict[str, float]] = None,
                       fhsa_taxable: bool = False,
                       rrif_owners: FrozenSet[str] = frozenset()) -> DrawdownResult:
     """What to sell to have ``net_need`` more to spend, once the tax is paid.
@@ -461,8 +465,8 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str], canada: Dict,
             alone takes back, when nothing has booked it (#329).
         lif_max_withdrawal: what can still leave the LIFs this year (#1002). None is no
             maximum.
-        cg_loss_offset: the taxable gain that past losses can shelter (#140). It covers the
-            first gains of the sale. They still count for the OAS (#846).
+        cg_loss_offset: each adult's past losses, which can shelter their own taxable gain
+            (#140). The gain still counts for the OAS (#846).
         fhsa_taxable: True taxes FHSA money as its owner's income, as the law does when it
             doesn't buy a first home. The planned withdrawal still says False (#598).
         rrif_owners: whose RRSP is a RRIF by now.
@@ -512,7 +516,7 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str], canada: Dict,
                 gain = sold * gain_frac * cg_inclusion
                 # A past loss is only useful where there is income left to tax.
                 left = incomes[owner].plus('taxable_gains', gain)
-                sheltered = max(0.0, min(gain, cg_loss_offset,
+                sheltered = max(0.0, min(gain, (cg_loss_offset or {}).get(owner, 0.0),
                                          left.besides_oas - left.losses_carried_forward))
                 taxable = gain
             yield key, owner, sold, kind, taxable, sheltered
@@ -547,11 +551,14 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str], canada: Dict,
     for key, owner, sold, kind, taxable, sheltered in sell(total):
         result.total_withdrawn += sold
         result.balance_deltas[key] = result.balance_deltas.get(key, 0.0) - sold
-        result.cg_loss_offset_used += sheltered
+        if sheltered > 0:
+            result.cg_loss_offset_used[owner] = (
+                result.cg_loss_offset_used.get(owner, 0.0) + sheltered)
         if key == 'non_reg_balance':
             # The whole gain or loss, which the minimum tax reads (#754).
             result.realized_capital_gain += sold * gain_frac
             result.realized_capital_loss += sold * loss_frac
+            result.realized_loss_owner = owner if loss_frac < 0 else None
         if taxable > 0:
             more = added(kind, taxable, sheltered)
             after[owner] += more

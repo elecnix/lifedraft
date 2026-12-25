@@ -18,7 +18,8 @@ from typing import TYPE_CHECKING, FrozenSet
 
 from decumulation import SPENDING_GAP_ROUNDING
 from rule_registry import RuleContext, YearWorkingState, rule
-from rules_retirement_income import forced_minimum_tax, pension_income, tax_of_the_year
+from rules_retirement_income import (
+    forced_minimum_tax, pension_income, record_sale_loss, tax_of_the_year)
 
 if TYPE_CHECKING:
     from countries.canada.withdrawal_tax import Income
@@ -278,21 +279,17 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
             0.0, ws.lif_maximum_withdrawal - ws.lif_withdrawal)
     # Issue #140: the capital-loss carry-forward pool leads the non-reg
     # draw's taxable slice tax-free -- the pool's cash value, realized where
-    # the engine can actually re-price a gain. The offset available is the
-    # pool carried in minus what pricing earlier in the year already
-    # consumed (0.0 in a no-pool year -- the golden path -- so the draw is
-    # priced byte-identically, DP#32). A capital loss shelters capital
+    # the engine can actually re-price a gain. Each adult's own balance shelters
+    # their own gain. This is the year's first sale that uses it. A capital loss shelters capital
     # gains only: the RRSP/RRIF/LIF sources' ordinary-income slices are
     # deliberately NOT offset.
-    cg_loss_offset = max(
-        0.0, ws.opening_capital_loss_carryforward - ws.cg_loss_offset_used)
     plan = plan_drawdown_net(
         ws.drawdown_net_target, order, draw_canada, ws.new_nonreg_bal,
         ws.new_nonreg_acb, tax_of_the_year(ws, ctx), incomes,
         bracket_room=bracket_room,
         oas_booked=ws.oas_taken_back_by_owner,
         lif_max_withdrawal=lif_discretionary_ceiling,
-        cg_loss_offset=cg_loss_offset,
+        cg_loss_offset=ws.opening_capital_loss_carryforward,
         rrif_owners=rrif_owners(ws))
 
     ws.drawdown_total = plan.total_withdrawn
@@ -306,9 +303,11 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Issue #140: apart from the gain, because the minimum tax reads that one and a loss
     # counts only once it is allowed.
     ws.drawdown_realized_capital_loss = plan.realized_capital_loss
+    if plan.realized_loss_owner:
+        record_sale_loss(ws, plan.realized_loss_owner, -plan.realized_capital_loss)
     # Issue #140: fold the draw's sheltered slice into the year's pricing
     # consumption: the `capital_loss` rule lowers the pool by this much.
-    ws.cg_loss_offset_used += plan.cg_loss_offset_used
+    ws.cg_loss_offset_used = plan.cg_loss_offset_used
 
     # Issue #825: what the draw added to each adult's income, so that the forced RRIF
     # minimum (apply_rrif_minimum, later in the fold) is taxed on top of it.

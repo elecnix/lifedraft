@@ -24,7 +24,7 @@ from owned_accounts import (
     Group, Kind, accounts_in_progress, lif_room_left, store_in_progress)
 from rule_registry import RuleContext, YearWorkingState, rule
 from rules_drawdown import income_so_far, rrif_owners
-from rules_retirement_income import record_sale_income, tax_of_the_year
+from rules_retirement_income import record_sale_income, record_sale_loss, tax_of_the_year
 
 if TYPE_CHECKING:
     from countries.canada.retirement_transition import DrawdownResult
@@ -357,7 +357,7 @@ def plan_sale(ws: YearWorkingState, ctx: 'RuleContext', net_need: float) -> Draw
         oas_booked=ws.oas_taken_back_by_owner,
         lif_max_withdrawal=lif_room_left(ws),
         # The losses of past years don't lower this tax yet (#140).
-        cg_loss_offset=0.0,
+        cg_loss_offset=None,
         fhsa_taxable=True,
         rrif_owners=rrif_owners(ws))
     # With nothing to sell, no OAS is taken back. What the pension alone makes
@@ -423,6 +423,8 @@ def _book_sale(ws: YearWorkingState, ctx: 'RuleContext', plan: DrawdownResult) -
     ws.solvency_taxable += plan.taxable_withdrawn
     # Signed (#140): the minimum tax and the loss ledger need a loss as well as a gain.
     ws.solvency_realized_gain += plan.realized_capital_gain + plan.realized_capital_loss
+    if plan.realized_loss_owner:
+        record_sale_loss(ws, plan.realized_loss_owner, -plan.realized_capital_loss)
     for role, income in plan.income_added.items():
         record_sale_income(ws, role, income)
     from_lif = {role: taken[key] for (kind, role), key in _LAST_RESORT_KEYS.items()

@@ -23,7 +23,7 @@ from rule_registry import RuleContext, YearWorkingState, rule
 
 @rule('capital_loss')
 def apply_capital_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
-    """Issue #140: close the year's pool of capital losses.
+    """Issue #140: close the year's pool of capital losses, one for each adult.
 
     Reads ``ws.cg_loss_offset_used`` (includable dollars the drawdown sheltered)
     and ``ws.capital_loss_allowed`` (raw dollars of loss allowed this year).
@@ -38,8 +38,10 @@ def apply_capital_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     inclusion = ctx.config.capital_gains_inclusion
     if not 0.0 <= inclusion <= 1.0:
         raise ValueError(f"capital-gains inclusion rate out of range: {inclusion!r}")
-    ws.capital_loss_added = ws.capital_loss_allowed * inclusion
-    ws.new_capital_loss_carryforward = settle_year(
-        opening_pool=ws.opening_capital_loss_carryforward,
-        used=ws.cg_loss_offset_used, added=ws.capital_loss_added)
-    return ws.new_capital_loss_carryforward > 0.0 or ws.cg_loss_offset_used > 0.0
+    for owner in sorted({*ws.opening_capital_loss_carryforward, *ws.capital_loss_allowed}):
+        added = ws.capital_loss_allowed.get(owner, 0.0) * inclusion
+        ws.capital_loss_added[owner] = added
+        ws.new_capital_loss_carryforward[owner] = settle_year(
+            opening_pool=ws.opening_capital_loss_carryforward.get(owner, 0.0),
+            used=ws.cg_loss_offset_used.get(owner, 0.0), added=added)
+    return any(ws.new_capital_loss_carryforward.values()) or bool(ws.cg_loss_offset_used)

@@ -19,6 +19,8 @@ tests ``tests/test_issue_584_rules_registry.py`` pin this rule in
 
 from __future__ import annotations
 
+from typing import Dict
+
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
@@ -26,15 +28,10 @@ from rule_registry import RuleContext, YearWorkingState, rule
 def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """Issue #141: deny a superficial loss; defer it into repurchase ACB.
 
-    The year's realized LOSS on security dispositions adds up each path's own
-    loss, over the four that can sell below cost:
-
-    - ``ws.drawdown_realized_capital_loss`` -- the planned retirement withdrawal;
-    - ``ws.solvency_realized_gain`` -- the forced-liquidation waterfall
-      (unfloored for #140: a below-ACB forced sale realizes a genuine loss);
-    - ``ws.sm_unwind_realized_gain`` -- the liquidate-to-target SM unwind
-      (its price floors a loss at zero for now, #140);
-    - ``ws.loan_prepayment_realized_gain`` -- a sale that repays a loan early.
+    The year's realized LOSS is ``ws.sale_losses``: what each sale of securities below cost
+    recorded, with its owner. The planned withdrawal, the emergency sale and the sale that
+    repays a loan early record theirs. The sale of the borrowed portfolio floors its loss at
+    zero for now (#110).
 
     Each loss is subject to the window. The REPURCHASE
     side of the window is the household's re-acquisition of securities in
@@ -82,32 +79,41 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """
     from superficial_loss import classify_window
 
-    # Each sale's own loss. One sale's gain doesn't cancel another's loss: that
-    # gain already paid its full tax (#140).
-    realized_loss_raw = sum(
-        max(0.0, -gain) for gain in (ws.drawdown_realized_capital_loss,
-                                     ws.solvency_realized_gain,
-                                     ws.sm_unwind_realized_gain,
-                                     ws.loan_prepayment_realized_gain))
+    # Each sale's own loss, by adult. One sale's gain doesn't cancel another's loss:
+    # that gain already paid its full tax (#140).
+    realized: Dict[str, float] = {}
+    for sale in ws.sale_losses:
+        realized[sale['owner']] = realized.get(sale['owner'], 0.0) + sale['amount']
     repurchase = (ws.non_reg_alloc
                   + ws.principal_sale_proceeds_invested
                   + ws.sm_readvanced)
     substitutes_declared = bool(ctx.config.superficial_loss_substitute_pairs)
 
-    denied, pended, released, new_pending = classify_window(
-        realized_loss_raw=realized_loss_raw,
-        repurchase_this_step=repurchase,
-        substitutes_declared=substitutes_declared,
-        opening_pending=ws.opening_superficial_loss_pending,
-        year=ctx.calendar_year,
-    )
+    opening = ws.opening_superficial_loss_pending
+    # The couple's purchases count against each adult's losses: a spouse's purchase denies
+    # a loss too.
+    for owner in sorted({*realized, *(entry['owner'] for entry in opening)}):
+        loss = realized.get(owner, 0.0)
+        denied, pended, released, new_pending = classify_window(
+            realized_loss_raw=loss,
+            repurchase_this_step=repurchase,
+            substitutes_declared=substitutes_declared,
+            opening_pending=[entry for entry in opening if entry['owner'] == owner],
+            year=ctx.calendar_year,
+        )
+        ws.new_superficial_loss_pending = ws.new_superficial_loss_pending + [
+            {**entry, 'owner': owner} for entry in new_pending]
+        ws.superficial_loss_by_owner[owner] = {
+            'realized': loss, 'denied': denied, 'held': pended, 'released': released}
+        ws.capital_loss_allowed[owner] = (loss if substitutes_declared else 0.0) + released
 
-    ws.new_superficial_loss_pending = new_pending
+    denied, pended, released = (
+        sum(losses[figure] for losses in ws.superficial_loss_by_owner.values())
+        for figure in ('denied', 'held', 'released'))
     ws.superficial_loss_denied = denied
     ws.superficial_loss_acb_added = denied  # s.53(1)(f) deferral
     ws.superficial_loss_pended = pended
     ws.superficial_loss_released = released
-    ws.capital_loss_allowed = (realized_loss_raw if substitutes_declared else 0.0) + released
     if denied > 0.0:
         ws.new_nonreg_acb += denied
 

@@ -2292,6 +2292,23 @@ def _carried_gis_countable_income(opening_canada: dict, year: int) -> Optional[f
     return float(value)
 
 
+def _capital_losses_by_owner(ws) -> Dict[str, Dict[str, float]]:
+    """Issue #140: each adult's capital losses of the year. Empty without any loss.
+
+    ``carried_forward``, ``added`` and ``used`` are the part that lowers taxable gains. The
+    others are whole losses."""
+    figures = {}
+    for owner, carried in ws.new_capital_loss_carryforward.items():
+        year = ws.superficial_loss_by_owner.get(
+            owner, {'realized': 0.0, 'denied': 0.0, 'held': 0.0, 'released': 0.0})
+        row = {'carried_forward': carried, 'added': ws.capital_loss_added[owner],
+               'used': ws.cg_loss_offset_used.get(owner, 0.0),
+               'allowed': ws.capital_loss_allowed.get(owner, 0.0), **year}
+        if any(row.values()):
+            figures[owner] = row
+    return figures
+
+
 def simulate_year_pure(
     state: SimState,
     year: int,
@@ -3145,9 +3162,10 @@ def simulate_year_pure(
         # transparency (the closing pool, the loss added to it this
         # year, and the slice that pricing sheltered). All 0.0 for a
         # household with no losses (the golden path).
-        capital_loss_carryforward=ws.new_capital_loss_carryforward,
-        capital_loss_added=ws.capital_loss_added,
-        capital_loss_offset_priced=ws.cg_loss_offset_used,
+        capital_loss_carryforward=sum(ws.new_capital_loss_carryforward.values()),
+        capital_loss_added=sum(ws.capital_loss_added.values()),
+        capital_loss_offset_priced=sum(ws.cg_loss_offset_used.values()),
+        capital_losses_by_owner=_capital_losses_by_owner(ws),
         # Issue #570: the federal non-capital-loss ledger and this year's
         # creation/use/expiry, surfaced for transparency (DP#32). The
         # golden household's deductions fit inside its income -> all empty/0.0.
@@ -3179,7 +3197,7 @@ def simulate_year_pure(
             ws.solvency_realized_gain,
             ws.heloc_servicing_realized_gain,
             ws.loan_prepayment_realized_gain)),
-        capital_loss_allowed=ws.capital_loss_allowed,
+        capital_loss_allowed=sum(ws.capital_loss_allowed.values()),
         # Issue #137: surface the year-0 deployment-lag carry cost (computed
         # by FamilySimulation and passed through here) so output plugins can
         # render it. 0.0 in every year but year 0 (DP#32).

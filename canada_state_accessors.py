@@ -216,7 +216,7 @@ def _default_canada_state() -> dict:
         # has never realized a net capital loss (inert, DP#32). Lives in
         # jurisdiction_state['canada'] because it is a Canada-specific tax
         # construct (DP#25: no Canada fields at SimState top level).
-        'capital_loss_carryforward': 0.0,
+        'capital_loss_carryforward': {},
 
         # Epic #841 bite 2 / issue #812: each child's OWN registered accounts
         # (TFSA/FHSA/RRSP/non-reg) -- balances + available room -- as a list

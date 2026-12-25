@@ -1343,6 +1343,21 @@ def check_ruin_marks_terminal_figures(results, ctx):
 # Minimum-tax shortfall surfaced (#1082).
 # ============================================================================
 
+_NO_LOSSES = {figure: 0.0 for figure in (
+    'carried_forward', 'added', 'used', 'allowed', 'realized', 'denied', 'held', 'released')}
+
+
+def _losses_of(result, owner):
+    """One adult's capital losses in a year. An adult without any isn't listed."""
+    if result is None or owner not in result.capital_losses_by_owner:
+        return _NO_LOSSES
+    return result.capital_losses_by_owner[owner]
+
+
+def _adults_with_losses(prev, result):
+    return sorted({*(prev.capital_losses_by_owner if prev else ()), *result.capital_losses_by_owner})
+
+
 @invariant('capital_loss_pool_conserved')
 def check_capital_loss_pool_conserved(results, ctx):
     """The pool of past capital losses falls only by what lowered a sale's tax
@@ -1363,6 +1378,15 @@ def check_capital_loss_pool_conserved(results, ctx):
                 f'last year\'s pool, less what lowered a tax, plus the losses '
                 f'added, gives {expected:.2f}',
                 r.capital_loss_carryforward))
+        for owner in _adults_with_losses(prev, r):
+            before, now = _losses_of(prev, owner), _losses_of(r, owner)
+            expected = before['carried_forward'] - now['used'] + now['added']
+            if abs(now['carried_forward'] - expected) > tol:
+                violations.append(Violation(
+                    start_year + i,
+                    f"{owner}'s capital losses carried forward are {now['carried_forward']:.2f}, "
+                    f'but their own year gives {expected:.2f}',
+                    now['carried_forward']))
     return violations
 
 
@@ -1392,6 +1416,17 @@ def check_capital_losses_accounted(results, ctx):
                 f'capital losses of {due:.2f} had to be denied, held or '
                 f'allowed, but {settled:.2f} were',
                 settled))
+        prev = results[i - 1] if i else None
+        for owner in _adults_with_losses(prev, r):
+            before, now = _losses_of(prev, owner), _losses_of(r, owner)
+            settled = now['denied'] + now['held'] + now['allowed']
+            due = now['realized'] + before['held']
+            if due - settled > tol or (i and settled - due > tol):
+                violations.append(Violation(
+                    start_year + i,
+                    f"{owner}'s capital losses of {due:.2f} had to be denied, held or "
+                    f'allowed, but {settled:.2f} were',
+                    settled))
     return violations
 
 

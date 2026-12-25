@@ -34,9 +34,9 @@ def run(mode, *, investments=(0, 0), pool=0.0, held=0.0, borrowed=None, born=198
     built = dataclasses.replace(built, living_costs=living_costs, non_reg_yield_rate=0.0, time_step=mode, **config)
     simulation = FamilySimulation(built, adapter=CanadaAdapter(built), use_readvanceable=borrowed is not None)
     canada = simulation._state.jurisdiction_state['canada']
-    canada['capital_loss_carryforward'] = pool
+    canada['capital_loss_carryforward'] = {'primary': pool}
     if held:
-        canada['superficial_loss_pending'] = [{'year': 2025, 'amount': held}]
+        canada['superficial_loss_pending'] = [{'year': 2025, 'owner': 'primary', 'amount': held}]
     if borrowed is not None:
         canada['sm_investment_balance'], canada['sm_investment_cost_basis'] = borrowed
         canada['readvance_heloc_balance'] = 0.0
