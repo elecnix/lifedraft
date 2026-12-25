@@ -94,7 +94,8 @@ def member_year_income(member: Dict, calendar_year: int, salary_growth: float,
     Each of ``member['incomes']`` is paid by day count on its own dates, beside the others
     (#618). An entry of ``member['income_overrides']`` is paid in place of the income it
     names, on the override's dates. Outside them that income is paid as if there had been no
-    override, with the growth it would have had. DP#1: the source of truth is the dates.
+    override. Each amount grows from its own start (#619). DP#1: the source of truth is the
+    dates.
 
     Only an override that pays less than what it replaces is a shock (#761). A new job isn't
     one, and neither is an end date that the household declared.
@@ -105,11 +106,15 @@ def member_year_income(member: Dict, calendar_year: int, salary_growth: float,
     days_in_year = _days(f'{calendar_year}-01-01', None, calendar_year)
     incomes = _incomes(member)
     overrides = _overrides_by_income(member, incomes)
+
+    def grown(entry: Dict) -> float:
+        return pay_growth(entry['kind'], entry['from'], salary_growth, calendar_year,
+                          calendar_year - year_index)
+
     paid = []
     replaced = replacing = tax_free = 0.0
     for income in incomes:
-        amount = _yearly_amount(income) * pay_growth(
-            income['at_snapshot'] == 'later', salary_growth, year_index)
+        amount = _yearly_amount(income) * grown(income)
         days = _days(income['from'], income['to'], calendar_year)
         for override in overrides[income['id']]:
             ends = [end for end in (income['to'], override['to']) if end is not None]
@@ -117,8 +122,7 @@ def member_year_income(member: Dict, calendar_year: int, salary_growth: float,
                             min(ends) if ends else None, calendar_year)
             days -= covered
             replaced += amount * (covered / days_in_year)
-            # An override's amount stays the same every year (#619).
-            pays = _yearly_amount(override) * (
+            pays = _yearly_amount(override) * grown(override) * (
                 _days(override['from'], override['to'], calendar_year) / days_in_year)
             if override.get('taxable') is False:
                 tax_free += pays

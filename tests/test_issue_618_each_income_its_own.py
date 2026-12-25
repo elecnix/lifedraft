@@ -78,7 +78,7 @@ def test_a_scenario_can_replace_the_job_that_starts_later():
     cfg = load(job(), second_job(**LATER), scenario=[replaced("second", 5_000, "2028-07-01")])
     assert pay(cfg, 2028, 2029) == pytest.approx(
         [60_000 * GROWTH ** 2 + 20_000 * 182 / 366 + 5_000 * 184 / 366,
-         60_000 * GROWTH ** 3 + 5_000])
+         60_000 * GROWTH ** 3 + 5_000 * GROWTH])
 
 
 def test_a_scenario_can_name_a_job_that_is_over():
@@ -208,12 +208,13 @@ def test_a_disability_stops_every_job_and_pays_its_benefits_once(step):
     salary = 60_000 * GROWTH ** 4
     before, after = 72 / 365, 293 / 365
     assert pay(cfg, 2029, 2030) == pytest.approx(
-        [60_000 * GROWTH ** 3 + 20_000,
-         (salary + 20_000) * before + 0.5 * salary * after])
+        [60_000 * GROWTH ** 3 + 20_000 * GROWTH,
+         (salary + 20_000 * GROWTH ** 2) * before + 0.5 * salary * after])
     # Back at half of each salary for a year, then both jobs in full.
-    half = 0.5 * (60_000 * GROWTH ** 5 + 20_000)
+    half = 0.5 * (60_000 * GROWTH ** 5 + 20_000 * GROWTH ** 3)
     assert pay(cfg, 2031, 2033) == pytest.approx(
-        [0.5 * salary * before + half * after, 60_000 * GROWTH ** 7 + 20_000])
+        [0.5 * salary * before + half * after,
+         60_000 * GROWTH ** 7 + 20_000 * GROWTH ** 5])
 
 
 def test_a_job_that_starts_after_the_disability_is_paid():

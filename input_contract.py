@@ -86,7 +86,7 @@ from contract_assumptions import (
 from contract_decisions import (
     map_borrow_to_invest, map_contribution_strategies, map_declared_objective,
     map_income_scenarios, map_mortgage_decisions, map_resp_action_scenarios,
-    map_superficial_loss,
+    map_superficial_loss, overtaken_raises,
 )
 from contract_estate import _family_pre_window, _map_estate, map_insurance_premiums
 from contract_liabilities import (
@@ -213,6 +213,9 @@ def to_internal_config(doc: Dict) -> Dict:
     assumptions_cfg, resp_account_settings = map_assumptions(doc, start_year)
     if stale_rooms:
         assumptions_cfg["stale_contribution_rooms"] = stale_rooms
+    overtaken = overtaken_raises(doc, start_year + projection_years - 1)
+    if overtaken:
+        assumptions_cfg["overtaken_raises"] = overtaken
     accounts_cfg.update(resp_account_settings)
 
     # Issue #823: per-account expected_return / locked_until overrides,

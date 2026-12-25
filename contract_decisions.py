@@ -28,6 +28,7 @@ from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError
 from contract_people import _people_by_id
+from member_config import pay_growth, self_employment_net_amount
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +90,7 @@ def _add_months(d: _date, months: int) -> _date:
 def _apply_notice_segments(
     overrides: List[Dict], people_by_id: Dict[str, Dict],
     person_income_ids: Dict[str, str], scenario_id: str,
+    salary_growth: float, as_of_year: int,
 ) -> List[Dict]:
     """Issue #767: model contractual pay-in-lieu-of-notice as a paid
     employment-income segment at the start of a job-loss schedule.
@@ -101,7 +103,7 @@ def _apply_notice_segments(
     person receives their BASE employment salary for ``notice_days`` after
     termination, BEFORE the replacement income begins. This inserts a short
     ``kind=employment`` segment ``[termination, termination + notice_days)``
-    at the base salary and shifts the shock's ``from`` forward by
+    at the salary of the termination year (#619) and shifts the shock's ``from`` forward by
     ``notice_days`` so the two do not overlap (``member_income`` refuses
     overlapping overrides of one income -- #674).
 
@@ -137,11 +139,12 @@ def _apply_notice_segments(
         if notice > 0 and is_shock:
             termination = _date.fromisoformat(ov["from"])
             notice_end = _date.fromordinal(termination.toordinal() + notice)
-            base_salary = inc["amount"] if inc else ov["amount"]
+            salary = inc["amount"] * pay_growth(
+                inc["kind"], inc["from"], salary_growth, termination.year, as_of_year)
             notice_seg = {
                 "income_id": iid,
                 "kind": "employment",
-                "amount": base_salary,
+                "amount": salary,
                 "from": ov["from"],
                 "to": notice_end.isoformat(),
             }
@@ -152,6 +155,50 @@ def _apply_notice_segments(
         else:
             result.append(ov)
     return result
+
+
+def overtaken_raises(doc: Dict, last_year: int) -> List[Dict]:
+    """Issue #619: the raises in ``decisions.income[]`` that the ordinary pay passes.
+
+    A raise grows like the pay it replaces, so it stays ahead. One declared year by year at
+    the same amount doesn't grow, and in the end pays less than no raise would have. Each
+    entry gives the first such year. A lower amount declared later is a cut that the
+    household chose, so it isn't listed.
+    """
+    as_of_year, growth = int(doc["as_of"][:4]), doc["assumptions"]["salary_growth"]
+
+    def rate(entry: Dict, year: int) -> float:
+        amount = (self_employment_net_amount(entry) if entry["kind"] == "self_employment"
+                  else entry["amount"])
+        return amount * pay_growth(entry["kind"], entry["from"], growth, year, as_of_year)
+
+    found = []
+    for person in doc["people"]:
+        ages = [age for cand in doc["decisions"]["retirement_age"]
+                if cand["person"] == person["id"] for age in cand["candidate_ages"]]
+        works_until = min(last_year, int(person["birth_date"][:4]) + max(ages) - 1
+                          ) if ages else last_year
+        for inc in person.get("incomes", []):
+            for scenario in doc["decisions"]["income"]:
+                raised_to = None
+                for ov in sorted(scenario["overrides"], key=lambda o: o["from"]):
+                    if ov["income_id"] != inc["id"] or ov["kind"] not in _REEMPLOYMENT_KINDS:
+                        continue
+                    first = int(ov["from"][:4])
+                    end = last_year + 1 if ov["to"] is None else (
+                        int(ov["to"][:4]) + (ov["to"][5:] > "01-01"))
+                    if raised_to is None and rate(ov, first) > rate(inc, first):
+                        raised_to = rate(ov, first)
+                    if raised_to is None or rate(ov, first) < raised_to:
+                        continue
+                    year = next((y for y in range(first, min(end, works_until + 1))
+                                 if rate(ov, y) < rate(inc, y)), None)
+                    if year is not None:
+                        found.append({"scenario": scenario["label"], "income_id": inc["id"],
+                                      "year": year, "raise": rate(ov, year),
+                                      "ordinary": rate(inc, year)})
+                        break
+    return found
 
 
 def _apply_non_compete_to_overrides(
@@ -611,7 +658,8 @@ def map_income_scenarios(doc: Dict, primary_id: str, spouse_id: Optional[str]) -
         clamped = _apply_non_compete_to_overrides(
             sc["overrides"], people_by_id, person_income_ids, sc["id"])
         clamped_overrides = _apply_notice_segments(
-            clamped, people_by_id, person_income_ids, sc["id"])
+            clamped, people_by_id, person_income_ids, sc["id"],
+            doc["assumptions"]["salary_growth"], int(doc["as_of"][:4]))
         sc_members = []
         for ov in clamped_overrides:
             owner_id = person_income_ids.get(ov["income_id"])

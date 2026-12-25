@@ -91,8 +91,7 @@ def validate_disability_event(doc: Dict, primary_id: str,
 
 def _salary(job: Dict, growth: float, as_of: date, year: int) -> float:
     """What the projection pays for ``job`` in calendar ``year``, at the yearly rate."""
-    return job["amount"] * pay_growth(job["from"] > as_of.isoformat(), growth,
-                                      year - as_of.year)
+    return job["amount"] * pay_growth(job["kind"], job["from"], growth, year, as_of.year)
 
 
 def _active_employment(person: Dict, on: date) -> List[Dict]:

@@ -334,7 +334,7 @@ class TestNoticeDaysExtendsRunway(unittest.TestCase):
             {"income_id": "p1_employment", "kind": "ei",
              "amount": 25_000, "from": "2027-01-01", "to": "2027-07-01"},
         ]
-        out = _apply_notice_segments(overrides, people, pids, "sc1")
+        out = _apply_notice_segments(overrides, people, pids, "sc1", 0.02, 2026)
         notice = [o for o in out if o["kind"] == "employment"
                   and o["from"] == "2027-01-01"]
         self.assertEqual(len(notice), 1, "a notice segment must be inserted")
@@ -352,7 +352,7 @@ class TestNoticeDaysExtendsRunway(unittest.TestCase):
             {"income_id": "p1_employment", "kind": "ei",
              "amount": 25_000, "from": "2027-01-01", "to": "2027-07-01"},
         ]
-        out = _apply_notice_segments(overrides, people, pids, "sc1")
+        out = _apply_notice_segments(overrides, people, pids, "sc1", 0.02, 2026)
         self.assertEqual(len(out), 1,
                          "notice_days=0 inserts no segment (explicit, not absent)")
         self.assertEqual(out[0]["from"], "2027-01-01",

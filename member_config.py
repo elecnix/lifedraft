@@ -156,9 +156,14 @@ def snapshot_pay(incomes: List[Dict]) -> float:
                 else i['amount'] for i in incomes if i['at_snapshot'] == 'held'), 0.0)
 
 
-def pay_growth(starts_after_snapshot: bool, salary_growth: float, years: int) -> float:
-    """What a declared yearly amount is multiplied by, ``years`` after the snapshot year.
+def pay_growth(kind: str, start: str, salary_growth: float, year: int,
+               snapshot_year: int) -> float:
+    """What a declared yearly amount is multiplied by in calendar ``year`` (#619).
 
-    An income that starts after the snapshot never grows, which is wrong (#619).
+    The amount is the pay when it starts, or at the snapshot if it has started by then. Pay
+    from work grows on each January 1 after that. Employment insurance and insurance
+    benefits don't grow.
     """
-    return 1.0 if starts_after_snapshot else (1 + salary_growth) ** years
+    if kind not in ('employment', 'self_employment'):
+        return 1.0
+    return (1 + salary_growth) ** max(0, year - max(snapshot_year, int(start[:4])))

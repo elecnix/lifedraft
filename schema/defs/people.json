@@ -76,7 +76,7 @@
       "properties": {
         "id": { "$ref": "#/$defs/income_id" },
         "kind": { "$ref": "#/$defs/income_kind" },
-        "amount": { "$ref": "#/$defs/money", "description": "Annual gross amount in effect over [from, to).",
+        "amount": { "$ref": "#/$defs/money", "description": "Annual gross amount in effect over [from, to). The pay when it starts, or at as_of if it has started by then. Pay from employment and self_employment, expenses included, grows by assumptions.salary_growth on each January 1 after that; ei and other stay the same (issue #619).",
           "x-uncertainty": {
             "resolvability": "document",
             "plausible_range": [40000, 250000],

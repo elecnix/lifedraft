@@ -975,6 +975,36 @@ register(Approximation(
 ))
 
 
+# ── Issue #619: a raise declared year by year that the ordinary pay passes ──
+
+def _overtaken_raises(cfg: Optional[dict]) -> List[Dict]:
+    """The raises of income scenarios that fall behind the ordinary pay (#619), as
+    ``contract_decisions.overtaken_raises`` recorded them at loading."""
+    assumptions = None if cfg is None else cfg.get('assumptions')
+    found = None if assumptions is None else assumptions.get('overtaken_raises')
+    return [] if found is None else list(found)
+
+
+register(Approximation(
+    id='raise_overtaken_by_ordinary_pay',
+    summary=("A raise in an income scenario stays at the same amount while the ordinary "
+             "pay grows, so from some year on the scenario pays less than no raise"),
+    biased_figure="the scenario's pay from that year on, and its rank",
+    direction=Direction.UNDERSTATES,
+    detail=("contract_decisions.overtaken_raises(): a raise declared as one override grows "
+            "like the pay it replaces. Overrides declared year by year pay the amounts "
+            "they state. If the raise should keep growing, declare it as one override "
+            "with no end date."),
+    issue='#619',
+    applies=lambda ctx: bool(_overtaken_raises(ctx.cfg)),
+    findings=lambda ctx: [
+        f"In the scenario {found['scenario']!r}, {found['income_id']!r} pays "
+        f"{found['raise']:,.0f} in {found['year']}, and it would pay "
+        f"{found['ordinary']:,.0f} without the scenario."
+        for found in _overtaken_raises(ctx.cfg)],
+))
+
+
 # ── Issue #707: a decumulation plan that runs out of money before the horizon ─
 #
 # NOT an approximation the CODE makes -- a RUNTIME RUIN the trajectory

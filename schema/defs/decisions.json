@@ -58,7 +58,7 @@
       "properties": {
         "income_id": { "$ref": "#/$defs/income_id" },
         "kind": { "$ref": "#/$defs/income_kind", "description": "Issue #674 (Gap 2): no default. A job-loss scenario that hands 'kind' by omission (assumed employment) is exactly the bug this field exists to prevent — an EI-shaped override would silently overstate next year's RRSP room (ITA s.146(1)). Required, so a scenario that doesn't declare it fails to load rather than being guessed." },
-        "amount": { "$ref": "#/$defs/money", "description": "Annual gross amount in effect over [from, to) — same convention as $defs/income.amount." },
+        "amount": { "$ref": "#/$defs/money", "description": "Annual gross amount in effect over [from, to) — same convention as $defs/income.amount: it grows from this override's own `from`, so a raise keeps growing like the salary it replaces. For a raise that stays the same, declare one override per year (issue #619)." },
         "expenses_annual": {
           "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }],
           "description": "Issue #980 (T2125): for kind=self_employment, the total annual professional expenses deductible against this override's gross `amount` to derive NET business income over [from, to). Same convention as $defs/income.expenses_annual: the engine taxes / charges the #978 contribution stack / accrues RRSP room on (amount - expenses_annual). Absent/null = no expenses declared (taxed on the full `amount`, DP#32 absence-safe, byte-identical to pre-#980). Read only on a self_employment override."

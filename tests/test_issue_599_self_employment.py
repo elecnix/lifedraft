@@ -108,7 +108,7 @@ def test_a_small_business_that_starts_later_leaves_a_large_salary_alone(step):
     cfg = load(job(amount=150_000), business(amount=8_000, **{"from": "2028-07-01"}), step=step)
     assert pay(cfg, 2027, 2028, 2029) == pytest.approx(
         [150_000 * GROWTH, 150_000 * GROWTH ** 2 + 8_000 * 184 / 366,
-         150_000 * GROWTH ** 3 + 8_000])
+         150_000 * GROWTH ** 3 + 8_000 * GROWTH])
 
 
 def test_the_report_says_that_no_cpp_is_charged_outside_quebec():
@@ -196,7 +196,7 @@ def test_a_childs_business_funds_the_child_on_its_own_dates():
     config = SimulationConfig.from_dict(cfg)
     child = config.children[0]
     assert [child_year_income(child, 2026, 0.02, n).income for n in range(4)] == (
-        pytest.approx([0, 26_000, 26_000, 0]))
+        pytest.approx([0, 26_000, 26_000 * GROWTH, 0]))
     brackets = default_tax_provider().get_combined_brackets(2027, "quebec")
     saved = child_after_tax_savings_for_year([child], 0.15, 0.02, 1, brackets, 2026, "quebec")
     assert saved == pytest.approx([0.15 * (

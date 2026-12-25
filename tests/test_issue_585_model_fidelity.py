@@ -515,6 +515,8 @@ _CODE_ANCHORS = {
         'contract_assumptions.py', 'def _reconcile_spending_figures('),
     # Issue #565: the loader that refuses an unacknowledged stale room and
     # records the acknowledged ones the caveat names.
+    'raise_overtaken_by_ordinary_pay': (
+        'contract_decisions.py', 'def overtaken_raises('),
     'stale_contribution_room': (
         'contract_people.py', 'def stale_contribution_rooms('),
     # Issue #758: runway caveats. The two structural biases (all-spend-rigid,
