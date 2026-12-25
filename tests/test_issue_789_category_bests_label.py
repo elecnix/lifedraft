@@ -171,12 +171,14 @@ class TestCategoryBestsLabelMatchesItsData(unittest.TestCase):
             {'strategy': 'no_readvance', 'cash_out': 460_000,
              'readvanceable_mortgage': False, 'deduct_later': False,
              'resp_cash_out': 0, 'ltv': 0.80,
-             'net_benefit': 700_000, 'future_value': 2_000_000,
+             'net_benefit': 700_000, 'objective_score': 700_000,
+             'future_value': 2_000_000,
              'total_debt': 500_000},
             {'strategy': 'smith_manoeuvre', 'cash_out': 460_000,
              'readvanceable_mortgage': True, 'deduct_later': False,
              'resp_cash_out': 0, 'ltv': 0.80,
-             'net_benefit': 800_000, 'future_value': 2_500_000,
+             'net_benefit': 800_000, 'objective_score': 800_000,
+             'future_value': 2_500_000,
              'total_debt': 600_000},
         ]
         cats = _category_bests(rows)
