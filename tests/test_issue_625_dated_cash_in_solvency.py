@@ -140,9 +140,18 @@ def test_a_dated_amount_changes_what_the_household_owns_exactly_once(
               - probe.contributions_total - probe.solvency_spending_outflow)
     before, after = run([], budget), run([_flow(amount)], budget)
     assert before.solvency_shortfall == pytest.approx(5_000, abs=0.01)
-    assert after.solvency_shortfall == pytest.approx(5_000, abs=0.01)
+    # Issue #796: the 10,000 bill leaves 3,950 less in the taxable account, so half of
+    # its 2% income, 39.50, is missing from the primary's Quebec limit. Of the 30.21 of
+    # interest above it, 500 / 2,016.93 is for the private loan: 7.49, taxed at 24%.
+    # The whole 30.21 is carried forward.
+    limit_tax = 1.80 if amount < 0 else 0
+    assert after.solvency_shortfall == pytest.approx(5_000 + limit_tax, abs=0.01)
+    assert before.sm_qc_carry_forward == pytest.approx(0, abs=0.01)
+    assert after.sm_qc_carry_forward == pytest.approx(
+        30.21 if amount < 0 else 0, abs=0.01)
     refund = after.rrsp_tax_savings - before.rrsp_tax_savings
-    assert _worth(after) - _worth(before) == pytest.approx(amount + refund, abs=0.01)
+    assert _worth(after) - _worth(before) == pytest.approx(
+        amount + refund - limit_tax, abs=0.01)
 
 
 @MODES

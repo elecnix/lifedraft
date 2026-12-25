@@ -13,8 +13,7 @@ buyer to a declared CHILD. #931 lifts that restriction for an ADULT
 
 Both proceeds land in the household non-registered cash as the down payment (net
 worth conserved). The child path (``apply_child_first_home_purchases``) is
-unchanged; both share the same per-account step (``_apply_first_home_to_account``,
-DP#9). DP#32: a household that declares NO first-home purchase (the golden
+unchanged; both share the same two steps in ``rules_first_home.py`` (DP#9). DP#32: a household that declares NO first-home purchase (the golden
 household) is byte-identical to today -- ``TestAbsenceIsNoOp`` + the golden
 invariant guard that.
 """

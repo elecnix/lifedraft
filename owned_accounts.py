@@ -335,6 +335,31 @@ def store_in_progress(ws, accounts: OwnedAccounts) -> None:
             ws.new_fhsa_bal = account.balance
 
 
+def first_home_accounts(ws, config, buyer: str) -> Dict[str, float]:
+    """What ``buyer`` can withdraw for a first home (issue #711): their own RRSP, and
+    the household's first FHSA, whoever owns it (#326)."""
+    return {'fhsa_balance': ws.new_fhsa_bal,
+            'rrsp_balance': getattr(ws, _own_rrsp_field(config, buyer))}
+
+
+def close_first_home_accounts(ws, config, buyer: str, fhsa_balance: float,
+                              rrsp_balance: float) -> None:
+    """Store what the withdrawal left. The FHSA closes: it takes no more money."""
+    setattr(ws, _own_rrsp_field(config, buyer), rrsp_balance)
+    ws.new_fhsa_bal = fhsa_balance
+    ws.new_fhsa_room = 0.0
+    ws.new_fhsa_lifetime_used = ws.opening_fhsa_lifetime_limit
+
+
+def _own_rrsp_field(config, person_id: str) -> str:
+    for role, name in (('primary', 'new_rrsp_bal'), ('spouse', 'new_spouse_rrsp_bal')):
+        member = find_member_by_role(config.family_members, role)
+        if member is not None and member.get('id', member.get('role')) == person_id:
+            return name
+    raise ValueError(f"{person_id!r} is not in the couple, so this year's rules hold "
+                     'no RRSP of theirs')
+
+
 def lif_room_left(ws) -> float:
     """What the LIF's legal maximum still allows this year, after the forced
     minimum and what the retirement drawdown took."""

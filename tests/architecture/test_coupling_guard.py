@@ -181,8 +181,14 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  301: #556 added solvency_taxable, written by solvency for the minimum tax.
     #  302: #812 added quebec_tuition_credit_by_owner (tuition_credit), read by amt.
     #  303: #823 added property_gain_by_owner (property_disposition), read by amt.
-    assert total_fields == 303, (
-        f"expected 303 ws fields, got {total_fields} -- the scanner missed "
+    #  305: #711 added first_home_withdrawal, written by first_home_withdrawal and read by
+    #      solvency, and adult_hbp, the Home Buyers' Plans carried from year to year.
+    #  309: #796 added opening_qc_loan_carry_forward and new_qc_loan_carry_forward (the
+    #      private loan interest above Quebec's limit, by adult), and
+    #      qc_expense_limit_tax_primary and qc_expense_limit_tax_spouse, written by
+    #      sm_interest and read by tuition_credit, credits and solvency.
+    assert total_fields == 309, (
+        f"expected 309 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -263,8 +269,11 @@ def test_seam_inventory(inventory: _Inventory):
     #      adult, so lira_lif -> amt goes away.
     #  72: #610 also takes the year's capital losses off its gains, except the part
     #      that superficial_loss denies or holds: superficial_loss -> amt.
-    assert len(seam_pairs) == 72, (
-        f"expected 72 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    # 73: #711 added first_home_withdrawal -> solvency (ws.first_home_withdrawal).
+    # 76: #796 added sm_interest -> tuition_credit, credits and solvency (the Quebec tax
+    #      on private loan interest above the limit).
+    assert len(seam_pairs) == 76, (
+        f"expected 76 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

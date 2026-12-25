@@ -118,7 +118,10 @@ class YearResult:
     # this one must never include the provincial rate.
     federal_non_capital_loss_nondrawdown_tax_saving: float = 0.0
     sm_qc_deductible: float = 0.0
+    # The primary's investment expenses that wait for a later year in Quebec, on any
+    # loan. The spouse's come from private loans (issue #796).
     sm_qc_carry_forward: float = 0.0
+    spouse_qc_carry_forward: float = 0.0
     sm_deductible_proportion: float = 0.0  # From HELOC tracing
 
     # Issue #850: the s.20(1)(c) position of the OTHER two borrowings a year-0
@@ -440,6 +443,9 @@ class YearResult:
     # an amount nor a share. None when it was declared, or when that income is 0.
     retirement_spending_target: float = 0.0
     assumed_replacement_rate: Optional[float] = None
+    # Issue #711: what left the ``fhsa`` and the ``rrsp`` this year, without tax, for an
+    # adult's first home. Empty in every other year.
+    first_home_withdrawal: Dict[str, float] = field(default_factory=dict)
     # Issue #761: the spending figure actually CHARGED in the cash-flow
     # identity's `required` term this year. Equals `living_costs` in every
     # year except a working-life income-shock year where the household
@@ -541,6 +547,8 @@ class YearResult:
     # is). Both 0 for a household with no installment plan.
     installment_balance: float = 0.0
     installment_payment: float = 0.0
+    # Issue #712: interest paid this year on money borrowed from an individual.
+    private_loan_interest_paid: float = 0.0
 
     # Issue #967: mid-horizon mortgages originated by properties'
     # `purchase.financing`. The outstanding balance (the sum of each financed

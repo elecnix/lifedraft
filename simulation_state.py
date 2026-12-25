@@ -37,6 +37,8 @@ from typing import Dict, List, Optional, Tuple
 from copy import deepcopy
 
 from owned_accounts import OwnedAccounts
+from rules_debt import private_loan_interest_cash
+from rules_first_home import repay_home_buyers_plan, withdraw_for_first_home
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # Issue #688: reserve sizing is pure, jurisdiction-agnostic arithmetic and
@@ -458,140 +460,10 @@ def apply_child_first_home_purchases(accounts: list, children: list,
     out = []
     for i, acc in enumerate(accounts):
         child_id = children[i].get('id') if i < len(children) else None
-        out.append(_apply_first_home_to_account(
-            acc, child_id is not None and child_id in buyers_this_year,
-            calendar_year))
+        if child_id is not None and child_id in buyers_this_year:
+            acc = withdraw_for_first_home(acc, calendar_year)
+        out.append(repay_home_buyers_plan(acc, calendar_year))
     return out
-
-
-def _apply_first_home_to_account(acc: dict, buys_this_year: bool,
-                                 calendar_year: int) -> dict:
-    """One member's first-home step on a SINGLE account dict (issue #704/#931).
-
-    Shared verbatim by the child fold (``apply_child_first_home_purchases``, one
-    dict per child) and the adult fold (``apply_adult_first_home_purchases``, a
-    synthetic dict over the buyer's household FHSA + own RRSP + household cash),
-    so the two first-home instruments live in exactly ONE place (DP#9). ``acc``
-    carries the member's pots as flat keys ``fhsa_balance`` /
-    ``fhsa_lifetime_remaining`` / ``rrsp_balance`` / ``non_reg_balance`` /
-    ``non_reg_acb`` and an optional ``hbp`` record; a NEW dict is returned (the
-    input is never mutated).
-
-    * When ``buys_this_year`` the FHSA qualifying withdrawal drains the balance
-      TAX-FREE (the account closes) and the HBP withdraws ``min(RRSP, $60k)``
-      NON-TAXABLY, both landing in ``non_reg`` cash as the down payment (net worth
-      conserved -- the HBP is an interest-free loan owed back to the RRSP).
-    * Every year an OPEN HBP repays that year's scheduled amount (RRSP<-cash),
-      whether it opened this year or a prior one -- a no-op until the repayment
-      window (the 2nd year after withdrawal, or the 5th for 2022-2025).
-    """
-    from countries.canada.fhsa import FHSAAccount
-    from countries.canada.hbp_rules import HBPAccount, HBP_MAX_WITHDRAWAL
-    new = dict(acc)
-    # 1. A purchase FIRING this year opens the FHSA withdrawal + HBP.
-    if buys_this_year:
-        fhsa = FHSAAccount(balance=acc['fhsa_balance'], open_year=calendar_year)
-        fhsa_result = fhsa.qualifying_withdrawal(calendar_year)
-        fhsa_out = fhsa_result['amount'] if fhsa_result['eligible'] else 0.0
-        hbp_out = min(acc['rrsp_balance'], HBP_MAX_WITHDRAWAL)
-        hbp = HBPAccount(withdrawal=hbp_out, withdrawal_year=calendar_year)
-        schedule = hbp.generate_repayment_schedule()
-        down_payment = fhsa_out + hbp_out
-        new['fhsa_balance'] = fhsa.balance  # 0 after a qualifying withdrawal
-        new['fhsa_lifetime_remaining'] = 0.0  # the account closes
-        new['rrsp_balance'] = acc['rrsp_balance'] - hbp_out
-        new['non_reg_balance'] = acc['non_reg_balance'] + down_payment
-        new['non_reg_acb'] = acc.get('non_reg_acb', 0.0) + down_payment
-        new['hbp'] = {
-            'withdrawal': hbp_out,
-            'withdrawal_year': calendar_year,
-            'repaid': 0.0,
-            'outstanding': hbp.outstanding,
-            'repayment_schedule': schedule,
-        }
-    # 2. An OPEN HBP repays this year's scheduled amount (RRSP<-cash), whether
-    #    it opened this year or a prior one. No-op until the repayment window.
-    hbp_state = new.get('hbp')
-    if hbp_state is not None and hbp_state['outstanding'] > 0.0:
-        due = sum(row['actual_payment']
-                  for row in hbp_state['repayment_schedule']
-                  if row['year'] == calendar_year)
-        payment = min(due, new['non_reg_balance'], hbp_state['outstanding'])
-        if payment > 0.0:
-            new['non_reg_balance'] -= payment
-            new['non_reg_acb'] = max(0.0, new.get('non_reg_acb', 0.0) - payment)
-            new['rrsp_balance'] += payment
-            new['hbp'] = {**hbp_state,
-                          'repaid': hbp_state['repaid'] + payment,
-                          'outstanding': max(0.0, hbp_state['outstanding'] - payment)}
-    return new
-
-
-def apply_adult_first_home_purchases(prior_adult_hbp: dict,
-                                     first_home_purchases: list,
-                                     adult_ids: list, *,
-                                     fhsa_balance: float,
-                                     rrsp_by_slot: dict,
-                                     non_reg_balance: float,
-                                     non_reg_acb: float,
-                                     calendar_year: int):
-    """Fire each ADULT first-time home buyer's FHSA + HBP withdrawals and repay
-    any open adult HBP (issue #931) -- the adult analogue of
-    ``apply_child_first_home_purchases``, sharing the same per-account step
-    (``_apply_first_home_to_account``, DP#9).
-
-    The engine models ONE household FHSA (slot 0), so an adult buyer's FHSA
-    qualifying withdrawal drains that household pot; the HBP comes from the
-    buyer's OWN RRSP slot (0=primary, 1=spouse) so each spouse can withdraw up to
-    their own $60k. The down payment lands in the household non-registered cash
-    (all three pots are counted in ``total_assets``, so net worth is conserved).
-
-    Pure (DP#26): mutates nothing. ``adult_ids`` is the adult member ids in
-    canonical order (primary first); its index is the RRSP slot. ``rrsp_by_slot``
-    is ``{0: primary_own, 1: spouse_own}``. ``prior_adult_hbp`` is
-    ``{buyer_id: {'slot': int, ...hbp record...}}`` carried from the prior year.
-    Returns ``(fhsa_balance, rrsp_by_slot, non_reg_balance, non_reg_acb,
-    new_adult_hbp, fhsa_closed)`` where ``fhsa_closed`` is True when a purchase
-    drained the household FHSA this year (the caller closes its room).
-
-    Absent any declared purchase AND any carried HBP this returns the inputs
-    UNCHANGED (the golden household) -- a genuine no-op, so the invariant cannot
-    move (DP#32).
-    """
-    slot_of = {aid: i for i, aid in enumerate(adult_ids)}
-    buyers_this_year = {p['buyer'] for p in first_home_purchases
-                        if int(p['year']) == calendar_year and p['buyer'] in slot_of}
-    # Every adult that either buys this year or is repaying a prior HBP needs a
-    # step; a buyer that is a CHILD (not in slot_of) is handled by the child fold.
-    active_ids = buyers_this_year | set(prior_adult_hbp)
-    rrsp_by_slot = dict(rrsp_by_slot)
-    new_adult_hbp: dict = {}
-    fhsa_closed = False
-    for aid in active_ids:
-        slot = slot_of[aid]
-        buys = aid in buyers_this_year
-        acc = {
-            # The FHSA qualifying withdrawal always drains the single household
-            # FHSA (slot 0); a repay-only step never touches it.
-            'fhsa_balance': fhsa_balance if buys else 0.0,
-            'rrsp_balance': rrsp_by_slot[slot],
-            'non_reg_balance': non_reg_balance,
-            'non_reg_acb': non_reg_acb,
-        }
-        if aid in prior_adult_hbp:
-            acc['hbp'] = {k: v for k, v in prior_adult_hbp[aid].items()
-                          if k != 'slot'}
-        new = _apply_first_home_to_account(acc, buys, calendar_year)
-        if buys:
-            fhsa_balance = new['fhsa_balance']
-            fhsa_closed = True
-        rrsp_by_slot[slot] = new['rrsp_balance']
-        non_reg_balance = new['non_reg_balance']
-        non_reg_acb = new['non_reg_acb']
-        if new.get('hbp') is not None:
-            new_adult_hbp[aid] = {'slot': slot, **new['hbp']}
-    return (fhsa_balance, rrsp_by_slot, non_reg_balance, non_reg_acb,
-            new_adult_hbp, fhsa_closed)
 
 
 def step_extra_adult_accounts(prior_adult_rrsp: dict, prior_adult_tfsa: dict,
@@ -1404,7 +1276,8 @@ class SimState:
                                  # exactly the outflow a reserve exists to
                                  # bridge. Omitting it understates the target
                                  # the way omitting the car payment would.
-                                 + _annual_installment_service(config)),
+                                 + _annual_installment_service(config)
+                                 + private_loan_interest_cash(config)[1]),
         )
         held_in = config.emergency_reserve_held_in
 
@@ -2221,6 +2094,12 @@ class YearInputs:
     # estate.tax_on_capital_gain_at_death's ``other_income`` argument).
     primary_taxable_income: float = 0.0
     spouse_taxable_income: float = 0.0
+    # Issue #796: the year's interest on private loans that each adult deducted
+    # from their income, and what each received. Quebec limits the first.
+    primary_private_loan_deduction: float = 0.0
+    spouse_private_loan_deduction: float = 0.0
+    primary_private_loan_income: float = 0.0
+    spouse_private_loan_income: float = 0.0
 
 
 def _build_year_inputs(allocations: Dict[str, float],
@@ -2500,36 +2379,22 @@ def simulate_year_pure(
 
     _prior_c = prior_canada if isinstance(prior_canada, dict) else {}
 
-    # ── Issue #931: an ADULT first-time home buyer (primary/spouse) ──
-    # An adult who becomes a first-time buyer takes their FHSA qualifying
-    # withdrawal (the single household FHSA -- ws.new_fhsa_bal / slot 0) TAX-FREE
-    # and/or an HBP withdrawal from their OWN RRSP slot (primary=new_rrsp_bal,
-    # spouse=new_spouse_rrsp_bal) NON-TAXABLY, both funding the household non-
-    # registered cash down payment; the 15-year HBP repayment (tracked in
-    # new_canada['adult_hbp']) restores the RRSP. Applied to the ws pots BEFORE
-    # the rebuild + build_year_result below so both the carried-forward per-adult
-    # stores AND this year's reported totals reflect the withdrawal consistently.
-    # The child fold (below) handles a CHILD buyer; the two share the same
-    # per-account step (DP#9). Absent any declared adult purchase AND any carried
-    # HBP (the golden household) this leaves every ws pot UNTOUCHED (DP#32).
-    _adult_ids = [a.get('id', a.get('role')) for a in config.adults()]
-    _prior_adult_hbp = _prior_c.get('adult_hbp', {})
-    if config.first_home_purchases or _prior_adult_hbp:
-        (ws.new_fhsa_bal, _rrsp_by_slot, ws.new_nonreg_bal, ws.new_nonreg_acb,
-         _new_adult_hbp, _fhsa_closed) = apply_adult_first_home_purchases(
-            _prior_adult_hbp, config.first_home_purchases, _adult_ids,
-            fhsa_balance=ws.new_fhsa_bal,
-            rrsp_by_slot={0: ws.new_rrsp_bal, 1: ws.new_spouse_rrsp_bal},
-            non_reg_balance=ws.new_nonreg_bal, non_reg_acb=ws.new_nonreg_acb,
-            calendar_year=cal_year)
-        ws.new_rrsp_bal = _rrsp_by_slot[0]
-        ws.new_spouse_rrsp_bal = _rrsp_by_slot[1]
-        new_canada['adult_hbp'] = _new_adult_hbp
-        if _fhsa_closed:
-            # A qualifying withdrawal CLOSES the FHSA: no further room/contribution
-            # (mirrors the child fold's fhsa_lifetime_remaining=0).
-            ws.new_fhsa_room = 0.0
-            ws.new_fhsa_lifetime_used = ws.opening_fhsa_lifetime_limit
+    # Issue #931: an adult who bought a first home repays the Home Buyers' Plan from
+    # what the yearly check left in cash. The withdrawal itself is a rule, before the
+    # check (#711). Applied to ws, so the stores and this year's result both see it.
+    if config.first_home_purchases or ws.adult_hbp:
+        own_rrsp = [ws.new_rrsp_bal, ws.new_spouse_rrsp_bal]
+        plans = {}
+        for buyer, plan in ws.adult_hbp.items():
+            repaid = repay_home_buyers_plan(
+                {'rrsp_balance': own_rrsp[plan['slot']], 'non_reg_balance': ws.new_nonreg_bal,
+                 'non_reg_acb': ws.new_nonreg_acb, 'hbp': plan}, cal_year)
+            own_rrsp[plan['slot']] = repaid['rrsp_balance']
+            ws.new_nonreg_bal = repaid['non_reg_balance']
+            ws.new_nonreg_acb = repaid['non_reg_acb']
+            plans[buyer] = repaid['hbp']
+        ws.new_rrsp_bal, ws.new_spouse_rrsp_bal = own_rrsp
+        new_canada['adult_hbp'] = plans
 
     new_canada.update({
         # Issue #700/#643: write the two-slot WorkingState scalars back into a
@@ -2572,6 +2437,8 @@ def simulate_year_pure(
         'advance_tracing': ws.new_advance_tracing,
         'margin_tracing': ws.new_margin_tracing,
         'qc_carry_forward': ws.new_qc_carry_forward,
+        # Issue #796: the part that comes from private loans, by adult.
+        'qc_loan_carry_forward': ws.new_qc_loan_carry_forward,
         # Issue #570: the dated FEDERAL non-capital-loss ledger. Separate from
         # Quebec's Schedule L carry-forward above; [] for a household whose
         # deductions always fit inside its income (the golden path).
@@ -3028,6 +2895,7 @@ def simulate_year_pure(
             ws.federal_non_capital_loss_nondrawdown_tax_saving),
         sm_qc_deductible=ws.qc_deductible,
         sm_qc_carry_forward=ws.new_qc_carry_forward,
+        spouse_qc_carry_forward=ws.new_qc_loan_carry_forward.get('spouse', 0.0),
         sm_deductible_proportion=ws.deductible_proportion,
         # Issue #850: the two legs of #849's trade-off, priced at last.
         advance_deductible_balance=ws.advance_deductible_balance,
@@ -3069,6 +2937,7 @@ def simulate_year_pure(
         living_costs_known=ws.living_costs_known,
         retirement_spending_target=ws.retirement_spending_target,
         assumed_replacement_rate=ws.assumed_replacement_rate,
+        first_home_withdrawal=ws.first_home_withdrawal,
         solvency_spending_outflow=ws.solvency_spending_outflow,
         solvency_discretionary_compressed=ws.solvency_discretionary_compressed,
         # Issue #760: this year's dated living-cost segment outflow charged in
@@ -3110,6 +2979,7 @@ def simulate_year_pure(
         # payment is 0 in every year the plan is not yet active or has ended.
         installment_balance=installment_balance,
         installment_payment=ws.installment_payment,
+        private_loan_interest_paid=private_loan_interest_cash(config)[1],
         # Issue #967: mid-horizon mortgages -- the total balance (folded into
         # total_debt above), this year's payment / interest, and the principal
         # originated this year (an inflow in the purchase year). All 0 for a

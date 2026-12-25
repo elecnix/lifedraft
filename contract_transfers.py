@@ -261,7 +261,7 @@ def _map_first_home_purchases(doc: Dict, child_ids: set,
     qualifying withdrawal + a non-taxable HBP RRSP withdrawal (15-year repayment)
     toward the down payment -- routed to the CHILD's own accounts
     (``apply_child_first_home_purchases``) or the ADULT's household FHSA / own
-    RRSP pots (``apply_adult_first_home_purchases``, issue #931).
+    RRSP pots (``apply_first_home_withdrawal``, issue #931).
 
     The ``buyer`` must resolve to a declared CHILD or ADULT member (DP#32: an
     unresolvable reference is a typo, refused loudly, not a silently-dropped

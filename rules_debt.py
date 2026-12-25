@@ -18,9 +18,34 @@ Split out of ``simulation_rules.py``; the rule bodies are unchanged.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from rule_registry import RuleContext, YearWorkingState, rule
+
+
+def private_loan_interest_cash(config) -> Tuple[float, float]:
+    """``(received, paid)``: the year's interest on the declared private loans, as cash
+    that enters or leaves the couple's hands (#712).
+
+    A loan between the two adults moves nothing, and neither does one that asks for no
+    interest. The principal stays what it was when declared, so every year has the same
+    interest.
+    """
+    from countries.canada.private_loan_interest import interest_is_payable
+    couple = {adult.get('id') for adult in config.adults()
+              if adult['role'] in ('primary', 'spouse')}
+    received = paid = 0.0
+    for loan in config.private_loans:
+        if not interest_is_payable(loan):
+            continue
+        interest = loan['rate'] * loan['principal']
+        lent = isinstance(loan['lender'], str) and loan['lender'] in couple
+        borrowed = loan['borrower'] in couple
+        if lent and not borrowed:
+            received += interest
+        elif borrowed and not lent:
+            paid += interest
+    return received, paid
 
 
 @rule('mortgage')

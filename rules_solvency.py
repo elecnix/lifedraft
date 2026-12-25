@@ -23,6 +23,7 @@ from member_config import find_member_by_role
 from owned_accounts import (
     Group, Kind, accounts_in_progress, lif_room_left, store_in_progress)
 from rule_registry import RuleContext, YearWorkingState, rule
+from rules_debt import private_loan_interest_cash
 
 if TYPE_CHECKING:
     from countries.canada.retirement_transition import DrawdownResult
@@ -566,8 +567,11 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # service is exactly the essential outflow the principal mortgage, consumer
     # loans, and installments already are, and the #758 reserve/runway target
     # is sized against the same combined figure.
+    # Issue #712: so is the interest on money borrowed from an individual.
+    _, private_loan_interest_paid = private_loan_interest_cash(ctx.config)
     consumer_debt_service = (ws.consumer_loan_payment + ws.installment_payment
-                             + ws.second_property_mortgage_payment)
+                             + ws.second_property_mortgage_payment
+                             + private_loan_interest_paid)
     # Issue #760: dated, finite-term living-cost segments layered ON TOP OF the
     # perpetual `living_costs` scalar (a private-school tuition that ENDS when a
     # child ages out, childcare, a term expense that stops). Each active segment
@@ -800,6 +804,9 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # no credits block (the golden path, DP#32).
                      + ws.credits_applied_primary
                      + ws.credits_applied_spouse
+                     # Issue #796: Quebec's limit on private loan interest.
+                     - ws.qc_expense_limit_tax_primary
+                     - ws.qc_expense_limit_tax_spouse
                      # Issue #1083: the s.20(1)(c) deduction's statutory saving
                      # on the primary's prologue-taxed rental/loan slice -- the
                      # tax the prologue already embedded in
@@ -870,7 +877,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # Issue #525: the credits rule's reduction (0.0 for a
                      # household that declares no credits block).
                      + ws.credits_applied_primary
-                     + ws.credits_applied_spouse)
+                     + ws.credits_applied_spouse
+                     # Issue #796: Quebec's limit on private loan interest.
+                     - ws.qc_expense_limit_tax_primary
+                     - ws.qc_expense_limit_tax_spouse)
     # Issue #513: the principal repaid by a declared prepayment is cash that
     # left the household this year, exactly as the contributions it displaced
     # were. 0.0 unless a prepayment is dated this year (DP#32).
@@ -893,6 +903,9 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # 0.0 for a no-credits household (the golden path, DP#32).
         + ws.credits_applied_primary
         + ws.credits_applied_spouse
+        # Issue #796: the Quebec tax on private loan interest above the limit.
+        - ws.qc_expense_limit_tax_primary
+        - ws.qc_expense_limit_tax_spouse
         # Issue #1083: the s.20(1)(c) nondrawdown routing's saving is a tax
         # reduction on income already inside ``ctx.after_tax_income`` -- report
         # the POST-saving figure, exactly as the tuition credits above report
@@ -915,6 +928,15 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.solvency_contributions = contributions
 
     shortfall = required - available
+    home_cash = sum(ws.first_home_withdrawal.values())
+    if shortfall > 0 and home_cash > 0:
+        # Issue #711: the money withdrawn for a first home pays its price before any
+        # reserve, credit or sale. It arrived this year at book value, so no gain.
+        paid = min(shortfall, home_cash, purchase_outflow,
+                   max(0.0, ws.new_nonreg_bal))
+        ws.new_nonreg_bal -= paid
+        ws.new_nonreg_acb -= paid
+        shortfall -= paid
     if shortfall > 0 and ws.forced_withdrawal_reinvested > 0:
         # Issues #601 and #639: apply_rrif_minimum gave the forced RRIF and LIF
         # cash to the retirement spending target first, which `available` already

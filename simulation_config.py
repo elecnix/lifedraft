@@ -33,6 +33,10 @@ from config_serde import config_fields_from_dict, config_to_dict
 from member_config import find_member_by_role, adult_members
 from tax_schedule import TaxSchedule
 
+# Who owns the couple's taxable account when no document says it.
+UNDECLARED_NON_REG_PRIMARY_SHARE = 0.5
+
+
 @dataclass
 class SimulationConfig:
     """Configuration for a simulation run.
@@ -793,6 +797,19 @@ class SimulationConfig:
         DP#32).
         """
         return find_member_by_role(self.family_members, role, default)
+
+    def taxable_account_share(self, role: str) -> float:
+        """The part of the couple's taxable account that is ``role``'s.
+
+        The account has no owner in the engine. These are the shares that the estate
+        uses: those declared in the document, fixed from the start, or half each when
+        it declares no taxable account. A person without a spouse owns all of it.
+        """
+        if not self.member_by_role('spouse', {}):
+            return 1.0 if role == 'primary' else 0.0
+        primary = self.estate_data.get(
+            'non_reg_primary_share', UNDECLARED_NON_REG_PRIMARY_SHARE)
+        return primary if role == 'primary' else 1.0 - primary
 
     def member_by_id(self, member_id: str, default=None):
         """Issue #699: resolve one of this config's members by stable entity id.

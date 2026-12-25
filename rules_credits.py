@@ -217,11 +217,13 @@ def apply_credits(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     family_income = ctx.primary_taxable_income + ctx.spouse_taxable_income
     primary_reduction = _reduction_for(
-        ctx.primary_tax_before, ws.tuition_credit_applied_primary,
+        ctx.primary_tax_before + ws.qc_expense_limit_tax_primary,
+        ws.tuition_credit_applied_primary,
         primary, primary_entry, ctx.primary_taxable_income, family_income,
         year, province, provider)
     spouse_reduction = _reduction_for(
-        ctx.spouse_tax_before, ws.tuition_credit_applied_spouse,
+        ctx.spouse_tax_before + ws.qc_expense_limit_tax_spouse,
+        ws.tuition_credit_applied_spouse,
         spouse, spouse_entry, ctx.spouse_taxable_income, family_income,
         year, province, provider)
 

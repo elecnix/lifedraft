@@ -214,9 +214,20 @@ def _unchecked_notes(rows: List[Dict], verdict: str, key: str) -> List[str]:
 
 
 def _assumed_spending_notes(rows: List[Dict]) -> List[str]:
-    """What the verdicts assume about retirement spending (issue #648): one sentence
-    when every scenario shares it, otherwise one for each scenario it applies to."""
-    found = _unchecked_by_scenario(rows, 'solvency', 'assumed_spending')
+    """What the verdicts assume about retirement spending (issue #648)."""
+    return _shared_notes(rows, 'assumed_spending')
+
+
+def _verdict_notes(rows: List[Dict]) -> List[str]:
+    """What a reader needs beside the yearly check's verdicts: where the money for a
+    first home came from (#711), then the assumed retirement spending."""
+    return _shared_notes(rows, 'first_home') + _assumed_spending_notes(rows)
+
+
+def _shared_notes(rows: List[Dict], key: str) -> List[str]:
+    """A sentence kept with the verdicts: once when every scenario shares it, otherwise
+    once for each scenario it applies to."""
+    found = _unchecked_by_scenario(rows, 'solvency', key)
     scenarios = {_scenario_of(row)[0] for row in rows}
     if len({note for _, _, note in found}) == 1 and len(found) == len(scenarios):
         return [found[0][2]]
@@ -1212,7 +1223,7 @@ class TextReport(OutputReport):
         elif any('runway' in r for r in results):
             lines.append(f"\n  🛟 Runway (issue #758): NOT CHECKED -- "
                          f"{_unchecked_reasons(results, 'runway', 'unengaged_reason')}")
-        lines += [f"     {note}" for note in _assumed_spending_notes(results)]
+        lines += [f"     {note}" for note in _verdict_notes(results)]
 
         # Per-member savings plan (epic #841 bite 5): each family member's OWN
         # accounts, balances, room, and -- for a child savings subject -- the
@@ -2321,7 +2332,7 @@ class HtmlReport(OutputReport):
         interpolation inside an honest bracket; both travel to the reader."""
         rows_html = []
         runway_rows = _measured_runways(results, report=report)
-        assumed = [_html_code(note) for note in _assumed_spending_notes(results)]
+        assumed = [_html_code(note) for note in _verdict_notes(results)]
         if not runway_rows:
             if any('runway' in r for r in results):
                 return f"""
@@ -2377,9 +2388,9 @@ class HtmlReport(OutputReport):
 # Markdown Report (issue #814)
 # =============================================================================
 
-def _md_assumed_spending(rows: List[Dict]) -> List[str]:
-    """``_assumed_spending_notes`` as Markdown paragraphs."""
-    return [line for note in _assumed_spending_notes(rows)
+def _md_verdict_notes(rows: List[Dict]) -> List[str]:
+    """``_verdict_notes`` as Markdown paragraphs."""
+    return [line for note in _verdict_notes(rows)
             for line in (_md_caveat(note), "")]
 
 
@@ -2650,7 +2661,7 @@ class MarkdownReport(OutputReport):
                     "distress stops both, so the true runway is longer. See the "
                     "model-fidelity section."]
             parts.append("")
-            parts += _md_assumed_spending(results)
+            parts += _md_verdict_notes(results)
         elif any('runway' in r for r in results):
             parts.append("## Runway")
             parts.append("")
@@ -2659,7 +2670,7 @@ class MarkdownReport(OutputReport):
                 f"NOT CHECKED — {reasons} This is NOT a "
                 "finding of safety: the household has not been checked, not cleared.")
             parts.append("")
-            parts += _md_assumed_spending(results)
+            parts += _md_verdict_notes(results)
 
         # Per-member savings plan (epic #841 bite 5): each family member's OWN
         # accounts, balances, room, and (for a child savings subject) the
@@ -3860,7 +3871,7 @@ def _print_solvency_report(winners: List[Dict]) -> None:
     if not engaged:
         print(f"  ℹ️  SOLVENCY NOT CHECKED -- {_unchecked_reasons(winners, 'solvency', 'unchecked_reason')}")
         print(f"      This is NOT a finding of solvency.")
-        for note in _assumed_spending_notes(winners):
+        for note in _verdict_notes(winners):
             print(f"      {note}")
         print()
         return
@@ -3886,7 +3897,7 @@ def _print_solvency_report(winners: List[Dict]) -> None:
         print(f"  {w['label']:<28} {runway:>10} {first_txt:>15} {ruin_txt:>10} "
               f"${tax:>16,.0f} ${loss:>14,.0f}")
     for note in (_unchecked_notes(winners, 'solvency', 'unchecked_reason')
-                 + _assumed_spending_notes(winners)):
+                 + _verdict_notes(winners)):
         print(f"  {note}")
 
     for w in engaged:

@@ -34,8 +34,8 @@ WHY NOT REUSE ``CallGraph`` AS-IS
 ``call_graph.CallGraph`` (the #710/#711/#712/#702 guard) deliberately
 over-approximates: instantiating a class marks **every** method on it reached.
 That is right at module granularity, but wrong here. Production instantiates
-both ``HBPAccount`` and ``FHSAAccount`` (``simulation_state.
-_apply_first_home_to_account``), so the base graph reports
+both ``HBPAccount`` and ``FHSAAccount`` (``rules_first_home.
+withdraw_for_first_home``), so the base graph reports
 ``HBPAccount.on_death`` and ``FHSAAccount.on_death`` as REACHED, and a guard
 built on it would start with two of the four dead rules falsely cleared.
 ``DeathRuleGraph`` overrides only ``_walk``: instantiating a class reaches the
@@ -436,7 +436,7 @@ def test_graph_is_method_precise(graph):
     for mod, cls in (("countries.canada.hbp_rules", "HBPAccount"),
                      ("countries.canada.fhsa", "FHSAAccount")):
         assert graph.is_reached(mod, cls), (
-            f"{cls} should be reached: simulation_state._apply_first_home_to_account "
+            f"{cls} should be reached: rules_first_home.withdraw_for_first_home "
             "instantiates it"
         )
         assert not graph.is_reached(mod, f"{cls}.on_death"), (

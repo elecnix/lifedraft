@@ -273,6 +273,62 @@ def _sm_schedule_l_income(ctx: RuleContext, pot_balances) -> float:
 _CAPITAL_GAINS_INCLUSION = 0.5  # Schedule L line 5 / ITA s.38 inclusion rate
 
 
+def _in_quebec(ctx: RuleContext) -> bool:
+    province = '' if ctx.config is None else str(ctx.config.province)
+    return province.strip().lower() in ('qc', 'quebec', 'québec')
+
+
+def _limit_private_loan_interest(ctx, *, other_expenses, interest, income,
+                                 opening, opening_from_loans, taxable_income):
+    """One adult's Quebec limit on investment expenses, for every kind at once.
+
+    Schedule N adds back what exceeds the year's investment income, and carries it
+    forward. What Quebec allows is shared between private loans and the rest in
+    proportion to what each had waiting. The tax on private loans was calculated with
+    all the year's interest deducted, so ``tax`` is what the limit adds to it.
+
+    Returns ``(other_allowed, carried, carried_from_loans, tax, income_added)``.
+    """
+    from countries.canada.provinces.quebec.quebec_deduction import (
+        cap_qc_investment_interest)
+    from tax_calculator import deduction_value
+    allowed, carried = cap_qc_investment_interest(
+        total_deductible=other_expenses + interest, investment_income=income,
+        opening_carry_forward=opening)
+    from_loans = interest + opening_from_loans
+    if from_loans <= 0:
+        return allowed, carried, 0.0, 0.0, 0.0
+    if carried <= 0:
+        loans_allowed = from_loans
+    else:
+        loans_allowed = allowed * from_loans / (other_expenses + interest + opening)
+    added = interest - loans_allowed
+    _, quebec_brackets = ctx.config.tax_schedule.split(ctx.calendar_year)
+    if added > 0:
+        tax = deduction_value(taxable_income + added, added, quebec_brackets)
+    else:
+        tax = -deduction_value(taxable_income, -added, quebec_brackets)
+    return allowed - loans_allowed, carried, from_loans - loans_allowed, tax, added
+
+
+def _limit_spouse_private_loans(ctx: RuleContext, ws: YearWorkingState) -> bool:
+    """The spouse's limit (issue #796). Every other investment expense that the
+    program knows is the primary's."""
+    opening = ws.opening_qc_loan_carry_forward.get('spouse', 0.0)
+    interest = ctx.spouse_private_loan_deduction
+    if not _in_quebec(ctx) or interest + opening <= 0:
+        return False
+    account = ws.new_nonreg_bal * ctx.config.taxable_account_share('spouse')
+    _, carried, _, tax, _ = _limit_private_loan_interest(
+        ctx, other_expenses=0.0, interest=interest,
+        income=_sm_schedule_l_income(ctx, [account]) + ctx.spouse_private_loan_income,
+        opening=opening, opening_from_loans=opening,
+        taxable_income=ctx.spouse_taxable_income)
+    ws.new_qc_loan_carry_forward['spouse'] = carried
+    ws.qc_expense_limit_tax_spouse = tax
+    return True
+
+
 def _non_capital_loss_income_capacity(ctx: RuleContext,
                                       ws: YearWorkingState) -> float:
     """Taxable-income capacity available to the primary's deductions.
@@ -497,7 +553,12 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     loss_tax_savings = _non_capital_loss_tax_saving(
         ctx, settlement.prior_used, total_deductible)
 
-    if not sm_active and traced_deductible <= 0 and ws.management_fee_deductible <= 0:
+    spouse_limited = _limit_spouse_private_loans(ctx, ws)
+    quebec = _in_quebec(ctx)
+    loan_interest = ctx.primary_private_loan_deduction if quebec else 0.0
+    opening_from_loans = ws.opening_qc_loan_carry_forward.get('primary', 0.0)
+    if (not sm_active and traced_deductible <= 0 and ws.management_fee_deductible <= 0
+            and loan_interest + opening_from_loans <= 0):
         # Nothing traced anywhere: no CURRENT deduction, and the QC
         # carry-forward simply carries. An opening federal loss may still be
         # consumed against this year's income capacity -- that is a real
@@ -505,18 +566,8 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # golden household has neither a charge nor a loss (DP#32).
         ws.new_qc_carry_forward = ws.opening_qc_carry_forward
         ws.traced_borrowing_tax_savings = loss_tax_savings
-        return settlement.prior_used > 0.0 or settlement.expired > 0.0
+        return spouse_limited or settlement.prior_used > 0.0 or settlement.expired > 0.0
 
-    # ── The shared QC investment-expense cap ──
-    # The income base is the investment income of the pots the traced
-    # borrowings actually bought: the SM leg's proceeds are `new_sm_investment`
-    # (its own pot), while the advance's and the drawn line's proceeds were
-    # allocated by `fill_room` into the plain non-registered account. The
-    # non-reg pot is therefore added ONLY when one of those two legs is present
-    # -- an SM-only household's cap must not silently widen because #850
-    # landed. Whether QC's pool should ALWAYS have counted the plain non-reg
-    # account's income is a real question, and a separate one from this issue.
-    #
     # ── The shared QC investment-expense cap (QUEBEC households only) ──
     # The income base is the SCHEDULE L net investment income of the pots the
     # traced borrowings actually bought (#1035): eligible + non-eligible
@@ -524,29 +575,29 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # of the declared yield (Schedule L line 5) -- NOT a flat
     # ``balance * yield_rate`` product, which could not tell a dividend
     # portfolio from a growth one and permanently under-used the cap for
-    # growth-tilted households. The SM leg's proceeds are `new_sm_investment`
-    # (its own pot), while the advance's and the drawn line's proceeds were
-    # allocated by `fill_room` into the plain non-registered account. The
-    # non-reg pot is therefore added ONLY when one of those two legs is present
-    # -- an SM-only household's cap must not silently widen because #850
-    # landed. Whether QC's pool should ALWAYS have counted the plain non-reg
-    # account's income is a real question, and a separate one from this issue.
+    # growth-tilted households.
+    #
+    # Issue #796: the pots are the SM sleeve and the primary's share of the couple's
+    # taxable account, whatever was borrowed. Schedule N adds up all of a person's
+    # investment income, so one loan must not change the limit of another.
     #
     # The cap itself is QUEBEC-ONLY (TA s.336.0.1): a household whose tax
     # province is not Quebec faces no investment-income limitation in any
     # statute, so it deducts the full traced interest provincially too, and
     # any carry-forward it somehow carries simply carries (#1035).
-    qc_income_pots = [ws.new_sm_investment]
-    if traced_deductible > 0 or ws.management_fee_deductible > 0:
-        qc_income_pots.append(ws.new_nonreg_bal)
-    from countries.canada.provinces.quebec.quebec_deduction import (
-        cap_qc_investment_interest)
-    province = '' if ctx.config is None else str(ctx.config.province)
-    if province.strip().lower() in ('qc', 'quebec', 'québec'):
-        qc_deductible, new_qc_carry_forward = cap_qc_investment_interest(
-            total_deductible=total_deductible,
-            investment_income=_sm_schedule_l_income(ctx, qc_income_pots),
-            opening_carry_forward=ws.opening_qc_carry_forward)
+    qc_income_pots = [ws.new_sm_investment,
+                      ws.new_nonreg_bal * ctx.config.taxable_account_share('primary')]
+    quebec_taxable_income = ctx.primary_taxable_income
+    if quebec:
+        (qc_deductible, new_qc_carry_forward, loans_carried,
+         ws.qc_expense_limit_tax_primary, income_added) = _limit_private_loan_interest(
+            ctx, other_expenses=total_deductible, interest=loan_interest,
+            income=(_sm_schedule_l_income(ctx, qc_income_pots)
+                    + ctx.primary_private_loan_income),
+            opening=ws.opening_qc_carry_forward, opening_from_loans=opening_from_loans,
+            taxable_income=ctx.primary_taxable_income)
+        ws.new_qc_loan_carry_forward['primary'] = loans_carried
+        quebec_taxable_income += income_added
     else:
         qc_deductible = total_deductible
         new_qc_carry_forward = ws.opening_qc_carry_forward
@@ -604,7 +655,7 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
             deduction_value(
                 ctx.primary_taxable_income, total_deductible, fed_brackets)
             + deduction_value(
-                ctx.primary_taxable_income, qc_deductible, prov_brackets))
+                quebec_taxable_income, qc_deductible, prov_brackets))
     else:
         tax_savings = qc_deductible * ctx.primary_marginal_rate
     if ctx.primary_retired:

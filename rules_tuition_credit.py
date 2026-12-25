@@ -123,8 +123,8 @@ def apply_tuition_credit(ws: YearWorkingState, ctx: RuleContext) -> bool:
         province=province) if spouse_tuition else 0.0
 
     # ── Apply own credit with carry-forward (issue #784) ──
-    primary_tax_before = ctx.primary_tax_before
-    spouse_tax_before = ctx.spouse_tax_before
+    primary_tax_before = ctx.primary_tax_before + ws.qc_expense_limit_tax_primary
+    spouse_tax_before = ctx.spouse_tax_before + ws.qc_expense_limit_tax_spouse
     primary_applied, primary_new_cf = _apply_tuition_credit_with_carryforward(
         primary_tuition_credit, ws.opening_primary_tuition_carryforward,
         primary_tax_before)

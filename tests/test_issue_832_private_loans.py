@@ -102,9 +102,15 @@ class TestPrivateLoanInterestSplit(unittest.TestCase):
         # on $5,000 (pays tax at the spouse's LOWER bracket). The household
         # after_tax_income RISES by (primary_rate - spouse_rate) x $5,000 > 0
         # -- the bracket arbitrage the intra-private loan exists to capture.
-        base = _run(_cfg(family_members=_members()))
-        inv = _run(_cfg(family_members=_members(), private_loans=[self.LOAN]))
-        benefit = inv[0].after_tax_income - base[0].after_tax_income
+        # Quebec limits the deduction to the borrower's investment income (#796),
+        # so the couple also has an account that earns enough.
+        def couple(loans):
+            cfg = _cfg(family_members=_members(), private_loans=loans)
+            cfg.portfolio_data = {'accounts': {'non_reg': {
+                'balance': 400_000.0, 'cost_basis': 400_000.0,
+                'yield': {'interest': 0.03}}}}
+            return _run(cfg)[0]
+        benefit = couple([self.LOAN]).after_tax_income - couple([]).after_tax_income
         self.assertGreater(benefit, 0.0,
                            "investment use: the deduction at the borrower's "
                            "higher bracket must beat the lender's tax at the "
@@ -114,6 +120,13 @@ class TestPrivateLoanInterestSplit(unittest.TestCase):
         self.assertLess(benefit, 0.50 * 5_000,
                         "the benefit cannot exceed the borrower's deduction "
                         "at a top-bracket rate")
+
+    def test_the_split_costs_tax_without_investment_income_in_quebec(self):
+        # Quebec allows none of the 5,000 this year (#796), and the lender is taxed.
+        base = _run(_cfg(family_members=_members()))
+        inv = _run(_cfg(family_members=_members(), private_loans=[self.LOAN]))
+        self.assertLess(inv[0].after_tax_income, base[0].after_tax_income)
+        self.assertAlmostEqual(inv[0].sm_qc_carry_forward, 5_000.0)
 
     def test_consumption_use_gives_no_deduction_but_lender_still_taxed(self):
         # Same loan but use=consumption: the borrower gets NO deduction (ITA

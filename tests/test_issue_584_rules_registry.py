@@ -101,6 +101,7 @@ EXPECTED_RULE_NAMES = frozenset({
     'property_disposition',        # issue #956 bite B: a declared mid-horizon property SALE settles in its sale year (net proceeds invested post-growth, gain taxed + PRE-apportioned, conservation identity Δtotal_assets = -(selling_costs + T))
     'tuition_credit',              # epic #795 bite 3: federal (+ QC) tuition tax credit (own credit + #784 carry-forward + #785 transfers) -- was inline in the fold's prologue
     'credits',                     # issue #525: the credits a real return carries (medical expenses, donations, Quebec solidarity) priced by the engine's own credit rules; was unrepresentable in the contract
+    'first_home_withdrawal',       # issue #711: an adult buyer's FHSA and RRSP money, before 'solvency' looks for the price
     'solvency',                    # issue #679: cash-flow identity + forced-liquidation waterfall
     'superficial_loss',            # issue #141: ITA s.53(1)(c) deny a loss whose household repurchase lands in the annualized window + defer the denial into the repurchased pot's ACB under s.53(1)(f)
     'capital_loss',                # issue #140: settle the year's signed net capital position against the capital-loss carry-forward pool (same-year offset + carry-forward; never against ordinary income)
@@ -231,6 +232,10 @@ EXPECTED_RULE_ORDER = (
     # tuition left) and before 'solvency' (its sole consumer). A strict no-op
     # for a household that declares no credits block (the golden path).
     'credits',
+    # issue #711: an adult buyer's FHSA and RRSP (Home Buyers' Plan) money moves to
+    # the household's cash immediately before 'solvency', which charges the price of
+    # the home and pays it from this money first. A no-op without a purchase.
+    'first_home_withdrawal',
     'solvency',
     # issue #141: ITA s.53(1)(c) superficial-loss anti-avoidance. Runs AFTER
     # 'solvency' (whose forced-liquidation waterfall is one of the two
@@ -1124,6 +1129,26 @@ def test_every_rule_fires_somewhere_in_representative_households():
                 # the non-refundable floor is taken against.
                 calendar_year=2026,
                 primary_tax_before=30_000.0, primary_taxable_income=130_000.0,
+            ),
+        )
+    _merge(fired)
+
+    # ── Scenario S: an adult who buys a first home this year (issue #711). Their RRSP
+    # money moves to cash before the yearly check. No other scenario has a purchase, so
+    # the rule stays a no-op everywhere else. Round numbers, role-based names.
+    home_config = _make_config(
+        first_home_purchases=[{'buyer': 'primary', 'year': 2026}])
+    home_state = _default_canada_state()
+    home_state['adult_rrsp'] = {'primary': {
+        'own': 30_000.0, 'own_room': 0.0, 'spousal_as_annuitant': 0.0}}
+    with trace_firing() as fired:
+        simulate_year_pure(
+            state=SimState(jurisdiction_state={'canada': home_state}),
+            year=0,
+            inputs=_build_year_inputs(
+                allocations={'_primary_income': 130_000, '_annual_savings': 0},
+                config=home_config, investment_return=0.0,
+                primary_marginal_rate=0.40, calendar_year=2026,
             ),
         )
     _merge(fired)
