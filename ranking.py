@@ -12,12 +12,8 @@ from dataclasses import dataclass
 from numbers import Real
 from typing import Dict, Sequence, Tuple
 
-from decumulation import ranking_key
+from decumulation import UnrankableRowError, ranking_key
 from objective import ObjectiveFunction
-
-
-class UnrankableRowError(ValueError):
-    """A result row lacks a fact its rank depends on (DP#32)."""
 
 
 @dataclass(frozen=True)
@@ -28,7 +24,7 @@ class RankedRow:
 
     ``exhausted`` is not the solvency verdict: a plan that funds its retirement
     spending and leaves another obligation unpaid is ``ruined`` on its
-    ``result``, and that does not change its place."""
+    ``result``, and ranks below every plan that pays (#822)."""
     rank: int
     score: float
     exhausted: bool
@@ -45,13 +41,16 @@ class Ranking:
 def rank_results(results: Sequence[Dict], objective: ObjectiveFunction) -> Ranking:
     """Order evaluated ``results`` under ``objective``.
 
-    Higher scores rank first, a plan whose retirement spending runs short ranks
-    below every plan whose spending does not, and equal scores keep their input
-    order.
+    ``ranking_key`` decides: plans with no bill known to be unpaid, then plans
+    whose retirement spending runs short, then plans that leave bills unpaid.
+    Equal plans keep their input order.
 
     Raises ``UnrankableRowError`` for a row that carries no finite
-    ``objective_score``, was scored under another objective, or does not say
-    whether it is ``exhausted``. A net benefit or a zero never stands in.
+    ``objective_score``, was scored under another objective, does not say
+    whether it is ``exhausted`` or ``ruined``, or is ruined without the total it
+    leaves unpaid. A net benefit or a zero never stands in. A plan that was never
+    checked isn't refused: it says ``ruined: False`` and ranks as having no unpaid
+    bill.
     """
     scored = [(_score(row, objective), row) for row in results]
     ordered = sorted(scored, key=lambda pair: ranking_key(pair[1], pair[0]), reverse=True)
@@ -63,7 +62,7 @@ def rank_results(results: Sequence[Dict], objective: ObjectiveFunction) -> Ranki
 def _score(row: Dict, objective: ObjectiveFunction) -> float:
     """The row's score, once every fact the ranking reads is known to be there."""
     name = row['label'] if 'label' in row else row.get('strategy', 'unnamed row')
-    for fact in ('objective_name', 'objective_score', 'exhausted'):
+    for fact in ('objective_name', 'objective_score', 'exhausted', 'ruined'):
         if fact not in row:
             raise UnrankableRowError(
                 f"Cannot rank {name!r}: the row carries no {fact!r}.")
@@ -76,8 +75,9 @@ def _score(row: Dict, objective: ObjectiveFunction) -> float:
         raise UnrankableRowError(
             f"Cannot rank {name!r}: its 'objective_score' is {score!r}, "
             f"not a finite number.")
-    if not isinstance(row['exhausted'], bool):
-        raise UnrankableRowError(
-            f"Cannot rank {name!r}: its 'exhausted' is {row['exhausted']!r}, "
-            f"not True or False.")
+    for verdict in ('exhausted', 'ruined'):
+        if not isinstance(row[verdict], bool):
+            raise UnrankableRowError(
+                f"Cannot rank {name!r}: its {verdict!r} is {row[verdict]!r}, "
+                f"not True or False.")
     return score

@@ -28,6 +28,8 @@ this is the retirement drawdown against ``retirement.spending_target`` -- and
 a trajectory may hit either, both, or neither.
 """
 
+import math
+from numbers import Real
 from typing import Dict, List, Sequence
 
 
@@ -159,24 +161,57 @@ def shortfall_of(r):
     ds = r.get('drawdown_shortfall')
     return ds if ds is not None else None
 
+class UnrankableRowError(ValueError):
+    """A result row lacks a fact its rank depends on (DP#32)."""
+
+
+#: A plan leaves bills unpaid from this total on. The engine calls a year ruined
+#: from 0.000001, and rounding must not decide a rank. This limit is compared,
+#: never rounded.
+UNPAID_FROM = 0.01
+
+
+def _unpaid_bills(r: Dict) -> float:
+    """The total a ruined plan leaves unpaid, or 0.0 when nothing is known to be."""
+    if not r.get('ruined', False):
+        return 0.0
+    solvency = r.get('solvency')
+    unpaid = solvency.get('uncovered_shortfall') if isinstance(solvency, dict) else None
+    if isinstance(unpaid, bool) or not isinstance(unpaid, Real) or not math.isfinite(unpaid):
+        name = r['label'] if 'label' in r else r.get('strategy', 'unnamed row')
+        raise UnrankableRowError(
+            f"Cannot rank {name!r}: it leaves bills unpaid, and its "
+            f"'uncovered_shortfall' is {unpaid!r}, not a finite number.")
+    return unpaid if unpaid >= UNPAID_FROM else 0.0
+
+
 def ranking_key(r: Dict, score: float):
-    """Sort key for ranking scenario result dicts (issue #707): a trajectory
-    that exhausted its assets before the horizon always sorts BELOW one that
-    did not, regardless of headline score -- because a bankrupt plan and a
-    solvent plan are not comparable on terminal net worth, and ranking them
-    side by side on a single score is exactly how a bankrupt plan wins.
+    """Sort key for ranking scenario result dicts, to use with ``reverse=True``
+    (issues #707, #822). What a plan fails to pay decides before its score:
 
-    Use with ``reverse=True``: the key is ``(not_exhausted, score)`` so a
-    non-exhausted trajectory (1) outranks an exhausted one (0), and within
-    each group the higher score ranks first. The numeric score itself is
-    NOT mutated -- it remains the ledger fact the household is owed (DP#32:
-    the figure is reported honestly, just no longer crowned the winner when
-    the trajectory that produced it went bankrupt).
+    1. Plans with no bill known to be unpaid, the highest score first.
+    2. Plans whose planned withdrawals run short (``exhausted``) while no unpaid
+       bill is known, the highest score first. The yearly check can still pay that
+       gap afterwards, or not run at all. #648 and #805 together make this group
+       unreachable, and #805 removes it.
+    3. Plans that leave bills unpaid (``ruined``), the smallest total first, to
+       the cent, then the highest score. A plan that also runs short belongs here.
 
-    A result dict that carries no ``'exhausted'`` flag (a synthetic/older
-    row) is treated as not-exhausted, so this key is a safe drop-in for the
-    bare ``key=lambda r: r.get('net_benefit', 0)`` it replaces.
+    A plan that can't pay and one that can are not comparable on terminal net
+    worth, and a single score is how a bankrupt plan wins. The score itself is
+    not changed (DP#32: the figure is still reported).
+
+    What counts when the unpaid bills aren't known:
+
+    * A plan that was never checked says ``ruined: False``. It ranks as if it had
+      no unpaid bill, in group 1, or in group 2 when its withdrawals run short.
+    * A row without ``ruined`` ranks the same way here, and one without
+      ``exhausted`` counts as not running short. ``ranking.rank_results`` refuses
+      both.
+    * A ruined plan without its total raises ``UnrankableRowError``, because a
+      zero would rank it first of its group.
     """
-    exhausted = bool(r is not None and isinstance(r, dict)
-                     and r.get('exhausted', False))
-    return (0 if exhausted else 1, score)
+    unpaid = _unpaid_bills(r)
+    if unpaid:
+        return (0, -round(unpaid, 2), score)
+    return (1 if r.get('exhausted', False) else 2, 0.0, score)
