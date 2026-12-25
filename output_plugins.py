@@ -3691,9 +3691,10 @@ def winners_by_property_funding(results: List[Dict]) -> List[Dict]:
 def _print_property_funding_report(results: List[Dict]) -> None:
     """Issue #1011: print the property-purchase FUNDING ranking -- one row per
     declared funding candidate, ranked by the active objective, naming the
-    winning strategy each funding produces. The top row is the best under the
-    objective, and a plan that runs short or leaves bills unpaid comes after the
-    others (DP#22: the optimizer ranks, the user reads the winner)."""
+    winning strategy each funding produces. Ordered by the objective, but plans
+    that run short come after the others, and plans with known unpaid bills come
+    last, the smallest total first (DP#22: the optimizer ranks, the user reads
+    the winner)."""
     winners = winners_by_property_funding(results)
     if not winners:
         return
@@ -3708,9 +3709,9 @@ def _print_property_funding_report(results: List[Dict]) -> None:
         score = f" {format_score(w['objective_score']):>16}" if scored else ''
         print(f"  {i+1:<3} {w['label']:<36} {w['strategy']:<30} "
               f"${w['net_benefit']/1000:>7.0f}k{score}")
-    print(f"\n  Row 1 is the best under the objective. A plan that runs short or leaves bills")
-    print(f"  unpaid comes after the others. Each funding method is a real")
-    print(f"  re-optimisation, not a restated input (DP#22).")
+    print(f"\n  Ordered by the objective, but plans that run short come after the others, and plans")
+    print(f"  with known unpaid bills come last, the smallest total first. Each funding method is")
+    print(f"  a real re-optimisation, not a restated input (DP#22).")
 
 
 def winners_by_borrow_to_invest(results: List[Dict]) -> List[Dict]:
@@ -3752,9 +3753,9 @@ def _print_borrow_to_invest_report(results: List[Dict]) -> None:
     """Issue #1036: print the borrow-to-invest ranking -- one row per amount
     rung in SCORE order (best first; the no-draw baseline is ranked on its
     merits, not pinned to row 1, DP#33), naming the winning strategy each
-    rung produces. The top row is the best under the objective, and a plan that
-    runs short or leaves bills unpaid comes after the others (DP#22: the optimizer
-    ranks, the user reads the winner).
+    rung produces. Ordered by the objective, but plans that run short come after
+    the others, and plans with known unpaid bills come last, the smallest total
+    first (DP#22: the optimizer ranks, the user reads the winner).
 
     D9: the numeric column shown is the RESOLVED objective's score
     (``objective_score`` -- the value that drove the order), not ``net_benefit``.
@@ -3774,8 +3775,8 @@ def _print_borrow_to_invest_report(results: List[Dict]) -> None:
         amt = f"${w['amount']/1000:.0f}k" if w['amount'] else '—'
         print(f"  {i+1:<3} {w['label']:<36} {amt:>10} {w['strategy']:<28} "
               f"{w['objective_score']:>12,.0f}")
-    print(f"\n  Row 1 is the best under the objective. A plan that runs short or leaves bills")
-    print(f"  unpaid comes after the others. The no-draw baseline (—) is the")
+    print(f"\n  Ordered by the objective, but plans that run short come after the others, and plans")
+    print(f"  with known unpaid bills come last, the smallest total first. The no-draw baseline (—) is the")
     print(f"  frame of reference every draw is read against (DP#33); each draw")
     print(f"  amount is a real re-optimisation, not a restated input (DP#22).")
 
