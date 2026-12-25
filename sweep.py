@@ -384,9 +384,8 @@ def _row(doc: Dict, axis: str, path_group: List[str], value: Any,
     #499), and a row may set one without the other:
 
     * ``<prefix>_exhausted`` / ``<prefix>_first_shortfall_year`` /
-      ``<prefix>_shortfall_years``: did the retirement SPENDING target go
-      unfunded, with too little left to sell to pay for it (including the
-      forced-RRIF slice netted out of the target that never arrived)?
+      ``<prefix>_shortfall_years``: did retirement SPENDING stay unpaid
+      after the yearly cash check (#805)?
     * ``<prefix>_ruined`` / ``<prefix>_first_ruin_year``: did any year leave a
       must-pay outflow -- spending, debt service, contributions, purchases,
       carrying costs, dated expenses, fees -- that the whole liquidation
@@ -394,9 +393,8 @@ def _row(doc: Dict, axis: str, path_group: List[str], value: Any,
       ``<prefix>_solvency_engaged`` True; False means it was not checked.
 
     A year ruined by a non-spending outflow while spending was met is
-    ``ruined`` and not ``exhausted``; a gap covered by the emergency reserve or
-    a credit facility is ``exhausted`` and not ``ruined``. Both folds count the
-    final projected year like every other. To bracket a sustainable level on
+    ``ruined`` and not ``exhausted``. A gap that the emergency reserve, a credit
+    facility or a sale paid is neither. Both folds count the final projected year like every other. To bracket a sustainable level on
     any axis, read ``ruined``. The full semantics sit on
     ``decumulation.summarize_drawdown_shortfall`` and
     ``liquidation_waterfall.summarize_solvency``."""

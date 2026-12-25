@@ -367,10 +367,9 @@ def summarize_solvency(results: Sequence) -> Dict:
 
     So these fields are NOT the drawdown summary's ``exhausted`` /
     ``total_unmet`` (``decumulation.summarize_drawdown_shortfall``), which count
-    only unfunded retirement SPENDING that selling what is left can't pay. A
-    year ruined by a non-spending outflow while the spending target was met is
-    ``ruined`` and not ``exhausted``, by design; see that function's docstring
-    for the converse. Ruin is the signal for "can the household pay for this
+    only the retirement SPENDING that nothing paid. A year ruined by a
+    non-spending outflow while the spending target was met is ``ruined`` and not
+    ``exhausted``, by design. An ``exhausted`` year is always ``ruined``. Ruin is the signal for "can the household pay for this
     plan?", and the one a sweep row publishes as ``<prefix>_ruined`` (#499).
     """
     if not results:

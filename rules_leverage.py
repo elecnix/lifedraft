@@ -26,6 +26,7 @@ from charge_limits import (
     charge_room_for_readvance,
     ReadvanceableWithoutPropertyError,
 )
+from decumulation import SPENDING_GAP_ROUNDING
 from tax_data import default_tax_provider
 
 from rule_registry import RuleContext, YearWorkingState, rule
@@ -1004,7 +1005,7 @@ def apply_sm_unwind(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if ws.new_sm_investment <= 0.0:
         return False
     shortfall = ws.drawdown_net_target - ws.drawdown_net_delivered
-    if shortfall <= 1.0:
+    if shortfall <= SPENDING_GAP_ROUNDING:
         return False
 
     from countries.canada.retirement_transition import price_sm_unwind
@@ -1047,6 +1048,9 @@ def apply_sm_unwind(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # post-unwind gap. The gross proceeds + realized gain are surfaced for the
     # year-end AMT base (#754) and transparency (DP#32).
     ws.drawdown_net_delivered += unwind.net_delivered
+    # Issue #805: the gap was recorded before this sale, so what it brings comes off.
+    gap = ws.drawdown_shortfall - unwind.net_delivered
+    ws.drawdown_shortfall = gap if gap > SPENDING_GAP_ROUNDING else 0.0
     ws.drawdown_total += unwind.gross_sold
     # The taxable slice of the SM disposition is the realized capital gain at
     # the capital-gains inclusion rate (mirroring the non-reg drawdown's

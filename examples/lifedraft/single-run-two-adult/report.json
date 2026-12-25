@@ -2,8 +2,8 @@
   "engine_entry": "input_contract.load_and_map -> SimulationConfig.from_dict -> FamilySimulation(config, adapter=CanadaAdapter(config)).run()",
   "mode": "simulate",
   "projection": {
-    "full_report_bytes": 393541,
-    "full_report_digest": "sha256:6e7b13595dca7e471cf730cfd38d26efe6e0a93b2a9a0f8e7eb4a80c89a6ceab",
+    "full_report_bytes": 394641,
+    "full_report_digest": "sha256:4ec96837ee4a194f1a5e473b6875ae06d43a23c88b49215e466b94fc8415cdb3",
     "function": "tools/examples.py::project_simulation",
     "series_columns": [
       "year",
@@ -1295,6 +1295,7 @@
     "solvency_discretionary_compressed": 0.0,
     "solvency_shortfall": 0.0,
     "solvency_spending_outflow": 90000.0,
+    "spending_unpaid": 0.0,
     "spousal_rrsp": 757163.3577197577,
     "spouse_income": 0.0,
     "spouse_marginal": 0.2569,

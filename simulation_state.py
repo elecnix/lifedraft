@@ -2975,6 +2975,7 @@ def simulate_year_pure(
         drawdown_net_target=ws.drawdown_net_target,
         drawdown_net_delivered=ws.drawdown_net_delivered,
         drawdown_shortfall=ws.drawdown_shortfall,
+        spending_unpaid=ws.spending_unpaid,
         rrif_slice_netted=ws.rrif_slice_netted,
         rrif_slice_unfunded=ws.rrif_slice_unfunded,
         rrif_slice_covered=ws.rrif_slice_covered,

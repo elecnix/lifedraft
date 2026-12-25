@@ -73,7 +73,7 @@ class TestSummarizeDrawdownShortfallEmpty:
         assert summary == {
             'engaged': False, 'exhausted': False,
             'first_shortfall_year': None, 'first_shortfall_gap': 0.0,
-            'shortfall_years': 0, 'total_unmet': 0.0,
+            'shortfall_years': 0, 'total_unmet': 0.0, 'paid_otherwise': [],
         }
 
 

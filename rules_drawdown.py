@@ -14,6 +14,7 @@ Split out of ``simulation_rules.py``; the rule bodies are unchanged.
 
 from __future__ import annotations
 
+from decumulation import SPENDING_GAP_ROUNDING
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
@@ -416,16 +417,15 @@ def _settle_rrif_spending_slice(ws: YearWorkingState, ctx: RuleContext) -> None:
     remainder is the whole gap.
 
     The emergency reserve and the credit facility are deliberately NOT among
-    those pools: ``exhausted`` answers "did the DRAWDOWN run out?", and a gap
-    the reserve covers is already reported as ``exhausted`` without ``ruined``
-    (see ``decumulation.summarize_drawdown_shortfall``)."""
+    those pools: this field says what the withdrawals left. The cash check counts
+    them, so a gap they cover isn't ``exhausted`` (issue #805, see
+    ``decumulation.summarize_drawdown_shortfall``)."""
     netted = min(ws.forced_rrif_after_tax, ws.drawdown_net_target_pre_rrif)
     unfunded = max(0.0, netted - ws.rrif_after_tax_to_spending)
     ws.rrif_slice_netted = netted
     ws.rrif_slice_unfunded = unfunded
-    # A dollar or less is rounding, in the gap as in the slice.
     gap = max(0.0, ws.drawdown_net_target - ws.drawdown_net_delivered)
-    gap, slice_ = (amount if amount > 1.0 else 0.0 for amount in (gap, unfunded))
+    gap, slice_ = (amount if amount > SPENDING_GAP_ROUNDING else 0.0 for amount in (gap, unfunded))
     if gap + slice_ <= 0:
         return
     # Issue #537: partial coverage. Price the sale of what is left and book only

@@ -998,7 +998,7 @@ register(Approximation(
 #
 # NOT an approximation the CODE makes -- a RUNTIME RUIN the trajectory
 # produced: the retirement drawdown could not deliver the net spending target
-# because every drawable account was exhausted, and the run nonetheless
+# and nothing else that year paid the rest, and the run nonetheless
 # completed and printed a confident terminal number. This is the repo's
 # founding defect class (the engine silently substitutes zero), and it is
 # surfaced through this mechanism deliberately, for the same reason #685's
@@ -1048,7 +1048,7 @@ def decumulation_shortfall_summary(cfg: dict) -> Dict:
     return _run_recorded_summary(cfg, 'decumulation_shortfall', {
         'engaged': False, 'exhausted': False,
         'first_shortfall_year': None, 'first_shortfall_gap': 0.0,
-        'shortfall_years': 0, 'total_unmet': 0.0,
+        'shortfall_years': 0, 'total_unmet': 0.0, 'paid_otherwise': [],
     })
 
 
@@ -1061,9 +1061,9 @@ def _describe_decumulation_shortfall(ctx: FidelityContext) -> List[str]:
     yrs = s.get('shortfall_years', 0)
     unmet = s.get('total_unmet', 0.0)
     return [
-        (f"first shortfall in year {year}: the retirement drawdown could not "
-         f"deliver ${gap:,.0f} of the net spending target -- every drawable "
-         f"account was exhausted"),
+        (f"first shortfall in year {year}: ${gap:,.0f} of the net spending target "
+         f"stayed unpaid, after the reserve, the declared line of credit and the "
+         f"accounts it could sell that year"),
         (f"{yrs} shortfall year(s) across the trajectory; ${unmet:,.0f} of net "
          f"spending went unfunded in total"),
     ]
@@ -1075,7 +1075,7 @@ def _has_decumulation_shortfall(ctx: FidelityContext) -> bool:
 
 register(Approximation(
     id='decumulation_shortfall',
-    summary=("The retirement drawdown exhausted every drawable account before the "
+    summary=("Retirement spending stayed unpaid before the "
              "projection horizon ended -- a year arrived where the net spending "
              "target could not be met, and the run nonetheless completed and "
              "printed a terminal figure. That figure is the ledger's truth "
@@ -1087,7 +1087,8 @@ register(Approximation(
     direction=Direction.UNKNOWN,
     detail=("YearResult.drawdown_shortfall (rules_drawdown._settle_rrif_spending_slice) "
             "records the per-year NET gap left unfunded when selling what is left "
-            "cannot pay it; decumulation.summarize_drawdown_shortfall folds a "
+            "cannot pay it, and the cash check keeps the part that nothing paid as "
+            "spending_unpaid; decumulation.summarize_drawdown_shortfall folds a "
             "trajectory into {exhausted, first_shortfall_year, first_shortfall_gap, "
             "shortfall_years, total_unmet}; optimize.main records the worst case "
             "(earliest-exhausting scenario) onto assumptions.decumulation_shortfall so "
@@ -1097,8 +1098,8 @@ register(Approximation(
             "bankrupt household will not live to spend) or zero, and the bias is "
             "that the figure is reported at all as if reachable. Distinct from "
             "solvency ruin (#679, the cash-flow identity against declared "
-            "household_budget.annual_living_costs): a household whose drawdown ran "
-            "out may also fail the cash-flow identity, and both are surfaced."),
+            "household_budget.annual_living_costs): a year with unpaid "
+            "spending always fails that identity too, and both are surfaced."),
     issue='#707',
     applies=_has_decumulation_shortfall,
     findings=_describe_decumulation_shortfall,

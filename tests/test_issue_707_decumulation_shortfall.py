@@ -210,7 +210,9 @@ class TestObjectiveRanking(unittest.TestCase):
         # plan wins" on a single-score ranking.
         short = decumulation.summarize_drawdown_shortfall([YearResult(
             year=27, drawdown_net_target=205_784.0,
-            drawdown_net_delivered=0.0, drawdown_shortfall=205_784.0)])
+            drawdown_net_delivered=0.0, drawdown_shortfall=205_784.0,
+            spending_unpaid=205_784.0)])
+        self.assertTrue(short['exhausted'])
         ok = decumulation.summarize_drawdown_shortfall([YearResult(year=1)])
         results = [
             {'label': 'Bankrupt', 'net_benefit': 1_200_000,

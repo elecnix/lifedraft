@@ -827,6 +827,8 @@ class YearWorkingState:
     # rules_drawdown._settle_rrif_spending_slice; threaded onto
     # YearResult.drawdown_shortfall.
     drawdown_shortfall: float = 0.0
+    # Issue #805: the part of it that nothing had paid once the cash check ran.
+    spending_unpaid: float = 0.0
     spend_draw_primary_rrsp: float = 0.0
     spend_draw_spouse_rrsp: float = 0.0
     forced_rrif_total: float = 0.0

@@ -10,8 +10,8 @@ without complaint and printed a confident terminal estate (``retirement_income
 every account at ``0``), because nothing on ``YearResult`` signalled the gap.
 
 ``YearResult.drawdown_shortfall`` (set in ``simulation_rules.apply_retirement_drawdown``)
-is the per-year fact: the NET spending gap left unfunded because every
-drawable account was exhausted. This module folds a whole trajectory's
+is what the planned withdrawals left unpaid, and ``spending_unpaid`` (issue #805)
+is the part of it that nothing else paid. This module folds a whole trajectory's
 ``YearResult`` list into the few facts a household actually needs to hear --
 *did the money run out, when, and by how much* -- so the reporting layer and
 the optimizer can surface them as DATA, never by raising (issue #657's
@@ -22,13 +22,16 @@ Pure fold (DP#3), duck-typed over ``YearResult`` attributes rather than
 importing the dataclass, so this module stays free of any dependency on
 ``simulation_config`` (DP#25: dependencies point inward -- this is the inner
 layer and must not reach back out). Mirrors ``liquidation_waterfall
-.summarize_solvency`` (#679): the two shortfalls are distinct -- solvency is
-the cash-flow identity against declared ``household_budget.annual_living_costs``,
-this is the retirement drawdown against ``retirement.spending_target`` -- and
-a trajectory may hit either, both, or neither.
+.summarize_solvency`` (#679): solvency counts every bill the year left unpaid,
+and this counts the part that is retirement spending. So a trajectory that hits
+this one hits both, and a trajectory can hit solvency alone.
 """
 
 from typing import Dict, List, Sequence
+
+# Dollars of missing retirement spending that count as rounding, where a gap is
+# recorded and where a later sale closes it.
+SPENDING_GAP_ROUNDING = 1.0
 
 
 def summarize_drawdown_shortfall(results: Sequence) -> Dict:
@@ -39,11 +42,12 @@ def summarize_drawdown_shortfall(results: Sequence) -> Dict:
 
         {
           'engaged':            bool,   # any year asked for a drawdown (target > 0)
-          'exhausted':          bool,   # any year recorded a drawdown_shortfall
+          'exhausted':          bool,   # any year left retirement spending unpaid
           'first_shortfall_year': int | None,   # YearResult.year of the first shortfall
-          'first_shortfall_gap':  float,        # that year's drawdown_shortfall
+          'first_shortfall_gap':  float,        # that year's spending_unpaid
           'shortfall_years':    int,            # count of years with a shortfall
-          'total_unmet':        float,          # sum of drawdown_shortfall across the trajectory
+          'total_unmet':        float,          # sum of spending_unpaid across the trajectory
+          'paid_otherwise':     list,           # years whose gap something else paid, see ``_paid_otherwise``
         }
 
     ``engaged`` is False when no year ever requested a drawdown (the household
@@ -54,52 +58,42 @@ def summarize_drawdown_shortfall(results: Sequence) -> Dict:
     caller must branch on it -- exactly as ``summarize_solvency`` does for the
     cash-flow identity.
 
-    **What ``exhausted`` and ``total_unmet`` count (issues #491, #537).** Every
-    year of ``results`` is folded the same way, the final projected year
-    included: there is no horizon boundary in this fold. A year counts when its
-    ``drawdown_shortfall`` is positive, that is when the retirement SPENDING
-    TARGET went unfunded and selling what was left could not close the gap. The unfunded spending is
-    ``(drawdown_net_target - drawdown_net_delivered)`` plus the part of the
-    forced-RRIF slice netted out of the target that never reached spending
-    (#1001), minus the part of that slice the remaining drawable balance
-    delivers when it is liquidated and its tax is paid (#537). Before #491 the
-    middle term was missing, so a year that ran out on the slice read
-    ``exhausted: false``; before #537 the last term was missing, so did a year
-    whose leftover balance could not cover the slice it owed.
+    **What ``exhausted`` and ``total_unmet`` count (issue #805).** Every year of
+    ``results`` is folded the same way, the final projected year included. A year
+    counts when its ``spending_unpaid`` is positive: the planned withdrawals didn't
+    cover the retirement spending target, and nothing else had by the time of the
+    yearly cash check. That check counts all the money of the year, such as a
+    property sale, a gift, the emergency reserve or a line of credit. The planned
+    withdrawals run before some of it exists, so what they leave
+    (``drawdown_shortfall``) is a figure, never a verdict. ``paid_otherwise`` lists
+    the years when other money paid for it.
 
-    These fields are NOT the solvency summary's ``ruined`` /
-    ``uncovered_shortfall`` (``liquidation_waterfall.summarize_solvency``), and
-    a trajectory may set one without the other, by design:
+    **Against the solvency summary** (``liquidation_waterfall.summarize_solvency``):
 
-    * ``ruined`` without ``exhausted``: the spending target was met, and an
-      outflow that is NOT retirement spending -- debt service, contributions, a
-      property purchase or carrying cost, a dated expense segment, management
-      fees -- could not be covered once the waterfall ran dry. The drawdown
-      did not run short; the household's other obligations did.
-    * ``exhausted`` without ``ruined``: the drawable accounts ran dry, but the
-      waterfall covered the gap from a source the drawdown does not draw (the
-      emergency reserve or a declared credit facility); or the balance left
-      was positive yet could not cover the RRIF slice the year owed (#537), and
-      the waterfall paid the rest; or the solvency
-      identity never ran in that year (no budget, no declared obligation), so
-      nothing was there to mark the year ruined.
+    * ``exhausted`` implies ``ruined`` in the same year, and ``total_unmet`` is at
+      most ``uncovered_shortfall``, which counts every bill.
+    * ``ruined`` without ``exhausted``: the spending was paid, and something else
+      wasn't, such as a debt, a purchase, a dated expense or a fee.
 
-    In a year that is both, ``total_unmet`` counts what the planned withdrawals
-    didn't pay of the spending, even if the waterfall then paid a part of it (#691).
-    ``uncovered_shortfall`` counts what stayed unpaid after the waterfall, of every
-    outflow. So either one can be the larger. A reader locating a
-    sustainable spending level reads ``ruined``; ``exhausted`` answers the
-    narrower question "did the drawdown itself run out?".
+    When spending and a debt are both short and only one can be paid, spending
+    counts as the unpaid one, up to the amount that the withdrawals left. Nobody
+    can say which of the two the money paid, and a mark must not go away because a
+    debt was unpaid as well.
+
+    One case is left out on purpose. When savings outside the declared withdrawal
+    order could have paid the whole gap, ``drawdown_shortfall`` is 0 for that year. If
+    a debt then stays unpaid, the year is ``ruined`` but not ``exhausted``, as before
+    issue #805.
     """
     if not results:
         return {
             'engaged': False, 'exhausted': False,
             'first_shortfall_year': None, 'first_shortfall_gap': 0.0,
-            'shortfall_years': 0, 'total_unmet': 0.0,
+            'shortfall_years': 0, 'total_unmet': 0.0, 'paid_otherwise': [],
         }
 
     engaged = any(getattr(r, 'drawdown_net_target', 0.0) > 0 for r in results)
-    shortfall_rows = [r for r in results if getattr(r, 'drawdown_shortfall', 0.0) > 0]
+    shortfall_rows = [r for r in results if getattr(r, 'spending_unpaid', 0.0) > 0]
     first = shortfall_rows[0] if shortfall_rows else None
 
     return {
@@ -109,10 +103,42 @@ def summarize_drawdown_shortfall(results: Sequence) -> Dict:
         # YearResult (see simulation_state), not a calendar year -- the caller
         # labels it, mirroring summarize_solvency's first_shortfall_year.
         'first_shortfall_year': getattr(first, 'year', None) if first else None,
-        'first_shortfall_gap': getattr(first, 'drawdown_shortfall', 0.0) if first else 0.0,
+        'first_shortfall_gap': getattr(first, 'spending_unpaid', 0.0) if first else 0.0,
         'shortfall_years': len(shortfall_rows),
-        'total_unmet': sum(getattr(r, 'drawdown_shortfall', 0.0) for r in results),
+        'total_unmet': sum(getattr(r, 'spending_unpaid', 0.0) for r in results),
+        'paid_otherwise': _paid_otherwise(results),
     }
+
+
+def _paid_otherwise(results: Sequence) -> List[Dict]:
+    """The years when the planned withdrawals fell short and other money paid some of
+    the gap or all of it (issue #805): ``year``, ``gap``, ``paid``, and what the
+    cash check drew in that year. A gap that savings outside the withdrawal order
+    could pay in full is never recorded, so its year isn't listed.
+
+    ``drawn`` is the cash check's own list, source by source, after tax:
+    living on credit isn't the same news as living on a sale. It can be more than
+    ``paid``, because it also paid the year's other bills, or the OAS that a sale makes
+    someone give back. When ``drawn`` is empty, the money was already in the year's
+    cash, as a refundable credit is.
+
+    ``property_sale`` is what a property sold that year added to the investments that
+    the check then sold. It is 0 when the check sold none. The home isn't counted:
+    its sale comes before the planned withdrawals, so they already used the money."""
+    years = []
+    for r in results:
+        gap = getattr(r, 'drawdown_shortfall', 0.0)
+        paid = gap - getattr(r, 'spending_unpaid', 0.0)
+        if paid <= 1e-6:
+            continue
+        drawn: Dict[str, float] = {}
+        for event in r.forced_liquidation_events:
+            source = event['source']
+            drawn[source] = event['net_proceeds'] + (drawn[source] if source in drawn else 0.0)
+        years.append({
+            'year': r.year, 'gap': gap, 'paid': paid, 'drawn': drawn,
+            'property_sale': max(0.0, r.sale_proceeds_invested) if 'non_reg' in drawn else 0.0})
+    return years
 
 
 def worst_drawdown_shortfall(scenario_results: Sequence) -> Dict:
@@ -139,7 +165,7 @@ def worst_drawdown_shortfall(scenario_results: Sequence) -> Dict:
         return {
             'engaged': False, 'exhausted': False,
             'first_shortfall_year': None, 'first_shortfall_gap': 0.0,
-            'shortfall_years': 0, 'total_unmet': 0.0,
+            'shortfall_years': 0, 'total_unmet': 0.0, 'paid_otherwise': [],
         }
     earliest = min(
         exhausted,

@@ -201,16 +201,19 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      oas_taken_back_by_owner (retirement_drawdown, rrif_minimum and solvency)
     #      and solvency_oas_taken_back (solvency, for the reports).
     #  301: #556 added solvency_taxable, written by solvency for the minimum tax.
-    assert total_fields == 301, (
-        f"expected 301 ws fields, got {total_fields} -- the scanner missed "
+    #  302: #805 added spending_unpaid, written by solvency.
+    assert total_fields == 302, (
+        f"expected 302 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
     #  32: #601 made `solvency` a second writer of rrif_after_tax_to_spending and
     #      forced_withdrawal_reinvested. Before anyone retires, only that rule
     #      knows the year's need, so it moves the LIF cash from reinvested to spent.
-    assert multi_module_writers == 32, (
-        f"expected 32 multi-module-writer fields, got {multi_module_writers}"
+    #  33: #805 made `sm_unwind` lower drawdown_shortfall, which rrif_minimum wrote
+    #      before that sale paid its part of the gap.
+    assert multi_module_writers == 33, (
+        f"expected 33 multi-module-writer fields, got {multi_module_writers}"
     )
 
 

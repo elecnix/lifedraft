@@ -989,5 +989,11 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # household is short of that difference too.
     ws.solvency_shortfall = shortfall + _oas_not_replaced(plan)
     ws.solvency_covered = result.covered + cash_from(plan)
-    ws.solvency_ruined = ws.solvency_shortfall - ws.solvency_covered > 1e-6
+    unpaid = ws.solvency_shortfall - ws.solvency_covered
+    ws.solvency_ruined = unpaid > 1e-6
+    # Issue #805: the planned withdrawals ran before some of the year's money existed,
+    # so this check says how much of their gap is still open. When a debt is unpaid as
+    # well, spending counts first: nobody can say which of the two the money paid.
+    if ws.solvency_ruined:
+        ws.spending_unpaid = min(ws.drawdown_shortfall, unpaid)
     return True

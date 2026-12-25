@@ -754,6 +754,24 @@ def check_drawdown_meets_net_target(results, ctx):
 # Decumulation shortfall is surfaced, not silently swallowed (#707).
 # ============================================================================
 
+@invariant('spending_unpaid_matches_the_check')
+def check_spending_unpaid_matches_the_check(results, ctx):
+    """Issue #805: the retirement spending that a year reports as unpaid is the lower of
+    what the planned withdrawals left and what the cash check left unpaid. A year that
+    left both and reports 0 is the silent zero that hides a household out of money."""
+    start_year = ctx.get('start_year', 0)
+    violations = []
+    for i, r in enumerate(results):
+        limit = min(r.drawdown_shortfall, r.solvency_shortfall - r.solvency_covered)
+        if abs(r.spending_unpaid - max(0.0, limit)) > 1e-5:
+            violations.append(Violation(
+                start_year + i,
+                f'spending_unpaid {r.spending_unpaid:.2f} should be {max(0.0, limit):.2f}, the '
+                f'lower of drawdown_shortfall and what the cash check left unpaid',
+                r.spending_unpaid))
+    return violations
+
+
 @invariant('drawdown_shortfall_surfaced')
 def check_drawdown_shortfall_surfaced(results, ctx):
     """A year where the retirement drawdown exhausted every drawable account
