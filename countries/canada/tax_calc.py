@@ -61,9 +61,8 @@ QC_ABATEMENT = 0.165  # 16.5% Quebec abatement on federal tax
 # CRA medical-expense credit threshold cap (ITA s.118.2, line 33099) — the
 # lesser-of ``min(3% × net_income, cap)`` ceiling. Indexed annually by CRA; no
 # year-versioned slot exists in ``TaxYearData`` (issue #973), so the published
-# anchors live here as the single spelling (DP#9). Projected years use the
-# same integer-round projection the inline dict used before relocation, so
-# the computed cap is byte-identical to the prior inline form.
+# anchors live here as the single spelling (DP#9). Projected years follow the
+# provider's indexation rate, rounded to a dollar (issue #807).
 # Source: https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/about-your-tax-return/tax-return/completing-a-tax-return/deductions-credits-expenses/line-33099.html
 _CRA_MEDICAL_THRESHOLD_CAP_BY_YEAR: dict[int, int] = {
     2023: 2635,  # CRA line 33099 lesser-of ceiling
@@ -608,7 +607,8 @@ class FederalCreditParameters:
         tracks the bracket data (DP#12); the structural constants (3% medical
         threshold, $200 donation split, 29%/33% donation rates) are stable CRA
         figures. The medical threshold cap is indexed: $2,759 (2024), $2,834
-        (2025) per CRA; projected at 2% for other years (DP#13).
+        (2025) per CRA. Other years are projected at the provider's own rate
+        (issue #807).
 
         Source: ITA s.118.1, s.118.2; CRA lines 33099 and 34000.
         """
@@ -618,14 +618,15 @@ class FederalCreditParameters:
             lowest_rate = 0.15  # DP#13 round fallback
 
         # Medical threshold cap (CRA, indexed). The published anchors and the
-        # 2% integer-round projection live in _CRA_MEDICAL_THRESHOLD_CAP_BY_YEAR
+        # integer-round projection live in _CRA_MEDICAL_THRESHOLD_CAP_BY_YEAR
         # (DP#9 single spelling; issue #973 — no TaxYearData slot exists).
         caps = _CRA_MEDICAL_THRESHOLD_CAP_BY_YEAR
         if year in caps:
             cap = caps[year]
         else:
             nearest = min(caps, key=lambda y: abs(y - year))
-            cap = round(caps[nearest] * (1.02 ** (year - nearest)))
+            rate = (provider or TaxDataProvider()).indexation_rate
+            cap = round(caps[nearest] * ((1 + rate) ** (year - nearest)))
 
         return cls(
             year=year,

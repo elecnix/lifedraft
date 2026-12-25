@@ -191,6 +191,8 @@ def apply_credits(ws: YearWorkingState, ctx: RuleContext) -> bool:
     spouse = config.member_by_role("spouse", {})
 
     year = ctx.calendar_year
+    # The credits' rates and ceilings, frozen with the brackets (issue #807).
+    tax_year = config.tax_schedule.tax_year(year)
     province = config.province
     provider = config.tax_schedule.provider
 
@@ -201,10 +203,10 @@ def apply_credits(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     primary_reduction = _reduction_for(
         ctx.primary_tax_before, ws.tuition_credit_applied_primary,
-        primary_entry, ctx.primary_taxable_income, year, province, provider)
+        primary_entry, ctx.primary_taxable_income, tax_year, province, provider)
     spouse_reduction = _reduction_for(
         ctx.spouse_tax_before, ws.tuition_credit_applied_spouse,
-        spouse_entry, ctx.spouse_taxable_income, year, province, provider)
+        spouse_entry, ctx.spouse_taxable_income, tax_year, province, provider)
 
     ws.credits_applied_primary = primary_reduction
     ws.credits_applied_spouse = spouse_reduction

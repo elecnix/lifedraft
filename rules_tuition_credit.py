@@ -107,6 +107,8 @@ def apply_tuition_credit(ws: YearWorkingState, ctx: RuleContext) -> bool:
     spouse_member = next((m for m in members if m.get('role') == 'spouse'), {})
 
     sim_year = ctx.calendar_year
+    # The credits' rates, frozen with the brackets (issue #807).
+    tax_year = config.tax_schedule.tax_year(sim_year)
     tax_provider = config.tax_schedule.provider
     province = config.province
 
@@ -117,10 +119,10 @@ def apply_tuition_credit(ws: YearWorkingState, ctx: RuleContext) -> bool:
     primary_tuition = primary_member.get('tuition_by_year', {}).get(sim_year, 0.0)
     spouse_tuition = spouse_member.get('tuition_by_year', {}).get(sim_year, 0.0)
     primary_tuition_credit = _tuition_tax_credit(
-        primary_tuition, sim_year, tax_provider,
+        primary_tuition, tax_year, tax_provider,
         province=province) if primary_tuition else 0.0
     spouse_tuition_credit = _tuition_tax_credit(
-        spouse_tuition, sim_year, tax_provider,
+        spouse_tuition, tax_year, tax_provider,
         province=province) if spouse_tuition else 0.0
 
     # ── Apply own credit with carry-forward (issue #784) ──
@@ -146,8 +148,8 @@ def apply_tuition_credit(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # transfer) -- non-refundable, no phantom refund.
     def _federal_credit(tuition: float) -> float:
         return federal_credit_value(
-            _tuition_tax_credit(tuition, sim_year, tax_provider, province=None),
-            sim_year, province, tax_provider)
+            _tuition_tax_credit(tuition, tax_year, tax_provider, province=None),
+            tax_year, province, tax_provider)
 
     transfer_cap = _federal_credit(_FEDERAL_TUITION_TRANSFER_LIMIT)
 
