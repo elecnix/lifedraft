@@ -32,7 +32,7 @@ from scenario_discovery import discover_anchors
 from scenario_overlay import ScenarioOverlay
 from simulation import FamilySimulation
 from test_compare_scenarios_ranking import _INCOME_FIRST, _doc, compare  # noqa: F401
-from test_issue_774_every_account_in_the_estate import GIC, account, with_accounts
+from test_issue_774_every_account_in_the_estate import account, with_accounts
 from test_issue_899_nadult_accumulators import _add_accumulator_adult
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -57,6 +57,9 @@ _LOANS = "Sources & Uses of Funds"
 _DASH = "A dash means that the plan pays no new money in there."
 _OWN_ROW = ("The emergency reserve and a deposit have their own row, so an account that contains "
             "one is shown without it.")
+_CHILDREN = ("The RRSPs, TFSAs and FHSAs of children, and the other savings they build up during "
+             "the plan, aren't listed.")
+_ADULTS = "The RRSPs and TFSAs of other adults aren't listed."
 # What the plan used to say of every household, whatever its results.
 _SAID_OF_EVERYONE = ("deduct now", "deduct immediately", "lower MTR", "HELOC investment",
                      "Refund applied to HELOC paydown", "80% LTV")
@@ -297,6 +300,7 @@ def test_money_paid_into_an_fhsa_is_in_the_plan(command):
 
 
 def test_a_missing_fhsa_balance_stops_the_report(command):
+    """No command leaves this balance out: the row is broken by hand."""
     run = command("couple", "--objective", "min_after_tax_estate")
     plan = copy.deepcopy(next(p for p in run.plans if p["strategy"] == "fhsa"))
     del plan["year_by_year"][0]["primary_fhsa"]
@@ -329,7 +333,7 @@ def household():
 
 
 def _optimize(cfg, plan=None, **options):
-    """The rows as optimize.py reports them: it adds the refinance to each."""
+    """The rows, with the two refinance fields that optimize.py adds to each."""
     rows = run_optimization(cfg, overlay=plan, **options)
     for row in rows:
         row["cash_out"] = plan.cash_out if plan else 0.0
@@ -337,8 +341,23 @@ def _optimize(cfg, plan=None, **options):
     return rows
 
 
+def _undrawn_plan(cfg, borrows_again=False):
+    """The first plan that compare-scenarios builds without a refinance or a draw."""
+    plan = next(p for p in simulate.build_all_overlays(cfg, discover_anchors(cfg))
+                if not p["overlay"].cash_out and not p["overlay"].draw_fraction
+                and p["overlay"].use_readvanceable is borrows_again)
+    return simulate.evaluate_overlay(cfg, plan["overlay"], plan["strategy_alloc"])
+
+
 def _page(cfg, rows):
     return HtmlReport(rows, cfg).render()
+
+
+def _one_year():
+    """The couple's document, for a single year."""
+    doc = with_accounts()
+    doc["decisions"]["horizon"]["until_age"] = 46
+    return doc
 
 
 def _borrowed_again(row):
@@ -346,10 +365,9 @@ def _borrowed_again(row):
 
 
 def _holding(pot):
-    """A household that holds money in this pot and in no other: its document, and what
-    the plan takes. It lasts one year. Nothing grows, except where the plan borrows again:
-    that is only a choice when investing returns more than the loan costs."""
-    takes = {}
+    """The document of a household that holds money in this pot and in no other. It lasts
+    one year. Nothing grows, except where the plan borrows again: that is only a choice when
+    investing returns more than the loan costs."""
     if pot == "LIRA":
         doc = with_accounts(account("lira", "p2", 40_000))
     elif pot == "LIF":
@@ -364,21 +382,33 @@ def _holding(pot):
         if pot == "Deposit":
             pool, = (a for a in doc["accounts"] if a["kind"] == "non_reg")
             pool["balance"]["amount"] = pool["acb"] = 60_000
-            takes["deposit_product"] = GIC
+            doc["decisions"]["deposit_products"] = [{
+                "id": "gic", "label": "GIC", "account_kind": "non_reg", "fund_amount": 50_000,
+                "funding_source": "non_reg", "tax_character": "interest",
+                "rate_schedule": [{"rate": 0.0}]}]
         else:
             doc["liabilities"] = [debt for debt in _shipped_example()["liabilities"]
                                   if debt["kind"] in ("mortgage", "heloc")]
             doc["assumptions"]["return_model"]["rate"] = 0.06
     doc["decisions"]["horizon"]["until_age"] = 46
-    return doc, takes
+    return doc
+
+
+def _plan_with_the_deposit(cfg):
+    """No command takes a declared deposit yet (#856): only tests call enumerate_overlays."""
+    overlay = next(o for o in simulate.enumerate_overlays(cfg)
+                   if o.deposit_product and not o.cash_out and not o.use_readvanceable)
+    plan = simulate.evaluate_overlay(cfg, overlay)
+    assert plan["year_by_year"][0]["deposit_product_balance"] == 50_000
+    return plan
 
 
 @pytest.mark.parametrize("pot", _POTS)
 def test_each_pot_that_holds_money_is_listed(pot):
-    doc, takes = _holding(pot)
-    cfg = {**input_contract.to_internal_config(doc), **takes}
+    cfg = input_contract.to_internal_config(_holding(pot))
     borrows = pot == "Borrowed again to invest"
-    plan = next(row for row in _optimize(cfg) if row["readvanceable_mortgage"] is borrows)
+    plan = _plan_with_the_deposit(cfg) if pot == "Deposit" else next(
+        row for row in _optimize(cfg) if row["readvanceable_mortgage"] is borrows)
     year, = plan["year_by_year"]
     assert [name for name, key in _POTS.items() if year[key] > 0] == [pot]
     page = _page(cfg, [plan])
@@ -391,23 +421,77 @@ def test_each_pot_that_holds_money_is_listed(pot):
     assert (_DASH in text) is not borrows
 
 
-def test_the_accounts_of_the_rest_of_the_family_are_said_to_be_missing():
-    """They aren't in the couple's total either. Only those with money are named."""
-    def missing(cfg, rows):
-        return re.findall(r"The accounts of .*? aren't listed\.", _plan(_page(cfg, rows))[0])
+def _missing(cfg, rows):
+    """What the page says that it leaves out of its tables."""
+    return re.findall(r"The (?:accounts|RRSPs)[^.]* aren't listed\.", _plan(_page(cfg, rows))[0])
 
-    doc = with_accounts()
-    doc["decisions"]["horizon"]["until_age"] = 46
-    couple = input_contract.to_internal_config(doc)
-    family = input_contract.to_internal_config(_add_accumulator_adult(doc))
-    rows, with_adult = _optimize(couple), _optimize(family)
-    assert missing(couple, rows) == []
-    assert missing(family, with_adult) == ["The accounts of other adults aren't listed."]
-    for plan in (rows[0], with_adult[0]):
-        plan["year_by_year"][0]["child_accounts"][0]["tfsa_balance"] = 5_000.0
-    assert missing(couple, rows) == ["The accounts of children aren't listed."]
-    assert missing(family, with_adult) == [
-        "The accounts of children and of other adults aren't listed."]
+
+_KINDS = ("rrsp", "tfsa", "fhsa", "non_reg")
+
+
+def _childrens_money(row):
+    """The accounts in which the engine's first year has money for a child."""
+    return [kind for child in row["year_by_year"][0]["child_accounts"] for kind in _KINDS
+            if child[f"{kind}_balance"] > 0]
+
+
+@pytest.mark.parametrize("kind", _KINDS)
+def test_a_childs_money_is_said_to_be_missing(kind):
+    """It isn't in the couple's total either."""
+    doc = _one_year()
+    if kind == "non_reg":  # what a child without any room saves out of a summer job
+        child = next(person for person in doc["people"] if person["id"] == "ca")
+        child["incomes"] = [{"id": "ca_job", "kind": "employment", "amount": 10_000,
+                             "from": "2026-01-01", "to": None}]
+        doc["assumptions"]["savings_rate"] = 0.1
+    else:
+        doc["accounts"].append(account(kind, "ca", 5_000))
+    cfg = input_contract.to_internal_config(doc)
+    rows = _optimize(cfg)
+    assert _childrens_money(rows[0]) == [kind]
+    assert _missing(cfg, rows) == [_CHILDREN]
+
+
+def test_nothing_is_said_to_be_missing_when_only_the_couple_has_money():
+    cfg = input_contract.to_internal_config(_one_year())
+    rows = _optimize(cfg)
+    assert _childrens_money(rows[0]) == []
+    assert _missing(cfg, rows) == []
+
+
+@pytest.mark.parametrize("child_saves", [False, True])
+def test_the_money_of_other_adults_is_said_to_be_missing(child_saves):
+    doc = _add_accumulator_adult(_one_year())
+    if child_saves:
+        doc["accounts"].append(account("tfsa", "ca", 5_000))
+    cfg = input_contract.to_internal_config(doc)
+    rows = _optimize(cfg)
+    assert _childrens_money(rows[0]) == (["tfsa"] if child_saves else [])
+    assert _missing(cfg, rows) == ([_CHILDREN, _ADULTS] if child_saves else [_ADULTS])
+
+
+def test_another_adults_non_registered_account_is_in_the_couples_row():
+    """The engine keeps one non-registered balance, whoever owns the accounts (#602)."""
+    # The couple earns more than it spends and nothing grows, so nothing is sold or taxed.
+    shown, first = {}, None
+    for amount in (0, 20_000):
+        doc = _add_accumulator_adult(_one_year())
+        pool, = (a for a in doc["accounts"] if a["kind"] == "non_reg")
+        assert pool["balance"]["amount"] == 0
+        theirs = copy.deepcopy(pool)
+        theirs.update(id="ac_non_reg", owner="ac", acb=amount)
+        theirs["balance"]["amount"] = amount
+        doc["accounts"].append(theirs)
+        cfg = input_contract.to_internal_config(doc)
+        rows = _optimize(cfg)
+        first = first or rows[0]
+        plan = next(row for row in rows if all(
+            row[key] == first[key]
+            for key in ("strategy", "deduct_later", "readvanceable_mortgage")))
+        shown[amount] = [float(cells[2].replace("$", "").replace(",", ""))
+                         for cells in _rows_of(_page(cfg, [plan]), "Non-registered")[1:]]
+        assert _missing(cfg, [plan]) == [_ADULTS]
+    assert shown[20_000] == [shown[0][0] + 20_000]
 
 
 def test_a_drawn_line_is_ready_to_invest(household):
@@ -420,8 +504,9 @@ def test_a_drawn_line_is_ready_to_invest(household):
 
 
 def test_a_row_without_a_drawn_amount_is_not_guessed(household):
+    """Both commands always write this amount, so only an older row can lack it."""
     rows = _optimize(household)
-    rows[0].pop("line_draw", None)
+    del rows[0]["line_draw"]
     assert _ready_to_invest(_page(household, rows)) == "Not available"
 
 
@@ -458,37 +543,44 @@ def test_a_refinance_and_a_draw_are_what_the_engine_invested(
 
 
 def test_the_money_borrowed_is_shown_before_the_fees_it_pays(household):
-    home, cash_out, fee = household["property"], 10_000, 1_000
+    doc = _doc(until_age=50, heloc=True)
+    doc["transaction_costs"] = [{
+        "id": "notary", "event": "refinance_origination", "amount": 1_000, "direction": "cost",
+        "anchor": "year_0", "label": "notary"}]
+    charged = input_contract.to_internal_config(doc)
+    home, cash_out = household["property"], 10_000
     plan = ScenarioOverlay(
         label="Refinance", cash_out=cash_out, mortgage_rate=home["mortgage_rate"],
         ltv=(home["mortgage_balance"] + cash_out) / home["house_value"],
         refinance_amortization_years=20)
-    charged = {**household, "property": {**home, "transaction_cost_year0": fee}}
     free, paying = (next(row for row in _optimize(cfg, plan) if not row["readvanceable_mortgage"])
                     for cfg in (household, charged))
     invested, less = (sum(row["year_by_year"][0]["contributions"].values())
                       for row in (free, paying))
-    assert invested - less == pytest.approx(fee)
+    assert invested - less == pytest.approx(1_000)
     assert _ready_to_invest(_page(charged, [paying])) == _money(cash_out)
 
 
-def test_the_plans_name_is_shown_as_typed(household):
-    """The label comes from the household's document, so it can hold anything."""
-    rows = _optimize(household)
-    rows[0]["label"] = "Rent <b>& save</b> &amp; wait"
-    assert f"Scenario: {rows[0]['label']} |" in _plan(_page(household, rows))[0]
+def test_the_plans_name_is_shown_as_typed():
+    """A plan of compare-scenarios is named after the household's own labels."""
+    doc = _doc(until_age=50, heloc=True)
+    doc["decisions"]["income"][0]["label"] = "Rent <b>& save</b> &amp; wait"
+    cfg = input_contract.to_internal_config(doc)
+    row = _undrawn_plan(cfg)
+    assert row["label"].startswith("Rent <b>& save</b> &amp; wait | ")
+    assert f"Scenario: {row['label']} |" in _plan(_page(cfg, [row]))[0]
 
 
 def test_money_in_a_spouses_account_is_shown_even_without_a_spouse(command, household):
-    """The page leaves these accounts out for one adult. It must not hide money if the
-    results have some there."""
+    """No command gives a couple's rows to one adult's page, but it must not hide money."""
     rows = _optimize(household)
     assert rows[0]["year_by_year"][0]["spouse_tfsa"] > 0
     _assert_years_are_the_rows(_page(command("one adult").cfg, rows), rows[0])
 
 
 def test_money_that_comes_after_the_years_shown_adds_no_row(command):
-    """The page shows ten years. Here an FHSA first holds money in year 11."""
+    """The page shows ten years, and the FHSA of year 11 is written by hand, as the engine
+    writes it."""
     run = command("one adult")
     plan = copy.deepcopy(run.plans[0])
     years = (plan["year_by_year"] * 10)[:10]
@@ -496,13 +588,15 @@ def test_money_that_comes_after_the_years_shown_adds_no_row(command):
     assert _rows_of(_page(run.cfg, [plan]), "FHSA") == []
 
 
-def test_a_plan_of_one_year_is_titled_year_1(household):
-    rows = _optimize(household)
-    rows[0]["year_by_year"] = rows[0]["year_by_year"][:1]
-    assert "Year 1 — Contributions and Balances" in _plan(_page(household, rows))[0]
+def test_a_plan_of_one_year_is_titled_year_1():
+    cfg = input_contract.to_internal_config(_one_year())
+    rows = _optimize(cfg)
+    assert len(rows[0]["year_by_year"]) == 1
+    assert "Year 1 — Contributions and Balances" in _plan(_page(cfg, rows))[0]
 
 
 def test_a_run_without_yearly_results_says_so(household):
+    """The engine can skip the years, but the commands never do for a plan they report."""
     rows = _optimize(household, include_year_by_year=False)
     assert not rows[0]["year_by_year"]
     page = _page(household, rows)
@@ -523,13 +617,8 @@ def test_compare_scenarios_shows_its_winners_years(compare):  # noqa: F811
 
 @pytest.fixture(scope="module")
 def undrawn(household):
-    """A plan of compare-scenarios without a refinance or a draw, for each answer to
-    "does it borrow its repaid principal again?"."""
-    plans = [p for p in simulate.build_all_overlays(household, discover_anchors(household))
-             if not p["overlay"].cash_out and not p["overlay"].draw_fraction]
-    return {again: simulate.evaluate_overlay(household, plan["overlay"], plan["strategy_alloc"])
-            for again in (False, True)
-            for plan in [next(p for p in plans if p["overlay"].use_readvanceable is again)]}
+    """One undrawn plan for each answer to "does it borrow its repaid principal again?"."""
+    return {again: _undrawn_plan(household, borrows_again=again) for again in (False, True)}
 
 
 def test_a_plan_that_borrows_nothing_has_no_table_of_loans(household, undrawn):
@@ -548,13 +637,14 @@ def test_a_plan_that_only_borrows_again_has_a_table_of_loans(household, undrawn)
 
 
 def test_money_borrowed_again_is_not_guessed_without_yearly_results(household, undrawn):
+    """The empty list is what the engine writes when it skips the years."""
     page = _page(household, [{**undrawn[True], "year_by_year": []}])
     assert _ready_to_invest(page) == "Not available"
 
 
 def test_the_report_runs_without_the_engine(household, tmp_path):
     """The page prints what the run produced, so writing it needs none of the code that
-    simulates. Loading the report still loads some of it, through the ranking."""
+    simulates. No command sends its rows through JSON first: this keeps the engine out."""
     rows = _optimize(household)
     (tmp_path / "run.json").write_text(
         json.dumps([rows, household], default=str), encoding="utf-8")
