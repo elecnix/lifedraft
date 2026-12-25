@@ -55,6 +55,16 @@ def heloc_revolving_limit(house_value: float, heloc_ltv_limit: float = OSFI_B20_
     return house_value * heloc_ltv_limit
 
 
+def combined_charge_room(house_value: float, mortgage_balance: float, drawn_revolving: float,
+                         secured_credit: float,
+                         charge_ltv_limit: float = OSFI_B20_CHARGE_LTV_MAX) -> float:
+    """How much more the home can secure in all, in [0, inf): the 80% part of
+    ``charge_room_for_readvance``. A separate line of credit is bound by it, and not by
+    the 65% part, which is about the home-equity line alone (#745)."""
+    return max(0.0, charge_limit(house_value, charge_ltv_limit) - (
+        mortgage_balance + drawn_revolving + secured_credit))
+
+
 def charge_room_for_readvance(house_value: float,
                                mortgage_balance: float,
                                drawn_revolving: float,
@@ -100,8 +110,8 @@ def charge_room_for_readvance(house_value: float,
     Returns:
         The advanceable room, in [0, inf).
     """
-    combined_room = charge_limit(house_value, charge_ltv_limit) - (
-        mortgage_balance + drawn_revolving + secured_credit)
+    combined_room = combined_charge_room(
+        house_value, mortgage_balance, drawn_revolving, secured_credit, charge_ltv_limit)
     revolving_room = heloc_revolving_limit(house_value, heloc_ltv_limit) - drawn_revolving
     return max(0.0, min(combined_room, revolving_room))
 

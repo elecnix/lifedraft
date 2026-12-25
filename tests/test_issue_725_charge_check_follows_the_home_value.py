@@ -52,7 +52,7 @@ def _run(config, readvance=True):
 
 _SHORTFALL = {
     # One bill in 2026, larger than the year's cash. The engine borrows for it on
-    # the secured line of credit first, then adds interest to it every year.
+    # the secured line of credit first.
     'expense_segments': [{'description': 'Repairs', 'amount': 180_000, 'from': '2026-01-01',
                           'to': '2027-01-01', 'non_discretionary': True}],
     'credit_facility_limit': 80_000, 'credit_facility_rate': 0.07,
@@ -155,13 +155,12 @@ def test_old_debt_on_a_home_that_loses_value_is_not_a_breach(name, share):
         "this household no longer owes more than the limit of the year; pick one that does")
 
 
-def test_interest_added_to_a_secured_line_of_credit_is_not_a_new_loan():
+def test_what_a_full_secured_line_of_credit_owes_is_an_old_debt():
+    """Its interest is not added to it any more (#745)."""
     config, readvance = _household('secured line of credit', -0.05)
     results = _run(config, readvance)
     credit = [r.credit_facility_balance for r in results]
-    assert credit[0] > 0, "the bill no longer makes this household borrow"
-    for before, after in zip(credit, credit[1:]):
-        assert after == pytest.approx(before * 1.07)
+    assert credit == [80_000] * 10, "the bill no longer fills this household's line"
     assert _over(config, results, 0.80), (
         "this household no longer owes more than the limit of the year; pick one that does")
 
@@ -245,3 +244,20 @@ def test_compare_scenarios_ranks_a_household_whose_home_loses_value(
     for years in _ranked(_falling_home(), tmp_path, monkeypatch, capsys):
         assert any(line > 0.65 * 650_000 * 0.95 ** i + 1 for i, line in enumerate(years)), (
             "this plan's line is never over 65% of the year's value")
+
+
+def test_the_interest_of_the_home_equity_line_leaves_room_for_the_line_of_credit():
+    """Both lines add their interest. The home-equity line's comes first, and stops when
+    the three debts reach 80% of the home: 400,000. It must count what the line of
+    credit owes this year, not what it owed at the start of the year."""
+    config = replace(
+        _config(0.0), mortgage_balance=240_000, amortization_years=25, margin_available=0,
+        heloc_opening_balance=95_000, capitalize_interest=True,
+        **{**_SHORTFALL, 'credit_facility_limit': 150_000,
+           'expense_segments': [{**_SHORTFALL['expense_segments'][0], 'amount': 140_000}]})
+    years = _run(config, readvance=False)
+    # Part of the home-equity line is repaid later in the year, so this adds its interest
+    # to what it owed at the start.
+    owed = [now.mortgage_balance + before.heloc_balance + now.heloc_interest_capitalized
+            + now.credit_facility_balance for before, now in zip(years, years[1:])]
+    assert max(owed) == pytest.approx(400_000, abs=1)

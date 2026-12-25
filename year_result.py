@@ -290,6 +290,11 @@ class YearResult:
     # price: debt, selling costs and tax. The cash check pays it like any other bill, so
     # it is also in ``solvency_shortfall`` when the year's income doesn't cover it.
     sale_bill: float = 0.0
+    # Issue #745: the year's interest on the separate line of credit that couldn't be
+    # added to it, because it reached its own limit or the home's 80% limit. The cash
+    # check pays it with the debt payments, and what it can't pay is a part of
+    # ``solvency_shortfall - solvency_covered``. It is never added to the line later.
+    line_interest_bill: float = 0.0
     # Issue #956 bite E (principal-residence disposition): the net proceeds
     # (P_net) invested into non-reg this year from a declared SALE of the
     # PRINCIPAL residence, the PRE-apportioned capital-gains tax (T, already
@@ -450,6 +455,10 @@ class YearResult:
     # cost (0 included) or the retirement spending target, False when it only had
     # dated bills. None in a year with nothing to check.
     living_costs_known: Optional[bool] = None
+    # Issue #745: True when the check ran only because of a sale's bill or a full line of
+    # credit's interest. It then charged nothing else, not even the mortgage payments, so
+    # the year proves no more than one that wasn't checked.
+    only_bills_checked: bool = False
     # Issue #761: the spending figure actually CHARGED in the cash-flow
     # identity's `required` term this year. Equals `living_costs` in every
     # year except a working-life income-shock year where the household
@@ -478,7 +487,7 @@ class YearResult:
     # segment dollars compressed under a shock are folded into
     # solvency_discretionary_compressed above, so the identity stays transparent.
     expense_segment_outflow: float = 0.0
-    debt_service: float = 0.0           # Mortgage payment this year (the identity's debt-service term)
+    debt_service: float = 0.0           # Mortgage and other debt payments this year (the identity's debt-service term)
     contributions_total: float = 0.0    # This year's ACTUAL booked contributions (post room-clamping), the identity's contributions term
     solvency_shortfall: float = 0.0     # required - available, before any liquidation (0 if solvent)
     solvency_covered: float = 0.0       # Net dollars the liquidation waterfall actually delivered
@@ -511,7 +520,8 @@ class YearResult:
     # facility costs nothing (DP#32: this is the correct value, not a
     # fallback). Rises only when the #679 waterfall draws it in a shortfall
     # year, at which point it is real debt, accruing interest at
-    # credit_facility_rate every year after, folded into total_debt.
+    # credit_facility_rate every year after while it has room for it
+    # (``line_interest_bill``, #745), folded into total_debt.
     credit_facility_balance: float = 0.0
     # True when a shortfall was reported (or would have been) while no
     # line_of_credit was declared at all (credit_facility_limit <= 0) -- the

@@ -2921,6 +2921,7 @@ def simulate_year_pure(
         sale_proceeds_invested=ws.sale_proceeds_invested,
         sale_disposition_tax=ws.sale_disposition_tax,
         sale_bill=ws.sale_bill,
+        line_interest_bill=ws.line_interest_bill,
         # Issue #956 bite E (principal-residence disposition): the net
         # proceeds invested into non-reg from a declared SALE of the PRINCIPAL
         # residence, the PRE-apportioned disposition tax (already netted out
@@ -3075,6 +3076,7 @@ def simulate_year_pure(
         # the reporting fold -- never re-inferred from output scalars (DP#11).
         solvency_engaged=ws.solvency_engaged,
         living_costs_known=ws.living_costs_known,
+        only_bills_checked=ws.only_bills_checked,
         solvency_spending_outflow=ws.solvency_spending_outflow,
         solvency_discretionary_compressed=ws.solvency_discretionary_compressed,
         # Issue #760: this year's dated living-cost segment outflow charged in

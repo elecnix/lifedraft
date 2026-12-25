@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from rule_registry import RuleContext, YearWorkingState, rule
+from rules_leverage import credit_facility_room
 
 
 @rule('mortgage')
@@ -353,11 +354,26 @@ def apply_credit_facility_interest(ws: YearWorkingState, ctx: RuleContext) -> bo
     must not evaporate because a later year is solvent. It runs before
     ``principal_disposition``, which repays the line when it is secured by a home
     that is sold (#724), and before ``solvency``, which can draw on it.
+
+    The interest is added only while there is room (#745), before the home-equity
+    line takes any of it. The rest is this year's bill, which ``solvency`` pays. A
+    balance that is already over a limit, because the home lost value, stays: nobody has
+    to repay it. The sale of the home repays the line with all of its interest.
     """
-    if ws.opening_credit_facility_balance <= 0:
+    owed = ws.opening_credit_facility_balance
+    if owed <= 0:
         return False
-    ws.new_credit_facility_balance = ws.opening_credit_facility_balance * (
-        1.0 + ctx.config.credit_facility_rate)
+    interest = owed * ctx.config.credit_facility_rate
+    sale = ctx.config.principal_sale
+    if (ctx.config.credit_facility_secured and sale is not None
+            and ctx.calendar_year == sale['year']):
+        added = interest
+    else:
+        added = min(interest, credit_facility_room(
+            ws, ctx, owed=owed,
+            drawn_revolving=ws.opening_heloc_balance + ws.opening_readvance_heloc_balance))
+    ws.new_credit_facility_balance = owed + added
+    ws.line_interest_bill = interest - added
     return True
 
 

@@ -137,7 +137,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from liquidation_waterfall import unchecked_reason
+from liquidation_waterfall import pay_was_not_counted, unchecked_reason
 
 # A solar-year average month length, used ONLY to convert a day count into a
 # months figure for the bracket and the interpolation. This is a unit
@@ -653,8 +653,11 @@ def format_runway(rw: Dict) -> str:
 
 def _interpolated(reason: Optional[str]) -> str:
     """The label of an interpolated figure. A runway found while some costs were
-    unknown says so in its own cell (issue #625): the table may stand alone."""
-    return "(interp)" if reason is None else "(interp, costs missing)"
+    unknown says so in its own cell (issue #625): the table may stand alone. When the pay
+    wasn't counted, the money may also last longer (#745)."""
+    if reason is None:
+        return "(interp)"
+    return "(interp, not firm)" if pay_was_not_counted(reason) else "(interp, costs missing)"
 
 
 def format_curve_point(p: 'RunwayCurvePoint') -> Tuple[str, str]:

@@ -194,10 +194,14 @@ def _print_ranking_basis(ranking: Ranking) -> None:
 
 def _solvency_verdict(result: Dict) -> str:
     """Whether the plan leaves an obligation unpaid. Without living costs, the check
-    can only find a bad result, so a clean one is not a pass (DP#32, issue #625)."""
-    if not result['solvency']['engaged']:
+    can only find a bad result, so a clean one is not a pass (DP#32, issue #625). It is
+    "maybe" when the pay wasn't counted to pay a bill (#745)."""
+    solvency = result['solvency']
+    if not solvency['engaged']:
         return "not checked"
-    return "yes" if result['ruined'] else "no"
+    if not result['ruined']:
+        return "no"
+    return "maybe" if pay_was_not_counted(solvency['unchecked_reason']) else "yes"
 
 
 def _plan_warnings(row: RankedRow) -> str:
@@ -205,8 +209,10 @@ def _plan_warnings(row: RankedRow) -> str:
     warnings = []
     if row.exhausted:
         warnings.append("retirement spending runs short")
-    if _solvency_verdict(row.result) == "yes":
-        warnings.append("obligations go unpaid")
+    unpaid = {"yes": "obligations go unpaid", "maybe": "obligations may go unpaid"}.get(
+        _solvency_verdict(row.result))
+    if unpaid is not None:
+        warnings.append(unpaid)
     return f"  ⚠ {', '.join(warnings)}" if warnings else ""
 
 
@@ -220,8 +226,9 @@ def _print_top_plan_warning(ranking: Ranking) -> None:
         print(f"  ⚠ The plan ranked first runs short of retirement spending from year "
               f"{short['first_shortfall_year']} of the projection, by ${short['total_unmet']:,.0f} in all.")
     solvency = top.result['solvency']
-    if _solvency_verdict(top.result) == "yes":
-        print(f"  ⚠ The plan ranked first leaves obligations unpaid from year "
+    leaves = {"yes": "leaves", "maybe": "may leave"}.get(_solvency_verdict(top.result))
+    if leaves is not None:
+        print(f"  ⚠ The plan ranked first {leaves} obligations unpaid from year "
               f"{solvency['first_ruin_year']} of the projection, ${solvency['uncovered_shortfall']:,.0f} in all.")
     if solvency['unchecked_reason'] is not None:
         said = ("Unpaid obligations were not checked" if not solvency['engaged']

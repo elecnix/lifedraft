@@ -523,7 +523,7 @@ _CODE_ANCHORS = {
     'runway_leaves_costs_out': (
         'runway.py', "'unengaged_reason': worst.get('unengaged_reason')"),
     'runway_leaves_pay_out': (
-        'rules_solvency.py', 'shortfall = max(shortfall, ws.sale_bill)'),
+        'rules_solvency.py', 'shortfall = max(shortfall, bills)'),
     'runway_compresses_discretionary_under_shock': (
         'rules_solvency.py', 'frac = ctx.config.discretionary_fraction'),
     'runway_counts_contributions_as_committed': (

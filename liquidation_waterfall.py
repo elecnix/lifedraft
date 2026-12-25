@@ -262,20 +262,43 @@ def solvency_of(r):
 
 
 _PAY_NOT_COUNTED = "your living costs aren't in the document"
+_OTHER_PAYMENTS_LEFT_OUT = " Other payments such as a mortgage's were left out."
 
 
 def pay_was_not_counted(reason: Optional[str]) -> bool:
-    """Whether this ``unchecked_reason`` is about a sale's bill that the pay might have
-    paid (#645). The other reasons only leave costs out, so they make a ruin a limit."""
+    """Whether this ``unchecked_reason`` is about a bill that the pay might have paid
+    (#645, #745). The other reasons only leave costs out, so they make a ruin a limit."""
     return reason is not None and reason.startswith(_PAY_NOT_COUNTED)
 
 
+def bills_apart_from_the_pay(year) -> float:
+    """The bills of a year that the pay can't be said to cover while the living costs
+    aren't declared: what a sale didn't cover (#645) and the interest that a line of
+    credit had no room for (#745)."""
+    return year.sale_bill + year.line_interest_bill
+
+
 def bill_charged_without_the_pay(r) -> bool:
-    """Whether a sale's bill was charged to this year's savings although its pay might
-    have covered it, because nobody knows what is left of the pay (#645). A larger
-    shortfall means that other costs already used all the pay."""
-    return (r.living_costs_known is False and r.sale_bill > 0
-            and r.solvency_shortfall <= r.sale_bill)
+    """Whether such a bill was charged to this year's savings although its pay might
+    have covered it, because nobody knows what is left of the pay. A larger shortfall
+    means that other costs already used all the pay."""
+    bills = bills_apart_from_the_pay(r)
+    return r.living_costs_known is False and bills > 0 and r.solvency_shortfall <= bills
+
+
+def _bills_named(charged: Sequence) -> str:
+    """The first sale's bill and the first interest bill of these years, in words."""
+    named = []
+    sale = next((r for r in charged if r.sale_bill > 0), None)
+    if sale is not None:
+        named.append(f"the ${sale.sale_bill:,.0f} that a property's sale in projection "
+                     f"year {sale.year} didn't cover")
+    interest = next((r for r in charged if r.line_interest_bill > 0), None)
+    if interest is not None:
+        named.append(f"the ${interest.line_interest_bill:,.0f} of interest that your line of "
+                     f"credit had no room for in projection year {interest.year}, a bill "
+                     f"that comes back every year without room")
+    return ' and '.join(named)
 
 
 def unchecked_reason(results: Sequence) -> Optional[str]:
@@ -283,10 +306,10 @@ def unchecked_reason(results: Sequence) -> Optional[str]:
 
     A clean verdict needs every year checked with its living costs known. Without
     them, only a bad result means something, because the costs left out could only
-    make it worse. The exception is a sale's bill that the pay might have paid (#645):
-    then even a later ruin isn't certain. So the reason also travels beside a ruin, and a shortfall found
-    on the way is part of it. Nothing after the first ruin can move it, so the years
-    after it are not looked at. An empty projection was not checked either."""
+    make it worse. The exception is a bill that the pay might have paid (#645, #745): then
+    even a later ruin isn't certain. So the reason also travels beside a ruin, and a
+    shortfall found on the way is part of it. Nothing after the first ruin can move it, so
+    the years after it are not looked at. An empty projection was not checked either."""
     if not results:
         return "there is no projection to check."
     years = f"{len(results)} projection years"
@@ -297,35 +320,54 @@ def unchecked_reason(results: Sequence) -> Optional[str]:
         years = f"the {len(results)} projection years up to the ruin"
         last = results[-1]
         charged = [r for r in results if bill_charged_without_the_pay(r)]
-        # When the first such bill is what ruined the household, and is more than all
-        # of that year's pay and savings together, the ruin is certain.
-        certain = charged[:1] == [last] and (
-            last.after_tax_income < last.solvency_shortfall - last.solvency_covered)
+        # The ruin is certain when the earlier bills came in years without any pay, and
+        # the last one is more than all of that year's pay and savings together.
+        certain = all(r.after_tax_income <= 0 for r in charged if r is not last) and (
+            last not in charged
+            or last.after_tax_income < last.solvency_shortfall - last.solvency_covered)
         if charged and not certain:
-            sale = charged[0]
-            return (f"{_PAY_NOT_COUNTED} (`household_budget.annual_living_costs`), so your "
-                    f"pay wasn't counted to pay the ${sale.sale_bill:,.0f} that a property's "
-                    f"sale in projection year {sale.year} didn't cover. Add them to get a "
-                    f"firm answer.")
+            with_pay = [r for r in charged if r.after_tax_income > 0]
+            reason = (f"{_PAY_NOT_COUNTED} (`household_budget.annual_living_costs`), so your "
+                      f"pay wasn't counted to pay {_bills_named(with_pay)}. Add them to get a "
+                      f"firm answer.")
+            if any(r.only_bills_checked for r in results):
+                reason += _OTHER_PAYMENTS_LEFT_OUT
+            return reason
     ran = [r for r in results if getattr(r, 'solvency_engaged', False)]
+    only_bills = [r for r in ran if r.only_bills_checked]
     if any(r.living_costs_known is False for r in ran):
+        checked = ("expenses, purchases, property costs and the interest that a line of "
+                   "credit had no room for" if any(r.line_interest_bill > 0 for r in ran)
+                   else "expenses, purchases and property costs")
         reason = ("living costs are not declared "
-                  "(`household_budget.annual_living_costs`), so only the dated "
-                  "expenses, purchases and property costs were checked.")
-    elif len(ran) < len(results):
+                  f"(`household_budget.annual_living_costs`), so only the dated {checked} "
+                  "were checked.")
+    elif len(ran) < len(results) or only_bills:
         missing = ("no declared working-life costs above zero "
                    "(`household_budget.annual_living_costs`) and no dated expense, purchase or property cost.")
         reason = f"there was nothing to check: the projection years have {missing}"
+        left_out = []
+        if len(ran) < len(results):
+            left_out.append(f"{len(results) - len(ran)} of {years} were not checked")
+        if only_bills:
+            bills = [name for name, due in (
+                ("what a property's sale didn't cover", any(r.sale_bill > 0 for r in only_bills)),
+                ("the interest that a line of credit had no room for",
+                 any(r.line_interest_bill > 0 for r in only_bills))) if due]
+            left_out.append(f"{len(only_bills)} of {years} were checked only for "
+                            f"{' and '.join(bills)}")
         if ran:
-            reason = (f"{len(results) - len(ran)} of {years} "
-                      f"were not checked: they have {missing}")
+            reason = f"{', and '.join(left_out)}: they have {missing}"
+        if only_bills:
+            reason += _OTHER_PAYMENTS_LEFT_OUT
     else:
         return None
     short = next((r for r in ran if r.solvency_shortfall > 0 and not r.ruined), None)
     if short is not None:
-        cause = ("a property was sold for less than its debts and costs, by"
-                 if short.solvency_shortfall <= short.sale_bill
-                 else "the bills that were checked exceeded the income by")
+        if short.solvency_shortfall <= short.sale_bill:
+            cause = "a property was sold for less than its debts and costs, by"
+        else:
+            cause = "the bills that were checked exceeded the income by"
         reason += (f" In projection year {short.year}, {cause} "
                    f"${short.solvency_shortfall:,.0f}, and savings or credit covered it.")
     return reason

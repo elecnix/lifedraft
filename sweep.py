@@ -105,7 +105,7 @@ import disability_runway
 import input_contract
 import voi
 from decumulation import summarize_drawdown_shortfall, shortfall_of
-from liquidation_waterfall import solvency_of, summarize_solvency
+from liquidation_waterfall import pay_was_not_counted, solvency_of, summarize_solvency
 from objective import ObjectiveFunction
 from optimize import run_optimization
 import contract_schema
@@ -805,7 +805,8 @@ def _ruined_cell(row: Dict[str, Any], prefix: str) -> str:
         return "n/a (unchecked)"
     if row.get(f"{prefix}_ruined"):
         year = row.get(f"{prefix}_first_ruin_year")
-        missing = ("" if row.get(f"{prefix}_solvency_unchecked_reason") is None
+        reason = row.get(f"{prefix}_solvency_unchecked_reason")
+        missing = ("" if reason is None else ", not firm" if pay_was_not_counted(reason)
                    else ", costs missing")
         return f"YES (yr {year}{missing})" if year is not None else "YES"
     return "no"
@@ -1016,7 +1017,8 @@ def earliest_solvent(rows: List[Dict[str, Any]], prefix: str) -> Dict[str, Any]:
 
 
 def format_frontier(axis: str, rows: List[Dict[str, Any]]) -> str:
-    """One line per family: the earliest solvent value and its estate."""
+    """One line per family: the earliest solvent value and its estate. The largest ruined
+    value decides it, so the line isn't firm when that ruin isn't (#745)."""
     lines = []
     for prefix in ("plan", "winner"):
         f = earliest_solvent(rows, prefix)
@@ -1027,6 +1029,10 @@ def format_frontier(axis: str, rows: List[Dict[str, Any]]) -> str:
         else:
             text = (f"earliest solvent {f['value']:g}, after-tax estate "
                     f"${f['after_tax_estate']:,.0f}")
+        ruined = [r for r in rows if f["engaged"] and r[f"{prefix}_ruined"]]
+        if ruined and pay_was_not_counted(max(ruined, key=lambda r: r["value"]).get(
+                f"{prefix}_solvency_unchecked_reason")):
+            text += " (not a firm answer)"
         lines.append(f"  {prefix}: {text}")
     return f"{axis}:\n" + "\n".join(lines)
 

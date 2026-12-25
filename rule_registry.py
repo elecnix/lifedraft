@@ -880,6 +880,7 @@ class YearWorkingState:
     # no-op year: a fresh from_state() resets it each year.
     solvency_engaged: bool = False
     living_costs_known: Optional[bool] = None  # Issue #625: see YearResult
+    only_bills_checked: bool = False  # Issue #745: see YearResult
     solvency_debt_service: float = 0.0
     solvency_contributions: float = 0.0
     # Issue #761: the spending figure actually charged in the identity's
@@ -1115,6 +1116,8 @@ class YearWorkingState:
     # Issue #645: what this year's sales, the home's included, cost beyond their price.
     # A bill that apply_solvency pays with the others.
     sale_bill: float = 0.0
+    # Issue #745: the line of credit's interest that it has no room for. Same.
+    line_interest_bill: float = 0.0
 
     # ── principal_disposition rule (issue #956 bite E, DP#26) ──
     # A declared mid-horizon SALE of the PRINCIPAL residence settles in its

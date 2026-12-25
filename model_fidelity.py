@@ -1125,7 +1125,7 @@ def _runway_leaves_costs_out(ctx: FidelityContext) -> bool:
 
 
 def _runway_leaves_pay_out(ctx: FidelityContext) -> bool:
-    """Issue #645: only a sale's bill ruined the household, and its pay wasn't counted."""
+    """Issues #645 and #745: a bill that the pay might have paid led to the ruin."""
     return _has_engaged_runway(ctx) and pay_was_not_counted(
         runway_summary(ctx.cfg).get('unengaged_reason'))
 
@@ -1180,8 +1180,10 @@ register(Approximation(
     direction=Direction.OVERSTATES,
     detail=("simulation_rules.apply_solvency charges only what is declared: "
             "without household_budget.annual_living_costs, a working year is "
-            "checked against its dated expenses, purchases and property costs "
-            "alone, and a year without any of them is not checked at all. "
+            "checked against its dated expenses, purchases, property costs and "
+            "bills alone (what a property's sale didn't cover, or the interest "
+            "that a line of credit had no room for), and a year without any of "
+            "them is not checked at all. "
             "runway.compute_runway still reports a ruin found that way, because "
             "it is real. Declare household_budget.annual_living_costs to measure "
             "the runway."),
@@ -1194,14 +1196,15 @@ register(Approximation(
 # Issue #645: here the pay is left out as well as the costs, so the sign is unknown.
 register(Approximation(
     id='runway_leaves_pay_out',
-    summary=("A property's sale didn't pay its debts, and the household's pay wasn't "
-             "counted to pay the rest, because its living costs aren't declared. The "
-             "money may last longer than the runway says, or less long"),
+    summary=("The household's pay wasn't counted to pay what a property's sale didn't "
+             "cover, or the interest that a line of credit had no room for, because its "
+             "living costs aren't declared. The money may last longer than the runway "
+             "says, or less long"),
     biased_figure='runway (months to insolvency after an income shock)',
     direction=Direction.UNKNOWN,
     detail=("simulation_rules.apply_solvency can't tell how much of the pay is left "
             "without household_budget.annual_living_costs, so the reserve, credit and "
-            "savings pay the whole bill of a sale. Declare it to measure the runway."),
+            "savings pay the whole bill. Declare it to measure the runway."),
     issue='#645',
     applies=_runway_leaves_pay_out,
     findings=lambda ctx: [runway_summary(ctx.cfg)['unengaged_reason']],

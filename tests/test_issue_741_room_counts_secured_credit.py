@@ -1,9 +1,9 @@
 """Issue #741: the room to borrow against the home ignored what is owed on a
 line of credit that the home also secures.
 
-The home is worth $500,000 in every year, so all the debt it secures has to stay
-within $400,000. One very large bill in 2027 draws the line of credit to its
-limit, which still fits. In the years after it, the home-equity line kept growing
+The home is worth $500,000, so all the debt it secures has to stay within
+$400,000. One very large bill in 2027 draws the line of credit to its limit,
+which still fits. In the years after it, the home-equity line kept growing
 as if nothing were owed there, and the yearly check stopped the command.
 
 Nobody saves, so no tax refund repays the home-equity line. All figures are made up.
@@ -23,9 +23,10 @@ from test_compare_scenarios_ranking import _doc
 CHARGE = 400_000
 CHECK = "total_secured_debt_within_charge_limit"
 
-# The mortgage falls by about $6,000 a year, and the plan borrows it again.
+# The mortgage falls by about $6,000 a year, and the plan borrows it again. Together, the
+# debts stay at $399,000. The home loses 0.1% a year, so 80% of it is less from 2029 on.
 RE_BORROWS = {"re_borrows": True, "mortgage": 299_000, "line": (1_000, 0),
-              "credit": 100_000}
+              "credit": 100_000, "home_rate": -0.001}
 # The line is fully drawn, and its unpaid interest is added to it.
 ADDS_INTEREST = {"adds_interest": True, "mortgage": 200_000, "line": (100_000, 100_000),
                  "credit": 90_000}
@@ -33,11 +34,12 @@ CREDIT_RATE = 0.03
 
 
 def household(*, mortgage, line, credit, re_borrows=False, adds_interest=False,
-              bill_year=2027, secured=True):
+              bill_year=2027, secured=True, home_rate=0.0):
     """``line`` is (limit, drawn), and ``credit`` the limit of the line of credit."""
     doc = _doc(until_age=52, heloc=True, mortgage=mortgage)
     home, = (p for p in doc["properties"] if p["kind"] == "principal")
     home["value"]["amount"] = CHARGE / 0.8
+    home["appreciation_rate"] = home_rate
     debts = {x["kind"]: x for x in doc["liabilities"]}
     debts["mortgage"].update(rate=0.05, amortization={
         "years": 25, "payment_monthly": round(mortgage * 0.00585)})
@@ -89,6 +91,11 @@ def compare(tmp_path, monkeypatch):
     return run
 
 
+def limits(debts, plan):
+    """80% of the home's value in each year."""
+    return [CHARGE * (1 + debts.get("home_rate", 0.0)) ** n for n in range(len(plan))]
+
+
 def secured_debt(year):
     return year.mortgage_balance + year.heloc_balance + year.credit_facility_balance
 
@@ -104,9 +111,10 @@ def test_the_home_equity_line_leaves_room_for_the_secured_credit(compare, debts,
     growing = [plan for plan in plans if any(getattr(y, grows) > 0 for y in plan[2:])]
     assert growing, "the line no longer grows after the draw, so this proves nothing"
     # The line uses all the room that is left, and no more.
-    assert any(max(map(secured_debt, plan[2:])) == pytest.approx(CHARGE, abs=1)
-               for plan in growing)
-    assert all(secured_debt(year) <= CHARGE + 0.01 for plan in plans for year in plan)
+    assert any(secured_debt(year) == pytest.approx(limit, abs=1) for plan in growing
+               for year, limit in list(zip(plan, limits(debts, plan)))[2:])
+    assert all(secured_debt(year) <= limit + 0.01 for plan in plans
+               for year, limit in zip(plan, limits(debts, plan)))
 
 
 @pytest.mark.parametrize("debts", [RE_BORROWS, ADDS_INTEREST],
@@ -114,7 +122,8 @@ def test_the_home_equity_line_leaves_room_for_the_secured_credit(compare, debts,
 def test_an_unsecured_credit_takes_no_room(compare, debts):
     """The same debts, without the home behind the line of credit."""
     plans = compare(household(**debts, secured=False))
-    assert any(secured_debt(year) > CHARGE + 1 for plan in plans for year in plan)
+    assert any(secured_debt(year) > limit + 1 for plan in plans
+               for year, limit in zip(plan, limits(debts, plan)))
 
 
 def test_a_credit_with_nothing_drawn_takes_no_room(compare):

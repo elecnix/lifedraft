@@ -33,13 +33,12 @@ def credit_line(kind='line_of_credit', drawn=0, secured=True, limit=LIMIT):
 def with_a_line(secured=True):
     """The household draws the whole line in 2026 to pay its bills.
 
-    The 5% of interest is added to it every year. The accounts pay the rest.
+    The line is full, so the accounts pay its interest every year (#745), and the rest.
     """
     return household(loans=[credit_line(secured=secured)])
 
 
-def owed(years):
-    return LIMIT * 1.05 ** years
+OWED_AT_THE_SALE = 1.05 * LIMIT  # with the interest of that year
 
 
 @TIME_STEPS
@@ -47,11 +46,11 @@ def test_the_sale_repays_the_line_and_closes_it(time_step):
     kept = run(with_a_line(), time_step=time_step)
     sold = run(sell_the_home(with_a_line()), time_step=time_step)
     assert kept[START].credit_facility_balance == LIMIT
-    assert kept[SELL].credit_facility_balance == pytest.approx(owed(5), abs=0.01)
-    assert sold[SELL - 1].credit_facility_balance == pytest.approx(owed(4), abs=0.01)
-    assert sold[SELL].principal_sale_discharged_debt == pytest.approx(owed(5), abs=0.01)
+    assert kept[SELL].credit_facility_balance == LIMIT
+    assert sold[SELL - 1].credit_facility_balance == LIMIT
+    assert sold[SELL].principal_sale_discharged_debt == pytest.approx(OWED_AT_THE_SALE)
     assert sold[SELL].principal_sale_proceeds_invested == pytest.approx(
-        HOME - SELLING_COSTS - owed(5), abs=0.01)
+        HOME - SELLING_COSTS - OWED_AT_THE_SALE, abs=0.01)
     for year in range(SELL, START + 10):
         assert sold[year].solvency_shortfall > 0, year
         assert sold[year].credit_facility_balance == 0, year
@@ -61,8 +60,7 @@ def test_the_sale_repays_the_line_and_closes_it(time_step):
 def test_a_line_not_secured_by_the_home_stays_owed():
     sold = run(sell_the_home(with_a_line(secured=False)))
     for year in range(START, START + 10):
-        assert sold[year].credit_facility_balance == pytest.approx(
-            owed(year - START), abs=0.01), year
+        assert sold[year].credit_facility_balance == LIMIT, year
     assert sold[SELL].principal_sale_discharged_debt == 0
 
 
@@ -88,7 +86,7 @@ def test_a_sale_that_brings_less_than_the_line_owes(time_step):
     kept = run(with_a_line(), time_step=time_step)
     sold = run(doc, time_step=time_step)
     assert sold[SELL].principal_sale_proceeds_invested == 0
-    assert sold[SELL].sale_bill == pytest.approx(owed(5) - (HOME - costs), abs=0.01)
+    assert sold[SELL].sale_bill == pytest.approx(OWED_AT_THE_SALE - (HOME - costs), abs=0.01)
     assert sold[SELL].total_debt == 0
     assert net_worth(sold[SELL]) - net_worth(kept[SELL]) == pytest.approx(HOME - costs, abs=0.01)
 

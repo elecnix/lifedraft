@@ -24,6 +24,7 @@ from simulation_config import SimulationConfig
 # one concept per module, and this one imports nothing).
 from charge_limits import (
     charge_room_for_readvance,
+    combined_charge_room,
     ReadvanceableWithoutPropertyError,
 )
 from tax_data import default_tax_provider
@@ -63,6 +64,20 @@ def _principal_value_for_year(config: SimulationConfig, cal_year: int) -> float:
         return config.house_value
     years = max(0, cal_year - config.start_year)
     return config.house_value * ((1.0 + rate) ** years)
+
+
+def credit_facility_room(ws: YearWorkingState, ctx: RuleContext, *, owed: float,
+                         drawn_revolving: float) -> float:
+    """How much more the separate line of credit can lend this year when ``owed`` is
+    already on it (#745): what is left of its own limit and, when the home secures it, of
+    the 80% limit at the home's value that year."""
+    room = max(0.0, ctx.config.credit_facility_limit - owed)
+    if not ctx.config.credit_facility_secured:
+        return room
+    return min(room, combined_charge_room(
+        _principal_value_for_year(ctx.config, ctx.calendar_year), ws.new_mortgage_balance,
+        drawn_revolving, owed, ctx.config.charge_ltv_limit))
+
 
 @rule('heloc_tracing')
 def apply_heloc_tracing(ws: YearWorkingState, ctx: RuleContext) -> bool:

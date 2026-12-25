@@ -378,9 +378,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     at its own declared rate, with no investment-purpose tracing at all.
 
     Interest on whatever is drawn CAPITALIZES onto the balance every
-    subsequent year (`credit_facility_interest` does it every year, not only
-    shortfall years, so a balance drawn in year N keeps compounding in year N+1 even
-    if N+1 is solvent) -- a documented simplification (DP#30): this facility
+    subsequent year while there is room for it (`credit_facility_interest` does it every
+    year, not only shortfall years, so a balance drawn in year N keeps compounding in
+    year N+1 even if N+1 is solvent; #745: without room, it is a bill that this rule
+    pays) -- a documented simplification (DP#30): this facility
     is a rarely-touched backstop, not the household's primary borrowing
     instrument, and the engine already services HELOC interest in cash where
     that distinction actually changes strategy rankings (issue #681).
@@ -404,8 +405,10 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # service is exactly the essential outflow the principal mortgage, consumer
     # loans, and installments already are, and the #758 reserve/runway target
     # is sized against the same combined figure.
+    # Issue #745: so does the line of credit's interest, once the line is full.
     consumer_debt_service = (ws.consumer_loan_payment + ws.installment_payment
-                             + ws.second_property_mortgage_payment)
+                             + ws.second_property_mortgage_payment
+                             + ws.line_interest_bill)
     # Issue #760: dated, finite-term living-cost segments layered ON TOP OF the
     # perpetual `living_costs` scalar (a private-school tuition that ENDS when a
     # child ages out, childcare, a term expense that stops). Each active segment
@@ -553,7 +556,9 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         and purchase_outflow <= 0.0
         and carrying_cost_outflow <= 0.0
         and dated_cash_spent <= 0.0)
-    if nothing_else_declared and ws.sale_bill <= 0.0:
+    from liquidation_waterfall import bills_apart_from_the_pay
+    bills = bills_apart_from_the_pay(ws)
+    if nothing_else_declared and bills <= 0.0:
         return False
     # Issue #195: the gate just DECIDED the identity runs this year -- stamp
     # that fact here, once, so the reporting fold
@@ -568,6 +573,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # target. When False, a shortfall is real but the lack of one proves nothing.
     ws.living_costs_known = (ctx.living_costs > 0 or ws.any_retired
                              or ctx.config.living_costs is not None)
+    ws.only_bills_checked = nothing_else_declared
 
     debt_service = ws.mort.get('total_payment', 0.0) + consumer_debt_service
     contributions = (
@@ -783,12 +789,13 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     shortfall = required - available
     if not ws.living_costs_known:
         # Issue #645: without declared living costs, nobody can tell how much of the
-        # pay is left. So the pay can't make the bill of a sale disappear.
-        shortfall = max(shortfall, ws.sale_bill)
+        # pay is left. So the pay can't make the bill of a sale disappear, nor the
+        # interest of a full line of credit (#745).
+        shortfall = max(shortfall, bills)
     if nothing_else_declared:
-        # Only the bill made this year be checked. It must not bring in costs that no
-        # other year is charged, such as the mortgage payments.
-        shortfall = min(shortfall, ws.sale_bill)
+        # Only these bills made this year be checked. They must not bring in costs that
+        # no other year is charged, such as the mortgage payments.
+        shortfall = min(shortfall, bills)
     if shortfall > 0 and ws.forced_withdrawal_reinvested > 0:
         # Issues #601 and #639: apply_rrif_minimum gave the forced RRIF and LIF
         # cash to the retirement spending target first, which `available` already
@@ -848,9 +855,8 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     # Issue #689: whatever the waterfall drew from the credit facility this
     # year is now DEBT -- added to the balance already carried forward (with
-    # this year's interest) by the `credit_facility_interest` rule. It
-    # compounds there, at credit_facility_rate, every subsequent year, exactly
-    # like margin_heloc_interest does for the HELOC.
+    # this year's interest) by the `credit_facility_interest` rule, which adds
+    # the interest of every subsequent year while there is room for it (#745).
     ws.new_credit_facility_balance += drawn.get('revolving_credit', 0.0)
 
     non_reg_drawn = drawn.get('non_reg', 0.0)

@@ -192,8 +192,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      check on forced cash.
     #  294: #625 added living_costs_known, written by solvency for the reports.
     #  295: #645 added sale_bill, written by both sale rules and paid by solvency.
-    assert total_fields == 295, (
-        f"expected 295 ws fields, got {total_fields} -- the scanner missed "
+    #  297: #745 added line_interest_bill, written by credit_facility_interest and
+    #      paid by solvency, and only_bills_checked, written by solvency for the reports.
+    assert total_fields == 297, (
+        f"expected 297 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -268,8 +270,10 @@ def test_seam_inventory(inventory: _Inventory):
     #  68: #741 made credit_facility_interest -> sm_readvance and
     #      credit_facility_interest -> margin_heloc_interest (their room counts what the
     #      secured line of credit owes, with the year's interest).
-    assert len(seam_pairs) == 68, (
-        f"expected 68 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  69: #745 added credit_facility_interest -> solvency (it pays the interest that
+    #      the line of credit had no room for).
+    assert len(seam_pairs) == 69, (
+        f"expected 69 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

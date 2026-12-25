@@ -3082,10 +3082,16 @@ def _print_income_scenario_report(results: List[Dict]) -> None:
             ruin_year = w['solvency'].get('first_ruin_year')
             verdict = f"RUIN (yr {ruin_year})" if ruin_year else "RUIN"
             print(f"  {w['label']:<28} {strategy_name:<40} {verdict:>14}")
-            print(f"    ⛔ INSOLVENT: this household cannot fund its own obligations under "
-                  f"'{w['label']}'.")
-            print(f"       The ledger figure (${w['net_benefit']:,.0f}) is NOT ACHIEVABLE -- it "
-                  f"assumes the shortfall never happened.")
+            reason = w['solvency'].get('unchecked_reason')
+            if pay_was_not_counted(reason):
+                print(f"    ⚠ NOT A FIRM ANSWER: {reason}")
+                print(f"       The ledger figure (${w['net_benefit']:,.0f}) assumes the "
+                      f"shortfall never happened.")
+            else:
+                print(f"    ⛔ INSOLVENT: this household cannot fund its own obligations under "
+                      f"'{w['label']}'.")
+                print(f"       The ledger figure (${w['net_benefit']:,.0f}) is NOT ACHIEVABLE -- it "
+                      f"assumes the shortfall never happened.")
             print(f"       See the SOLVENCY section below for the runway, the year it runs out, "
                   f"and what it was forced to sell.")
         elif not w['solvency'].get('engaged'):
@@ -3866,8 +3872,13 @@ def _print_solvency_report(winners: List[Dict]) -> None:
         else:
             print(f"       (nothing left to sell -- every source was already empty)")
         if verdict.num('uncovered_shortfall') > 0:
-            print(f"     ⛔ UNCOVERED SHORTFALL: ${verdict.num('uncovered_shortfall'):,.0f} -- the waterfall "
-                  f"exhausted EVERY source and the household is still short.")
+            uncovered = verdict.num('uncovered_shortfall')
+            if pay_was_not_counted(s.get('unchecked_reason')):
+                print(f"     ⚠ ${uncovered:,.0f} is unpaid once savings and credit are used up. "
+                      f"Your pay wasn't counted and may have covered it.")
+            else:
+                print(f"     ⛔ UNCOVERED SHORTFALL: ${uncovered:,.0f} -- the waterfall "
+                      f"exhausted EVERY source and the household is still short.")
         if s.get('credit_facility_unrepresentable'):
             # Issue #689. An honest understatement beats a silent one.
             print(f"     ⚠️  RESILIENCE UNDERSTATED (issue #689): the waterfall's second step -- a "
