@@ -25,6 +25,7 @@ import simulate
 from _example_doc import minimal_example
 from objective import MAX_NET_BENEFIT, MIN_AFTER_TAX_ESTATE
 from ranking import format_score
+from report_fields import MissingReportField
 
 _LEAVE_LESS = MIN_AFTER_TAX_ESTATE.name
 _BASIS = f"Ranked by {_LEAVE_LESS}: a higher score is better."
@@ -357,3 +358,23 @@ def test_a_report_has_no_resp_section_when_every_plan_keeps_it(made_up, where):
 def test_the_json_report_has_no_resp_rows_when_every_plan_keeps_it(made_up):
     ran = made_up(_plan(900.0), _plan(500.0))
     assert json.loads(_report(ran, "json"))["resp_cashout"] == []
+
+
+def test_the_screen_stops_on_a_plan_that_cashes_the_resp_in_without_saying_how(made_up):
+    """The error must come from the screen: the HTML report, written later, has its own."""
+    with pytest.raises(MissingReportField) as raised:
+        made_up(_plan(900.0), _plan(500.0, resp_action=None, resp_cash_out=1_000))
+    assert (raised.value.report, raised.value.field) == ("compare-scenarios screen", "resp_action")
+
+
+def test_the_screen_compares_resp_choices_that_pay_nothing_as_the_reports_do(made_up):
+    """An RESP can have a balance while every choice pays $0, as when it only holds grants
+    and the student's tax takes all of them."""
+    ran = made_up(_plan(900.0), _plan(800.0, resp_action="eap"),
+                  _plan(700.0, resp_action="collapse"))
+    texts = {"screen": ran.printed, **{where: _report(ran, where) for where in _FORMATS}}
+    shown = {where: "resp cash-out analysis" in text.lower() for where, text in texts.items()}
+    assert shown == dict.fromkeys(texts, True)
+    for where in texts:
+        assert "800" in _resp(ran, where, "EAP")
+        assert "700" in _resp(ran, where, "Collapse")
