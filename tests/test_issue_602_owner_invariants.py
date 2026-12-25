@@ -37,14 +37,15 @@ PLAIN = {'category': 'aggregate_bond', 'us_equity_pct': 0.0, 'intl_equity_pct': 
          'withholding_exposure': 0.0, 'turnover': 0.0}
 
 
-def _cases(*values, broken=None):
+def _cases(*values, broken=None, error=AssertionError):
     """Every combination of ``values``. ``broken`` gives the row of #602 that a
-    combination still breaks; the change that fixes the row has to remove it here."""
+    combination still breaks; the change that fixes the row has to remove it here.
+    ``error`` is how those cases fail: any other error is a new fault, and shows."""
     broken = {} if broken is None else broken
     cases = list(itertools.product(*values))
     assert set(broken) <= set(cases)
     return [pytest.param(*case, marks=pytest.mark.xfail(
-        strict=True, raises=(AssertionError, ValueError), reason=f'#602 {broken[case]}')
+        strict=True, raises=error, reason=f'#602 {broken[case]}')
         if case in broken else ()) for case in cases]
 
 
@@ -262,7 +263,7 @@ def test_an_accounts_own_return_applies_to_it(kind, owner):
 
 @pytest.mark.parametrize('kind, owner', _cases(
     ['tfsa', 'rrsp', 'spousal_rrsp', 'fhsa'], ['p1', 'p2'],
-    broken={('spousal_rrsp', 'p2'): 'R3'}))
+    broken={('spousal_rrsp', 'p2'): 'R3'}, error=ValueError))
 def test_an_accounts_own_fee_is_charged_on_it(kind, owner):
     if (kind, owner) == ('spousal_rrsp', 'p1'):
         pytest.skip('the adapter refuses a spousal RRSP whose annuitant is the primary')
