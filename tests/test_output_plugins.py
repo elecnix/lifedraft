@@ -2,6 +2,7 @@
 """Unit tests for output plugins (DP#8: compose through data)."""
 
 import unittest
+from report_fields import MissingReportField
 from output_plugins import (
     OutputFormat, TextReport, JsonReport, HtmlReport, MarkdownReport,
     create_report, write_report, write_year_by_year_csv,
@@ -439,15 +440,23 @@ class TestMarkdownReportSections(unittest.TestCase):
         verdicts) when those variants are present alongside a keep row."""
         results = [
             _engine_row(label='Keep', net_benefit=1000000, objective_score=1000000),
-            _engine_row(label='RESP EAP', resp_cash_out=50000,
+            _engine_row(resp_action='eap', resp_cash_out=50000,
                         net_benefit=1010000, objective_score=1010000),
-            _engine_row(label='RESP Collapse', resp_cash_out=50000,
+            _engine_row(resp_action='collapse', resp_cash_out=50000,
                         net_benefit=990000, objective_score=990000),
         ]
         output = MarkdownReport(results, self._cfg()).render()
         self.assertIn("## RESP Cash-Out Analysis", output)
         self.assertIn("RESP → EAP", output)
         self.assertIn("RESP ↘ Collapse", output)
+
+    def test_a_plan_that_cashes_the_resp_in_must_say_how(self):
+        """Issue #848: without its RESP choice, such a plan stops the report. Only a
+        plan that cashes nothing in can count as keeping the RESP."""
+        results = [_engine_row(), _engine_row(label='RESP EAP', resp_cash_out=50000)]
+        with self.assertRaises(MissingReportField) as raised:
+            MarkdownReport(results, self._cfg()).render()
+        self.assertEqual(raised.exception.field, 'resp_action')
 
     def test_markdown_runway_not_checked_notice(self):
         """Issue #758: when a scenario carries a 'runway' key that never
