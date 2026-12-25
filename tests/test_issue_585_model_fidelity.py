@@ -448,6 +448,10 @@ class TestCaveatVocabularyIsCoveredOrAllowlisted(unittest.TestCase):
 # (delete or change the anchored code) and this test goes red until the
 # registry entry is removed too.
 _CODE_ANCHORS = {
+    'past_car_rebate_not_counted': (
+        'net_benefit_legs.py', "if _entry['bought_before_start']:"),
+    'car_price_not_counted': (
+        'net_benefit_legs.py', 'total += compute_izev_incentive(_purchase).amount'),
     'reserve_outside_every_account_is_shared_equally': (
         'contract_assumptions.py', 'primary_share = 1.0 if spouse_id is None else 0.5'),
     'fhsa_taxed_at_its_owners_rate': (

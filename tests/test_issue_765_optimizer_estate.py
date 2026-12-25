@@ -76,6 +76,14 @@ def rental():
 SOLD = {'sale': {'year': SELL, 'selling_costs': 0}}
 
 
+def written_on(doc, day):
+    """The same document, with the date of the document and of its amounts moved."""
+    doc = json.loads(
+        json.dumps(doc).replace(doc['as_of'], day).replace('2026-06-30', day))
+    assert doc['as_of'] == day
+    return doc
+
+
 def config(doc, years=YEARS):
     cfg = SimulationConfig.from_dict(input_contract.to_internal_config(doc))
     cfg.projection_years = years
