@@ -53,8 +53,8 @@ Distributions are paid all through the year, so only 30 days' worth counts on ea
 sale. The engine sells at the price of the end of the year. The last 30 days of a year therefore
 count against that year's loss, and the first 30 days of the next year against the same loss, if
 it is still held. This is an average: a real quarterly payment is inside the window or it isn't.
-For a sale in the middle of the year, both sides fall in that year, and the engine denies half a
-year late.
+For a real sale in the middle of the year, both sides fall in that year, but the engine denies
+half of that part one year later.
 
 RESP money and a tax refund are invested first. When the year's bills then need a sale, they
 still count as bought, up to what the account still holds. The part of a RRIF minimum that pays

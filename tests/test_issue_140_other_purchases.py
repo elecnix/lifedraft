@@ -333,3 +333,26 @@ def test_the_refusal_gives_the_return_that_an_empty_account_declares():
         run('yearly', investments=(0.0, 0.0), investment_return=0.05,
             account_return_overrides={'non_reg': {'override_balance': 1_000.0, 'weighted_rate_sum': -950.0}},
             account_mer_drag={'non_reg': {'mer_rate': 0.10}})
+
+
+@MODES
+@pytest.mark.parametrize('rate, kept', [(0.0, 1.0), (0.02, 1.012776)])
+def test_an_account_below_zero_buys_nothing(mode, rate, kept):
+    """The home sells for 420,000 less than it owes and costs, and the account of 400,000 pays it
+    (#645). What it "distributes" below zero isn't a purchase, and the projection finishes. The
+    rate is 2%, less the tax of 36.12%."""
+    home = {'year': 2026, 'value_share': 100_000.0, 'acb_share': 100_000.0, 'selling_costs': 520_000.0,
+            'owner_roles': {'primary': 1.0}, 'designated_principal_residence_years': []}
+    years = run_couple(mode, sale=[0], savings_rate=0.0, cost=400_000.0, years=3, annual_return=rate, interest=rate,
+                       principal_sale=home)
+    first = 400_000 * kept - 420_000
+    assert first < 0
+    assert [year.non_reg_balance for year in years] == pytest.approx([first, first * kept, first * kept ** 2])
+    assert sum(year.superficial_loss_denied + year.realized_capital_loss for year in years) == 0
+
+
+@pytest.mark.parametrize('case', [dict(bought=-1.0, evenly=0.0), dict(bought=0.0, evenly=-1.0),
+                                  dict(bought=0.0, evenly=0.0, still_held=-1.0)])
+def test_a_negative_amount_is_refused(case):
+    with pytest.raises(ValueError, match='a purchase must be 0 or more'):
+        window(**case)

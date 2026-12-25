@@ -93,7 +93,8 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     substitutes_declared = bool(ctx.config.superficial_loss_substitute_pairs)
     window = classify_window(
         losses=losses, opening_held=opening, bought=bought,
-        bought_evenly={'non_reg': ws.distributions_reinvested * 30 / 365, 'borrowed': 0.0},
+        # Only an account below zero (#645) has a negative distribution, and that buys nothing.
+        bought_evenly={'non_reg': max(0.0, ws.distributions_reinvested) * 30 / 365, 'borrowed': 0.0},
         still_held={'non_reg': invested * max(0.0, ws.new_nonreg_bal), 'borrowed': ws.new_sm_investment},
         substitutes_declared=substitutes_declared, year=ctx.calendar_year)
 
