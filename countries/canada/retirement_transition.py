@@ -18,7 +18,7 @@ Design (first increment):
   - CPP starts from the member's `cpp_monthly_estimated` × 12, age-adjusted for
     `cpp_start_age` (+0.7%/mo after 65, −0.6%/mo before 65, same factors as
     retirement.cpp_benefit). CPP only begins once the member has reached
-    cpp_start_age.
+    cpp_start_age. A pension already paid (`cpp_monthly_paid`) is never adjusted (#826).
   - OAS starts from the full annual OAS maximum (retirement.oas_annual_max),
     age-adjusted for `oas_defer_months` (+0.6%/mo deferral bonus), minus the
     15% clawback above retirement.oas_clawback_threshold. OAS only begins once
@@ -38,6 +38,7 @@ References:
 """
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Dict, List, Optional
 
 # Age-adjustment factors (mirror countries.canada.retirement constants so the
@@ -176,6 +177,29 @@ def retirement_spending_target(pre_retirement_net_income: float,
     return max(0.0, pre_retirement_net_income) * max(0.0, net_replacement_rate)
 
 
+def cpp_of_year(member: Dict, sim_year: int) -> float:
+    """The member's CPP or QPP for `sim_year`: what is already paid, or an estimate.
+
+    ``cpp_monthly_paid`` is received since ``cpp_paid_since``, so the start age is already in
+    it. ``cpp_monthly_estimated`` is an estimate at 65, which ``cpp_start_age`` adjusts.
+    """
+    if 'cpp_monthly_paid' in member:
+        if 'cpp_monthly_estimated' in member:
+            raise ValueError(
+                f"{member.get('role', 'a member')} has a CPP/QPP pension already paid and an "
+                "estimate at 65: only one can apply")
+        started = sim_year >= date.fromisoformat(member['cpp_paid_since']).year
+        return 12 * member['cpp_monthly_paid'] if started else 0.0
+    # DP#32 (#606): cpp_start_age of 0 is a data bug (claim ages run 60-70), not "unset".
+    # Only a genuinely ABSENT key falls back to 65; cpp_from_estimate clamps the rest.
+    cpp_start_age = member.get('cpp_start_age')
+    return cpp_from_estimate(
+        monthly_estimate=member.get('cpp_monthly_estimated', 0) or 0,
+        start_age=65 if cpp_start_age is None else cpp_start_age,
+        claim_age=member_age(member.get('birth_year', 0), sim_year),
+    )
+
+
 @dataclass
 class MemberRetirementIncome:
     """Per-member government retirement income for one year."""
@@ -217,19 +241,9 @@ def member_retirement_income(member: Dict, sim_year: int,
 
     age = member_age(birth_year, sim_year)
 
-    # DP#32 (#606): cpp_start_age / oas_start_age of 0 is a data bug (never a
-    # legitimate claim age -- CPP/OAS claim ages run 60-70), not "unset". Only
-    # a genuinely ABSENT key falls back to 65; an explicit erroneous 0 must
-    # surface (cpp_from_estimate clamps it into [60,70] rather than silently
-    # reading as "start at 65").
-    cpp_start_age = member.get('cpp_start_age')
-    cpp_start_age = 65 if cpp_start_age is None else cpp_start_age
-    cpp = cpp_from_estimate(
-        monthly_estimate=member.get('cpp_monthly_estimated', 0) or 0,
-        start_age=cpp_start_age,
-        claim_age=age,
-    )
+    cpp = cpp_of_year(member, sim_year)
 
+    # DP#32 (#606): only an ABSENT oas_start_age falls back to 65, never a 0.
     oas_start_age = member.get('oas_start_age')
     oas_start_age = 65 if oas_start_age is None else oas_start_age
     defer_months = member.get('oas_defer_months', 0) or 0

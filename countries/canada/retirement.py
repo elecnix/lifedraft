@@ -29,6 +29,7 @@ Usage:
 """
 
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Dict, List, Optional, Tuple
 from enum import Enum
 
@@ -729,6 +730,8 @@ class MemberRetirementData:
     role: str = "primary"             # 'primary' or 'spouse'
     cpp_start_age: int = 65         # 60-70 range
     cpp_monthly_estimated: float = 0.0  # Monthly CPP at age 65 (base+CPP2); age-adjusted in cpp_from_estimate
+    cpp_monthly_paid: Optional[float] = None  # Issue #826: already received, never age-adjusted
+    cpp_paid_since: Optional[str] = None
     oas_start_age: int = 65         # 65-70 (can defer 0-60 months)
     oas_defer_months: int = 0       # 0 = start at 65, 60 = start at 70
     pension_income_annual: float = 0.0  # Employer pension (DB or DC)
@@ -740,6 +743,8 @@ class MemberRetirementData:
     @property
     def cpp_annual(self) -> float:
         """Annual CPP benefit based on start age."""
+        if self.cpp_monthly_paid is not None:
+            return self.cpp_monthly_paid * 12
         if self.cpp_monthly_estimated <= 0:
             return 0.0
         return self.cpp_monthly_estimated * 12
@@ -774,6 +779,8 @@ class MemberRetirementData:
     
     def is_cpp_eligible(self, year: int) -> bool:
         """Check if CPP starts this year."""
+        if self.cpp_paid_since is not None:
+            return year >= date.fromisoformat(self.cpp_paid_since).year
         return (year - self.birth_year) >= self.cpp_start_age
     
     def is_oas_eligible(self, year: int) -> bool:
@@ -852,7 +859,7 @@ class MemberRetirementData:
         earnings_history_raw = data.get('earnings_history', None)
         cpp_monthly = data.get('cpp_monthly_estimated', 0)
 
-        if earnings_history_raw and cpp_monthly == 0:
+        if earnings_history_raw and cpp_monthly == 0 and 'cpp_monthly_paid' not in data:
             from countries.canada.cpp_estimator import (
                 EarningsEntry, compute_benefit_estimate,
             )
@@ -872,6 +879,8 @@ class MemberRetirementData:
             role=data.get('role', 'primary'),
             cpp_start_age=data.get('cpp_start_age', 65),
             cpp_monthly_estimated=cpp_monthly,
+            cpp_monthly_paid=data.get('cpp_monthly_paid'),
+            cpp_paid_since=data.get('cpp_paid_since'),
             oas_start_age=data.get('oas_start_age', 65),
             oas_defer_months=data.get('oas_defer_months', 0),
             pension_income_annual=data.get('pension_income_annual', 0),
@@ -895,6 +904,11 @@ class MemberRetirementData:
             'employer_rrsp_match_max': self.employer_rrsp_match_max,
             'rrif_conversion_age': self.rrif_conversion_age,
         }
+        if self.cpp_monthly_paid is not None:
+            # One or the other: an estimate beside a pension already paid is refused.
+            del result['cpp_monthly_estimated'], result['cpp_start_age']
+            result['cpp_monthly_paid'] = self.cpp_monthly_paid
+            result['cpp_paid_since'] = self.cpp_paid_since
         if self.earnings_history is not None:
             result['earnings_history'] = self.earnings_history
         return result

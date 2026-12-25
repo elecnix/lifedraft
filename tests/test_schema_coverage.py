@@ -277,7 +277,7 @@ DEAD_ALLOWLIST = {
         "termination window; not yet wired into any probability/cash-flow path "
         "(#767 flags probation but does not enforce on it)."),
     "people[].benefits.cpp.as_of": ("#603", "to_internal_config maps only start_date/monthly_amount "
-        "into member['cpp_start_age']/['cpp_monthly_estimated'] -- the estimate's own as_of date "
+        "into member['cpp_paid_since']/['cpp_monthly_paid'] -- the amount's own as_of date "
         "(when Service Canada issued it) is parsed but reaches no decision."),
     "people[].benefits.employer_pension.start_date": ("#603", "to_internal_config maps only "
         "annual_amount into member['pension_income_annual'] -- the pension's start_date is parsed "
@@ -561,8 +561,8 @@ CONSUMED = {
     # Issue #290: re-cited from net_benefit_legs.py's deleted retirement
     # re-projection to their real consumer, the fold's per-member retirement
     # income (countries/canada/retirement_transition.py).
-    "people[].benefits.cpp.start_date": ("countries/canada/retirement_transition.py", "member.get('cpp_start_age')"),
-    "people[].benefits.cpp.monthly_amount": ("countries/canada/retirement_transition.py", "member.get('cpp_monthly_estimated', 0)"),
+    "people[].benefits.cpp.start_date": ("countries/canada/retirement_transition.py", "member['cpp_paid_since']"),
+    "people[].benefits.cpp.monthly_amount": ("countries/canada/retirement_transition.py", "member['cpp_monthly_paid']"),
     "people[].benefits.oas.start_date": ("countries/canada/retirement_transition.py", "member.get('oas_start_age')"),
     "people[].benefits.oas.defer_months": ("countries/canada/retirement_transition.py", "member.get('oas_defer_months', 0)"),
     "people[].benefits.employer_pension.annual_amount": ("countries/canada/retirement_transition.py", "member.get('pension_income_annual', 0)"),

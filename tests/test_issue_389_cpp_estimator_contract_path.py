@@ -121,8 +121,11 @@ class StatementPrecedence(unittest.TestCase):
                     "monthly_amount": 900, "as_of": "2026-01-01"},
         }
         primary, _ = _primary_member(doc)
-        self.assertEqual(primary["cpp_monthly_estimated"], 900)
-        self.assertIn("cpp_start_age", primary)
+        self.assertEqual(primary["cpp_monthly_paid"], 900)
+        self.assertEqual(primary["cpp_paid_since"], "2025-08-01")
+        # Never beside an estimate, or beside a start age that would adjust it.
+        self.assertNotIn("cpp_monthly_estimated", primary)
+        self.assertNotIn("cpp_start_age", primary)
 
 
 class SilentZeroWarned(unittest.TestCase):

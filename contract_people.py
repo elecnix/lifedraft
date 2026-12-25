@@ -810,8 +810,10 @@ def _map_member(doc: Dict, person_id: str, role: str,
     benefits = p.get("benefits", {})
     cpp = benefits.get("cpp")
     if cpp:
-        member["cpp_start_age"] = _age_at(p.get("birth_date"), cpp["start_date"])
-        member["cpp_monthly_estimated"] = cpp["monthly_amount"]
+        # What is received already depends on the start age. An estimate at 65 doesn't yet,
+        # so the two never share a key.
+        member["cpp_paid_since"] = cpp["start_date"]
+        member["cpp_monthly_paid"] = cpp["monthly_amount"]
     oas = benefits.get("oas")
     if oas:
         member["oas_start_age"] = _age_at(p.get("birth_date"), oas["start_date"])
@@ -824,8 +826,8 @@ def _map_member(doc: Dict, person_id: str, role: str,
     # Service Canada statement for a person who has NOT started drawing yet.
     # Distinct from the in-pay `benefits` block above (a committed start_date):
     # an entitlement carries the estimate + a MODELED claim age, and lands on
-    # exactly the same read keys (cpp_monthly_estimated / cpp_start_age /
-    # oas_start_age / oas_defer_months) member_retirement_income already
+    # the read keys (cpp_monthly_estimated / cpp_start_age /
+    # oas_start_age / oas_defer_months) member_retirement_income
     # consumes, so the engine begins the benefit at the modeled claim age.
     # `entitlements` is optional; an absent object sets no keys => pure no-op.
     entitlements = p.get("entitlements", {})
@@ -868,7 +870,7 @@ def _map_member(doc: Dict, person_id: str, role: str,
     if earnings_history:
         member["earnings_history"] = earnings_history
 
-    if "cpp_monthly_estimated" in member:
+    if "cpp_monthly_paid" in member or "cpp_monthly_estimated" in member:
         # In-pay benefits.cpp or entitlements.cpp already set the amount.
         member["cpp_benefit_source"] = "statement"
     else:
@@ -957,7 +959,7 @@ def _map_member(doc: Dict, person_id: str, role: str,
     # project cpp_income=0 — no Statement, no usable history, and no
     # pensionable incomes to estimate from. Younger earners without any
     # CPP source stay silent (intentional omit, DP#32).
-    if "cpp_monthly_estimated" not in member:
+    if "cpp_monthly_paid" not in member and "cpp_monthly_estimated" not in member:
         age = _age_at(p.get("birth_date"), as_of)
         if age is not None and age >= 50:
             logger.warning(
