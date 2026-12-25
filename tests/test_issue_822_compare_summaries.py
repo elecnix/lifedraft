@@ -1,9 +1,13 @@
 """Issue #822: the best plan of each category, retirement age and RESP choice is the first
 one of the main ranking.
 
-Every case runs the real ``compare-scenarios`` on the shipped example and reads its screen
-and its reports, with made-up results for the plans. For the retirement ages,
-``test_compare_scenarios_ranking.py`` also has a household with the engine's own results.
+Every case runs the real ``compare-scenarios`` on the shipped example, with made-up results
+for the plans, and reads its screen. The reports are built here from the same plans: the
+command itself only writes the HTML one. The names of the RESP plans are made up as well.
+
+Two other files have a household with the engine's own results:
+``test_issue_822_unpaid_bills_rank_last.py`` for the categories, and
+``test_compare_scenarios_ranking.py`` for the retirement ages.
 """
 import contextlib
 import io
@@ -256,4 +260,27 @@ def test_the_json_report_gives_no_difference_with_a_plan_that_fails(made_up):
     ran = made_up(_plan(900.0, "unpaid"), _plan(500.0, **_EAP), _plan(400.0, "short", **_COLLAPSE))
     row = json.loads(_report(ran, "json"))["resp_cashout"][0]
     assert (row["eap_diff"], row.get("eap_wins")) == (None, True)
-    assert (row["collapse_diff"], row.get("collapse_wins")) == (None, True)
+    # Both of these fail, each in its own way, so neither wins.
+    assert (row["collapse_diff"], row.get("collapse_wins", "absent")) == (None, None)
+
+
+@pytest.mark.parametrize("fails", ["unpaid", "short"])
+@pytest.mark.parametrize("choice, action", [("EAP", _EAP), ("Collapse", _COLLAPSE)])
+@pytest.mark.parametrize("where", ["screen", *_FORMATS])
+def test_no_resp_choice_wins_when_both_plans_fail(made_up, where, choice, action, fails):
+    line = _resp(made_up(_plan(500.0, fails), _plan(900.0, fails, **action)), where, choice)
+    assert "not compared, both run short or leave bills unpaid" in line
+    assert "No winner" in line
+    for other in ("wins", "✅", "❌", "Keep RESP", "tag-yes", "tag-no", "400"):
+        assert other not in line
+    if where == "html":
+        assert 'tag-neutral">No winner<' in line
+
+
+@pytest.mark.parametrize("fails", ["unpaid", "short"])
+def test_the_json_report_names_no_winner_when_both_plans_fail(made_up, fails):
+    """The EAP plan ranks above the one that keeps the RESP, and the collapse below it."""
+    ran = made_up(_plan(500.0, fails), _plan(900.0, fails, **_EAP), _plan(400.0, fails, **_COLLAPSE))
+    row = json.loads(_report(ran, "json"))["resp_cashout"][0]
+    assert [row.get(key, "absent") for key in (
+        "eap_diff", "eap_wins", "collapse_diff", "collapse_wins")] == [None] * 4
