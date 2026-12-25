@@ -93,6 +93,7 @@ FULL_OVERLAY = dict(
     mortgage_rate=0.045, use_readvanceable=True, deduct_later=True,
     investment_return=0.055, ltv=0.3125, inflation=0.03, salary_growth=0.01,
     retirement_age=70, refinance_amortization_years=20,
+    refinance_advance={"refinance_advance_deductible_non_reg": 20_000},
     emergency_reserve_months=3.0, draw_fraction=0.5, cpp_share=0.5,
     pension_split_pct=0.25,
     deposit_product={

@@ -392,7 +392,8 @@ def _engine_figures(doc, row, objective_name):
                             config.projection_years, "variable", [config.mortgage_rate])
     declared = ReturnModel.from_dict(doc["assumptions"]["return_model"])
     engine = ScipyOptimizer(config, return_model=declared, rate_path=rates)
-    at_optimum = apply_ltv_overlay(config, row["ltv"])
+    # No option of this household borrows, so the search assumes 25 years (#763).
+    at_optimum = apply_ltv_overlay(config, row["ltv"], refinance_amortization_years=25)
     years, _ = engine._run_simulation(
         at_optimum, strategy, use_readvanceable=row["use_readvanceable"],
         deduct_later=row["deduct_later"], line_draw=at_optimum.line_draw(0.0))
