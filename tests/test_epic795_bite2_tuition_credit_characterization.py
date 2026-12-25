@@ -28,7 +28,9 @@ by the SAME $5,028.303 -- the two adults' non-refundable credits (personal
 amounts plus the Canada Employment Amount) -- so the year-to-year SHAPE this
 test guards (which is the tuition credit's own effect) is unchanged; only the
 level moved. Issue #350 moved every year again, by -829.4286: those same credits
-lower the federal abatement by 16.5% of themselves. Round numbers, role-based
+lower the federal abatement by 16.5% of themselves. Issue #348 did the same to
+the federal tuition credit: 14% x 16.5% = 2.31% of the tuition less in each year
+that declares some, so 277.20, 392.70, 369.60 and 138.60 in years 1 to 4. Round numbers, role-based
 names (DP#4/DP#15) -- no real data.
 
 Run: uv run pytest tests/test_epic795_bite2_tuition_credit_characterization.py -q
@@ -85,20 +87,20 @@ def _run_tuition(time_step):
     return sim.run()
 TUITION_CHARACTERIZATION_BASELINE = {
     'yearly': [
-        (1, 120000.0, 45000.0, 122127.78885, 165000.0, 0.0),
-        (2, 120000.0, 45000.0, 123227.78885, 165000.0, 0.0),
-        (3, 120000.0, 45000.0, 123007.78885, 165000.0, 0.0),
-        (4, 120000.0, 45000.0, 120807.78885, 165000.0, 0.0),
+        (1, 120000.0, 45000.0, 121850.58885, 165000.0, 0.0),
+        (2, 120000.0, 45000.0, 122835.08885, 165000.0, 0.0),
+        (3, 120000.0, 45000.0, 122638.18885, 165000.0, 0.0),
+        (4, 120000.0, 45000.0, 120669.18885, 165000.0, 0.0),
         (5, 120000.0, 45000.0, 119487.78885, 165000.0, 0.0),
         (6, 120000.0, 45000.0, 119487.78885, 165000.0, 0.0),
         (7, 120000.0, 45000.0, 119487.78885, 165000.0, 0.0),
         (8, 120000.0, 45000.0, 119487.78885, 165000.0, 0.0),
     ],
     'monthly': [
-        (1, 120000.0, 45000.0, 122127.78885, 165000.0, 0.0),
-        (2, 120000.0, 45000.0, 123227.78885, 165000.0, 0.0),
-        (3, 120000.0, 45000.0, 123007.78885, 165000.0, 0.0),
-        (4, 120000.0, 45000.0, 120807.78885, 165000.0, 0.0),
+        (1, 120000.0, 45000.0, 121850.58885, 165000.0, 0.0),
+        (2, 120000.0, 45000.0, 122835.08885, 165000.0, 0.0),
+        (3, 120000.0, 45000.0, 122638.18885, 165000.0, 0.0),
+        (4, 120000.0, 45000.0, 120669.18885, 165000.0, 0.0),
         (5, 120000.0, 45000.0, 119487.78885, 165000.0, 0.0),
         (6, 120000.0, 45000.0, 119487.78885, 165000.0, 0.0),
         (7, 120000.0, 45000.0, 119487.78885, 165000.0, 0.0),

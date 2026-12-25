@@ -101,6 +101,7 @@ def _non_refundable_dollars(entry: dict, taxable_income: float, year: int,
     """
     from countries.canada.tax_calc import (
         charitable_donation_credit,
+        federal_credit_value,
         medical_expense_credit,
     )
 
@@ -113,6 +114,7 @@ def _non_refundable_dollars(entry: dict, taxable_income: float, year: int,
     if donations:
         total += charitable_donation_credit(
             donations, taxable_income, year, provider=provider)
+    total = federal_credit_value(total, year, province, provider)
 
     if _quebec(province):
         from countries.canada.provinces.quebec.quebec_credits import (

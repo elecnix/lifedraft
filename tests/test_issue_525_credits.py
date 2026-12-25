@@ -116,36 +116,38 @@ def _after_tax_delta(credits_by_year, **kwargs):
 # ============================================================================
 
 def test_medical_expenses_are_priced_by_the_federal_and_quebec_credit_rules():
-    """$3,000 of gross medical expenses at $50,000 taxable income -> $420.
+    """$3,000 of gross medical expenses at $50,000 taxable income -> $385.35.
 
     The engine's own rules, hand-checked (2026 data):
       federal  ITA s.118.2: threshold = min(3% x 50,000 = 1,500, cap 2,902)
                = 1,500; eligible = 3,000 - 1,500 = 1,500; credit at the
-               lowest federal rate 14% = 210.
+               lowest federal rate 14% = 210, worth 210 x 0.835 = 175.35
+               in Quebec, where the abatement falls too (issue #801).
       Quebec   TP-1 Schedule B: threshold = 3% x 50,000 = 1,500 (uncapped
                provincially); eligible 1,500 at the 14% non-refundable rate
                = 210.
-    Total 420, and the contract declares the GROSS amount -- the rule calls
+    Total 385.35, and the contract declares the GROSS amount -- the rule calls
     ``tax_calc.medical_expense_credit`` and
     ``quebec_credits.quebec_medical_expense_credit``, which apply both
     thresholds themselves.
     """
     delta = _after_tax_delta({2026: {'medical_expenses': 3_000}})
-    assert delta == pytest.approx(420.0, abs=0.01)
+    assert delta == pytest.approx(385.35, abs=0.01)
 
 
 def test_donations_are_priced_by_the_federal_and_quebec_credit_rules():
-    """$1,000 of gross donations at $50,000 taxable income -> $492.
+    """$1,000 of gross donations at $50,000 taxable income -> $449.10.
 
     Hand-checked against the engine's two-tier structures:
       federal  s.118.1: first $200 at 14% = 28; the $800 above at 29% = 232
-               (no income in the 33% top bracket at $50,000) -> 260.
+               (no income in the 33% top bracket at $50,000) -> 260,
+               worth 260 x 0.835 = 217.10 in Quebec (issue #801).
       Quebec   20% on the first $200 = 40; 24% on the $800 above = 192
                (no income in the 25.75% top bracket) -> 232.
-    Total 492.
+    Total 449.10.
     """
     delta = _after_tax_delta({2026: {'donations': 1_000}})
-    assert delta == pytest.approx(492.0, abs=0.01)
+    assert delta == pytest.approx(449.10, abs=0.01)
 
 
 def test_quebec_solidarity_is_applied_as_the_declared_credit_amount():
@@ -160,10 +162,10 @@ def test_quebec_solidarity_is_applied_as_the_declared_credit_amount():
 
 
 def test_all_three_credits_stack():
-    """420 + 492 + 900 = 1,812 -- each is priced independently."""
+    """385.35 + 449.10 + 900 = 1,734.45 -- each is priced independently."""
     delta = _after_tax_delta(
         {2026: {'medical_expenses': 3_000, 'donations': 1_000, 'solidarity': 900}})
-    assert delta == pytest.approx(1_812.0, abs=0.01)
+    assert delta == pytest.approx(1_734.45, abs=0.01)
 
 
 def test_outside_quebec_only_the_federal_credits_apply():
@@ -179,8 +181,8 @@ def test_outside_quebec_only_the_federal_credits_apply():
 # ============================================================================
 
 def test_a_non_refundable_credit_cannot_make_tax_negative():
-    """With only $100 of tax owing, the $420 medical credit reduces tax by
-    $100, not $420: a non-refundable credit is floored at the tax it offsets.
+    """With only $100 of tax owing, the $385.35 medical credit reduces tax by
+    $100, not $385.35: a non-refundable credit is floored at the tax it offsets.
     (The unapplied remainder is NOT carried forward here -- the engine has no
     credit carry-forward for these, and this test pins the floor, not a
     carry-forward.)"""
@@ -211,9 +213,8 @@ def test_the_non_refundable_floor_is_taken_after_the_tuition_credit():
     """``credits`` runs immediately after ``tuition_credit``: both reduce the
     same pre-credit tax, so the non-refundable floor here is what tuition
     left. A $1,500 tuition credit already consumed the $2,000 tax owing, so
-    the medical credit applies only $500 of its $420... i.e. all $420 if it
-    fits. Pinned exactly: tax 2,000 - tuition 1,500 = 500 remaining, medical
-    credit 420 <= 500, so the full 420 applies."""
+    the medical credit applies in full if it fits. Pinned exactly: tax 2,000 -
+    tuition 1,500 = 500 remaining, medical credit 385.35 <= 500."""
     # tuition_credit_applied_primary is the rule's output on ws; build the
     # same year with tuition so the interaction is real, not simulated.
     result_base, _ = simulate_year_pure(
@@ -243,7 +244,7 @@ def test_the_non_refundable_floor_is_taken_after_the_tuition_credit():
     )
     delta = (result_base.after_tax_income
              - result_no_credits.after_tax_income)
-    assert delta == pytest.approx(420.0, abs=0.01)
+    assert delta == pytest.approx(385.35, abs=0.01)
 
 
 # ============================================================================
