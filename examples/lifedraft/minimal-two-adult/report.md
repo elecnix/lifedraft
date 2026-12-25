@@ -36,34 +36,34 @@ Known approximations affecting this run's headline figures:
 | Category | Net Benefit |
 | --- | --- |
 | Fill Registered Room Yes (Readvanceable) Yes (Stagger Years) | $12,352,905 |
-| Fill Registered Room No No | $8,719,315 |
+| Fill Registered Room No No | $9,584,371 |
 
 ## Optimal Refinance Level
 
 | Readvanceable Mortgage | Staggered Deduction | No Refinance | Fill Registered Room | Maximum Refinance (80%) | Best |
 | --- | --- | --- | --- | --- | --- |
 | Yes (Readvanceable) | Yes (Stagger Years) | $0 | $12,352,905 | $0 | Fill Registered Room |
-| No | No | $0 | $8,719,315 | $0 | Fill Registered Room |
+| No | No | $0 | $9,584,371 | $0 | Fill Registered Room |
 
-## Top 15 Scenarios
+## 5 Best Plans for Each Job Choice
 
-| # | Scenario | Loan-to-Value | Net Benefit | Liquid NW | Assets | Debt | Decumulation |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | smith_deduct_later + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $12,352,905 | $14,997,783 | $15,722,440 | $724,657 |  |
-| 2 | smith_deduct_later + RRSP-meltdown (spend registered first, preserve TFSA) | 80.0% | $12,199,500 | $14,825,936 | $15,550,592 | $724,657 |  |
-| 3 | smith_deduct_later + Non-registered-first (realize taxable investments first) | 80.0% | $12,055,436 | $14,666,583 | $15,391,239 | $724,657 |  |
-| 4 | smith_deduct_later | 80.0% | $11,673,992 | $14,955,035 | $15,679,691 | $724,657 |  |
-| 5 | smith_deduct_later + TFSA-first (spend tax-free, preserve registered) | 80.0% | $11,673,992 | $14,955,035 | $15,679,691 | $724,657 |  |
-| 6 | readvance_priority | 80.0% | $11,580,957 | $14,860,519 | $15,585,175 | $724,657 |  |
-| 7 | readvance_priority + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $11,422,858 | $13,885,095 | $14,631,658 | $746,563 |  |
-| 8 | readvance_priority + RRSP-meltdown (spend registered first, preserve TFSA) | 80.0% | $11,271,160 | $13,715,106 | $14,461,669 | $746,563 |  |
-| 9 | readvance_priority + Non-registered-first (realize taxable investments first) | 80.0% | $11,244,373 | $13,678,265 | $14,424,828 | $746,563 |  |
-| 10 | readvance_priority | 80.0% | $10,863,048 | $13,978,775 | $14,725,338 | $746,563 |  |
-| 11 | readvance_priority + TFSA-first (spend tax-free, preserve registered) | 80.0% | $10,863,048 | $13,978,775 | $14,725,338 | $746,563 |  |
-| 12 | smith_deduct_later | 80.0% | $10,862,984 | $13,953,766 | $14,700,329 | $746,563 |  |
-| 13 | readvance_priority + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $10,542,617 | $12,966,030 | $13,690,687 | $724,657 |  |
-| 14 | readvance_priority + Non-registered-first (realize taxable investments first) | 80.0% | $10,468,237 | $12,864,315 | $13,588,972 | $724,657 |  |
-| 15 | readvance_priority + RRSP-meltdown (spend registered first, preserve TFSA) | 80.0% | $10,400,452 | $12,806,374 | $13,531,030 | $724,657 |  |
+| # | Job choice | Scenario | Loan-to-Value | Net Benefit | Liquid NW | Assets | Debt | Decumulation |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | Primary promoted to director | smith_deduct_later + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $12,352,905 | $14,997,783 | $15,722,440 | $724,657 |  |
+| 2 | Primary promoted to director | smith_deduct_later + RRSP-meltdown (spend registered first, preserve TFSA) | 80.0% | $12,199,500 | $14,825,936 | $15,550,592 | $724,657 |  |
+| 3 | Primary promoted to director | readvance_priority + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $12,163,073 | $14,791,536 | $15,516,192 | $724,657 |  |
+| 4 | Primary promoted to director | smith_deduct_later + Non-registered-first (realize taxable investments first) | 80.0% | $12,055,436 | $14,666,583 | $15,391,239 | $724,657 |  |
+| 5 | Primary promoted to director | readvance_priority + RRSP-meltdown (spend registered first, preserve TFSA) | 80.0% | $11,995,767 | $14,604,522 | $15,329,179 | $724,657 |  |
+| 11 | Stay at current jobs | smith_deduct_later + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $11,501,121 | $13,951,177 | $14,697,740 | $746,563 |  |
+| 12 | Stay at current jobs | readvance_priority + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $11,422,858 | $13,885,095 | $14,631,658 | $746,563 |  |
+| 13 | Stay at current jobs | smith_deduct_later + RRSP-meltdown (spend registered first, preserve TFSA) | 80.0% | $11,367,527 | $13,800,762 | $14,547,325 | $746,563 |  |
+| 14 | Stay at current jobs | readvance_priority + RRSP-meltdown (spend registered first, preserve TFSA) | 80.0% | $11,271,160 | $13,715,106 | $14,461,669 | $746,563 |  |
+| 15 | Stay at current jobs | smith_deduct_later + Non-registered-first (realize taxable investments first) | 80.0% | $11,252,697 | $13,642,781 | $14,389,344 | $746,563 |  |
+| 21 | Primary laid off, EI then re-employed at the 12-month non-compete expiry (#767) | readvance_priority + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $10,542,617 | $12,966,030 | $13,690,687 | $724,657 |  |
+| 22 | Primary laid off, EI then re-employed at the 12-month non-compete expiry (#767) | readvance_priority + Non-registered-first (realize taxable investments first) | 80.0% | $10,468,237 | $12,864,315 | $13,588,972 | $724,657 |  |
+| 23 | Primary laid off, EI then re-employed at the 12-month non-compete expiry (#767) | smith_deduct_later + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $10,432,570 | $12,846,521 | $13,571,177 | $724,657 |  |
+| 24 | Primary laid off, EI then re-employed at the 12-month non-compete expiry (#767) | readvance_priority + RRSP-meltdown (spend registered first, preserve TFSA) | 80.0% | $10,400,452 | $12,806,374 | $13,531,030 | $724,657 |  |
+| 25 | Primary laid off, EI then re-employed at the 12-month non-compete expiry (#767) | smith_deduct_later + Non-registered-first (realize taxable investments first) | 80.0% | $10,366,818 | $12,725,948 | $13,450,605 | $724,657 |  |
 
 ## Year-by-Year Breakdown — #1 Scenario: smith_deduct_later + Bracket-filling (draw registered up to a target bracket, then TFSA)
 
@@ -214,4 +214,4 @@ _No registered accounts modelled._
 
 _No registered accounts modelled._
 
-_Generated by lifedraft scenario enumerator — 24 scenarios evaluated._
+_Generated by lifedraft scenario enumerator — 60 scenarios evaluated._

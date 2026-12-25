@@ -200,7 +200,7 @@ output.
 ### Optimize projection
 
 `report.md` is the engine's own `--md` output, byte for byte, unless it is over
-its cap. `report.json` is `project_report(full)` of the ~13 MB `--json` output,
+its cap. `report.json` is `project_report(full)` of the ~37 MB `--json` output,
 and its contract is documented in the `tools/examples.py` docstring:
 
 - `projection`: version, function, source, and the **byte size and typed
@@ -310,11 +310,16 @@ other work shared the machine (load average about 25, then about 13):
 test took 25 to 36 s on a quieter machine (issue #300). A simulate example
 costs about 1 s: interpreter start, imports, `load_and_map` and one ~0.15 s
 fold. About 240 simulate examples would add about 240 / W seconds of wall time
-on a W-worker CI run (W = 4 on the hosted runner, so about a minute), against
-roughly 40 minutes if each ran the optimizer.
+on a W-worker CI run (W = 4 on the hosted runner, so about a minute).
+
+Since #679 the optimizer tries every withdrawal order on every strategy, so this
+example ranks 60 plans instead of 24. On another workstation, with two workers
+and other work running, `optimize.py` went from 23 s to 54 s on it, and its
+regen test took 76 s. 240 optimize examples would take more than an hour on 4 CI
+workers.
 
 Keep `optimize` for examples whose claim is a ranking. With one optimize
-example, a separate CI job is not justified: it costs well under a minute of
-the ~6 min suite. Past about 20 optimize examples, measure again and decide
+example, a separate CI job is not justified: it costs one to two minutes of one
+worker. Past about 20 optimize examples, measure again and decide
 deliberately whether to shard them or move them to a separate job keyed on
 engine-file changes; do not let them grow silently.

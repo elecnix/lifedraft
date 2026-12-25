@@ -241,6 +241,9 @@ def _doc(refinance_options, structure_options):
         if liability["kind"] == "mortgage":
             liability["balance"]["amount"] = EXISTING_MORTGAGE
             liability["rate"] = ADVANCE_RATE
+    # Eleven years, to rank faster. Every cell stays, but nobody retires by then,
+    # so the withdrawal orders aren't searched.
+    doc["decisions"]["horizon"]["until_age"] = 56
     # No pre-existing revolving facility: the charge is registered on notary day.
     doc["liabilities"] = [l for l in doc["liabilities"] if l["kind"] != "heloc"]
     doc["decisions"]["mortgage"]["refinance_options"] = copy.deepcopy(refinance_options)

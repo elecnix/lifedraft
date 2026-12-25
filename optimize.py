@@ -2269,9 +2269,9 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
             for draw_fraction in draw_fraction_options:
                 lump_sum = config.margin_available * draw_fraction + cashout
                 # `name` (unsuffixed) is deliberately what's passed as
-                # ``result['strategy']`` -- pass 2 below looks candidates up
-                # in `discovered` BY this exact key (`discovered.get(winner
-                # ['strategy'])`), so it must round-trip unchanged. The
+                # ``result['strategy']`` -- pass 2 below looks each row's
+                # strategy up in `discovered` BY this exact key, so it must
+                # round-trip unchanged. The
                 # draw-fraction dimension is distinguished by the separate
                 # `draw_fraction` field, not by mangling the strategy name.
                 result = evaluate_strategy_with_simulation(
@@ -2293,60 +2293,56 @@ def run_optimization(cfg: Dict, input_path: str = "input.json",
         results.sort(key=lambda r: ranking_key(r, r.get('objective_score', r.get('net_benefit', 0))), reverse=True)
 
         # ── Issue #618: decumulation search, pass 2 ──────────────────────
-        # Pass 1 above only ever varies ACCUMULATION levers (rrsp_pct,
-        # tfsa_pct, use_smith, deduct_later, ...) via discover_strategies();
-        # `config.retirement_data['drawdown_order']` was a fixed input every
-        # candidate shared. Two households that differ ONLY in withdrawal
-        # order can differ by $500k+ in after-tax estate (#618) -- a signal
-        # pass 1 cannot see no matter which objective scores it.
+        # Pass 1 above only varies ACCUMULATION levers (rrsp_pct, tfsa_pct,
+        # use_smith, deduct_later, ...): every row shares the household's own
+        # withdrawal order. Two plans that differ ONLY in that order can
+        # differ by $100k+ in after-tax estate.
         #
-        # Guarding the combinatorics: rather than a full cross-product
-        # (N_accum accumulation strategies x N_drawdown orders -- here
-        # ~3x4=12 simulation runs), this is a SECOND PASS over only the
-        # winning accumulation strategy from pass 1: N_accum + (N_drawdown-1)
-        # extra runs (~3+3=6). Growth is additive in the number of
-        # decumulation candidates, not multiplicative in both dimensions.
-        # Gated by discover_drawdown_orders (Issue #303's exact gating
-        # pattern): a horizon that never reaches retirement gets back a
-        # single 'configured' candidate and pass 2 costs nothing extra.
+        # Every pass-1 row is tried with every other order. Trying them on
+        # pass 1's winner alone, as this did until
+        # https://github.com/elecnix/lifedraft/issues/679, hid the best plan
+        # when its strategy lost with the household's own order, and a first
+        # ranking decided by a few dollars could change the recommendation.
+        # The runs multiply (3 strategies x 5 orders = 15). An order is
+        # skipped only when its account list is identical to one already run.
+        # A horizon that never reaches retirement gets a single candidate
+        # from discover_drawdown_orders (issue #303) and runs nothing extra.
         from scenario_discovery import discover_drawdown_orders
         drawdown_candidates = discover_drawdown_orders(cfg)
-        if results and len(drawdown_candidates) > 1:
-            winner = results[0]
-            winner_strategy = discovered.get(winner['strategy'])
+        if len(drawdown_candidates) > 1:
             # DP#32: absence (key missing / None) falls back to the engine's
             # own default (simulation.py); an explicitly configured order
             # (including an unusual empty list) is not silently overridden.
             configured_order = (config.retirement_data or {}).get('drawdown_order')
             if configured_order is None:
                 configured_order = ['tfsa', 'non_reg', 'rrsp']
-            if winner_strategy is not None:
-                for candidate in drawdown_candidates:
-                    if candidate['order'] == configured_order:
-                        # Already evaluated as `winner` in pass 1 -- the
-                        # configured/default order IS this candidate.
-                        continue
-                    variant_retirement = dict(config.retirement_data or {})
-                    variant_retirement['drawdown_order'] = candidate['order']
-                    variant_config = replace(config, retirement_data=variant_retirement)
-                    # issue #735: pass 2 varies ONLY decumulation order --
-                    # it must reuse pass 1's winning ACCUMULATION decision,
-                    # including how much of the facility that winner drew,
-                    # not silently re-derive a different lump sum.
-                    winner_draw_fraction = winner.get('draw_fraction', 0.0)
+            orders_run = [configured_order]  # pass 1 priced this one
+            own_order_rows = list(results)
+            for candidate in drawdown_candidates:
+                if candidate['order'] in orders_run:
+                    continue
+                orders_run.append(candidate['order'])
+                variant_retirement = dict(config.retirement_data or {})
+                variant_retirement['drawdown_order'] = candidate['order']
+                variant_config = replace(config, retirement_data=variant_retirement)
+                for own_row in own_order_rows:
+                    # issue #735: pass 2 varies ONLY the withdrawal order. The
+                    # rest of the plan, including how much of the facility is
+                    # drawn, is read off the pass-1 row.
+                    draw_fraction = own_row['draw_fraction']
                     variant_result = evaluate_strategy_with_simulation(
-                        name=f"{winner['strategy']} + {candidate['label']}",
-                        strategy=winner_strategy,
+                        name=f"{own_row['strategy']} + {candidate['label']}",
+                        strategy=discovered[own_row['strategy']],
                         config=variant_config,
                         rate_path=rate_path,
-                        use_readvanceable=winner.get('readvanceable_mortgage', False),
-                        deduct_later=winner.get('deduct_later', False),
-                        lump_sum=config.margin_available * winner_draw_fraction + cashout,
+                        use_readvanceable=own_row['readvanceable_mortgage'],
+                        deduct_later=own_row['deduct_later'],
+                        lump_sum=config.margin_available * draw_fraction + cashout,
                         objective=objective,
                         include_year_by_year=include_year_by_year,
                     )
                     variant_result['drawdown_order_id'] = candidate['id']
-                    variant_result['draw_fraction'] = winner_draw_fraction
+                    variant_result['draw_fraction'] = draw_fraction
                     results.append(variant_result)
 
             results.sort(key=lambda r: ranking_key(r, r.get('objective_score', r.get('net_benefit', 0))), reverse=True)
@@ -2470,9 +2466,10 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
     if not pairs:
         return None
 
-    # The optimizer's recommended strategy is the top-ranked one; report its own
-    # (apples-to-apples) deduct-now vs deduct-later delta so the figure agrees
-    # with the simulated ranking. If that strategy is timing-neutral, surface the
+    # Report the deduct-now vs deduct-later delta of the strategy that is best
+    # with the household's own withdrawal order, the only order priced here.
+    # The full ranking also tries the other orders (issue #618), so it can
+    # recommend another strategy. If this one is timing-neutral, surface the
     # most deduct-timing-sensitive strategy instead so the user sees the real
     # signal (still simulated, never the bogus closed-form $43k).
     top_ranked = max(pairs, key=lambda p: max(p[1], p[2]))

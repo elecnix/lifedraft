@@ -305,7 +305,7 @@ def _as_index(token: str, path: str) -> Optional[int]:
 # row priced at the household's OWN configured drawdown order
 # (``optimize.py``'s pass-1 loop; the same id ``scenario_discovery
 # .discover_drawdown_orders`` gives its gated-off single candidate). Pass 2 is the
-# #618 search: it re-runs ONLY the pass-1 winner under OTHER orders and renames
+# #618 search: it re-runs every pass-1 row under OTHER orders and renames
 # the row ``"<strategy> + <order label>"``. Used below to keep the anchored plan
 # a pass-1 candidate -- see :func:`_anchor_identity`.
 _CONFIGURED_DRAWDOWN_ORDER_ID = "configured"
@@ -345,12 +345,9 @@ def _anchor_identity(doc: Dict, objective: Optional[ObjectiveFunction]):
     It is deliberately the top-ranked PASS-1 row, not the overall winner: the
     household's ``assumptions.retirement.drawdown_order`` is a DECLARED
     arrangement, and pass 2 (#618) is the optimizer searching arrangements the
-    household did not declare, around pass 1's winner alone. Anchoring on a
-    pass-2 row would make the plan itself an artifact of that search -- and would
-    make the plan VANISH wherever a different accumulation strategy wins pass 1,
-    since pass 2 never runs for the losers. Measured on the shipped example, the
-    overall winner is a pass-2 row at every spend; the pass-1 anchor survives
-    every value while the pass-2 rows come and go (issue #386's absence case).
+    household did not declare. Anchoring on a pass-2 row would make the plan
+    itself an artifact of that search. Measured on the shipped example, the
+    overall winner is a pass-2 row at every spend.
 
     Returns None when the declared run yields no pass-1 candidate at all, or a
     candidate carrying no name; :func:`_row` then reports the plan as ABSENT
