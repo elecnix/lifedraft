@@ -41,11 +41,23 @@ The engine also misses a purchase in December before a sale in January.
 also have different returns or fees. A loss made in one and bought back in the other is then
 compared at two prices, which moves the denied part by the ratio of the two.
 
-A purchase is a contribution to the household's non-registered account, any other money that it
-invests there (the proceeds of its home, what is left of a RRIF minimum, a tax refund or RESP
-money), or a readvance invested in the borrowed portfolio. A spouse's purchase
-counts too, because spouses are affiliated persons (s.251.1). The engine doesn't track each
-security, so it compares by DECLARATION (see below), not by ticker.
+A purchase is a contribution to the household's non-registered account, the proceeds of its
+home, what is left of a RRIF or LIF minimum, a tax refund or RESP money invested there, the
+distributions that it reinvests, or a readvance invested in the borrowed portfolio. The price of
+a sold rental isn't counted yet (#754), nor are the distributions that the borrowed portfolio
+reinvests (https://github.com/elecnix/lifedraft/issues/437). Cash in the account is neither
+bought back nor sold at a loss.
+
+The law counts only the distributions reinvested within 30 days of the sale. The engine counts
+those of the whole year, so it can deny a little too much. It comes back through the cost.
+
+RESP money and a tax refund are invested first. When the year's bills then need a sale, they
+still count as bought, up to what the account still holds. The part of a RRIF minimum that pays
+the bills is never invested, so it doesn't count.
+
+A spouse's purchase counts too,
+because spouses are affiliated persons (s.251.1). The engine doesn't track each security, so it
+compares by DECLARATION (see below), not by ticker.
 
 ## Identity of property: declared substitute pairs
 

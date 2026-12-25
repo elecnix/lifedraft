@@ -35,6 +35,8 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     - ``ws.principal_sale_proceeds_invested``: the proceeds of the home (#956 bite E);
     - ``ws.forced_withdrawal_reinvested``: what is left of a RRIF or LIF minimum (#140);
     - ``ws.invested_after_growth``: RESP money and the RRSP refund (#140);
+    - ``ws.distributions_reinvested``: distributions that bought more of the same (#140). Those of
+      the borrowed portfolio aren't counted yet (#437);
     - ``ws.sm_readvanced``: the readvance invested in the borrowed portfolio.
 
     Sales are made at the price of the end of the year, so a loss held since last year and a
@@ -77,19 +79,18 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # the year settles both (#828).
     losses = ws.sale_losses
     # The two accounts don't have the same cash share, fee or declared return.
-    # The value of cash doesn't change, so the rest of the account moved more than the whole.
     invested = 1 - ws.non_reg_cash_share
-    price = {'non_reg': 1 + (ws.non_reg_price_factor - 1) / invested if invested > 0 else 1.0,
-             'borrowed': ws.taxable_price_factor}
+    price = {'non_reg': ws.non_reg_price_factor, 'borrowed': ws.taxable_price_factor}
     opening = [{**loss, 'sold': loss['sold'] * price[loss['account']]}
                for loss in ws.opening_superficial_loss_pending]
     # A home that sells for less than it owes takes money out of the account (#645), and that
     # isn't a purchase.
     bought = {
-        'non_reg': invested * max(0.0, min(
-            ws.new_nonreg_bal,
-            ws.non_reg_alloc * price['non_reg'] + max(0.0, ws.principal_sale_proceeds_invested)
-            + ws.forced_withdrawal_reinvested + ws.invested_after_growth)),
+        'non_reg': max(0.0, min(
+            invested * ws.new_nonreg_bal,
+            invested * (ws.non_reg_alloc * ws.non_reg_price_factor + max(0.0, ws.principal_sale_proceeds_invested)
+                        + ws.forced_withdrawal_reinvested + ws.invested_after_growth)
+            + ws.distributions_reinvested)),
         'borrowed': min(ws.new_sm_investment, ws.sm_readvanced * ws.taxable_price_factor)}
     substitutes_declared = bool(ctx.config.superficial_loss_substitute_pairs)
     window = classify_window(

@@ -125,29 +125,33 @@ def test_a_held_loss_is_compared_at_this_years_price(mode):
 @MODES
 @pytest.mark.parametrize('annual_return, interest', [(0.05, 0.05), (0.30, 0.10), (-0.20, 0.05)])
 def test_interest_that_is_reinvested_does_not_raise_the_price(mode, annual_return, interest):
-    """The price moves by the return without the interest. The tax on the interest leaves the
-    account, and what is left of it buys new units."""
+    """The price moves by the return without the interest. The tax on the interest, 36.12%, leaves
+    the account. What is left of it buys new units, at the price of the end of the year (#140)."""
     held = [{'amount': 20_000.0, 'sold': 50_000.0}]
     flat = run(mode, sale=[0], held=held)[0]
     year = run(mode, sale=[0], held=held, annual_return=annual_return, interest=interest)[0]
     assert year.non_reg_acb - year.superficial_loss_denied > flat.non_reg_acb - flat.superficial_loss_denied + 5_000
-    assert year.superficial_loss_denied == pytest.approx(flat.superficial_loss_denied)
+    bought, price = 412_000 * interest * (1 - 0.3612), 1 + annual_return - interest
+    assert flat.superficial_loss_denied == pytest.approx(4_800)
+    assert year.superficial_loss_denied == pytest.approx(4_800 + 20_000 * bought / (50_000 * price))
 
 
 @MODES
 @pytest.mark.parametrize('annual_return, interest', [(0.0, 0.0), (1.0, 0.0), (0.30, 0.10)])
 def test_a_loan_that_buys_investments_again_denies_a_loss(mode, annual_return, interest):
     """The couple owns a home, and borrows back each dollar of mortgage that they repay, to invest
-    it. Nothing else is bought. 20,000 was lost on 100,000 sold last year."""
+    it. 20,000 was lost on 100,000 sold last year. The interest of the ordinary account buys more
+    of it (#140). The interest of the borrowed portfolio isn't counted yet (#437)."""
     held = [{'amount': 20_000.0, 'sold': 100_000.0}]
     house = dict(sale=[0], savings_rate=0.0, use_readvanceable=True, mortgage=200_000.0,
                  annual_return=annual_return, interest=interest)
     without, year = run(mode, **house)[0], run(mode, **house, held=held)[0]
     borrowed = year.sm_readvanced
     assert 1_000 < borrowed < 10_000
-    assert year.superficial_loss_denied == pytest.approx(borrowed / 5)
-    assert year.superficial_loss_released == pytest.approx(20_000 - borrowed / 5)
-    assert year.non_reg_acb == without.non_reg_acb
+    ordinary = 400_000 * interest * (1 - 0.3612) / (1 + annual_return - interest) / 5
+    assert year.superficial_loss_denied == pytest.approx(borrowed / 5 + ordinary)
+    assert year.superficial_loss_released == pytest.approx(20_000 - borrowed / 5 - ordinary)
+    assert year.non_reg_acb == pytest.approx(without.non_reg_acb + ordinary)
     assert year.sm_investment_cost_basis == pytest.approx(without.sm_investment_cost_basis + borrowed / 5)
 
 

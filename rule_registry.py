@@ -836,6 +836,9 @@ class YearWorkingState:
     # Issue #140: what RESP money and a tax refund invested in the non-registered account after
     # the year's growth, so at the price of the end of the year.
     invested_after_growth: float = 0.0
+    # Issue #140: the year's distributions, after tax, that bought more of the same investments in
+    # the non-registered account. The interest of its cash isn't in it.
+    distributions_reinvested: float = 0.0
     # Issue #707: the NET spending that the planned withdrawals didn't pay, in a year
     # when what is left can't pay it either. Set in
     # rules_drawdown._settle_rrif_spending_slice; threaded onto

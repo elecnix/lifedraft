@@ -195,9 +195,9 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  314: #828 added withdrawal_tax_by_owner, capital_loss_refund, capital_loss_settled and
     #       property_gains_by_owner.
     #  315: #721 added closed_deposit.
-    #  316: #140 added invested_after_growth.
-    assert total_fields == 316, (
-        f"expected 316 ws fields, got {total_fields} -- the scanner missed "
+    #  317: #140 added invested_after_growth and distributions_reinvested.
+    assert total_fields == 317, (
+        f"expected 317 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
