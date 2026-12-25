@@ -243,7 +243,6 @@ class TestJurisdictionAdapterProtocol(unittest.TestCase):
         mock.get_default_strategy()
         mock.discover_strategies(state={}, config={})
         mock.create_advance_record(amount=5000, date="2026-01", purpose="investment")
-        mock.get_tax_provider()
         # All calls succeeded — protocol is usable
 
 
@@ -330,11 +329,6 @@ class TestCanadaAdapter(unittest.TestCase):
         """Canada adapter returns a default strategy."""
         strategy = self.adapter.get_default_strategy()
         self.assertIsNotNone(strategy)
-    
-    def test_get_tax_provider(self):
-        """Canada adapter returns a tax provider."""
-        provider = self.adapter.get_tax_provider()
-        self.assertIsNotNone(provider)
 
 
 # ── Test: FamilySimulation with injected adapter ─────────────────────────────

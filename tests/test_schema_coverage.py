@@ -689,12 +689,12 @@ CONSUMED = {
 
     # ── assumptions.* (universal beliefs) ──
     "assumptions.default_non_reg_yield": ("contract_assumptions.py", "default_yield = assumptions[\"default_non_reg_yield\"]"),
-    "assumptions.inflation": ("simulation.py", "self.config.inflation is not None"),
+    "assumptions.inflation": ("tax_schedule.py", "provider.indexation_rate = indexation_rate"),
     "assumptions.salary_growth": ("simulation.py", "cfg.salary_growth"),
     "assumptions.savings_rate": ("simulation.py", "annual_savings = (total_income + primary_tax_free + spouse_tax_free) * cfg.savings_rate"),
     "assumptions.time_step": ("simulation.py", "self.config.time_step =="),
     "assumptions.tax_law_overrides.capital_gains_inclusion": ("objective.py", "config.capital_gains_inclusion"),
-    "assumptions.tax_law_overrides.frozen_brackets": ("simulation.py", "self.config.frozen_brackets"),
+    "assumptions.tax_law_overrides.frozen_brackets": ("tax_schedule.py", "return self.start_year if self.frozen else calendar_year"),
     "assumptions.tax_law_overrides.oas.disabled": ("contract_assumptions.py", "retirement_out[\"oas_annual_max\"] = 0"),
     "assumptions.tax_law_overrides.oas.annual_max_override": ("contract_assumptions.py", "retirement_out[\"oas_annual_max\"] = oas_override[\"annual_max_override\"]"),
     # ── assumptions.return_beliefs.* (issue #993, DP#21) ──

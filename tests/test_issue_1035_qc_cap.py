@@ -127,20 +127,18 @@ class TestFederalSliceUncapped:
     at a blended combined rate. When the cap binds, the saving must exceed the
     pre-#1035 spelling (the capped amount at the combined brackets)."""
 
-    def test_savings_exceed_the_pre_1035_combined_valuation_of_the_cap(self):
-        """A/B through the live fold: with the split DISABLED (the fallback
-        path values the capped amount at the combined brackets -- exactly the
-        pre-#1035 spelling), the leveraged QC household's side-credit is
+    def test_savings_exceed_the_pre_1035_combined_valuation_of_the_cap(
+            self, monkeypatch):
+        """A/B through the live fold: with the capped amount valued at the
+        combined brackets (the pre-#1035 spelling), the leveraged QC household's side-credit is
         SMALLER than with the federal slice uncapped."""
-        import rules_leverage
+        from tax_schedule import TaxSchedule
         cfg = _cfg(province="qc", projection_years=8)
         rs_new = _run(cfg)
-        original = rules_leverage._year_split_brackets_for
-        rules_leverage._year_split_brackets_for = lambda ctx: (None, None)
-        try:
-            rs_old = _run(cfg)
-        finally:
-            rules_leverage._year_split_brackets_for = original
+        # Nothing federal, and the capped amount on the combined brackets.
+        monkeypatch.setattr(TaxSchedule, 'split', lambda self, year: (
+            [{'min': 0, 'max': float('inf'), 'rate': 0.0}], self.brackets(year)))
+        rs_old = _run(cfg)
         saved_new = sum(r.readvance_tax_savings + r.traced_borrowing_tax_savings
                         for r in rs_new)
         saved_old = sum(r.readvance_tax_savings + r.traced_borrowing_tax_savings
@@ -305,52 +303,13 @@ class TestCarryForwardReleasedAtDeath:
 
 
 # ============================================================================
-# 6. The split's own fallback branches (DP#17: both sides of the seam)
+# 6. A province without tax data
 # ============================================================================
 
-class TestSplitFallbackBranches:
-    """When no split exists for the year, the fold falls back to the pre-#1035
-    combined valuation instead of fabricating a split (DP#32 -- and never
-    crashes a run that the combined brackets could price)."""
-
-    def test_year_split_brackets_falls_back_without_config(self):
-        import rule_registry
-        import rules_leverage
-        ctx = rule_registry.RuleContext(
-            year=0, calendar_year=2026, allocations={}, config=None,
-            investment_return=0.0, mortgage_rate=0.0, heloc_rate=0.0,
-            mortgage_data=None, use_readvanceable=False, deduct_later=False,
-            primary_marginal_rate=0.4, spouse_marginal_rate=0.3, resp_data=None,
-            fhsa_contribution=0.0, rrsp_annual_limit=None,
-            tfsa_annual_limit=None, fhsa_annual_limit=None,
-            non_reg_after_tax_return=None, cpp_income=0.0, oas_income=0.0,
-            pension_income=0.0, drawdown_order=None,
-            rrif_min_rate_primary=0.0, rrif_min_rate_spouse=0.0,
-            drawdown_net_target=0.0, retiree_marginal_rate=0.0,
-            drawdown_bracket_target=None, drawdown_other_taxable_income=0.0)
-        assert rules_leverage._year_split_brackets_for(ctx) == (None, None)
-
-    def test_year_split_brackets_falls_back_when_provider_has_no_data(self):
-        import rule_registry
-        import rules_leverage
-        class _NoDataProvider:
-            def get_split_brackets(self, year, province="quebec"):
-                raise ValueError(f"No tax data for {year}")
-        cfg = SimulationConfig.from_dict(_cfg(projection_years=2))
-        ctx = rule_registry.RuleContext(
-            year=0, calendar_year=2026, allocations={}, config=cfg,
-            investment_return=0.0, mortgage_rate=0.0, heloc_rate=0.0,
-            mortgage_data=None, use_readvanceable=False, deduct_later=False,
-            primary_marginal_rate=0.4, spouse_marginal_rate=0.3, resp_data=None,
-            fhsa_contribution=0.0, rrsp_annual_limit=None,
-            tfsa_annual_limit=None, fhsa_annual_limit=None,
-            non_reg_after_tax_return=None, cpp_income=0.0, oas_income=0.0,
-            pension_income=0.0, drawdown_order=None,
-            rrif_min_rate_primary=0.0, rrif_min_rate_spouse=0.0,
-            drawdown_net_target=0.0, retiree_marginal_rate=0.0,
-            drawdown_bracket_target=None, drawdown_other_taxable_income=0.0,
-            tax_provider=_NoDataProvider())
-        assert rules_leverage._year_split_brackets_for(ctx) == (None, None)
+class TestProvinceWithoutTaxData:
+    def test_a_run_without_tax_data_is_refused(self):
+        with pytest.raises(ValueError, match='No tax data for canada/atlantis'):
+            _run(_cfg(province='atlantis', projection_years=2))
 
     def test_qc_provincial_brackets_returns_none_without_data(self):
         from objective import _qc_provincial_brackets

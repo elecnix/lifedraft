@@ -12,8 +12,6 @@ Split out of ``simulation_rules.py``; the rule body is unchanged.
 
 from __future__ import annotations
 
-from tax_data import default_tax_provider
-
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
@@ -76,7 +74,7 @@ def apply_tuition_credit(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ``_apply_tuition_credits_with_carryforward`` /
     ``_process_tuition_transfers``). It is now a single registered rule; the
     prologue passes only the primitive inputs the rule needs (each member's
-    pre-credit ``tax_on_income`` + the resolved ``tax_provider`` + the province
+    pre-credit ``tax_on_income`` + the province
     + the opening carry-forwards, the latter read off ``ws``), and this rule
     writes its outputs to ``YearWorkingState``: the ACTUAL per-member tax
     reduction (own credit applied + transfers received, after all non-
@@ -108,7 +106,7 @@ def apply_tuition_credit(ws: YearWorkingState, ctx: RuleContext) -> bool:
     spouse_member = next((m for m in members if m.get('role') == 'spouse'), {})
 
     sim_year = ctx.calendar_year
-    tax_provider = ctx.tax_provider if ctx.tax_provider is not None else default_tax_provider()
+    tax_provider = config.tax_schedule.provider
     province = config.province
 
     # ── Per-member own credit (issue #764/#783) ──

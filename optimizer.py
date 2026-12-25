@@ -62,7 +62,6 @@ HELOCPath = _RATE_MODEL_PROVIDER['HELOCPath']
 build_rate_path = _RATE_MODEL_PROVIDER['build_rate_path']
 amortization_schedule = _RATE_MODEL_PROVIDER['amortization_schedule']
 annual_summary = _RATE_MODEL_PROVIDER['annual_summary']
-from tax_data import TaxDataProvider
 
 
 # =============================================================================
@@ -279,14 +278,6 @@ class Optimizer:
         # was ever declared at all.
         self.heloc_path = self.adapter.build_heloc_path(
             self.rate_path, heloc_rate=base_config.heloc_rate)
-        self._tax_provider = TaxDataProvider()
-        # Issue #627 item 8 (year-versioning): index future-year bracket
-        # thresholds/limits by the configured inflation assumption, same as
-        # FamilySimulation.tax_provider (simulation.py). Previously the
-        # optimizer path always used TaxDataProvider's default indexation
-        # regardless of config.inflation.
-        if base_config.inflation is not None:
-            self._tax_provider.indexation_rate = base_config.inflation
         # Pre-compute amortization schedule for the base config's mortgage
         self._precompute_amortization(base_config)
 
@@ -491,14 +482,12 @@ class Optimizer:
             # dead read (DP#32: explicit absence, no free cash to consume here).
             free_cash=0.0,
             return_model=self.return_model,
-            tax_provider=self._tax_provider,
+            tax_schedule=config.tax_schedule,
             amort_annual=self._amort_annual,
             amort=self._amort,
             resp_calc=resp_calc,
             resp_children=resp_children,
             has_fhsa=has_fhsa,
-            frozen_brackets=config.frozen_brackets,
-            brackets=self._tax_provider.get_combined_brackets(),
             start_year=config.start_year,
             primary_income=primary_income,
             spouse_income=spouse_income,

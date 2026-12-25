@@ -1112,7 +1112,7 @@ class TestSimulationYearVersionedBrackets(unittest.TestCase):
         rp = build_rate_path('test', 0.05, 3, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_READVANCE_PRIORITY, rp,
                                use_readvanceable=False, lump_sum=50000)
-        self.assertTrue(sim.frozen_brackets)
+        self.assertTrue(sim.config.frozen_brackets)
         results = sim.run()
         self.assertEqual(len(results), 3)
     
@@ -1137,7 +1137,7 @@ class TestSimulationYearVersionedBrackets(unittest.TestCase):
         rp = build_rate_path('test', 0.05, 5, 'variable', [0.05])
         sim = FamilySimulation(config, STRATEGY_READVANCE_PRIORITY, rp,
                                use_readvanceable=False, lump_sum=50000)
-        self.assertFalse(sim.frozen_brackets)
+        self.assertFalse(sim.config.frozen_brackets)
         results = sim.run()
         self.assertEqual(len(results), 5)
 
@@ -1166,8 +1166,8 @@ class TestSimulationYearVersionedBrackets(unittest.TestCase):
         sim = FamilySimulation(self._bracket_config(frozen=False),
                                STRATEGY_READVANCE_PRIORITY, rp,
                                use_readvanceable=False, lump_sum=50000)
-        top_2026 = sim._get_year_brackets(2026)[-1]['min']
-        top_2031 = sim._get_year_brackets(2031)[-1]['min']
+        top_2026 = sim.config.tax_schedule.brackets(2026)[-1]['min']
+        top_2031 = sim.config.tax_schedule.brackets(2031)[-1]['min']
         self.assertGreater(top_2031, top_2026)
 
     def test_frozen_brackets_keep_top_threshold_at_base_year(self):
@@ -1178,8 +1178,8 @@ class TestSimulationYearVersionedBrackets(unittest.TestCase):
         sim = FamilySimulation(self._bracket_config(frozen=True),
                                STRATEGY_READVANCE_PRIORITY, rp,
                                use_readvanceable=False, lump_sum=50000)
-        top_2026 = sim._get_year_brackets(2026)[-1]['min']
-        top_2031 = sim._get_year_brackets(2031)[-1]['min']
+        top_2026 = sim.config.tax_schedule.brackets(2026)[-1]['min']
+        top_2031 = sim.config.tax_schedule.brackets(2031)[-1]['min']
         self.assertEqual(top_2031, top_2026)
 
 

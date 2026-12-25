@@ -361,15 +361,15 @@ class TestOptimizerPathModelsTheRules(unittest.TestCase):
         from simulation_state import initial_state_for_run
         opening_state = initial_state_for_run(config)
         ctx = opt._build_context(config, STRATEGY_BALANCED, False, False, 0.0, opening_state)
-        limit_year0 = ctx.tax_provider.get_rrsp_limit(config.start_year)
-        limit_year10 = ctx.tax_provider.get_rrsp_limit(config.start_year + 10)
+        limit_year0 = ctx.tax_schedule.provider.get_rrsp_limit(config.start_year)
+        limit_year10 = ctx.tax_schedule.provider.get_rrsp_limit(config.start_year + 10)
         self.assertNotEqual(
             limit_year0, limit_year10,
             "the optimizer's SimulationContext must carry a real, "
             "year-versioned TaxDataProvider (DP#20) -- not config.rrsp_annual_max "
             "frozen for the whole horizon")
         self.assertFalse(
-            ctx.frozen_brackets,
+            ctx.tax_schedule.frozen,
             "frozen_brackets must flow from config, not be silently forced")
 
 

@@ -212,7 +212,7 @@ def _run_spouse_only_retired_fold():
         primary_retired=False, spouse_retired=True,
         base_primary_income=sim._primary_income,
         base_spouse_income=sim._spouse_income,
-        year_brackets=sim.brackets,
+        year_brackets=sim.config.tax_schedule.brackets(sim.start_year),
         tax_indexation_rate=sim.tax_provider.indexation_rate,
     )
     RULES['retirement_income'](ws, ctx)

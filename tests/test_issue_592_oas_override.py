@@ -133,7 +133,7 @@ def _oas_for_year(cfg_dict, sim_year):
         spouse_retired=False,
         base_primary_income=sim._primary_income,
         base_spouse_income=sim._spouse_income,
-        year_brackets=sim.brackets,
+        year_brackets=sim.config.tax_schedule.brackets(sim.start_year),
         tax_indexation_rate=sim.tax_provider.indexation_rate,
     )
     RULES['retirement_income'](ws, ctx)

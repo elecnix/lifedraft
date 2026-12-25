@@ -107,7 +107,7 @@ py-modules = [
     "rules_tuition_credit",
     "simulation", "simulation_config", "simulation_deps", "simulation_rules",
     "simulation_state", "strategy", "stress_scenarios", "superficial_loss", "sweep",
-    "tax_calculator", "tax_data", "transaction_costs", "trajectory_invariants", "voi",
+    "tax_calculator", "tax_data", "tax_schedule", "transaction_costs", "trajectory_invariants", "voi",
     "year_result",
 ]
 

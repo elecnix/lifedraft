@@ -1887,3 +1887,39 @@ register(Approximation(
     issue='#602',
     applies=_couple_with_a_locked_in_account,
 ))
+
+
+def _year_ontario_limit_stops(ctx: FidelityContext) -> Optional[int]:
+    """First projected year in which Ontario's indexed bracket limit reaches 150,000."""
+    from simulation_config import SimulationConfig
+    from tax_data import TaxDataProvider
+    config = SimulationConfig.from_dict(ctx.cfg)
+    if config.frozen_brackets:
+        return None
+    provider = TaxDataProvider()
+    provider.indexation_rate = config.inflation
+    return provider.first_year_a_limit_is_stopped(
+        config.province, config.start_year,
+        config.start_year + config.projection_years - 1)
+
+
+def _describe_ontario_limit_stop(ctx: FidelityContext) -> List[str]:
+    year = _year_ontario_limit_stops(ctx)
+    return [] if year is None else [f"from {year} on, in this projection"]
+
+
+register(Approximation(
+    id='ontario_bracket_limit_stops',
+    summary=("Ontario's second tax bracket limit rises with inflation until it reaches "
+             "150,000, and is then assumed to stay there"),
+    biased_figure='Ontario income tax in the later years, and every balance that follows from it',
+    direction=Direction.UNKNOWN,
+    detail=("Ontario indexes its first two bracket limits, but not the 150,000 and 220,000 "
+            "ones: the CRA's payroll formulas (T4127) give the same two figures for 2025, "
+            "2026 and 2027. No published rule says what happens when an indexed limit "
+            "reaches 150,000. The projection stops it there, which leaves the 11.16% "
+            "bracket empty (tax_data.TaxDataProvider._project_from_base)."),
+    issue='#788',
+    applies=lambda ctx: _year_ontario_limit_stops(ctx) is not None,
+    findings=_describe_ontario_limit_stop,
+))
