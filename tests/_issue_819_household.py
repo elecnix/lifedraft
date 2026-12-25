@@ -7,7 +7,7 @@ personal loan of 24,000 is due that year, and the mortgage takes 811.59.
 They can refinance their home for 100,000 or not. Without it, 60,000 - 17,816 + 24,000
 + 811.59 - 45,000 = 21,995.59 stays unpaid. With it, everything is paid.
 
-Run from the root of the repository, to rank both choices:
+Run from the root of the repository, to rank the choices in simulate.py and in optimize.py:
 
     PYTHONPATH=. python tests/_issue_819_household.py
 
@@ -71,6 +71,104 @@ def couple_with_an_unpaid_loan():
     return doc
 
 
+def couple_with_an_unused_home_equity_line():
+    """The same couple, with a home-equity line of 150,000 they owe nothing on.
+
+    optimize.py shows its refinancing table (``LTV EXPLORATION``) only to a household
+    that can still borrow on its home. The table lists the levels by loan-to-value. It
+    shows "no refinance" with the highest net benefit, although 21,995.59 stays
+    unpaid, and prints no warning."""
+    doc = couple_with_an_unpaid_loan()
+    line = copy.deepcopy(next(x for x in _load_example()['liabilities'] if x['id'] == 'heloc_main'))
+    line['balance']['amount'] = 0
+    line['owner'] = doc['liabilities'][0]['owner']
+    doc['liabilities'].append(line)
+    return doc
+
+
+def refinancing_table(doc):
+    """The plans behind optimize.py's refinancing table, best net benefit first.
+
+    That order is this function's own: the table itself lists the levels by loan-to-value.
+
+    Call it from a script with an ``if __name__ == '__main__'`` guard: optimize.py
+    starts worker processes, and each one imports that script again."""
+    import optimize
+    from input_contract import load_and_map
+    from objective import MAX_NET_BENEFIT
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / 'couple.json'
+        path.write_text(json.dumps(doc), encoding='utf-8')
+        plans = optimize.explore('ltv', load_and_map(str(path)), str(path), objective=MAX_NET_BENEFIT)
+    return sorted((p for p in plans if not p.get('refinance_refused')), key=lambda p: -p['net_benefit'])
+
+
+def couple_saving_in_a_tfsa_or_an_fhsa(payment=24_000):
+    """A working couple without a home, for one year, with two ways to save 8,000.
+
+    They earn 100,000 and spend 60,000. They have 10,000 in a TFSA and owe a loan
+    ``payment``. The TFSA can pay it. On ``main`` at eb76a51a, an emergency never sells
+    an FHSA, so with 24,000 due the FHSA plan leaves 3,026.07 unpaid. optimize.py's
+    main ranking still puts it first, 8,000.00 against 4,973.93 for the TFSA plan.
+
+    Once an emergency can sell an FHSA (issue #720), that plan pays and ranks last."""
+    doc = minimal_example()
+    adults = ('p1', 'p2')
+    doc['people'] = [p for p in doc['people'] if p['id'] in adults]
+    for person, pay in zip(doc['people'], (60_000, 40_000)):
+        person['birth_date'] = person['residency']['since'] = '1980-03-14'
+        person['relationships'] = [r for r in person['relationships'] if r['person'] in adults]
+        person['incomes'] = person['incomes'][:1]
+        person['incomes'][0].update(amount=pay, employer_rrsp_match=None)
+        person['room']['tfsa']['contribution_room'] = 50_000
+        person['room']['rrsp']['contribution_room'] = 0
+    first = doc['people'][0]
+    first['room']['fhsa'] = {'contribution_room': 8_000, 'as_of': first['room']['tfsa']['as_of']}
+    tfsa = next(a for a in doc['accounts'] if a['id'] == 'p1_tfsa')
+    tfsa.update(balance={**tfsa['balance'], 'amount': 10_000}, holdings=[])
+    fhsa = copy.deepcopy(next(a for a in doc['accounts'] if a['id'] == 'p2_fhsa'))
+    fhsa.update(id='p1_fhsa', owner='p1', beneficiary='p2', holdings=[])
+    fhsa['balance']['amount'] = 0
+    doc['accounts'] = [tfsa, fhsa]
+    # A loan payment, unlike a dated bill, isn't taken off the year's savings first.
+    doc['liabilities'] = [{'id': 'personal_loan_a', 'owner': 'p1', 'kind': 'personal_loan', 'collateral': None,
+                           'balance': {**tfsa['balance'], 'amount': payment}, 'rate': 0.0, 'rate_type': 'fixed',
+                           'amortization': {'years': 1, 'payment_monthly': payment / 12}}]
+    doc.update(properties=[], cash_flows=[], gifts=[], private_loans=[], transaction_costs=[])
+    doc['household_budget'] = {'annual_living_costs': 60_000}
+    doc['estate'].update(life_insurance=[], rollover_overrides=[])
+    beliefs = doc['assumptions']
+    beliefs.pop('emergency_reserve', None)
+    beliefs['mortality'] = [m for m in beliefs['mortality'] if m['person'] in adults]
+    beliefs.update(savings_rate=0.08, inflation=0.0, salary_growth=0.0, return_model={'type': 'fixed', 'rate': 0.0})
+    decisions = doc['decisions']
+    decisions['horizon']['until_age'] = 46
+    decisions['retirement_age'] = [{'person': p, 'candidate_ages': [65]} for p in adults]
+    decisions.update(income=[], mortgage={'renewal_options': [], 'refinance_options': []})
+    shares = ('rrsp_pct', 'spousal_rrsp_pct', 'tfsa_pct', 'fhsa_pct', 'resp_pct', 'non_reg_pct')
+    decisions['contribution_strategy'] = [
+        {'id': kind, 'label': f'Save in the {kind.upper()}',
+         'allocation': {**dict.fromkeys(shares, 0.0), f'{kind}_pct': 1.0},
+         'use_smith': False, 'deduct_later': False, 'deduct_later_bracket_target': None}
+        for kind in ('tfsa', 'fhsa')]
+    return doc
+
+
+def main_ranking(doc):
+    """The plans of optimize.py's main ranking, in the order optimize.py returns them."""
+    import optimize
+    from input_contract import load_and_map
+    from objective import MAX_NET_BENEFIT
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / 'couple.json'
+        path.write_text(json.dumps(doc), encoding='utf-8')
+        cfg = load_and_map(str(path))
+        return optimize.explore('income_scenario', cfg, str(path),
+                                ltv_max=optimize.max_refinance_ltv(cfg), objective=MAX_NET_BENEFIT)
+
+
 def ranked_plans(doc):
     """The plans simulate.py builds for ``doc``, ranked by net benefit."""
     import simulate
@@ -89,7 +187,8 @@ def ranked_plans(doc):
 
 
 def main():
-    """The best plan of each refinance option."""
+    """The best plan of each refinance option in simulate.py, then of each amount
+    borrowed in optimize.py's refinancing table, then optimize.py's main ranking."""
     shown = set()
     for row in ranked_plans(couple_with_an_unpaid_loan()):
         plan = row.result
@@ -99,6 +198,20 @@ def main():
         print({'rank': row.rank, 'cash_out': plan['cash_out'], 'score': round(row.score, 2),
                'ruined': plan['ruined'], 'exhausted': row.exhausted,
                'total_unmet': round(plan['drawdown_shortfall']['total_unmet'], 2),
+               'uncovered_shortfall': round(plan['solvency']['uncovered_shortfall'], 2)})
+    print("optimize.py, refinancing table:")
+    shown = set()
+    for plan in refinancing_table(couple_with_an_unused_home_equity_line()):
+        if plan['ltv'] in shown:
+            continue
+        shown.add(plan['ltv'])
+        print({'ltv': round(plan['ltv'], 3), 'score': round(plan['net_benefit'], 2),
+               'ruined': plan['ruined'], 'exhausted': plan['exhausted'],
+               'uncovered_shortfall': round(plan['solvency']['uncovered_shortfall'], 2)})
+    print("optimize.py, main ranking:")
+    for rank, plan in enumerate(main_ranking(couple_saving_in_a_tfsa_or_an_fhsa()), 1):
+        print({'rank': rank, 'strategy': plan['strategy'], 'score': round(plan['net_benefit'], 2),
+               'ruined': plan['ruined'], 'exhausted': plan['exhausted'],
                'uncovered_shortfall': round(plan['solvency']['uncovered_shortfall'], 2)})
 
 
