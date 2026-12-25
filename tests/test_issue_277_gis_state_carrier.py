@@ -155,10 +155,15 @@ def test_grid_fold_matches_run_on_gis_household():
     # values run() produced before #277 (measured on origin/main 594b6f8);
     # the terminal total_assets was repinned by #306, which books the RRSP
     # refund as TFSA and non-registered cash (it was 216492.56702473873 before).
-    assert _gis_sum(run_results) == 702.1875
-    assert _gis_sum(grid_results) == 702.1875
-    assert run_results[-1].total_assets == 220163.12041765044
-    assert grid_results[-1].total_assets == 220163.12041765044
+    # #811 moved both again: the primary turns 71 in 2042, and a RRIF owes no minimum in
+    # the year it is set up. Before, 2,907.98 forced out in 2042 removed the GIS of
+    # 2043; now 138.91 is paid that year, and nothing changes before 2042.
+    # This isn't the right GIS yet: the income it counts still includes TFSA
+    # withdrawals, until #735.
+    assert _gis_sum(run_results) == 841.09375
+    assert _gis_sum(grid_results) == 841.09375
+    assert run_results[-1].total_assets == 221053.6536158821
+    assert grid_results[-1].total_assets == 221053.6536158821
 
 
 def test_grid_fold_pays_gis_per_the_rule():

@@ -43,6 +43,12 @@ declared yearly return monthly. This household's allocations are the same in bot
 time steps, so both now reproduce one trajectory, the yearly one, which did not
 move.
 
+Issue #811 INTENTIONALLY moved years 22-28: a RRIF owes no minimum in the year it is
+set up. The primary turns 71 in year 22 (2047), so that year has only the spending
+withdrawal, and the first minimum comes in year 23, at 5.28% of the opening balance.
+The spouse turns 71 in year 26 and owes a first minimum in year 27, no longer 26.
+Years 1-21 did not move.
+
 Run: uv run pytest tests/test_epic795_bite1_retirement_income_characterization.py -q
 """
 
@@ -61,7 +67,7 @@ def _char_household_config(time_step='yearly'):
     """A fabricated couple that retires mid-projection (primary born 1976,
     retirement_age 65 -> retires 2041 = projection year 16; spouse born 1980
     -> retires 2045 = year 20). Carries RRSP/TFSA balances + a pension so the
-    drawdown the rule sizes and the RRIF minimum (age 71, year 26) both
+    drawdown the rule sizes and the RRIF minimum (first due in year 23) both
     exercise the rule's full output path. Ontario, frozen brackets."""
     return {
         'family': {
@@ -135,19 +141,19 @@ CHARACTERIZATION_BASELINE = [
     (19, 13200.0, 8908.0, 9000.0, 0.0, 0.0, 2678871.1595647824),
     (20, 24000, 17816.0, 9000, 11184.0, 11184.0, 2827248.569174981),
     (21, 24000, 17816.0, 9000, 11184.0, 11184.0, 2984461.5227488186),
-    # Years 22-28: forced RRIF minimum priced progressively + OAS clawback
-    # (#825), and #1001 nets the RRIF after-tax into the discretionary
-    # drawdown target -- the mandatory minimum's after-tax proceeds fund
-    # the net spending shortfall first, so drawdown_net_target drops to 0
-    # (the RRIF covers it) and drawdown_income is the RRIF gross only (no
-    # discretionary TFSA draw). total_assets rises (TFSA preserved).
-    (22, 24000, 17816.0, 9000, 55729.29382836383, 0.0, 3134486.4754357794),
-    (23, 24000, 17816.0, 9000, 57406.23894265369, 0.0, 3292756.860215862),
-    (24, 24000, 17816.0, 9000, 59140.97043722077, 0.0, 3459735.0311784847),
-    (25, 24000, 17816.0, 9000, 60923.209783042184, 0.0, 3635914.0379044837),
-    (26, 24000, 17816.0, 9000, 114042.859639776, 0.0, 3808058.424859629),
-    (27, 24000, 17760.92209999802, 9000, 117427.45600649116, 0.0, 3989006.9296306106),
-    (28, 24000, 17483.5372912493, 9000, 120873.59383512283, 0.0, 4179242.443042745),
+    # Year 22: the primary's RRIF is set up and owes no minimum (#811), so the TFSA pays
+    # what the income doesn't cover.
+    (22, 24000, 17816.0, 9000, 11184.0, 11184.0, 3151036.3074665847),
+    # Years 23-28: the forced RRIF minimum, priced progressively with the OAS clawback
+    # (#825). After tax it pays the spending first (#1001), so drawdown_net_target is 0
+    # and drawdown_income is the RRIF gross only.
+    (23, 24000, 17816.0, 9000, 59073.05145806566, 0.0, 3309772.970074068),
+    (24, 24000, 17816.0, 9000, 60850.61327921291, 0.0, 3477231.377449296),
+    (25, 24000, 17816.0, 9000, 62689.42866345402, 0.0, 3653900.46133219),
+    (26, 24000, 17761.45964449629, 9000, 64578.60237002472, 0.0, 3840301.6174981333),
+    # The spouse's first minimum joins the primary's.
+    (27, 24000, 17472.38326903009, 9000, 120885.43121816256, 0.0, 4022117.831996858),
+    (28, 24000, 17179.6824259979, 9000, 124473.10336688062, 0.0, 4213226.489010817),
 ]
 
 
