@@ -1564,7 +1564,7 @@ class HtmlReport(OutputReport):
     </p>
   </div>
 
-  {self._render_execution_plan(results[0] if results else {}, report=report)}
+  {self._render_execution_plan(top_plans, report=report)}
 
   <div class="card">
     <h2>📈 {title}</h2>{basis_line}
@@ -1682,17 +1682,19 @@ class HtmlReport(OutputReport):
             )
         return "\n".join(rows)
 
-    def _render_execution_plan(self, best_result: Dict, *,
+    def _render_execution_plan(self, top_plans: List[Tuple[int, Dict, Optional[str]]], *,
                                report: str = 'HTML report') -> str:
-        """The plan ranked first, year by year.
+        """The plan ranked first, year by year. ``top_plans`` are the ranked table's rows.
 
         Every figure comes from that plan's own row (issue #226). Nothing is
         simulated or allocated here, so the card can't describe another plan.
         """
-        if not best_result:
+        if not top_plans:
             return ""
 
+        _, best_result, job_choice = top_plans[0]
         result = Fields(best_result, report=report, where='#1 scenario')
+        job_label = f" | Job choice: {html_text(job_choice)}" if job_choice is not None else ""
         sm_label = ("Enabled (readvanceable mortgage)"
                     if result.flag('readvanceable_mortgage') else "Disabled")
         dl_label = ("Spaced over years" if result.flag('deduct_later')
@@ -1702,21 +1704,27 @@ class HtmlReport(OutputReport):
         return f"""
   <div class="card">
     <h2>📅 Execution Plan — Year-by-Year Guide</h2>
-    <p><strong>Scenario:</strong> {html_text(_scenario_label(result))} | Readvanceable Mortgage: {sm_label} | RRSP Deduction: {dl_label}</p>
-    {self._render_plan_loans(result)}
+    <p><strong>Scenario:</strong> {html_text(_scenario_label(result))}{job_label} | Readvanceable Mortgage: {sm_label} | RRSP Deduction: {dl_label}</p>
+    {self._render_plan_loans(result, years)}
     {self._render_plan_years(years)}
   </div>
         """
 
-    def _render_plan_loans(self, result: Fields) -> str:
+    def _render_plan_loans(self, result: Fields, years: List[Fields]) -> str:
         """What the plan borrows in year 1 to invest, or nothing if it borrows nothing."""
         cash_out = result.num('cash_out')
-        drawn_cell = total_cell = "Not available"
-        if result.has('line_draw'):
-            drawn = result.num('line_draw')
-            if cash_out == 0 and drawn == 0:
-                return ""
-            drawn_cell, total_cell = f"${drawn:,.0f}", f"${cash_out + drawn:,.0f}"
+        drawn = result.num('line_draw') if result.has('line_draw') else None
+        if not result.flag('readvanceable_mortgage'):
+            again = 0.0
+        else:
+            again = years[0].num('sm_readvanced') if years else None
+        loans = (cash_out, drawn, again)
+        if all(loan == 0 for loan in loans):
+            return ""
+        total = None if None in loans else sum(loans)
+        drawn_cell, again_cell, total_cell = (
+            "Not available" if amount is None else f"${amount:,.0f}"
+            for amount in (drawn, again, total))
         return f"""
     <h3 style="margin-top: 25px; color: #0f3460;">💰 Sources &amp; Uses of Funds</h3>
     <table>
@@ -1724,13 +1732,17 @@ class HtmlReport(OutputReport):
       <tbody>
         <tr><td>Refinance Cash-Out</td><td>${cash_out:,.0f}</td><td>Withdraw from increased mortgage principal</td></tr>
         <tr><td>Drawn From the Home-Equity Line</td><td>{drawn_cell}</td><td>What this plan borrows from the line in year 1</td></tr>
-        <tr style="border-top: 2px solid #ddd;"><td><strong>Total Available</strong></td><td><strong>{total_cell}</strong></td><td>Ready to invest</td></tr>
+        <tr><td>Repaid Principal Borrowed Again</td><td>{again_cell}</td><td>What year 1's mortgage payments free up on the line</td></tr>
+        <tr style="border-top: 2px solid #ddd;"><td><strong>Total Available</strong></td><td><strong>{total_cell}</strong></td><td>Ready to invest, before fees</td></tr>
       </tbody>
     </table>"""
 
-    def _plan_accounts(self, years: List[Fields]) -> List[Tuple[str, str, Tuple[str, ...]]]:
+    def _plan_accounts(
+            self, years: List[Fields]) -> List[Tuple[str, Optional[str], Tuple[str, ...]]]:
         """The accounts to list, as (label, contribution, balances to add up).
 
+        Together they are everything in ``total_assets`` but the equity in
+        properties. The contribution is None where the engine doesn't record it.
         ``years`` are the years shown. A household without a spouse has no
         spouse's accounts to list. If those years do have money in one, it is
         still listed.
@@ -1744,15 +1756,36 @@ class HtmlReport(OutputReport):
             ('TFSA (Spouse)', 'contributions.spouse_tfsa', ('spouse_tfsa',)),
             ('FHSA', 'contributions.fhsa', ('primary_fhsa', 'spouse_fhsa')),
             ('RESP', 'contributions.resp', ('resp_balance',)),
-            ('Non-Reg/SM', 'contributions.non_reg', ('non_reg_balance',)),
+            ('Non-registered', 'contributions.non_reg', ('non_reg_balance',)),
+            ('Borrowed again to invest', 'sm_readvanced', ('sm_investment_balance',)),
+            ('LIRA', None, ('lira_balance',)),
+            ('LIF', None, ('lif_balance',)),
+            ('Emergency reserve', None, ('emergency_reserve_balance',)),
+            ('Deposit', None, ('deposit_product_balance',)),
         ]
-        if_used = {'FHSA'}
+        if_used = {'FHSA', 'Borrowed again to invest', 'LIRA', 'LIF', 'Emergency reserve',
+                   'Deposit'}
         if find_member_by_role(self.base_cfg['family']['members'], 'spouse') is None:
             if_used |= {'RRSP (Spousal)', 'RRSP (Spouse)', 'TFSA (Spouse)'}
         return [
             (label, paid, held) for label, paid, held in accounts
             if label not in if_used or any(
-                _year_get(year, key) for year in years for key in (paid, *held))]
+                _year_get(year, key) for year in years for key in (paid, *held)
+                if key is not None)]
+
+    @staticmethod
+    def _plan_notes(years: List[Fields], accounts: List[Tuple]) -> str:
+        """What the tables of ``years`` leave out, or nothing if they are complete."""
+        notes = []
+        if any(paid is None for _, paid, _ in accounts):
+            notes.append("A dash means that the results don't record what went in.")
+        if any(person.num(f'{kind}_balance')
+               for year in years
+               for family, kinds in (('child_accounts', ('rrsp', 'tfsa', 'fhsa', 'non_reg')),
+                                     ('extra_adult_accounts', ('rrsp', 'tfsa')))
+               for person in year.rows(family) for kind in kinds):
+            notes.append("The accounts of children and of other adults aren't listed.")
+        return f"<p style=\"color: #666;\">{' '.join(notes)}</p>" if notes else ""
 
     def _render_plan_years(self, years: List[Fields]) -> str:
         """What the plan pays into each account, and what the account then holds."""
@@ -1762,16 +1795,21 @@ class HtmlReport(OutputReport):
 
         shown = years[:10]
         accounts = self._plan_accounts(shown)
+
+        def paid_cell(year: Fields, paid: Optional[str]) -> str:
+            return "—" if paid is None else f"${_year_get(year, paid):,.0f}"
+
         first_rows = "".join(
-            f"<tr><td>{label}</td><td>${_year_get(years[0], paid):,.0f}</td></tr>"
+            f"<tr><td>{label}</td><td>{paid_cell(years[0], paid)}</td></tr>"
             for label, paid, _ in accounts)
-        first_total = sum(_year_get(years[0], paid) for _, paid, _ in accounts)
+        first_total = sum(
+            _year_get(years[0], paid) for _, paid, _ in accounts if paid is not None)
 
         title = f"Years 1-{len(shown)}" if len(shown) > 1 else "Year 1"
         year_tables = ""
         for year in shown:
             rows = "".join(
-                f"<tr><td>{label}</td><td>${_year_get(year, paid):,.0f}</td>"
+                f"<tr><td>{label}</td><td>{paid_cell(year, paid)}</td>"
                 f"<td>${sum(year.num(key) for key in held):,.0f}</td></tr>"
                 for label, paid, held in accounts)
             year_tables += f"""
@@ -1799,7 +1837,8 @@ class HtmlReport(OutputReport):
 
     <h3 style="margin-top: 30px; color: #0f3460;">{title} — Contributions and Balances</h3>
     <p style="color: #666; margin-bottom: 15px;">What the plan pays into each account in the year, and what the account holds at the end of it. Growth, withdrawals, grants and tax refunds change the balance too.</p>
-    {year_tables}"""
+    {year_tables}
+    {self._plan_notes(shown, accounts)}"""
 
     def _render_result_rows(self, top_plans: List[Tuple[int, Dict, Optional[str]]], *,
                             show_score: bool) -> str:

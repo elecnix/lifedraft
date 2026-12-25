@@ -1047,9 +1047,8 @@ def _sweep_income_scenario(cfg: Dict, input_path: str = "input.json",
             # Issue #789: tag each result with the cash_out DOLLARS and LTV
             # of the scenario that produced it (the overlay applied at
             # ltv_max), so every report consumer (category_bests,
-            # optimal_refi_level, the execution plan, the cash-flow
-            # re-simulation) labels each entry from the SAME row whose
-            # net_benefit/year_by_year it reports -- one source of truth
+            # optimal_refi_level, the execution plan) labels each entry
+            # from the SAME row whose net_benefit/year_by_year it reports -- one source of truth
             # (DP#9). Pre-#789 the rows carried neither key, so
             # _category_bests read r.get('cash_out', 0) -> 0 for every row
             # and labelled the max-refinance winner "No Refinance".
@@ -3398,7 +3397,7 @@ def main():
     # and the dedicated console section below names the same year and gap.
     # Stored under `assumptions` (mirroring #685's assumptions.rate_path_conflicts)
     # because a top-level key would be rejected by _validate_internal_shape
-    # (build_overlay_config -> from_dict is on every HtmlReport path).
+    # when a caller builds a SimulationConfig from this cfg.
     cfg.setdefault('assumptions', {})['decumulation_shortfall'] = worst_drawdown_shortfall(results)
     # Issue #170: record whether any ranked scenario refused a declared RRSP
     # contribution (over-room slice clipped to $0) onto cfg BEFORE any surface
