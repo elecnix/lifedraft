@@ -170,11 +170,13 @@ class TestMainSurfaceRecording:
     exists, and is a silent no-op when it does not."""
 
     def test_records_and_prints_when_recommendation_exists(self, monkeypatch, capsys):
-        rec = {"foreign_kind": "rrsp", "after_tax_benefit": 12345.0,
+        checked = {"ruined": False, "unchecked_reason": None}
+        rec = {"foreign_kind": "rrsp", "after_tax_benefit": 12345.0, "tied": False,
+               "objective": MAX_NET_BENEFIT.name, "counts_dollars": True,
                "ranking": [{"placement_label": "Foreign equity in RRSP",
-                            "objective_score": 2.0, "declared": False},
+                            "objective_score": 2.0, "declared": False, **checked},
                            {"placement_label": "As declared",
-                            "objective_score": 1.0, "declared": True}],
+                            "objective_score": 1.0, "declared": True, **checked}],
                "drag_comparison": {"savings_bps": 7.5}}
         monkeypatch.setattr(asset_location_optimize,
                             "recommend_asset_location", lambda *a, **k: rec)

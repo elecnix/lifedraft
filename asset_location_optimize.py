@@ -36,6 +36,7 @@ nothing to place, so :func:`discover_placements` yields a single arrangement and
 from __future__ import annotations
 
 import itertools
+import math
 from copy import deepcopy
 from typing import Any, Dict, List, Optional
 
@@ -214,9 +215,18 @@ def rank_placements(cfg: Dict[str, Any], input_path: str = "input.json",
             "declared": placement["declared"],
             "strategy": best.get("strategy"),
             "objective_score": best.get("objective_score", best.get("net_benefit", 0)),
+            # Issue #736: what the yearly check found for the plan behind the score.
+            "ruined": best["ruined"],
+            "unchecked_reason": best["solvency"]["unchecked_reason"],
         })
     rows.sort(key=lambda r: r["objective_score"], reverse=True)
     return rows
+
+
+def _best_scores_tie(rows: List[Dict[str, Any]]) -> bool:
+    """Whether the first two of these ranked placements have the same score (#736)."""
+    first, second = (row["objective_score"] for row in rows[:2])
+    return math.isclose(first, second, rel_tol=1e-9, abs_tol=1e-9)
 
 
 def _drag_comparison(cfg: Dict[str, Any], objective=None) -> Dict[str, Any]:
@@ -281,11 +291,19 @@ def recommend_asset_location(cfg: Dict[str, Any], input_path: str = "input.json"
     rows = rank_placements(cfg, input_path, objective=objective)
     if len(rows) < 2:
         return None
+    if objective is None:
+        from objective import MAX_NET_BENEFIT
+        objective = MAX_NET_BENEFIT  # what run_optimization ranks by then
     best = rows[0]
     worst = rows[-1]
+    tied = _best_scores_tie(rows)
     return {
-        "chosen": best,
-        "foreign_kind": best["foreign_kind"],
+        # Issue #736: a tie gives no reason to prefer one placement.
+        "chosen": None if tied else best,
+        "foreign_kind": None if tied else best["foreign_kind"],
+        "tied": tied,
+        "objective": objective.name,
+        "counts_dollars": objective.counts_dollars,
         "ranking": rows,
         "after_tax_benefit": best["objective_score"] - worst["objective_score"],
         "drag_comparison": _drag_comparison(cfg, objective=objective),
@@ -513,12 +531,25 @@ def recommend_cross_member_location(cfg: Dict[str, Any]) -> Optional[Dict[str, A
     if len(rows) < 2:
         return None
     best, worst = rows[0], rows[-1]
+    tied = _best_scores_tie(rows)
     return {
-        "chosen": best,
+        "chosen": None if tied else best,
+        "tied": tied,
         "objective": MAX_FAMILY_AFTER_TAX_NETWORTH.name,
         "ranking": rows,
         "after_tax_benefit": best["objective_score"] - worst["objective_score"],
     }
+
+
+def _tie_line(objective_name: str) -> str:
+    return f"     The best placements tie by {objective_name}, so none is recommended."
+
+
+def _row_warning(row: Dict[str, Any]) -> str:
+    """What makes this row's score unsafe to read alone, or an empty string."""
+    if row["ruined"]:
+        return "  bills unpaid"
+    return "" if row["unchecked_reason"] is None else "  not checked"
 
 
 def format_cross_member_location(rec: Dict[str, Any]) -> str:
@@ -526,10 +557,13 @@ def format_cross_member_location(rec: Dict[str, Any]) -> str:
     ranked alternatives (mirrors #473's ``format_asset_location``)."""
     chosen = rec["chosen"]
     lines = ["  📍 ASSET LOCATION (across family members)"]
-    lines.append(f"     Hold the foreign-equity sleeve in {chosen['member']}'s "
-                 f"{chosen['kind'].upper()} (lowest family after-tax tax).")
-    lines.append(f"     After-tax benefit over the worst placement: "
-                 f"${rec['after_tax_benefit']:,.0f}")
+    if rec["tied"]:
+        lines.append(_tie_line(rec["objective"]))
+    else:
+        lines.append(f"     Hold the foreign-equity sleeve in {chosen['member']}'s "
+                     f"{chosen['kind'].upper()} (best score by {rec['objective']}).")
+        lines.append(f"     After-tax benefit over the worst placement: "
+                     f"${rec['after_tax_benefit']:,.0f}")
     lines.append(f"     {'placement':<34} {'family objective':>18}")
     lines.append(f"     {'-' * 34} {'-' * 18}")
     for r in rec["ranking"]:
@@ -543,12 +577,17 @@ def format_asset_location(rec: Dict[str, Any]) -> str:
     alternatives (acceptance criterion: optimize/simulate print the
     recommendation for the chosen scenario)."""
     lines = ["  📍 ASSET LOCATION (tax-efficient placement)"]
-    foreign_kind = rec.get("foreign_kind")
-    if foreign_kind is not None:
-        lines.append(f"     Hold the foreign-equity sleeve in the "
-                     f"{foreign_kind.upper()} (lowest withholding-tax drag).")
-    lines.append(f"     After-tax benefit over the worst placement: "
-                 f"${rec['after_tax_benefit']:,.0f}")
+    foreign_kind = rec["foreign_kind"]
+    dollars = rec["counts_dollars"]
+    if rec["tied"]:
+        lines.append(_tie_line(rec["objective"]))
+    else:
+        if foreign_kind is not None:
+            lines.append(f"     Hold the foreign-equity sleeve in the "
+                         f"{foreign_kind.upper()} (best score by {rec['objective']}).")
+        gain = rec["after_tax_benefit"]
+        lines.append(f"     After-tax benefit over the worst placement: ${gain:,.0f}"
+                     if dollars else f"     Score over the worst placement: {gain:,.2f}")
     drag = rec.get("drag_comparison", {})
     savings_bps = drag.get("savings_bps")
     if savings_bps is not None:
@@ -558,6 +597,13 @@ def format_asset_location(rec: Dict[str, Any]) -> str:
     lines.append(f"     {'-' * 28} {'-' * 16}")
     for r in rec["ranking"]:
         mark = " ★" if r["declared"] else "  "
+        score = r["objective_score"]
         lines.append(f"     {r['placement_label']:<26}{mark} "
-                     f"${r['objective_score']:>14,.0f}")
+                     + (f"${score:>14,.0f}" if dollars else f"{score:>15,.2f}")
+                     + _row_warning(r))
+    # The rows can have different reasons, so the line names the one it quotes.
+    unchecked = next((r for r in rec["ranking"] if r["unchecked_reason"] is not None), None)
+    if unchecked is not None:
+        lines.append(f"     Not checked, for \"{unchecked['placement_label']}\": "
+                     f"{unchecked['unchecked_reason']}")
     return "\n".join(lines)

@@ -112,11 +112,14 @@ class ObjectiveFunction:
             The per-path ``fn`` returns 1.0 / 0.0 (success / failure) for that
             path, and ``rank_from_distribution`` averages those into a
             probability in [0, 1].
+        counts_dollars: Whether a score is an amount of money (#736). When False, a
+            report prints the bare number.
     """
     name: str
     fn: Callable
     description: str = ""
     rank_from_distribution: Optional[Callable] = None
+    counts_dollars: bool = False
     
     def evaluate(self, results: List[YearResult], cfg: Dict = None) -> float:
         """Evaluate the objective on a simulation result.
@@ -1246,6 +1249,7 @@ def _p10_terminal(scores: List[float], cfg: Dict) -> float:
 
 MAX_NET_BENEFIT = ObjectiveFunction(
     name="max_net_benefit",
+    counts_dollars=True,
     fn=compute_net_benefit,
     description=(
         "Maximize after-tax net benefit (assets - debt + tax savings - the "
@@ -1261,6 +1265,7 @@ MAX_NET_BENEFIT = ObjectiveFunction(
 
 MAX_TERMINAL_WEALTH = ObjectiveFunction(
     name="max_terminal_wealth",
+    counts_dollars=True,
     fn=_terminal_wealth,
     description=(
         "Maximize total PRE-TAX assets minus debt at end of projection. "
@@ -1272,12 +1277,14 @@ MAX_TERMINAL_WEALTH = ObjectiveFunction(
 
 MAX_TAX_SAVINGS = ObjectiveFunction(
     name="max_tax_savings",
+    counts_dollars=True,
     fn=_total_tax_savings,
     description="Maximize total tax savings (RRSP + SM deductions)",
 )
 
 MIN_RETIREMENT_GAP = ObjectiveFunction(
     name="min_retirement_gap",
+    counts_dollars=True,
     fn=_retirement_gap,
     description="Minimize gap between wealth and retirement target (higher = more surplus)",
 )
@@ -1290,12 +1297,14 @@ MIN_YEARS_TO_MORTGAGE_FREE = ObjectiveFunction(
 
 MAX_SM_SAVINGS = ObjectiveFunction(
     name="max_sm_savings",
+    counts_dollars=True,
     fn=_readvance_tax_savings_total,
     description="Maximize Smith Manoeuvre tax savings",
 )
 
 MAX_AFTER_TAX_ESTATE = ObjectiveFunction(
     name="max_after_tax_estate",
+    counts_dollars=True,
     fn=_after_tax_estate,
     description=(
         "Maximize AFTER-TAX estate value (issue #580): RRSP/RRIF/LIF/LIRA "
@@ -1385,6 +1394,7 @@ def _neg_after_tax_estate(results: List[YearResult], cfg: Dict) -> float:
 
 MIN_AFTER_TAX_ESTATE = ObjectiveFunction(
     name="min_after_tax_estate",
+    counts_dollars=True,
     fn=_neg_after_tax_estate,
     description=(
         "DIE WITH ZERO (issues #1009/#1065/#1081): rank strategies toward "
@@ -1411,6 +1421,7 @@ MIN_AFTER_TAX_ESTATE = ObjectiveFunction(
 
 MAX_FAMILY_AFTER_TAX_NETWORTH = ObjectiveFunction(
     name="max_family_after_tax_networth",
+    counts_dollars=True,
     fn=_family_after_tax_networth,
     description=(
         "Maximize the WHOLE FAMILY's after-tax net worth / estate at the "
@@ -1432,6 +1443,7 @@ MAX_FAMILY_AFTER_TAX_NETWORTH = ObjectiveFunction(
 
 MAX_AFTER_TAX_INCOME = ObjectiveFunction(
     name="max_after_tax_income",
+    counts_dollars=True,
     fn=_after_tax_income,
     description=(
         "Maximize total AFTER-TAX retirement income delivered across the "
@@ -1465,6 +1477,7 @@ MAX_PROBABILITY_SUCCESS = ObjectiveFunction(
 
 MAX_CVAR_TERMINAL = ObjectiveFunction(
     name="max_cvar_terminal",
+    counts_dollars=True,
     fn=_terminal_wealth,
     description=(
         "Maximize CVaR@10% of terminal net worth -- the MEAN terminal net "
@@ -1485,6 +1498,7 @@ MAX_CVAR_TERMINAL = ObjectiveFunction(
 
 MAX_P10_TERMINAL = ObjectiveFunction(
     name="max_p10_terminal",
+    counts_dollars=True,
     fn=_terminal_wealth,
     description=(
         "Maximize the 10th-percentile terminal net worth -- the threshold one "

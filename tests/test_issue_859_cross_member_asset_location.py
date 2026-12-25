@@ -201,7 +201,7 @@ class TestMainSurfaceRecording:
                           "label": "Foreign sleeve in low's RRSP",
                           "objective_score": 2.0},
                "objective": MAX_FAMILY_AFTER_TAX_NETWORTH.name,
-               "after_tax_benefit": 12345.0,
+               "after_tax_benefit": 12345.0, "tied": False,
                "ranking": [{"member": "low", "label": "Foreign sleeve in low's RRSP",
                             "objective_score": 2.0, "declared": False},
                            {"member": "high", "label": "Foreign sleeve in high's RRSP",
