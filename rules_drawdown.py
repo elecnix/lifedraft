@@ -319,6 +319,12 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ws.drawdown_taxable_primary = tbo.get('primary', 0.0)
         ws.drawdown_taxable_spouse = tbo.get('spouse', 0.0)
 
+    # Issue #691: the same split for the OAS recovery tax booked just below.
+    ws.oas_taken_back_by_owner = {
+        (('spouse' if ctx.spouse_retired and not ctx.primary_retired else 'primary')
+         if owner == 'household' else owner): amount
+        for owner, amount in plan.oas_clawback_by_owner.items()}
+
     # Issue #363 PR 2: book the OAS clawback the taxable draw triggered. The
     # draw grossed up to REPLACE the clawed OAS (plan.net_delivered already
     # includes it), so reduce booked OAS income by the recovery tax and raise
@@ -358,37 +364,26 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
         elif key == 'fhsa_balance':
             ws.new_fhsa_bal += delta
 
-    # Issue #707: surface the decumulation shortfall -- AFTER the deltas are
-    # applied, so `remaining` is the true post-drawdown balance. The drawdown
-    # plan drew against every account in `order`; if it still delivered less
-    # NET than the target, that is only "correct, accounts-empty behaviour"
-    # (per check_drawdown_meets_net_target) when nothing was left to draw --
-    # and in that case the gap MUST be recorded on the year, not silently
-    # swallowed. A year where delivered < target but a meaningful balance
-    # remained is a drawdown-sizing bug (the existing invariant flags it);
-    # this field is the OTHER branch: accounts exhausted, gap unfunded.
-    if ws.drawdown_net_target > 0:
-        _gap = ws.drawdown_net_target - ws.drawdown_net_delivered
-        if _gap > 1.0:
-            if _drawable_balance(ws) <= 1.0:
-                ws.drawdown_shortfall = _gap
-
+    # What this delivers short of the target is settled with the forced minimums, in
+    # _settle_rrif_spending_slice, because the same savings may have to pay for both.
     return plan.total_withdrawn > 0
 
-def _drawable_balance(ws: YearWorkingState) -> float:
-    """Every balance the retirement drawdown can draw from, as it stands now.
-    One spelling (DP#9) of the "accounts exhausted" test that both
-    ``apply_retirement_drawdown`` and ``apply_rrif_minimum`` apply before they
-    record a decumulation shortfall (#707, #491)."""
-    return (ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal
-            + ws.new_rrsp_bal + ws.new_spousal_rrsp_bal + ws.new_spouse_rrsp_bal
-            + ws.new_nonreg_bal + ws.new_lif_balance + ws.new_lira_balance
-            + ws.new_fhsa_bal)
+
+def _add(by_owner: dict, role: str, amount: float) -> None:
+    by_owner[role] = amount + (by_owner[role] if role in by_owner else 0.0)
 
 
 def _settle_rrif_spending_slice(ws: YearWorkingState, ctx: RuleContext) -> None:
-    """Issue #491: record the part of the netted forced-RRIF slice that never
-    reached spending.
+    """Record what the planned withdrawals and the forced minimums left unpaid.
+
+    **The withdrawals' own gap (#707, #712).** They can deliver less than their
+    target. When an emergency sale of what is left can pay for everything still
+    missing, the savings didn't run out and nothing is recorded. Otherwise the whole
+    gap is, even if that sale pays a part of it: the field says what the planned
+    withdrawals didn't cover, and the cash check says what stayed unpaid.
+
+    **The forced minimum's slice (#491)**, the part of the netted forced-RRIF slice
+    that never reached spending:
 
     ``apply_retirement_income`` (#1001) priced the forced minimum's after-tax
     proceeds off the OPENING balance and subtracted them from
@@ -415,11 +410,10 @@ def _settle_rrif_spending_slice(ws: YearWorkingState, ctx: RuleContext) -> None:
     over-state unmet spending by the tax on the liquidation; booking nothing
     (the pre-#537 ``<= 1.0`` gate, which only caught a FULLY emptied drawdown)
     under-states it to zero and lets the two summaries disagree about the same
-    year. So the remaining balance is priced through the solvency waterfall's
-    OWN sources and cost functions (``drawable_liquidation_sources``, DP#9: one
-    spelling), and the uncovered remainder is what gets booked. When every
-    drawable account is empty the priced remainder IS the whole gap, so the
-    exhausted branch is unchanged rather than special-cased.
+    year. So the remaining balance is priced by the emergency sale itself
+    (``rules_solvency.plan_sale``, DP#9: one spelling), and the uncovered
+    remainder is what gets booked. When nothing is left to sell, that
+    remainder is the whole gap.
 
     The emergency reserve and the credit facility are deliberately NOT among
     those pools: ``exhausted`` answers "did the DRAWDOWN run out?", and a gap
@@ -429,30 +423,27 @@ def _settle_rrif_spending_slice(ws: YearWorkingState, ctx: RuleContext) -> None:
     unfunded = max(0.0, netted - ws.rrif_after_tax_to_spending)
     ws.rrif_slice_netted = netted
     ws.rrif_slice_unfunded = unfunded
-    if unfunded <= 1.0:
+    # A dollar or less is rounding, in the gap as in the slice.
+    gap = max(0.0, ws.drawdown_net_target - ws.drawdown_net_delivered)
+    gap, slice_ = (amount if amount > 1.0 else 0.0 for amount in (gap, unfunded))
+    if gap + slice_ <= 0:
         return
-    if _drawable_balance(ws) <= 1.0:
-        ws.drawdown_shortfall += unfunded
-        return
-    # Issue #537: partial coverage. Price the liquidation of what is left with
-    # the waterfall's own pricing and book only what it cannot deliver -- the
-    # waterfall's OWN tolerance for "delivered" (its ``ruined`` flag, 1e-6),
-    # not the raw float residue, so a balance that covers the slice exactly
-    # does not book a 1e-12 shortfall and turn a covered year into an
-    # "exhausted" one.
-    from liquidation_waterfall import run_waterfall
-    from rules_solvency import drawable_liquidation_sources
+    # Issue #537: partial coverage. Price the sale of what is left and book only
+    # what it cannot deliver, with the cash check's own tolerance of 1e-6, so a
+    # balance that covers the slice exactly does not book a 1e-12 shortfall and
+    # turn a covered year into an "exhausted" one.
+    from rules_solvency import cash_from, plan_sale
 
-    priced = run_waterfall(unfunded, drawable_liquidation_sources(ws, ctx))
-    # The waterfall's own verdict, so its 1e-6 tolerance decides "delivered",
-    # not the raw float residue a 1e-12 remainder would leave behind.
-    uncovered = priced.remaining_shortfall if priced.ruined else 0.0
+    cash = cash_from(plan_sale(ws, ctx, gap + slice_))
     # Issue #537: what the liquidation of the remaining balance delivers toward
     # the slice. Carried on the year so ``trajectory_invariants`` can subtract it
     # from the gap it expects instead of calling this correctly-sized shortfall
     # wrong; see its ``drawdown_shortfall_surfaced`` docstring.
-    ws.rrif_slice_covered = max(0.0, unfunded - uncovered)
-    ws.drawdown_shortfall += uncovered
+    if gap + slice_ - cash <= 1e-6:
+        ws.rrif_slice_covered = slice_
+        return
+    ws.rrif_slice_covered = min(slice_, cash)
+    ws.drawdown_shortfall = gap + slice_ - ws.rrif_slice_covered
 
 
 @rule('rrif_minimum')
@@ -547,6 +538,12 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
         brackets=ctx.year_brackets,
         oas_clawback_threshold=ws.drawdown_oas_threshold,
         flat_rate=ws.retiree_marginal_rate)
+
+    # Issue #691: an emergency sale later this year starts above all this.
+    ws.forced_taxable_by_owner = {'primary': forced_primary + lif_p,
+                                  'spouse': forced_spouse + lif_s}
+    for role, amount in (('primary', claw_p), ('spouse', claw_s)):
+        _add(ws.oas_taken_back_by_owner, role, amount)
 
     income_tax = tax_p + tax_s
     oas_clawback = claw_p + claw_s

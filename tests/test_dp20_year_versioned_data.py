@@ -25,7 +25,10 @@ from canada_state_accessors import (
     adult_rrsp_slot,
     adult_tfsa_slot,
 )
-from tax_data import TaxDataProvider
+from tax_data import TaxDataProvider, default_tax_provider
+
+# The live run always passes the year's tax table, so a year built by hand needs one too.
+BRACKETS = default_tax_provider().get_combined_brackets(2026, 'quebec')
 
 
 def _make_config(start_year=2026, projection_years=10, **kw):
@@ -96,7 +99,7 @@ class TestSimulateYearPureYearSpecificLimits(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations=allocations, config=config,
-                investment_return=0.0, mortgage_rate=0.05, heloc_rate=0.05,
+                year_brackets=BRACKETS, investment_return=0.0, mortgage_rate=0.05, heloc_rate=0.05,
                 primary_marginal_rate=0.40, spouse_marginal_rate=0.20,
             ),
         )
@@ -119,7 +122,7 @@ class TestSimulateYearPureYearSpecificLimits(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations=alloc_2036, config=config_2036,
-                investment_return=0.0, mortgage_rate=0.05, heloc_rate=0.05,
+                year_brackets=BRACKETS, investment_return=0.0, mortgage_rate=0.05, heloc_rate=0.05,
                 primary_marginal_rate=0.40, spouse_marginal_rate=0.20,
             ),
         )
@@ -239,7 +242,7 @@ class TestSimulateYearPureYearSpecificLimits(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations=allocations_drain,
-                config=config, investment_return=0.0,
+                config=config, year_brackets=BRACKETS, investment_return=0.0,
                 mortgage_rate=0.05, heloc_rate=0.05,
                 primary_marginal_rate=0.40, spouse_marginal_rate=0.20,
             ),
@@ -260,7 +263,7 @@ class TestSimulateYearPureYearSpecificLimits(unittest.TestCase):
             year=10,
             inputs=_build_year_inputs(
                 allocations=allocations_drain,
-                config=config, investment_return=0.0,
+                config=config, year_brackets=BRACKETS, investment_return=0.0,
                 mortgage_rate=0.05, heloc_rate=0.05,
                 primary_marginal_rate=0.40, spouse_marginal_rate=0.20,
                 rrsp_annual_limit=provider.get_rrsp_limit(2036),
@@ -553,7 +556,7 @@ class TestFrozenBracketsMode(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations=allocations,
-                config=config, investment_return=0.0,
+                config=config, year_brackets=BRACKETS, investment_return=0.0,
                 mortgage_rate=0.05, heloc_rate=0.05,
                 primary_marginal_rate=0.40, spouse_marginal_rate=0.20,
             ),

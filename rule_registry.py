@@ -494,6 +494,8 @@ class YearWorkingState:
     deduct_later_first_claim_income: float = 0.0
     deduct_later_total_deducted: float = 0.0
     deduction_advantage_vs_now: float = 0.0
+    # Issue #691: the RRSP deductions claimed this year, for each adult.
+    rrsp_deducted_by_owner: Dict[str, float] = field(default_factory=dict)
     # Issue #488: see YearResult.rrsp_deduction_base (None = not recorded).
     rrsp_deduction_base: object = None
 
@@ -820,10 +822,10 @@ class YearWorkingState:
     # forced-liquidation gain below) into YearResult.realized_capital_gains so
     # the year-end AMT assessment (#710) has a real realized-gain base.
     drawdown_realized_capital_gain: float = 0.0
-    # Issue #707: NET spending gap left unfunded because every drawable
-    # account was exhausted (target - delivered, only when target > 0 and
-    # post-drawdown drawable balance ~0). Set in apply_retirement_drawdown;
-    # threaded onto YearResult.drawdown_shortfall.
+    # Issue #707: the NET spending that the planned withdrawals didn't pay, in a year
+    # when what is left can't pay it either. Set in
+    # rules_drawdown._settle_rrif_spending_slice; threaded onto
+    # YearResult.drawdown_shortfall.
     drawdown_shortfall: float = 0.0
     spend_draw_primary_rrsp: float = 0.0
     spend_draw_spouse_rrsp: float = 0.0
@@ -861,6 +863,12 @@ class YearWorkingState:
     # draw fired, which correctly stacks the forced slice on CPP/pension alone.
     drawdown_taxable_primary: float = 0.0
     drawdown_taxable_spouse: float = 0.0
+    # Issue #691: what else an emergency sale must know for each adult. The taxable
+    # part of the forced RRIF and LIF minimums, and of a sold property, and the OAS
+    # recovery tax already booked this year.
+    forced_taxable_by_owner: Dict[str, float] = field(default_factory=dict)
+    sale_taxable_by_owner: Dict[str, float] = field(default_factory=dict)
+    oas_taken_back_by_owner: Dict[str, float] = field(default_factory=dict)
 
     # ── emergency_reserve_growth rule (issue #688) ──
     new_emergency_reserve: float = 0.0
@@ -895,6 +903,8 @@ class YearWorkingState:
     solvency_shortfall: float = 0.0
     solvency_covered: float = 0.0
     solvency_tax_paid: float = 0.0
+    # Issue #691: the OAS that the emergency sales made the adults give back.
+    solvency_oas_taken_back: float = 0.0
     solvency_realized_loss: float = 0.0
     # Issue #754: the realized capital gain crystallized
     # by a FORCED non-reg liquidation in the solvency waterfall this year --

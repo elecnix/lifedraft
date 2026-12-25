@@ -16,15 +16,19 @@ Split out of ``simulation_rules.py``; the rule body is unchanged.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from liquidation_waterfall import months_covered, reserve_target
+from member_config import find_member_by_role
 from owned_accounts import (
-    Account, Group, Kind, accounts_in_progress, lif_room_left, store_in_progress)
+    Group, Kind, accounts_in_progress, lif_room_left, store_in_progress)
 from rule_registry import RuleContext, YearWorkingState, rule
 
+if TYPE_CHECKING:
+    from countries.canada.retirement_transition import DrawdownResult
 
-def _still_locked(ctx: 'RuleContext', kind: str) -> float:
+
+def _still_locked(ctx: 'RuleContext', kind: str, owner: Optional[str] = None) -> float:
     """Issue #823: the total balance still locked (not yet liquid) for the
     ``kind`` pot in ``ctx.calendar_year``.
 
@@ -34,6 +38,8 @@ def _still_locked(ctx: 'RuleContext', kind: str) -> float:
     balance is liquid and contributes 0 here. Returns 0.0 when no account of
     ``kind`` declared ``locked_until`` (today's fully-liquid behaviour,
     golden). DP#1: the owner's age is ``calendar_year - owner_birth_year``.
+
+    ``owner`` is a person's id, and keeps only their accounts (issue #691).
     """
     locked = ctx.config.account_locked
     entries = locked.get(kind) if locked else None
@@ -42,41 +48,51 @@ def _still_locked(ctx: 'RuleContext', kind: str) -> float:
     year = ctx.calendar_year
     total = 0.0
     for e in entries:
+        if owner is not None and e['owner'] != owner:
+            continue
         owner_age = year - e.get('owner_birth_year', year)
         if owner_age < e.get('unlock_age', 0):
             total += e.get('balance', 0.0)
     return total
 
 
-def _last_resort_accounts(ws: YearWorkingState, ctx: 'RuleContext',
-                          kind: Kind) -> List[Account]:
-    """Issue #720: the couple's accounts of ``kind`` that the check may cash last.
-
-    An FHSA is left alone in the year its owner buys a first home. It then comes out
-    tax-free toward the price, but only after this check (#711), and cashing it here
-    would charge tax on it for nothing."""
-    buyers = {p['buyer'] for p in ctx.config.first_home_purchases
-              if kind is Kind.FHSA and p['year'] == ctx.calendar_year}
-    return [account for account in accounts_in_progress(ws, ctx.config).each(Group.COUPLE, kind)
-            if not any(owner in buyers for owner, _ in account.owners)]
+def _fhsa_buyers(ctx: 'RuleContext') -> set:
+    """Issue #720: who buys a first home this year. Their FHSA then comes out tax-free
+    toward the price, but only after the cash check (#711), and selling it in the
+    check would charge tax on it for nothing."""
+    return {p['buyer'] for p in ctx.config.first_home_purchases
+            if p['year'] == ctx.calendar_year}
 
 
-def _last_resort_available(ws: YearWorkingState, ctx: 'RuleContext', kind: Kind) -> float:
-    """Issue #720: what those accounts can give. A LIF stops at its legal maximum."""
-    total = (sum(a.balance for a in _last_resort_accounts(ws, ctx, kind))
-             - _still_locked(ctx, 'lira' if kind is Kind.LIF else kind.value))
-    return max(0.0, min(total, lif_room_left(ws)) if kind is Kind.LIF else total)
+def taxable_income_so_far(ws: YearWorkingState, ctx: 'RuleContext', role: str) -> float:
+    """Issue #691: the income that ``role``'s emergency sale is taxed on top of.
 
+    A retired adult starts from QPP and pension, as the planned withdrawal does. A
+    working adult starts from this year's taxable income, less the RRSP deductions
+    claimed and the interest deducted. Both add what the year already took out or
+    sold for them. OAS is left out, because its recovery is priced apart.
 
-def _withdraw_last_resort(ws: YearWorkingState, ctx: 'RuleContext', kind: Kind,
-                          amount: float) -> None:
-    """Issue #720: take ``amount`` out of those accounts, one after the other."""
-    accounts = accounts_in_progress(ws, ctx.config)
-    for account in _last_resort_accounts(ws, ctx, kind):
-        taken = min(amount, account.balance)
-        accounts = accounts.with_balance(account.id, account.balance - taken)
-        amount -= taken
-    store_in_progress(ws, accounts)
+    What this leaves out, as the planned withdrawal does: a retired adult's rent, loan
+    interest received and RRSP deductions, and Quebec's limit on the interest that a
+    borrower deducts."""
+    if role == 'primary':
+        retired, start = ctx.primary_retired, ctx.primary_taxable_income
+        pension = ws.drawdown_other_taxable_income_primary
+        # The pot that these two sold is the first adult's, as is the interest.
+        interest = ws.sm_interest_deduction
+        added = (ws.drawdown_taxable_primary + ws.heloc_servicing_taxable
+                 + ws.loan_prepayment_taxable)
+    else:
+        retired, start = ctx.spouse_retired, ctx.spouse_taxable_income
+        pension = ws.drawdown_other_taxable_income_spouse
+        interest = 0.0
+        added = ws.drawdown_taxable_spouse
+    if retired:
+        base = pension
+    else:
+        base = max(0.0, start - ws.rrsp_deducted_by_owner.get(role, 0.0) - interest)
+    return max(0.0, base + added + ws.forced_taxable_by_owner.get(role, 0.0)
+               + ws.sale_taxable_by_owner.get(role, 0.0))
 
 
 # Issue #760: the ANNUAL amount a dated, finite-term living-cost segment
@@ -279,68 +295,195 @@ def _expense_segment_monthly_outflows(segment: Dict[str, Any],
     return outflows
 
 
-def drawable_liquidation_sources(ws: YearWorkingState,
-                                 ctx: RuleContext) -> List['LiquidationSource']:
-    """Issue #537: the retirement drawdown's own pools, as waterfall sources,
-    each priced by the cost function the solvency waterfall prices it with.
+#: The order of an emergency sale, and the name that the report gives each step.
+#: Issue #720: the LIF and the FHSA come last, so nothing changes for a household
+#: with other money. A LIRA is left out because it is locked until it becomes a
+#: LIF, and an RESP because it is meant for the children's studies.
+_SALE_ORDER = {'non_reg': 'non_reg', 'tfsa': 'tfsa', 'rrsp': 'registered',
+               'lif': 'lif', 'fhsa': 'fhsa'}
+_SOURCE_OF_BALANCE = {
+    'non_reg_balance': 'non_reg',
+    'tfsa_primary_balance': 'tfsa', 'tfsa_spouse_balance': 'tfsa',
+    'rrsp_balance': 'registered', 'spousal_rrsp_balance': 'registered',
+    'spouse_rrsp_balance': 'registered',
+    'lif_balance': 'lif', 'lif_spouse_balance': 'lif',
+    'fhsa_balance': 'fhsa', 'fhsa_spouse_balance': 'fhsa',
+}
+_LAST_RESORT_KEYS = {
+    (Kind.LIF, 'primary'): 'lif_balance', (Kind.LIF, 'spouse'): 'lif_spouse_balance',
+    (Kind.FHSA, 'primary'): 'fhsa_balance', (Kind.FHSA, 'spouse'): 'fhsa_spouse_balance',
+}
 
-    One spelling (DP#9) of the question "what does liquidating what is left
-    actually deliver, after the tax of liquidating it?". ``apply_solvency``
-    uses it as the tail of its waterfall (after the reserve and the credit
-    facility); ``rules_drawdown._settle_rrif_spending_slice`` uses it to price
-    the part of a netted forced-RRIF slice that the remaining drawable balance
-    cannot cover. Re-deriving a flat rate there instead would make the two
-    summaries disagree about the same year by the difference between that rate
-    and this one.
 
-    Issue #823: illiquidity -- balances whose account declared ``locked_until``
-    are NOT liquid in any year the owner has not yet reached the unlock age, so
-    they are excluded here (and thus from the waterfall and from runway, which
-    composes its verdict). After the owner's unlock age the balance IS liquid.
-    An empty ``account_locked`` map (no account declared ``locked_until``)
-    excludes nothing -- the fully-liquid behaviour (golden). DP#1: the owner's
-    age is date-computed from ``calendar_year - owner_birth_year``, never a
-    hardcoded constant.
-    """
-    from liquidation_waterfall import (
-        LiquidationSource,
-        capital_gains_cost,
-        identity_cost,
-        ordinary_income_cost,
-    )
+def _person_id(ctx: 'RuleContext', role: str) -> str:
+    member = find_member_by_role(ctx.config.family_members, role)
+    return role if member is None else member.get('id', role)
 
-    # Signed, NOT clamped to [0, 1] -- a forced sale while the account sits
-    # below cost basis (the correlated job-loss/market-crash case issue #679 is
-    # about) must report a genuine realised loss.
-    non_reg_gain_frac = (
-        (ws.new_nonreg_bal - ws.new_nonreg_acb) / ws.new_nonreg_bal
-        if ws.new_nonreg_bal > 0 else 0.0
-    )
 
-    locked_non_reg = _still_locked(ctx, 'non_reg')
-    locked_tfsa = _still_locked(ctx, 'tfsa')
-    locked_registered = _still_locked(ctx, 'rrsp') + _still_locked(ctx, 'spousal_rrsp')
+def _last_resort_ids(ws: YearWorkingState, ctx: 'RuleContext') -> Dict[str, str]:
+    """The couple's LIF and FHSAs: the withdrawal plan's key -> the account's id."""
+    role_of = {_person_id(ctx, role): role for role in ('primary', 'spouse')}
+    ids = {}
+    for kind in (Kind.LIF, Kind.FHSA):
+        for account in accounts_in_progress(ws, ctx.config).each(Group.COUPLE, kind):
+            (owner, _), = account.owners
+            ids[_LAST_RESORT_KEYS[kind, role_of[owner]]] = account.id
+    return ids
 
-    return [
-        LiquidationSource('non_reg', max(0.0, ws.new_nonreg_bal - locked_non_reg),
-                          capital_gains_cost(non_reg_gain_frac,
-                                             ctx.config.capital_gains_inclusion,
-                                             ctx.primary_marginal_rate)),
-        LiquidationSource('tfsa',
-                          max(0.0, ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal - locked_tfsa),
-                          identity_cost),
-        LiquidationSource('registered',
-                          max(0.0, ws.new_rrsp_bal + ws.new_spousal_rrsp_bal
-                              + ws.new_spouse_rrsp_bal - locked_registered),
-                          ordinary_income_cost(ctx.primary_marginal_rate)),
-        # Issue #720: last, so nothing changes for a household with other money.
-        # A LIRA is left out because it is locked until it becomes a LIF, and an
-        # RESP because it is meant for the children's studies.
-        LiquidationSource('lif', _last_resort_available(ws, ctx, Kind.LIF),
-                          ordinary_income_cost(ctx.primary_marginal_rate)),
-        LiquidationSource('fhsa', _last_resort_available(ws, ctx, Kind.FHSA),
-                          ordinary_income_cost(ctx.primary_marginal_rate)),
-    ]
+
+def _sellable(ws: YearWorkingState, ctx: 'RuleContext') -> Dict[str, float]:
+    """What an emergency sale may take from each account of the couple.
+
+    Issue #823: a balance whose account declared ``locked_until`` is left out
+    until its owner reaches the unlock age. Issue #691: account by account, so
+    one person's locked shares never hold back the other's RRSP."""
+    primary, spouse = _person_id(ctx, 'primary'), _person_id(ctx, 'spouse')
+
+    def free(balance: float, kind: str, owner: str) -> float:
+        return max(0.0, balance - _still_locked(ctx, kind, owner))
+
+    sellable = {
+        'non_reg_balance': max(0.0, ws.new_nonreg_bal - _still_locked(ctx, 'non_reg')),
+        'tfsa_primary_balance': free(ws.new_tfsa_p_bal, 'tfsa', primary),
+        'tfsa_spouse_balance': free(ws.new_tfsa_sp_bal, 'tfsa', spouse),
+        'rrsp_balance': free(ws.new_rrsp_bal, 'rrsp', primary),
+        'spousal_rrsp_balance': free(ws.new_spousal_rrsp_bal, 'spousal_rrsp', spouse),
+        'spouse_rrsp_balance': free(ws.new_spouse_rrsp_bal, 'rrsp', spouse),
+    }
+    buyers = _fhsa_buyers(ctx)
+    accounts = {a.id: a for a in accounts_in_progress(ws, ctx.config).each(Group.COUPLE)}
+    for key, account_id in _last_resort_ids(ws, ctx).items():
+        account = accounts[account_id]
+        (owner, _), = account.owners
+        if account.kind is Kind.LIF:
+            sellable[key] = free(account.balance, 'lira', owner)
+        elif owner not in buyers:
+            sellable[key] = free(account.balance, 'fhsa', owner)
+    return sellable
+
+
+def plan_sale(ws: YearWorkingState, ctx: 'RuleContext', net_need: float) -> DrawdownResult:
+    """Issue #691: what the couple must sell to have ``net_need`` more to spend
+    this year. It only reads: ``sell_for_cash`` is the sale itself.
+
+    It is the planned withdrawal's own calculation, so both cost the same. Each
+    sale is taxed through its owner's brackets, on top of that person's income so
+    far, and replaces the OAS that it makes them give back. ``cash_from`` says
+    what is left to spend."""
+    from countries.canada.retirement_transition import DrawdownResult, plan_drawdown_net
+    sellable = _sellable(ws, ctx)
+    if net_need <= 0 or not any(sellable.values()):
+        return DrawdownResult()
+    if not ctx.year_brackets:
+        raise ValueError(f'no tax brackets for {ctx.calendar_year}: '
+                         'an emergency sale cannot be taxed')
+    investments = sellable['non_reg_balance']
+    # The part that can be sold carries its share of the cost.
+    cost = ws.new_nonreg_acb * investments / ws.new_nonreg_bal if investments > 0 else 0.0
+    plan = plan_drawdown_net(
+        net_need, list(_SALE_ORDER), sellable, investments, cost,
+        marginal_rate=0.0,  # read only without brackets, which is refused above
+        cg_inclusion=ctx.config.capital_gains_inclusion,
+        brackets=ctx.year_brackets,
+        oas_clawback_threshold=ws.drawdown_oas_threshold,
+        per_member={
+            role: {'other_taxable_income': taxable_income_so_far(ws, ctx, role),
+                   'oas_gross': oas,
+                   'oas_taken_back': ws.oas_taken_back_by_owner.get(role, 0.0)}
+            for role, oas in (('primary', ws.drawdown_oas_gross_primary),
+                              ('spouse', ws.drawdown_oas_gross_spouse))},
+        lif_max_withdrawal=lif_room_left(ws),
+        # The losses of past years don't lower this tax yet (#140).
+        cg_loss_offset=0.0,
+        fhsa_taxable=True)
+    # With nothing to sell, no OAS is taken back. What the pension alone makes
+    # someone owe in a year without a withdrawal is #329's.
+    return plan if plan.total_withdrawn > 0 else DrawdownResult()
+
+
+def cash_from(plan: DrawdownResult) -> float:
+    """What a sale leaves to spend, once it has replaced the OAS it cost. Zero when
+    it can't even do that: see ``_oas_not_replaced``."""
+    return max(0.0, plan.net_delivered - plan.oas_clawback)
+
+
+def _oas_not_replaced(plan: DrawdownResult) -> float:
+    return max(0.0, plan.oas_clawback - plan.net_delivered)
+
+
+def sell_for_cash(ws: YearWorkingState, ctx: 'RuleContext',
+                  net_need: float) -> Tuple[DrawdownResult, List[dict]]:
+    """Issue #691: sell what ``plan_sale`` says, and return the plan and its steps.
+
+    The accounts, the income, the OAS and the LIF's yearly maximum are all up to
+    date afterwards, so a second sale in the same year starts from there. The year's
+    totals (steps, tax, gain, loss, OAS given back) include it already. The caller
+    says what the cash was for: ``solvency_shortfall`` and ``solvency_covered`` are
+    the cash check's own, and ``summarize_solvency`` lists the accounts sold only in a
+    year with a shortfall. A sale must come before the rules that read a gain or a
+    loss: ``superficial_loss``, ``capital_loss`` and ``amt``."""
+    plan = plan_sale(ws, ctx, net_need)
+    return plan, _book_sale(ws, ctx, plan)
+
+
+def _book_sale(ws: YearWorkingState, ctx: 'RuleContext', plan: DrawdownResult) -> List[dict]:
+    """Take the sale out of the accounts and the OAS, add it to the year's totals, and
+    return its steps."""
+    taken = {key: -delta for key, delta in plan.balance_deltas.items()}
+
+    def left(balance: float, key: str) -> float:
+        return max(0.0, balance - taken[key]) if key in taken else balance
+
+    if 'non_reg_balance' in taken:
+        ws.new_nonreg_bal = left(ws.new_nonreg_bal, 'non_reg_balance')
+        # The cost falls dollar for dollar, as in apply_retirement_drawdown (#695).
+        ws.new_nonreg_acb = left(ws.new_nonreg_acb, 'non_reg_balance')
+    ws.new_tfsa_p_bal = left(ws.new_tfsa_p_bal, 'tfsa_primary_balance')
+    ws.new_tfsa_sp_bal = left(ws.new_tfsa_sp_bal, 'tfsa_spouse_balance')
+    ws.new_rrsp_bal = left(ws.new_rrsp_bal, 'rrsp_balance')
+    ws.new_spousal_rrsp_bal = left(ws.new_spousal_rrsp_bal, 'spousal_rrsp_balance')
+    ws.new_spouse_rrsp_bal = left(ws.new_spouse_rrsp_bal, 'spouse_rrsp_balance')
+    last_resort = {account_id: taken[key]
+                   for key, account_id in _last_resort_ids(ws, ctx).items() if key in taken}
+    if last_resort:
+        accounts = accounts_in_progress(ws, ctx.config)
+        for account in accounts.each(Group.COUPLE):
+            if account.id in last_resort:
+                accounts = accounts.with_balance(
+                    account.id, max(0.0, account.balance - last_resort[account.id]))
+        store_in_progress(ws, accounts)
+    ws.oas_income -= plan.oas_clawback
+    ws.solvency_oas_taken_back += plan.oas_clawback
+    # Signed (#140): the minimum tax and the loss ledger need a loss as well as a gain.
+    ws.solvency_realized_gain += plan.realized_capital_gain + plan.realized_capital_loss
+    from_lif = {role: taken[key] for (kind, role), key in _LAST_RESORT_KEYS.items()
+                if kind is Kind.LIF and key in taken}
+    for so_far, more in ((ws.sale_taxable_by_owner, plan.taxable_by_owner),
+                         (ws.oas_taken_back_by_owner, plan.oas_clawback_by_owner),
+                         (ws.lif_drawn_by_owner, from_lif)):
+        for role, amount in more.items():
+            so_far[role] = amount + (so_far[role] if role in so_far else 0.0)
+
+    steps: Dict[str, dict] = {}
+    for key, gross in taken.items():
+        source = _SOURCE_OF_BALANCE[key]
+        step = steps.setdefault(source, {'source': source, 'gross_drawn': 0.0,
+                                         'net_proceeds': 0.0, 'tax': 0.0, 'realized_gain': 0.0})
+        tax = plan.tax_by_balance[key]
+        step['gross_drawn'] += gross
+        step['net_proceeds'] += gross - tax
+        step['tax'] += tax
+        if source == 'non_reg':
+            step['realized_gain'] = plan.realized_capital_gain + plan.realized_capital_loss
+    _report_steps(ws, list(steps.values()))
+    return list(steps.values())
+
+
+def _report_steps(ws: YearWorkingState, steps: List[dict]) -> None:
+    """Add these steps to what the year reports."""
+    ws.solvency_liquidations = ws.solvency_liquidations + steps
+    ws.solvency_tax_paid += sum(step['tax'] for step in steps)
+    ws.solvency_realized_loss += sum(min(0.0, step['realized_gain']) for step in steps)
 
 
 @rule('solvency')
@@ -813,14 +956,18 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # own declared cash rate this year), not the Jan-1 balance.
         LiquidationSource('emergency_reserve', ws.new_emergency_reserve, identity_cost),
         LiquidationSource('revolving_credit', revolving_credit_available, identity_cost),
-        # Issue #537: the DRAWABLE pools follow, priced by the one spelling of
-        # "what does liquidating this deliver after tax" that the drawdown's
-        # terminal-year RRIF-slice settlement prices the SAME pools with.
-        *drawable_liquidation_sources(ws, ctx),
     ]
 
     result = run_waterfall(shortfall, sources)
     drawn = {step.source: step.gross_drawn for step in result.steps}
+    _report_steps(ws, [
+        {'source': step.source, 'gross_drawn': step.gross_drawn,
+         'net_proceeds': step.net_proceeds, 'tax': step.tax,
+         'realized_gain': step.realized_gain}
+        for step in result.steps])
+    # Issue #691: the couple's savings come next, taxed as a planned withdrawal.
+    plan, _ = sell_for_cash(
+        ws, ctx, result.remaining_shortfall if result.ruined else 0.0)
 
     ws.new_emergency_reserve = max(
         0.0, ws.new_emergency_reserve - drawn.get('emergency_reserve', 0.0))
@@ -837,58 +984,9 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # rule, exactly like margin_heloc_interest does for the HELOC.
     ws.new_credit_facility_balance += drawn.get('revolving_credit', 0.0)
 
-    non_reg_drawn = drawn.get('non_reg', 0.0)
-    if non_reg_drawn > 0:
-        ws.new_nonreg_bal -= non_reg_drawn
-        # DP#19 ACB bookkeeping mirrors the existing convention used
-        # elsewhere in this fold (apply_retirement_drawdown, above): cost
-        # basis is reduced dollar-for-dollar with the withdrawal amount,
-        # floored at 0 -- not a proportional ACB reduction. The *reported*
-        # realized_gain (liquidation_waterfall.capital_gains_cost, folded
-        # into ws.solvency_realized_loss below) is still computed honestly
-        # from the pre-withdrawal gain fraction; only the account's own
-        # go-forward ACB bookkeeping follows the pre-existing convention.
-        ws.new_nonreg_acb = max(0.0, ws.new_nonreg_acb - non_reg_drawn)
-
-    tfsa_drawn = drawn.get('tfsa', 0.0)
-    if tfsa_drawn > 0:
-        tfsa_total = ws.new_tfsa_p_bal + ws.new_tfsa_sp_bal
-        if tfsa_total > 0:
-            p_share = tfsa_drawn * (ws.new_tfsa_p_bal / tfsa_total)
-            ws.new_tfsa_p_bal = max(0.0, ws.new_tfsa_p_bal - p_share)
-            ws.new_tfsa_sp_bal = max(0.0, ws.new_tfsa_sp_bal - (tfsa_drawn - p_share))
-
-    registered_drawn = drawn.get('registered', 0.0)
-    if registered_drawn > 0:
-        reg_total = ws.new_rrsp_bal + ws.new_spousal_rrsp_bal + ws.new_spouse_rrsp_bal
-        if reg_total > 0:
-            p_share = registered_drawn * (ws.new_rrsp_bal / reg_total)
-            s_share = registered_drawn * (ws.new_spousal_rrsp_bal / reg_total)
-            sp_share = registered_drawn - p_share - s_share
-            ws.new_rrsp_bal = max(0.0, ws.new_rrsp_bal - p_share)
-            ws.new_spousal_rrsp_bal = max(0.0, ws.new_spousal_rrsp_bal - s_share)
-            ws.new_spouse_rrsp_bal = max(0.0, ws.new_spouse_rrsp_bal - sp_share)
-
-    for kind in (Kind.LIF, Kind.FHSA):
-        if drawn.get(kind.value, 0.0) > 0:
-            _withdraw_last_resort(ws, ctx, kind, drawn[kind.value])
-
-    ws.solvency_shortfall = shortfall
-    ws.solvency_covered = result.covered
-    ws.solvency_tax_paid = sum(step.tax for step in result.steps)
-    ws.solvency_realized_loss = sum(min(0.0, step.realized_gain) for step in result.steps)
-    # Issue #754: the realized-gain figure the year-end AMT base folds in.
-    # Issue #140 UNFLOORED it: this is the SIGNED NET of every step's
-    # realized gain/loss (a below-ACB forced sale realizes a genuine loss,
-    # and both the AMT base and the `capital_loss` ledger must see the net
-    # position, not the gain with the loss floored away). The negative side
-    # is still reported separately in ``solvency_realized_loss`` above.
-    ws.solvency_realized_gain = sum(step.realized_gain for step in result.steps)
-    ws.solvency_liquidations = [
-        {'source': step.source, 'gross_drawn': step.gross_drawn,
-         'net_proceeds': step.net_proceeds, 'tax': step.tax,
-         'realized_gain': step.realized_gain}
-        for step in result.steps
-    ]
-    ws.solvency_ruined = result.ruined
+    # A sale can bring in less than the OAS it makes someone give back. The
+    # household is short of that difference too.
+    ws.solvency_shortfall = shortfall + _oas_not_replaced(plan)
+    ws.solvency_covered = result.covered + cash_from(plan)
+    ws.solvency_ruined = ws.solvency_shortfall - ws.solvency_covered > 1e-6
     return True

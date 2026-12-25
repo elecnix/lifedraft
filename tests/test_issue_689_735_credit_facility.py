@@ -49,9 +49,13 @@ import countries.canada  # noqa: F401 -- registers the Canada jurisdiction provi
 import input_contract as ic
 from simulation_config import SimulationConfig
 from simulation_state import SimState, simulate_year_pure, _build_year_inputs
+from tax_data import default_tax_provider
 from trajectory_invariants import assert_invariant, run_invariant
 import contract_errors
 import contract_schema
+
+# The live run always passes the year's tax table, so a year built by hand needs one too.
+BRACKETS = default_tax_provider().get_combined_brackets(2026, 'quebec')
 
 
 # ============================================================================
@@ -227,7 +231,7 @@ class TestUndrawnAtYearZero(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                config=cfg, investment_return=0.05, primary_marginal_rate=0.30,
+                config=cfg, investment_return=0.05, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 after_tax_income=AFTER_TAX_WORKING,
             ),
@@ -248,7 +252,7 @@ class TestUndrawnAtYearZero(unittest.TestCase):
                 year=year,
                 inputs=_build_year_inputs(
                     allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                    config=cfg, investment_return=0.05, primary_marginal_rate=0.30,
+                    config=cfg, investment_return=0.05, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                     mortgage_data=_mort_data(cfg.mortgage_balance),
                     after_tax_income=AFTER_TAX_WORKING,
                 ),
@@ -297,7 +301,7 @@ def _run_income_collapse(collapse_year, n_years=4, credit_facility_limit=0.0,
             year=year,
             inputs=_build_year_inputs(
                 allocations=allocations, config=cfg, investment_return=0.05,
-                primary_marginal_rate=0.30, mortgage_data=mort,
+                primary_marginal_rate=0.30, year_brackets=BRACKETS, mortgage_data=mort,
                 living_costs=LIVING_COSTS, after_tax_income=after_tax_income,
             ),
         )
@@ -374,7 +378,7 @@ def _year_with_drawn_facility(limit=100_000, shortfall=60_000):
         year=0,
         inputs=_build_year_inputs(
             allocations={'_primary_income': 0, '_annual_savings': 0},
-            config=cfg, investment_return=0.0, primary_marginal_rate=0.30,
+            config=cfg, investment_return=0.0, primary_marginal_rate=0.30, year_brackets=BRACKETS,
             mortgage_data=mort, living_costs=shortfall, after_tax_income=0.0,
         ),
     )

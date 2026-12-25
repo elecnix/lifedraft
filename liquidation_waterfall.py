@@ -17,7 +17,10 @@ was only reachable on the assumption that the shortfall never happened.
 `RULE_ORDER`) computes the year's cash-flow identity
 (`after_tax_income + drawdowns >= debt_service + living_costs +
 contributions`) and, when it fails, calls `run_waterfall` here to fund the
-difference from real sources, IN ORDER, each with its real cost:
+difference from the emergency reserve and the credit facility. What is still
+missing comes from the couple's savings, which `rules_solvency.sell_for_cash`
+sells with the planned withdrawal's own calculation (issue #691). The whole
+order, each with its real cost:
 emergency reserve -> revolving credit facility -> non-registered
 (capital-gains tax, realised honestly) -> TFSA -> registered (fully
 taxable) -> LIF, up to its yearly legal maximum, and FHSA (both fully taxable,
@@ -29,9 +32,8 @@ DP#25/DP#3: this module is jurisdiction-agnostic and holds no state. It
 knows nothing about RRSPs, TFSAs, or Canadian tax law -- it folds over an
 ordered list of `LiquidationSource` objects the caller supplies, each
 carrying its own available balance and a pure `cost_fn` that prices a gross
-draw. `simulation_rules.apply_solvency` is the one place that builds the
-Canada-specific pools (non-reg ACB-aware capital gains, RRSP ordinary
-income) and hands them to `run_waterfall` as data (DP#8).
+draw. `rules_solvency.apply_solvency` hands it the reserve and the credit
+facility as data (DP#8).
 
 ## What this does NOT model
 
@@ -365,7 +367,7 @@ def summarize_solvency(results: Sequence) -> Dict:
 
     So these fields are NOT the drawdown summary's ``exhausted`` /
     ``total_unmet`` (``decumulation.summarize_drawdown_shortfall``), which count
-    only unfunded retirement SPENDING once every drawable account is empty. A
+    only unfunded retirement SPENDING that selling what is left can't pay. A
     year ruined by a non-spending outflow while the spending target was met is
     ``ruined`` and not ``exhausted``, by design; see that function's docstring
     for the converse. Ruin is the signal for "can the household pay for this

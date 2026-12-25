@@ -17,6 +17,10 @@ from io import StringIO
 from simulation_state import SimState, simulate_year_pure, _build_year_inputs
 from simulation_config import SimulationConfig
 from countries.canada.strategies import STRATEGY_BALANCED
+from tax_data import default_tax_provider
+
+# The live run always passes the year's tax table, so a year built by hand needs one too.
+BRACKETS = default_tax_provider().get_combined_brackets(2026, 'quebec')
 
 
 def _make_config(start_year=2026):
@@ -84,7 +88,7 @@ class TestNonRegFallbackWarning(unittest.TestCase):
                 year=0,
                 inputs=_build_year_inputs(
                     allocations=allocations, config=config,
-                    investment_return=0.07, mortgage_rate=0.05, heloc_rate=0.05,
+                    year_brackets=BRACKETS, investment_return=0.07, mortgage_rate=0.05, heloc_rate=0.05,
                     primary_marginal_rate=0.40, spouse_marginal_rate=0.20,
                     # non_reg_after_tax_return is NOT provided → should trigger warning
                 ),
@@ -120,7 +124,7 @@ class TestNonRegFallbackWarning(unittest.TestCase):
                 year=0,
                 inputs=_build_year_inputs(
                     allocations=allocations, config=config,
-                    investment_return=0.07, mortgage_rate=0.05, heloc_rate=0.05,
+                    year_brackets=BRACKETS, investment_return=0.07, mortgage_rate=0.05, heloc_rate=0.05,
                     primary_marginal_rate=0.40, spouse_marginal_rate=0.20,
                     non_reg_after_tax_return=0.04,  # Provided → should NOT trigger warning
                 ),

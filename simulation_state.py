@@ -3082,6 +3082,7 @@ def simulate_year_pure(
         solvency_shortfall=ws.solvency_shortfall,
         solvency_covered=ws.solvency_covered,
         forced_liquidation_tax=ws.solvency_tax_paid,
+        forced_liquidation_oas_taken_back=ws.solvency_oas_taken_back,
         forced_liquidation_realized_loss=ws.solvency_realized_loss,
         forced_liquidation_events=ws.solvency_liquidations,
         # Issue #688: the reserve, its target, and the gap between them.

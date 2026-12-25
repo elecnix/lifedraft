@@ -22,6 +22,52 @@ from typing import Any, Dict, Optional
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
+def _record_taxable(ws: YearWorkingState, by_owner: Dict[str, float]) -> None:
+    """Issue #691: an emergency sale later in the year is taxed on top of this."""
+    for role, amount in by_owner.items():
+        ws.sale_taxable_by_owner[role] = amount + (
+            ws.sale_taxable_by_owner[role] if role in ws.sale_taxable_by_owner else 0.0)
+
+
+def _taxable_gain_by_owner(gain: float, sale: Dict[str, Any],
+                           cal_year: int) -> Dict[str, float]:
+    """The taxable part of a sold property's gain, for each adult who owns it:
+    after the principal-residence exemption, at the 50% inclusion rate."""
+    if gain <= 0.0:
+        return {}
+    from countries.canada.pre_designation import (
+        designated_years, taxable_gain_fraction)
+    periods = sale.get('designated_principal_residence_years', [])
+    designated = {y for y in designated_years(periods, cal_year) if y <= cal_year}
+    designated_count = len(designated)
+    if designated_count <= 0:
+        taxable_fraction = 1.0
+    else:
+        # Issue #969: the FAMILY window (span across all the couple's
+        # designated properties) is the denominator when the sale carries it
+        # -- the same family horizon `input_contract._family_pre_window`
+        # computes and the estate path prices against. Absent it (a single-
+        # property household, or no designation anywhere) the property's OWN
+        # designation span is the denominator -- byte-identical to the prior
+        # single-property path (DP#9/DP#32). An explicit `is None` test, never
+        # `or` (DP#32: 0 is a real window value the family-window helper only
+        # returns when >=2 properties designate, so a 0 here is genuine).
+        family_window = sale.get('family_pre_window')
+        if family_window is None:
+            window = (max(designated) - min(designated) + 1) if designated else 0
+        else:
+            window = family_window
+        taxable_fraction = taxable_gain_fraction(designated_count, window)
+    owner_roles = sale.get('owner_roles', {})
+    couple_share = sum(owner_roles.values())
+    if couple_share <= 0.0:
+        return {}
+    # frac/couple_share recovers the owner's share of the property (a couple
+    # owning 50/50 -> each owner's gain share is half the couple's gain).
+    return {role: gain * (frac / couple_share) * taxable_fraction * 0.5
+            for role, frac in owner_roles.items() if frac > 0.0}
+
+
 # Issue #956 bite B (sale-core, DP#10/#26): the pure disposition arithmetic a
 # declared mid-horizon property SALE settles in its sale year. Kept as a
 # standalone helper so the conservation identity (the spec's crux) is directly
@@ -82,51 +128,39 @@ def _disposition_gain_tax(
     DP#25: ``countries.canada`` is imported lazily inside this helper (this
     module keeps no jurisdiction import at top level).
     """
-    if gain <= 0.0:
-        return 0.0
-    from countries.canada.pre_designation import (
-        designated_years, taxable_gain_fraction)
-    periods = sale.get('designated_principal_residence_years', [])
-    designated = {y for y in designated_years(periods, cal_year) if y <= cal_year}
-    designated_count = len(designated)
-    if designated_count <= 0:
-        taxable_fraction = 1.0
-    else:
-        # Issue #969: the FAMILY window (span across all the couple's
-        # designated properties) is the denominator when the sale carries it
-        # -- the same family horizon `input_contract._family_pre_window`
-        # computes and the estate path prices against. Absent it (a single-
-        # property household, or no designation anywhere) the property's OWN
-        # designation span is the denominator -- byte-identical to the prior
-        # single-property path (DP#9/DP#32). An explicit `is None` test, never
-        # `or` (DP#32: 0 is a real window value the family-window helper only
-        # returns when >=2 properties designate, so a 0 here is genuine).
-        family_window = sale.get('family_pre_window')
-        if family_window is None:
-            window = (max(designated) - min(designated) + 1) if designated else 0
-        else:
-            window = family_window
-        taxable_fraction = taxable_gain_fraction(designated_count, window)
     from countries.canada.estate import tax_on_capital_gain_at_death
-    owner_roles = sale.get('owner_roles', {})
+    disposition_tax = 0.0
+    for role, taxable in _taxable_gain_by_owner(gain, sale, cal_year).items():
+        disposition_tax += tax_on_capital_gain_at_death(
+            fmv=taxable, acb=0.0, brackets=brackets,
+            other_income=(primary_taxable_income if role == 'primary'
+                          else spouse_taxable_income),
+            inclusion_rate=1.0)
+    return disposition_tax
+
+
+def _cca_income_by_owner(prop: Dict[str, Any], p_gross: float,
+                         opening_rental_ucc: Dict[str, float]) -> Dict[str, float]:
+    """What the sale of a rental that claimed CCA adds to each owner's ordinary
+    income: the recapture, or the terminal loss as a negative amount."""
+    rental = prop.get('rental')
+    cca = rental.get('cca') if rental else None
+    if not cca:
+        return {}
+    owner_roles = prop['sale'].get('owner_roles', {})
     couple_share = sum(owner_roles.values())
     if couple_share <= 0.0:
-        return 0.0
-    disposition_tax = 0.0
-    for role, frac in owner_roles.items():
-        if frac <= 0.0:
-            continue
-        # Each owner's share of the couple's gain: frac/couple_share recovers
-        # the owner's share of the property (a couple owning 50/50 -> each
-        # owner's gain share is half the couple's gain).
-        owner_gain_share = gain * (frac / couple_share)
-        other_income = (primary_taxable_income if role == 'primary'
-                        else spouse_taxable_income)
-        disposition_tax += tax_on_capital_gain_at_death(
-            fmv=owner_gain_share, acb=0.0, brackets=brackets,
-            other_income=other_income, inclusion_rate=0.5,
-            taxable_fraction=taxable_fraction)
-    return disposition_tax
+        return {}
+    prop_id = prop['id']
+    ucc = opening_rental_ucc.get(prop_id, cca['opening_ucc'])
+    from countries.canada.cca import recapture_on_disposition
+    conseq = recapture_on_disposition(p_gross, cca['capital_cost'], ucc)
+    # At most one of the two is above zero.
+    income = conseq['recapture'] - conseq['terminal_loss']
+    if income == 0.0:
+        return {}
+    return {role: income * (frac / couple_share)
+            for role, frac in owner_roles.items() if frac > 0.0}
 
 
 def _disposition_cca_recapture_tax(
@@ -182,45 +216,22 @@ def _disposition_cca_recapture_tax(
     without a CCA election (the absence-safe no-op, DP#32 -- a rental that
     never elected CCA has nothing to recapture).
     """
-    rental = prop.get('rental')
-    cca = rental.get('cca') if rental else None
-    if not cca:
-        return 0.0
-    sale = prop['sale']
-    owner_roles = sale.get('owner_roles', {})
-    couple_share = sum(owner_roles.values())
-    if couple_share <= 0.0:
-        return 0.0
-    prop_id = prop['id']
-    ucc = opening_rental_ucc.get(prop_id, cca['opening_ucc'])
-    from countries.canada.cca import recapture_on_disposition
-    conseq = recapture_on_disposition(
-        p_gross, cca['capital_cost'], ucc)
-    recapture = conseq['recapture']
-    terminal_loss = conseq['terminal_loss']
-    if recapture <= 0.0 and terminal_loss <= 0.0:
-        return 0.0
     from tax_calculator import tax_on_income
     tax = 0.0
-    for role, frac in owner_roles.items():
-        if frac <= 0.0:
-            continue
-        owner_frac = frac / couple_share
+    for role, amount in _cca_income_by_owner(prop, p_gross, opening_rental_ucc).items():
         other_income = (primary_taxable_income if role == 'primary'
                         else spouse_taxable_income)
-        if recapture > 0.0:
+        if amount > 0.0:
             # 100%-inclusion ordinary income stacked on the owner's return.
-            share = recapture * owner_frac
-            tax += (tax_on_income(other_income + share, brackets)
+            tax += (tax_on_income(other_income + amount, brackets)
                     - tax_on_income(other_income, brackets))
-        if terminal_loss > 0.0:
+        else:
             # A deductible terminal loss: a marginal tax saving (a negative
             # contribution). Floored per-owner at the tax already on the
             # owner's return so a loss in a no-tax year yields no refund here
             # (the engine does not model loss carry-back/carry-forward).
-            share = terminal_loss * owner_frac
             base_tax = tax_on_income(other_income, brackets)
-            saving = base_tax - tax_on_income(max(0.0, other_income - share),
+            saving = base_tax - tax_on_income(max(0.0, other_income + amount),
                                                brackets)
             tax -= min(saving, base_tax)
     return tax
@@ -239,7 +250,7 @@ def _property_disposition_for(
     sale = prop.get('sale')
     if sale is None or sale['year'] != cal_year:
         return {'p_gross': 0.0, 'p_net': 0.0, 'disposition_tax': 0.0,
-                'realized_gain': 0.0}
+                'realized_gain': 0.0, 'taxable_by_owner': {}}
     if opening_rental_ucc is None:
         opening_rental_ucc = {}  # a direct unit-test caller (no UCC ledger)
     # P_gross: the appreciated gross value at the sale year, the SAME value
@@ -278,9 +289,14 @@ def _property_disposition_for(
     disposition_tax += _disposition_cca_recapture_tax(
         prop, p_gross, cal_year, brackets,
         primary_taxable_income, spouse_taxable_income, opening_rental_ucc)
+    # Issue #691: the income that the two taxes above were charged on.
+    taxable = _taxable_gain_by_owner(realized_gain, sale, cal_year)
+    for role, amount in _cca_income_by_owner(prop, p_gross, opening_rental_ucc).items():
+        taxable[role] = amount + (taxable[role] if role in taxable else 0.0)
     p_net = p_gross - secured_share - selling_costs - disposition_tax
     return {'p_gross': p_gross, 'p_net': p_net,
-            'disposition_tax': disposition_tax, 'realized_gain': realized_gain}
+            'disposition_tax': disposition_tax, 'realized_gain': realized_gain,
+            'taxable_by_owner': taxable}
 
 @rule('property_disposition')
 def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
@@ -391,6 +407,7 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         total_p_net += p_net
         total_tax += figures['disposition_tax']
         total_gain += figures['realized_gain']
+        _record_taxable(ws, figures['taxable_by_owner'])
 
     ws.sale_proceeds_invested = total_p_net
     ws.sale_disposition_tax = total_tax
@@ -442,7 +459,7 @@ def _principal_disposition_for(
     if cal_year < syear:
         # Pre-sale: the home is held, nothing is discharged, no proceeds.
         return {'discharged_debt': 0.0, 'disposition_tax': 0.0,
-                'realized_gain': 0.0, 'p_net': 0.0}
+                'realized_gain': 0.0, 'p_net': 0.0, 'taxable_by_owner': {}}
     # The home + its mortgage + any HELOC/SM secured against it leave the
     # balance sheet from the sale year on. The discharged debt is the LIVE
     # year-N balance (the mortgage amortizes; a config snapshot would be
@@ -456,7 +473,7 @@ def _principal_disposition_for(
         # resurrect a paid-off mortgage. No proceeds/tax/gain to price (the
         # sale settled once, in its sale year).
         return {'discharged_debt': discharged_debt, 'disposition_tax': 0.0,
-                'realized_gain': 0.0, 'p_net': 0.0}
+                'realized_gain': 0.0, 'p_net': 0.0, 'taxable_by_owner': {}}
     # ── The sale year: price the disposition ONCE. ──
     # Issue #963 (epic #956 bite F): when the principal declares an
     # `appreciation_rate`, the sale realizes the APPRECIATED gross value at
@@ -497,7 +514,8 @@ def _principal_disposition_for(
     p_net = value_share - discharged_debt - selling_costs - disposition_tax
     return {'discharged_debt': discharged_debt,
             'disposition_tax': disposition_tax,
-            'realized_gain': realized_gain, 'p_net': p_net}
+            'realized_gain': realized_gain, 'p_net': p_net,
+            'taxable_by_owner': _taxable_gain_by_owner(realized_gain, sale, cal_year)}
 
 @rule('principal_disposition')
 def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
@@ -636,6 +654,7 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ws.principal_sale_proceeds_invested = p_net
         ws.principal_sale_disposition_tax = figures['disposition_tax']
         ws.principal_sale_realized_gain = figures['realized_gain']
+        _record_taxable(ws, figures['taxable_by_owner'])
     # Post-sale years: only the debt-zeroing fires (above) -- no proceeds,
     # tax, or gain to price (the sale settled once, in its sale year).
     return True

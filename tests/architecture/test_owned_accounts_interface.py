@@ -64,6 +64,7 @@ NOT_ONE_ACCOUNT = {
     'opening_resp_aip_rrsp_transferred', 'new_resp_aip_rrsp_transferred',
     'resp_aip_rrsp_transfer', 'rrsp_deduction_savings', 'rrsp_deduction_carried_forward',
     'rrsp_deduction_base', 'rrsp_refund', 'forced_lif_by_owner', 'lif_drawn_by_owner',
+    'rrsp_deducted_by_owner',
 }
 
 # These do hold one adult's figure. The scan reads names, not types, and
@@ -112,9 +113,6 @@ KNOWN_SITES: Dict[str, Dict[str, str]] = {
         '_sell_non_reg_for': '.primary_marginal_rate',
     },
     'rules_drawdown.py': {
-        '_drawable_balance':
-            '.new_fhsa_bal .new_lif_balance .new_lira_balance .new_rrsp_bal .new_spousal_rrsp_bal '
-            '.new_spouse_rrsp_bal .new_tfsa_p_bal .new_tfsa_sp_bal',
         'apply_retirement_drawdown':
             '.lif_maximum_withdrawal .new_fhsa_bal .new_lif_balance .new_lira_balance '
             '.new_rrsp_bal .new_spousal_rrsp_bal .new_spouse_rrsp_bal .new_tfsa_p_bal '
@@ -169,12 +167,15 @@ KNOWN_SITES: Dict[str, Dict[str, str]] = {
     },
     'rules_solvency.py': {
         'apply_solvency':
-            '.fhsa_actual .further_fhsa_actual .new_rrsp_bal .new_spousal_rrsp_bal '
-            '.new_spouse_rrsp_bal .new_tfsa_p_bal .new_tfsa_sp_bal .p_rrsp_actual .p_tfsa_actual '
+            '.fhsa_actual .further_fhsa_actual .p_rrsp_actual .p_tfsa_actual '
             '.s_rrsp_actual .sp_rrsp_actual .sp_tfsa_actual',
-        'drawable_liquidation_sources':
+        # The two sides of an emergency sale (#691): what can go, and what went.
+        '_sellable':
             '.new_rrsp_bal .new_spousal_rrsp_bal .new_spouse_rrsp_bal .new_tfsa_p_bal '
-            '.new_tfsa_sp_bal .primary_marginal_rate',
+            '.new_tfsa_sp_bal',
+        '_book_sale':
+            '.new_rrsp_bal .new_spousal_rrsp_bal .new_spouse_rrsp_bal .new_tfsa_p_bal '
+            '.new_tfsa_sp_bal',
     },
     'simulation.py': {
         '_run_monthly': 'adult_rrsp adult_rrsp_slot() adult_tfsa adult_tfsa_slot()',

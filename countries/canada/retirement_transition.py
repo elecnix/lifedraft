@@ -260,7 +260,7 @@ _DRAWDOWN_SOURCES: Dict[str, List[str]] = {
     'non_reg': ['non_reg_balance'],          # special-cased (top-level on SimState)
     'rrsp': ['rrsp_balance', 'spousal_rrsp_balance', 'spouse_rrsp_balance'],
     'rrsp_bracket_fill': ['rrsp_balance', 'spousal_rrsp_balance', 'spouse_rrsp_balance'],
-    'lif': ['lif_balance'],
+    'lif': ['lif_balance', 'lif_spouse_balance'],
     'lira': ['lira_balance'],
     'fhsa': ['fhsa_balance', 'fhsa_spouse_balance'],
 }
@@ -301,6 +301,7 @@ _KEY_OWNER: Dict[str, str] = {
     'spouse_rrsp_balance': 'spouse',
     'non_reg_balance': 'primary',
     'lif_balance': 'primary',
+    'lif_spouse_balance': 'spouse',
     'lira_balance': 'primary',
     'fhsa_balance': 'primary',
     'fhsa_spouse_balance': 'spouse',
@@ -348,9 +349,9 @@ class DrawdownResult:
     # it is the amount actually deliverable, < net need).
     net_delivered: float = 0.0
     # Issue #363 PR 2: the OAS 15% recovery tax (clawback) the caller still has
-    # to book: the year's, less what it had already booked (#691). The draw is grossed up to REPLACE it, so
-    # ``net_delivered`` (after-income-tax proceeds) already includes this
-    # amount and ``net_delivered - oas_clawback`` is the true spendable net.
+    # to book: the year's, less what it had already booked (#691). The draw is
+    # grossed up to REPLACE it, so ``net_delivered`` (after-income-tax proceeds)
+    # already includes this amount and ``net_delivered - oas_clawback`` is the true spendable net.
     # The caller books it as reduced OAS income (single-count: the extra gross
     # drawn to cover it cancels against the OAS reduction in the cash-flow
     # identity). 0.0 when no OAS/threshold is supplied (clawback disabled).
@@ -784,8 +785,8 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str],
         net_need: after-tax spending shortfall to cover (>= 0).
         drawdown_order: ordered source tokens.
         canada: jurisdiction_state['canada'] (read-only). It has no
-            ``fhsa_spouse_balance``: a caller that sells the second adult's FHSA
-            adds that key.
+            ``fhsa_spouse_balance`` or ``lif_spouse_balance``: a caller that sells
+            the second adult's FHSA or LIF adds that key.
         non_reg_balance: current non-reg balance (top-level).
         non_reg_acb: non-reg adjusted cost base (for the taxable gain fraction).
         marginal_rate: DEPRECATED flat fallback (#579) — the retiree's marginal

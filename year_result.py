@@ -373,9 +373,9 @@ class YearResult:
     drawdown_net_target: float = 0.0
     drawdown_net_delivered: float = 0.0
     # Issue #707: the NET spending gap the household could NOT fund from
-    # drawdown because every drawable account was exhausted -- target minus
-    # delivered, only in a year the target was positive AND the post-drawdown
-    # balance across every drawable account is ~0. 0.0 in every year the
+    # drawdown -- target minus delivered, only in a year the target was positive
+    # AND selling what is left can't pay the gap. It is the whole gap, so it can
+    # be larger than what stayed unpaid after that sale (#805). 0.0 in every year the
     # target was met (or no drawdown was requested). Distinct from
     # ``solvency_shortfall`` (#679), which is the cash-flow identity gap
     # against declared ``household_budget.annual_living_costs`` and fires
@@ -470,9 +470,10 @@ class YearResult:
     expense_segment_outflow: float = 0.0
     debt_service: float = 0.0           # Mortgage payment this year (the identity's debt-service term)
     contributions_total: float = 0.0    # This year's ACTUAL booked contributions (post room-clamping), the identity's contributions term
-    solvency_shortfall: float = 0.0     # required - available, before any liquidation (0 if solvent)
+    solvency_shortfall: float = 0.0     # required - available, before any liquidation, plus the OAS that a sale made them give back and couldn't replace (0 if solvent)
     solvency_covered: float = 0.0       # Net dollars the liquidation waterfall actually delivered
     forced_liquidation_tax: float = 0.0        # Total tax paid across every waterfall step this year
+    forced_liquidation_oas_taken_back: float = 0.0  # Issue #691: OAS given back because of these sales, already out of oas_income
     forced_liquidation_realized_loss: float = 0.0  # Sum of negative realized_gain across steps (issue #679: reported honestly, never floored at 0)
     # Per-step detail: [{'source', 'gross_drawn', 'net_proceeds', 'tax', 'realized_gain'}, ...],
     # in the order actually drawn (emergency_reserve -> revolving_credit ->

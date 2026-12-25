@@ -32,6 +32,10 @@ import simulation_rules  # noqa: F401 -- populates RULES via rules_* imports
 from rule_registry import RULES, RuleContext, YearWorkingState
 from rules_contributions import _blended_pot_rate
 from rules_solvency import _still_locked
+from tax_data import default_tax_provider
+
+# The live run always passes the year's tax table, so a year built by hand needs one too.
+BRACKETS = default_tax_provider().get_combined_brackets(2026, 'quebec')
 
 
 def _load_example_doc():
@@ -80,7 +84,7 @@ def _config(**overrides):
 
 
 def _ctx(config, *, investment_return=0.07, calendar_year=2026,
-         primary_marginal_rate=0.40, living_costs=0.0, after_tax_income=0.0):
+         primary_marginal_rate=0.40, year_brackets=BRACKETS, living_costs=0.0, after_tax_income=0.0):
     """A RuleContext seeded for direct rule invocation (the pattern in
     test_issue_584_rules_registry.py)."""
     return RuleContext(
@@ -96,6 +100,7 @@ def _ctx(config, *, investment_return=0.07, calendar_year=2026,
         drawdown_net_target=0.0, retiree_marginal_rate=0.0,
         drawdown_bracket_target=None, drawdown_other_taxable_income=0.0,
         living_costs=living_costs, after_tax_income=after_tax_income,
+        year_brackets=year_brackets,
     )
 
 
@@ -198,7 +203,7 @@ class TestStillLocked(unittest.TestCase):
         # liquid from 2055 (age 65). In 2026 the owner is 36 -> locked.
         cfg = _config(account_locked={
             'rrsp': [{'balance': 20_000, 'unlock_age': 65,
-                      'owner_birth_year': 1990}],
+                      'owner_birth_year': 1990, 'owner': 'primary'}],
         })
         ctx = _ctx(cfg, calendar_year=2026)
         self.assertEqual(_still_locked(ctx, 'rrsp'), 20_000)
@@ -206,7 +211,7 @@ class TestStillLocked(unittest.TestCase):
     def test_liquid_after_unlock_age(self):
         cfg = _config(account_locked={
             'rrsp': [{'balance': 20_000, 'unlock_age': 65,
-                      'owner_birth_year': 1990}],
+                      'owner_birth_year': 1990, 'owner': 'primary'}],
         })
         # 2055: owner turns 65 -> balance is liquid (not locked).
         ctx = _ctx(cfg, calendar_year=2055)
@@ -215,7 +220,7 @@ class TestStillLocked(unittest.TestCase):
     def test_unlock_age_boundary_is_liquid_at_that_age(self):
         cfg = _config(account_locked={
             'rrsp': [{'balance': 20_000, 'unlock_age': 65,
-                      'owner_birth_year': 1990}],
+                      'owner_birth_year': 1990, 'owner': 'primary'}],
         })
         # Age exactly 65 (2055) -> liquid. Age 64 (2054) -> locked.
         self.assertEqual(_still_locked(_ctx(cfg, calendar_year=2054), 'rrsp'),
@@ -226,7 +231,7 @@ class TestStillLocked(unittest.TestCase):
     def test_locked_for_different_kind_does_not_affect_this_pot(self):
         cfg = _config(account_locked={
             'tfsa': [{'balance': 30_000, 'unlock_age': 65,
-                      'owner_birth_year': 1990}],
+                      'owner_birth_year': 1990, 'owner': 'primary'}],
         })
         ctx = _ctx(cfg, calendar_year=2026)
         # RRSP has no locked accounts -> 0.
@@ -260,7 +265,7 @@ class TestSolvencyExcludesLockedBalance(unittest.TestCase):
     def test_locked_balance_not_drawn_before_unlock(self):
         # $30k RRSP, ALL of it locked until 65 (owner born 1990, year 2026).
         locked = {'rrsp': [{'balance': 30_000, 'unlock_age': 65,
-                            'owner_birth_year': 1990}]}
+                            'owner_birth_year': 1990, 'owner': 'primary'}]}
         ws, fired = self._run_solvency(
             locked=locked, calendar_year=2026, rrsp_balance=30_000,
             living_costs=200_000)
@@ -275,7 +280,7 @@ class TestSolvencyExcludesLockedBalance(unittest.TestCase):
     def test_liquid_balance_drawn_after_unlock(self):
         # Same $30k RRSP, but in 2055 (owner is 65) -> liquid.
         locked = {'rrsp': [{'balance': 30_000, 'unlock_age': 65,
-                            'owner_birth_year': 1990}]}
+                            'owner_birth_year': 1990, 'owner': 'primary'}]}
         ws, fired = self._run_solvency(
             locked=locked, calendar_year=2055, rrsp_balance=30_000,
             living_costs=200_000)
@@ -306,7 +311,7 @@ class TestConfigRoundTrip(unittest.TestCase):
             },
             account_locked={
                 'rrsp': [{'balance': 20_000, 'unlock_age': 65,
-                          'owner_birth_year': 1990}],
+                          'owner_birth_year': 1990, 'owner': 'primary'}],
             },
         )
         d = cfg.to_dict()
@@ -363,6 +368,7 @@ class TestContractMapping(unittest.TestCase):
         # Owner birth year resolved from p1's birth_date (DP#1).
         p1 = next(p for p in doc["people"] if p["id"] == "p1")
         self.assertEqual(entry["owner_birth_year"], int(p1["birth_date"][:4]))
+        self.assertEqual(entry["owner"], "p1")
 
     def test_no_override_no_lock_is_absent(self):
         """The unmodified example declares no per-account override / lock --
@@ -545,7 +551,7 @@ class TestLockedBalanceReachesEngineOutput(unittest.TestCase):
             province='qc',
             account_locked={
                 'rrsp': [{'balance': 100_000, 'unlock_age': 71,
-                          'owner_birth_year': 1955}],
+                          'owner_birth_year': 1955, 'owner': 'primary'}],
             },
         )
         # Build state from config (DP#18): SimState.initial reads
@@ -561,7 +567,7 @@ class TestLockedBalanceReachesEngineOutput(unittest.TestCase):
             inputs=_build_year_inputs(
                 allocations=allocations,
                 config=config_unlocked, investment_return=0.05,
-                primary_marginal_rate=0.40, calendar_year=2025,
+                primary_marginal_rate=0.40, year_brackets=BRACKETS, calendar_year=2025,
                 living_costs=50_000, after_tax_income=0,
             ),
         )
@@ -571,7 +577,7 @@ class TestLockedBalanceReachesEngineOutput(unittest.TestCase):
             inputs=_build_year_inputs(
                 allocations=allocations,
                 config=config_locked, investment_return=0.05,
-                primary_marginal_rate=0.40, calendar_year=2025,
+                primary_marginal_rate=0.40, year_brackets=BRACKETS, calendar_year=2025,
                 living_costs=50_000, after_tax_income=0,
             ),
         )

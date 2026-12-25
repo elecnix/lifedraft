@@ -34,8 +34,12 @@ from simulation_state import (
     simulate_year_pure, _build_year_inputs,
 )
 from canada_state_accessors import _default_canada_state
+from tax_data import default_tax_provider
 
 from contract_decisions import map_superficial_loss
+
+# The live run always passes the year's tax table, so a year built by hand needs one too.
+BRACKETS = default_tax_provider().get_combined_brackets(2026, 'quebec')
 
 
 # ── Unit: classify_window ──────────────────────────────────────────────────
@@ -220,7 +224,7 @@ class TestEngineDrivenDenial:
                 allocations={'_primary_income': 130_000, 'non_reg': 10_000,
                              '_annual_savings': 10_000},
                 config=config, investment_return=0.06,
-                primary_marginal_rate=0.30,
+                primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 living_costs=60_000, after_tax_income=45_000,
             ),
         )
@@ -273,7 +277,7 @@ class TestEngineDrivenDenial:
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 130_000, '_annual_savings': 0},
                 config=_make_config(), investment_return=0.06,
-                primary_marginal_rate=0.30,
+                primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 living_costs=0.0, after_tax_income=100_000,
             ),
         )

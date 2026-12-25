@@ -476,6 +476,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=lira_state,
             year=2020,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config, investment_return=0.06, primary_marginal_rate=0.40
             ),
@@ -485,6 +486,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=lira_state_2020,
             year=2021,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config, investment_return=0.06, primary_marginal_rate=0.40
             ),
@@ -494,6 +496,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=converted_state,
             year=2022,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config, investment_return=0.06, primary_marginal_rate=0.40
             ),
@@ -513,6 +516,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=heloc_state,
             year=0,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'primary_rrsp': 20_000, '_primary_income': 130000,
                              # #286: the RRSP deduction's taxable base.
                              '_primary_taxable_income': 130000,
@@ -541,6 +545,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=fhsa_state,
             year=0,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=_make_config(), investment_return=0.06,
                 primary_marginal_rate=0.40,
@@ -577,6 +582,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=solvency_state,
             year=0,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'_primary_income': 60_000, '_annual_savings': 0},
                 config=solvency_config, investment_return=0.06,
                 primary_marginal_rate=0.30,
@@ -609,6 +615,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=consumer_state,
             year=0,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'_primary_income': 130_000, '_annual_savings': 0},
                 config=consumer_config, investment_return=0.06,
                 primary_marginal_rate=0.40,
@@ -636,6 +643,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             ),
             year=0,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 # the year saves exactly what it repays, so nothing is left to allocate
                 allocations={'_primary_income': 130_000, '_annual_savings': 1_000},
                 config=prepay_config, investment_return=0.06,
@@ -674,6 +682,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=installment_state,
             year=0,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'_primary_income': 130_000, '_annual_savings': 0},
                 config=installment_config, investment_return=0.06,
                 primary_marginal_rate=0.40,
@@ -755,6 +764,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=amt_state,
             year=0,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'_primary_income': 0, '_annual_savings': 0},
                 config=amt_config, investment_return=0.05,
                 primary_marginal_rate=0.53, retiree_marginal_rate=0.53,
@@ -793,6 +803,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=deposit_state,
             year=0,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'_primary_income': 130_000, '_annual_savings': 0},
                 config=deposit_config, investment_return=0.06,
                 primary_marginal_rate=0.40,
@@ -828,6 +839,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=SimState(jurisdiction_state={'canada': _default_canada_state()}),
             year=0,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'_primary_income': 120_000, '_spouse_income': 45_000,
                              '_annual_savings': 0},
                 config=tuition_config, investment_return=0.0,
@@ -1013,6 +1025,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=financed_state,
             year=0,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 calendar_year=2026,
                 allocations={'_primary_income': 130_000, '_spouse_income': 50_000,
                              '_annual_savings': 0},
@@ -1071,6 +1084,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=superficial_state,
             year=0,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'_primary_income': 130_000, 'non_reg': 10_000,
                              '_annual_savings': 10_000},
                 config=_make_config(), investment_return=0.06,
@@ -1103,6 +1117,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
             state=SimState(jurisdiction_state={'canada': _default_canada_state()}),
             year=0,
             inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
                 allocations={'_primary_income': 130_000, '_annual_savings': 0},
                 config=credits_config, investment_return=0.06,
                 primary_marginal_rate=0.40,

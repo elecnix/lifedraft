@@ -772,7 +772,7 @@ def check_drawdown_shortfall_surfaced(results, ctx):
     identity (``apply_solvency``, #679) subsequently drew the rest is NOT a
     false positive here: the solvency system surfaces its own shortfall
     (``solvency_shortfall``/``ruined``), and the decumulation field
-    correctly stays 0 (the drawdown itself did not run out). Such a year is
+    stays 0 when that sale can pay the whole gap. Such a year is
     skipped via ``solvency_drew`` -- the final balances are post-solvency,
     so they cannot tell us whether the DRAWDOWN exhausted, and we refuse to
     guess (DP#32).
@@ -1216,8 +1216,9 @@ def check_cash_flow_solvency_identity(results, ctx):
     from allocations, which would duplicate ``apply_solvency``'s own
     arithmetic rather than independently checking its output):
 
-      1. ``solvency_shortfall`` is never negative (it is defined as
-         ``max(0, required - available)`` by construction).
+      1. ``solvency_shortfall`` is never negative (it is ``max(0, required -
+         available)``, plus the OAS that a sale made someone give back and
+         couldn't replace, #691).
       2. The waterfall never reports covering MORE than the shortfall it
          was asked to close.
       3. ``ruined`` is True if and only if the waterfall's ``covered``

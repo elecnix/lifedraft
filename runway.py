@@ -117,9 +117,8 @@ finding (``runway_waterfall_order``).
 The counter-intuitive RRSP point the issue makes — an RRSP withdrawal in a
 job-loss year is taxed at an unusually LOW marginal rate, because that
 year's income is low — the engine ALREADY gets right:
-``ordinary_income_cost(ctx.primary_marginal_rate)`` prices the registered
-draw at whatever this year's (low, job-loss-year) marginal rate is, not a
-chosen one. That is reported as a POSITIVE finding, not a defect.
+``rules_solvency.plan_sale`` taxes the draw through its owner's brackets,
+on top of what that person earned this (job-loss) year. That is reported as a POSITIVE finding, not a defect.
 
 ## DP status
 

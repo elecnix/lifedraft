@@ -186,12 +186,17 @@ def test_a_debt_is_owed_without_a_budget_or_a_target(birth_year, pension):
 
 
 def test_a_lif_at_its_yearly_maximum_does_not_hide_a_missed_target():
-    """Without living costs, nothing used to record what the LIF can't give."""
+    """Without living costs, nothing used to record what the LIF can't give.
+
+    The first year misses the target of 60,000 less an old age pension of 8,908.
+    The later amounts aren't pinned: they also depend on the forced minimum's table
+    and on the GIS (#327)."""
     results = _one_adult(
         birth_year=1950, retirement_data={'spending_target': 60_000},
         lira_data={'balance': 300_000, 'birth_year': 1950, 'conversion_year': 2025,
                    'jurisdiction': 'federal', 'reference_rate': 0.06})
     assert all(r.lif_balance > 0 for r in results)
-    assert not any(r.drawdown_shortfall for r in results)
+    assert results[0].drawdown_shortfall == pytest.approx(51_092)
+    assert all(r.drawdown_shortfall > 0 for r in results)
     assert all(r.ruined for r in results)
     assert MAX_PROBABILITY_SUCCESS.evaluate(results) == 0.0

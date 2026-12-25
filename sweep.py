@@ -385,8 +385,8 @@ def _row(doc: Dict, axis: str, path_group: List[str], value: Any,
 
     * ``<prefix>_exhausted`` / ``<prefix>_first_shortfall_year`` /
       ``<prefix>_shortfall_years``: did the retirement SPENDING target go
-      unfunded once every drawable account was empty (including the forced-RRIF
-      slice netted out of the target that never arrived)?
+      unfunded, with too little left to sell to pay for it (including the
+      forced-RRIF slice netted out of the target that never arrived)?
     * ``<prefix>_ruined`` / ``<prefix>_first_ruin_year``: did any year leave a
       must-pay outflow -- spending, debt service, contributions, purchases,
       carrying costs, dated expenses, fees -- that the whole liquidation

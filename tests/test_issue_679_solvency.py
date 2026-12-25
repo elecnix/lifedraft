@@ -49,7 +49,11 @@ from simulation_state import (
     simulate_year_pure, _build_year_inputs,
 )
 from canada_state_accessors import adult_tfsa_slot
+from tax_data import default_tax_provider
 from trajectory_invariants import assert_invariant, run_invariant
+
+# The live run always passes the year's tax table, so a year built by hand needs one too.
+BRACKETS = default_tax_provider().get_combined_brackets(2026, 'quebec')
 
 
 def _mort_data(balance, payment=18_000, principal=6_000):
@@ -246,7 +250,7 @@ class TestSolvencyThresholdBothSides(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                config=cfg, investment_return=0.0, primary_marginal_rate=0.30,
+                config=cfg, investment_return=0.0, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 living_costs=living_costs, after_tax_income=after_tax_income,
             ),
@@ -380,7 +384,7 @@ def _run_income_collapse_trajectory(collapse_year: int, n_years: int = 4,
             year=year,
             inputs=_build_year_inputs(
                 allocations=allocations, config=cfg, investment_return=0.05,
-                primary_marginal_rate=0.30, mortgage_data=mort,
+                primary_marginal_rate=0.30, year_brackets=BRACKETS, mortgage_data=mort,
                 living_costs=living_costs, after_tax_income=after_tax_income,
             ),
         )
@@ -516,7 +520,7 @@ class TestReserveGrowsAtItsOwnRate(unittest.TestCase):
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
                 config=cfg, investment_return=investment_return,
-                primary_marginal_rate=0.30,
+                primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 # Comfortably solvent -- nothing is drawn, so the ONLY thing that
                 # moves the reserve this year is its own growth.
@@ -558,7 +562,7 @@ class TestReserveGrowsAtItsOwnRate(unittest.TestCase):
                 year=0,
                 inputs=_build_year_inputs(
                     allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                    config=cfg, investment_return=0.07, primary_marginal_rate=0.30,
+                    config=cfg, investment_return=0.07, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                     mortgage_data=_mort_data(cfg.mortgage_balance)
                 ),
             )
@@ -666,7 +670,7 @@ class TestReserveIsDrawnFirst(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                config=cfg, investment_return=0.0, primary_marginal_rate=0.30,
+                config=cfg, investment_return=0.0, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 living_costs=54_000, after_tax_income=28_000,
             ),
@@ -699,7 +703,7 @@ class TestReserveIsDrawnFirst(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                config=cfg, investment_return=0.0, primary_marginal_rate=0.30,
+                config=cfg, investment_return=0.0, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 living_costs=54_000, after_tax_income=28_000,
             ),
@@ -754,7 +758,7 @@ class TestReserveTargetIsSweepable(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                config=cfg, investment_return=0.08, primary_marginal_rate=0.30,
+                config=cfg, investment_return=0.08, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 living_costs=60_000, after_tax_income=200_000
             ),
         )   # solvent: nothing drawn
@@ -826,7 +830,7 @@ class TestCreditFacilityGapIsDisclosed(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 0},
-                config=cfg, investment_return=0.0, primary_marginal_rate=0.30,
+                config=cfg, investment_return=0.0, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 living_costs=54_000, after_tax_income=28_000,
             ),
@@ -873,7 +877,7 @@ class TestBorrowedMoneyIsAnInflowNotJustAnOutflow(unittest.TestCase):
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 150_000, '_annual_savings': 200_000,
                               'non_reg': 200_000},
-                config=cfg, investment_return=0.0, primary_marginal_rate=0.40,
+                config=cfg, investment_return=0.0, primary_marginal_rate=0.40, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 living_costs=60_000, after_tax_income=100_000,
                 borrowed_investment=borrowed_investment,
@@ -913,7 +917,7 @@ class TestBorrowedMoneyIsAnInflowNotJustAnOutflow(unittest.TestCase):
             inputs=_build_year_inputs(
                 allocations={'_primary_income': 95_000, '_annual_savings': 100_000,
                               'non_reg': 100_000},
-                config=cfg, investment_return=0.0, primary_marginal_rate=0.30,
+                config=cfg, investment_return=0.0, primary_marginal_rate=0.30, year_brackets=BRACKETS,
                 mortgage_data=_mort_data(cfg.mortgage_balance),
                 # EI-level income: cannot cover living costs + the mortgage, even
                 # though the whole $100k contribution is borrowed.

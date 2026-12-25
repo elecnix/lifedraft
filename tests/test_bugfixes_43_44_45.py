@@ -22,6 +22,10 @@ from monte_carlo_optimizer import MonteCarloOptimizer
 from return_model import FixedReturn, StochasticReturn
 from objective import MAX_NET_BENEFIT
 from countries.canada.strategies import STRATEGY_BALANCED
+from tax_data import default_tax_provider
+
+# The live run always passes the year's tax table, so a year built by hand needs one too.
+BRACKETS = default_tax_provider().get_combined_brackets(2026, 'quebec')
 
 
 def _make_config():
@@ -186,7 +190,7 @@ class TestBug45DeductLaterBracketAware(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations=allocations, config=cfg,
-                investment_return=0.07, mortgage_rate=0.05,
+                year_brackets=BRACKETS, investment_return=0.07, mortgage_rate=0.05,
                 use_readvanceable=False, deduct_later=True,
                 primary_marginal_rate=0.4571,
                 spouse_marginal_rate=0.3071,
@@ -233,7 +237,7 @@ class TestBug45DeductLaterBracketAware(unittest.TestCase):
             year=0,
             inputs=_build_year_inputs(
                 allocations=allocations, config=cfg,
-                investment_return=0.07, mortgage_rate=0.05,
+                year_brackets=BRACKETS, investment_return=0.07, mortgage_rate=0.05,
                 use_readvanceable=False, deduct_later=False,
                 primary_marginal_rate=0.4571,
                 spouse_marginal_rate=0.3071,

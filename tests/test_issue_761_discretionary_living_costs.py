@@ -41,6 +41,7 @@ from datetime import date
 # Sibling-import the #679 fixture helpers (the repo's no-`tests.`-prefix
 # convention -- see test_issue_758_runway.py's import comment).
 from test_issue_679_solvency import (
+    BRACKETS,
     RUIN_AFTER_TAX_EI,
     RUIN_AFTER_TAX_WORKING,
     RUIN_LIVING_COSTS,
@@ -86,7 +87,7 @@ def _one_shock_year(*, discretionary_fraction, income_shock_active,
         inputs=_build_year_inputs(
             calendar_year=2026,
             allocations=allocations, config=cfg, investment_return=0.05,
-            primary_marginal_rate=0.30, mortgage_data=mort,
+            primary_marginal_rate=0.30, year_brackets=BRACKETS, mortgage_data=mort,
             living_costs=living_costs, after_tax_income=after_tax_income,
             income_shock_active=income_shock_active,
         ),
@@ -246,7 +247,7 @@ class TestRunwayIsLongerWithSplitThanWithout(unittest.TestCase):
                 inputs=_build_year_inputs(
                     calendar_year=2026 + year,
                     allocations=allocations, config=cfg, investment_return=0.05,
-                    primary_marginal_rate=0.30, mortgage_data=mort,
+                    primary_marginal_rate=0.30, year_brackets=BRACKETS, mortgage_data=mort,
                     living_costs=RUIN_LIVING_COSTS,
                     after_tax_income=after_tax_income,
                     # The shock is active exactly in the collapse-year-onward
@@ -313,7 +314,7 @@ class TestRetirementDoesNotCompressDiscretionary(unittest.TestCase):
             inputs=_build_year_inputs(
                 calendar_year=2026,
                 allocations=allocations, config=cfg, investment_return=0.05,
-                primary_marginal_rate=0.30, mortgage_data=mort,
+                primary_marginal_rate=0.30, year_brackets=BRACKETS, mortgage_data=mort,
                 living_costs=RUIN_LIVING_COSTS, after_tax_income=10_000,
                 # Retired: the identity charges the retirement target, not the
                 # working budget; income_shock_active is irrelevant here.

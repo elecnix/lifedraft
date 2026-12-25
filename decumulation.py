@@ -58,8 +58,7 @@ def summarize_drawdown_shortfall(results: Sequence) -> Dict:
     year of ``results`` is folded the same way, the final projected year
     included: there is no horizon boundary in this fold. A year counts when its
     ``drawdown_shortfall`` is positive, that is when the retirement SPENDING
-    TARGET went unfunded and the drawdown could not close the gap with anything
-    it could still draw. The unfunded spending is
+    TARGET went unfunded and selling what was left could not close the gap. The unfunded spending is
     ``(drawdown_net_target - drawdown_net_delivered)`` plus the part of the
     forced-RRIF slice netted out of the target that never reached spending
     (#1001), minus the part of that slice the remaining drawable balance
@@ -85,9 +84,10 @@ def summarize_drawdown_shortfall(results: Sequence) -> Dict:
       identity never ran in that year (no budget, no declared obligation), so
       nothing was there to mark the year ruined.
 
-    In a year that is both, ``total_unmet`` counts the spending gap only and
-    ``uncovered_shortfall`` counts every uncovered outflow, so the second is at
-    least the first when nothing but spending was owed. A reader locating a
+    In a year that is both, ``total_unmet`` counts what the planned withdrawals
+    didn't pay of the spending, even if the waterfall then paid a part of it (#691).
+    ``uncovered_shortfall`` counts what stayed unpaid after the waterfall, of every
+    outflow. So either one can be the larger. A reader locating a
     sustainable spending level reads ``ruined``; ``exhausted`` answers the
     narrower question "did the drawdown itself run out?".
     """

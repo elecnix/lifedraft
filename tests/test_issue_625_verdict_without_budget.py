@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import input_contract
 import model_fidelity
+from _example_doc import keep_only_a_tfsa
 from countries.canada.rate_model import RatePath, RateStep
 from countries.canada.strategies import STRATEGY_BALANCED
 import sweep
@@ -68,7 +69,7 @@ def _retired(doc):
 def reports(tmp_path):
     """``run(...)`` -> (ranking rows, console text, the three rendered reports)."""
     def run(*, budget=None, flows=(), policies=(), purchase=False, until_age=50,
-            change=None, empty=False, first_scenario_budget=None):
+            change=None, empty=False, first_scenario_budget=None, owns_home=True):
         doc = _doc("yearly", 0.15, until_age, budget)
         doc["cash_flows"] = list(flows)
         doc["estate"]["life_insurance"] = list(policies)
@@ -88,7 +89,8 @@ def reports(tmp_path):
             config = SimulationConfig.from_dict(mapped)
             rows.append({
                 **evaluate_strategy_with_simulation(
-                    "balanced", STRATEGY_BALANCED, config, RATES),
+                    "balanced", STRATEGY_BALANCED, config, RATES,
+                    use_readvanceable=owns_home),
                 "income_scenario_id": scenario["id"], "label": scenario["label"],
                 "income_scenario_label": scenario["label"], "ltv": 0.0,
                 "cash_out": 0.0})
@@ -210,9 +212,21 @@ def test_the_structure_table_names_whose_shortfall_it_quotes(reports, capsys):
                 f"{row['solvency']['unchecked_reason']}") in text
 
 
+def _pay_and_a_tfsa(doc):
+    """With 100,000 in a TFSA, the couple can pay 216,947 in 2027 after the job loss,
+    253,013 with their present jobs, and 270,075 with the promotion."""
+    keep_only_a_tfsa(doc, 100_000)
+    doc["assumptions"].update(salary_growth=0.0, inflation=0.0)
+
+
+# Between the 216,947 they can pay after the job loss and the 253,013 they can pay
+# with their present jobs: only the first is ruined.
+BILL = _flow(-240_000, year=START + 1)
+
+
 def test_a_ruin_in_one_scenario_does_not_hide_the_others(reports):
-    # Every scenario is ruined at 679,000, and none at 664,000 (the FHSAs pay too, #720).
-    rows, console, rendered = reports(flows=[_flow(-671_000, year=START + 1)])
+    rows, console, rendered = reports(flows=[BILL], change=_pay_and_a_tfsa, owns_home=False)
+    assert [row["ruined"] for row in rows] == [False, False, True]
     unchecked = [row["label"] for row in rows if not row["solvency"]["engaged"]]
     assert 0 < len(unchecked) < len(rows)
     for name, text in {"console": console, **rendered}.items():
@@ -240,9 +254,10 @@ def test_no_caveat_says_the_runway_is_longer_when_costs_are_missing(reports):
 
 def test_scenarios_that_share_a_label_each_keep_their_note(reports):
     def change(doc):
+        _pay_and_a_tfsa(doc)
         for scenario in doc["decisions"]["income"]:
             scenario["label"] = "Same"
-    rows, _, rendered = reports(flows=[_flow(-671_000, year=START + 1)], change=change)
+    rows, _, rendered = reports(flows=[BILL], change=change, owns_home=False)
     ruined = sum(row["ruined"] for row in rows)
     assert 0 < ruined < len(rows)
     text = rendered["MarkdownReport"]
