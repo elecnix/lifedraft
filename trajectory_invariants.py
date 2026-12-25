@@ -173,6 +173,11 @@ class InvariantBreachedError(ValueError):
 # (which stay opt-in, driven by ctx, and are exercised from tests). Adding a
 # scenario-dependent check here would make the engine refuse legitimate runs.
 RUN_PATH_INVARIANTS: tuple = (
+    # Issue #645: a property sold for less than its debt left an account below zero for
+    # the rest of the plan, and only tests looked. NaN comes first: the checks below
+    # compare amounts, and a comparison with NaN finds nothing wrong.
+    'no_nan_or_inf',
+    'no_negative_balances',
     'total_secured_debt_within_charge_limit',
     'heloc_within_revolving_limit',
     # Issue #94 (DP#18): the mortgage amortization ledger identity -- no money
@@ -197,7 +202,7 @@ RUN_PATH_INVARIANTS: tuple = (
 )
 
 
-def run_path_ctx(config) -> Dict[str, Any]:
+def run_path_ctx(config, plan: Optional[str] = None) -> Dict[str, Any]:
     """The ``ctx`` the run-path invariants need, read off a
     ``SimulationConfig`` (issue #681).
 
@@ -205,8 +210,15 @@ def run_path_ctx(config) -> Dict[str, Any]:
     (``FamilySimulation.run`` and ``Optimizer._run_simulation``) cannot drift
     on what they check (DP#9 -- the #619/#627 failure shape).
     """
+    # Never a name or an id of the document: a message can end up in a report. The role
+    # of an adult beyond the couple is that person's id.
+    adults = ' and '.join(
+        member['role'] if member['role'] in ('primary', 'spouse') else 'another adult'
+        for member in config.adults())
     return {
         'start_year': config.start_year,
+        'run': f'household of {adults}' + (f', plan {plan!r}' if plan else ''),
+        'negative_balance_allowed': 1.0,
         'house_value': config.house_value,
         'charge_ltv_limit': config.charge_ltv_limit,
         'heloc_ltv_limit': config.heloc_ltv_limit,
@@ -232,10 +244,10 @@ def run_path_ctx(config) -> Dict[str, Any]:
     }
 
 
-def assert_run_invariants(results: List[Any], config) -> None:
+def assert_run_invariants(results: List[Any], config, plan: Optional[str] = None) -> None:
     """Assert every ``RUN_PATH_INVARIANTS`` check against a completed
     trajectory; raise ``InvariantBreachedError`` on the first breach
-    (issue #681).
+    (issue #681). ``plan`` is the label of the plan that ran.
 
     This is the call that closes the enforcement loop: it runs in the engine,
     on every run, not in a fixture. A household with no property
@@ -243,7 +255,7 @@ def assert_run_invariants(results: List[Any], config) -> None:
     no-ops on a missing ``house_value`` anyway, so the guard costs nothing for
     the households it does not apply to.
     """
-    ctx = run_path_ctx(config)
+    ctx = run_path_ctx(config, plan)
     for name in RUN_PATH_INVARIANTS:
         violations = run_invariant(name, results, ctx)
         if violations:
@@ -254,66 +266,106 @@ def assert_run_invariants(results: List[Any], config) -> None:
 # Balance-like fields: must never be negative, NaN, or infinite.
 # ============================================================================
 
-_BALANCE_FIELDS = [
-    'primary_rrsp', 'spousal_rrsp', 'spouse_rrsp', 'total_rrsp',
-    'primary_tfsa', 'spouse_tfsa', 'total_tfsa',
-    'resp_balance', 'non_reg_balance', 'non_reg_acb', 'total_assets',
-    'mortgage_balance', 'heloc_balance', 'total_debt',
-    'lira_balance', 'lif_balance',
-    'emergency_reserve_balance',  # issue #679
-    'credit_facility_balance',  # issue #689
+# Every account and debt of the couple, with its plain name for the message of a stopped
+# run (#645). A debt is a positive amount: below zero, it would be owed to the household.
+_BALANCE_FIELDS = {
+    'primary_rrsp': "the primary's RRSP",
+    'spousal_rrsp': 'the spousal RRSP',
+    'spouse_rrsp': "the spouse's own RRSP",
+    'total_rrsp': 'all RRSPs',
+    'primary_tfsa': "the primary's TFSA",
+    'spouse_tfsa': "the spouse's TFSA",
+    'total_tfsa': 'all TFSAs',
+    'resp_balance': 'the RESP',
+    'non_reg_balance': 'the non-registered account',
+    'non_reg_acb': 'the cost of the non-registered account',
+    'mortgage_balance': 'the mortgage',
+    'heloc_balance': 'the home equity line',
+    'total_debt': 'all debts',
+    'lira_balance': 'the LIRA',
+    'lif_balance': 'the LIF',
+    'emergency_reserve_balance': 'the emergency reserve',  # issue #679
+    'credit_facility_balance': 'the line of credit',  # issue #689
+    'sm_investment_balance': 'the portfolio bought with borrowed money',
+    'sm_investment_cost_basis': 'the cost of the portfolio bought with borrowed money',
+    'sm_heloc_balance': 'the line that paid for the borrowed portfolio',
+    'consumer_loan_balance': 'the consumer loans',
+    'installment_balance': 'the instalment plans',
+    'second_property_mortgage_balance': 'the mortgages on properties bought later',
+    'advance_deductible_balance': 'the deductible part of the mortgage advance',
+    'margin_deductible_balance': 'the deductible part of the home equity line',
+    'amt_credit_balance': 'the minimum tax credit kept for later',
     # issue #286: the undeducted RRSP contributions carried forward in the
     # deduction ledger -- a balance of deductions owed to a later year.
-    'rrsp_deduction_carried_forward',
-]
+    'rrsp_deduction_carried_forward': 'the RRSP deductions kept for later',
+}
 
 _DEBT_FIELDS = ['mortgage_balance', 'heloc_balance', 'total_debt', 'credit_facility_balance']
 
-_ALL_NUMERIC_FIELDS = _BALANCE_FIELDS + [
-    'net_benefit', 'primary_income', 'spouse_income', 'total_family_income',
-    'annual_savings', 'primary_marginal', 'spouse_marginal', 'bracket_gap',
-    'drawdown_income', 'drawdown_taxable', 'retirement_income',
-    'employment_income', 'cpp_income', 'oas_income', 'pension_income',
-    'non_reg_unrealized_gains', 'mortgage_payment', 'mortgage_interest',
-    'mortgage_principal',
-    # issue #1069: the margin-interest split must never be NaN either.
-    'heloc_interest_charged', 'heloc_interest_capitalized',
-    'heloc_interest_serviced', 'heloc_servicing_funded',
-    'heloc_interest_unfunded',
-    # issue #679
-    'after_tax_income', 'living_costs', 'debt_service', 'contributions_total',
-    'solvency_shortfall', 'solvency_covered', 'forced_liquidation_tax',
-    'forced_liquidation_realized_loss',
-    # issue #170: the refused-contribution disclosures are flows too -- a NaN
-    # there would poison any consumer that sums them.
-    'rrsp_contribution_refused_own', 'rrsp_contribution_refused_spousal',
-]
+
+def _whose(ctx: Dict[str, Any]) -> str:
+    """The household and the plan of a run, for a message. Empty outside a run."""
+    return f" ({ctx['run']})" if 'run' in ctx else ''
+
+
+# The accounts of everyone else, one record per person. No id: it could be a name.
+_MEMBER_ACCOUNTS = {'child_accounts': 'a child', 'extra_adult_accounts': 'another adult'}
+
+
+def _member_amounts(r):
+    """``(name, amount)`` of what each record of ``_MEMBER_ACCOUNTS`` holds."""
+    for field_name, person in _MEMBER_ACCOUNTS.items():
+        for n, record in enumerate(getattr(r, field_name)):
+            for key, value in record.items():
+                yield f'{field_name}[{n}].{key} (of {person})', value
+
+
+def _is_member_balance(name: str) -> bool:
+    key = name.split(' ')[0]
+    return key.endswith(('_balance', '_acb', '.loan_funded_principal'))
+
+
+def _named(field_name: str) -> str:
+    """The field, with its plain name when it is a balance."""
+    plain = _BALANCE_FIELDS.get(field_name)
+    return f'{field_name} ({plain})' if plain else field_name
 
 
 @invariant('no_nan_or_inf')
 def check_no_nan_or_inf(results, ctx):
-    """No numeric field on any year's result is NaN or +/-inf."""
+    """No amount on any year's result is NaN or +/-inf.
+
+    The amounts are read from the results, so a new one is checked without a list to
+    update (#645)."""
     start_year = ctx.get('start_year', 0)
-    violations = []
-    for i, r in enumerate(results):
-        for field_name in _ALL_NUMERIC_FIELDS:
-            value = getattr(r, field_name, None)
-            if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
-                violations.append(Violation(start_year + i, f'{field_name} is NaN/inf', value))
-    return violations
+    return [
+        Violation(start_year + i, f'{_named(name)} is NaN/inf{_whose(ctx)}', value)
+        for i, r in enumerate(results)
+        for name, value in [*vars(r).items(), *_member_amounts(r)]
+        if isinstance(value, float) and not math.isfinite(value)]
 
 
 @invariant('no_negative_balances')
 def check_no_negative_balances(results, ctx):
-    """No balance-like field (assets or debts) ever goes negative."""
+    """No account or debt ever goes negative.
+
+    ``total_assets`` can: it counts a property less its mortgage, and a cottage can be
+    worth less than it owes until it is sold (#645).
+
+    A run allows $1, as ``forced_withdrawals_accounted`` does. Above $100 trillion the
+    limit is 1e-14 of the household's assets or debts: rounding alone passes $1 at that
+    size (#717)."""
     start_year = ctx.get('start_year', 0)
-    tol = ctx.get('tolerance', 1e-6)
+    allowed = ctx.get('negative_balance_allowed', ctx.get('tolerance', 1e-6))
     violations = []
     for i, r in enumerate(results):
-        for field_name in _BALANCE_FIELDS:
-            value = getattr(r, field_name)
+        tol = max(allowed, 1e-14 * max(r.total_assets, r.total_debt))
+        balances = [(name, getattr(r, name)) for name in _BALANCE_FIELDS]
+        balances += [(n, v) for n, v in _member_amounts(r) if _is_member_balance(n)]
+        for field_name, value in balances:
             if value < -tol:
-                violations.append(Violation(start_year + i, f'{field_name} is negative', value))
+                violations.append(Violation(
+                    start_year + i, f'{_named(field_name)} is negative{_whose(ctx)}', value))
     return violations
 
 

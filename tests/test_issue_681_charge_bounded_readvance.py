@@ -219,9 +219,9 @@ class TestInvariantRunsInProductionPath:
         import rules_leverage
         original = rules_leverage.charge_room_for_readvance
         try:
-            # The pre-#681 rule: infinite room, i.e. no bound at all.
+            # The pre-#681 rule: more room than anyone can use, i.e. no bound at all.
             rules_leverage.charge_room_for_readvance = (
-                lambda *a, **kw: float('inf'))
+                lambda *a, **kw: 1e12)
             with pytest.raises(InvariantBreachedError, match='charge limit'):
                 _household(ltv=0.0)
         finally:
@@ -247,8 +247,8 @@ class TestInvariantRunsInProductionPath:
         opt = GridOptimizer(cfg)
         try:
             rules_leverage.charge_room_for_readvance = (
-                lambda *a, **kw: float('inf'))
-            with pytest.raises(InvariantBreachedError):
+                lambda *a, **kw: 1e12)
+            with pytest.raises(InvariantBreachedError, match='charge limit'):
                 opt._run_simulation(cfg, STRATEGY_BALANCED, use_readvanceable=True,
                                      lump_sum=cfg.margin_available)
         finally:

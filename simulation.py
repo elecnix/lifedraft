@@ -2921,7 +2921,7 @@ class FamilySimulation:
         # nothing noticed. A trajectory that borrowed past the charge
         # registered against the property is not a pessimistic answer, it is
         # not an answer at all -- raise (DP#32), never rank it.
-        assert_run_invariants(results, self.config)
+        assert_run_invariants(results, self.config, self.strategy.name)
         return results
 
     def _run_monthly(self) -> List[YearResult]:
@@ -3510,7 +3510,7 @@ class FamilySimulation:
         # step, so it gets the same charge guard -- an invariant wired into
         # only one of two run paths is exactly the half-enforcement #681 is
         # about.
-        assert_run_invariants(results, self.config)
+        assert_run_invariants(results, self.config, self.strategy.name)
 
         return results
     

@@ -568,7 +568,7 @@ class Optimizer:
         # the same structural invariants on the trajectory that comes out --
         # otherwise the optimizer, the one path that actually RANKS
         # scenarios, is the one that skips the check.
-        assert_run_invariants(results, config)
+        assert_run_invariants(results, config, strategy.name)
 
         return results, state
 
