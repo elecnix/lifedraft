@@ -1077,13 +1077,15 @@ def run_runway_sweep(cfg: Dict, shock_dates: List[_date],
     income overlay, never a rebuild from scratch.
 
     For each shock date, the WINNING strategy's runway is reported (the
-    strategy the household would actually run). Returns one
+    strategy the household would actually run: the first one in the order of the
+    main ranking, #822). Returns one
     :class:`RunwayCurvePoint` per shock date, in the order supplied.
 
     Returns ``[]`` when the household authored no dated shock scenario at
     all (no ``decisions.income[]`` entry carries any segments) -- there is
     nothing to sweep, and the caller says so rather than inventing a shock.
     """
+    from output_plugins import _sort_as_family_optimize
     from scenario_discovery import discover_anchors
     income_scenarios = discover_anchors(cfg)['income']
     # The shock scenario is the first income anchor that actually overrides
@@ -1118,7 +1120,7 @@ def run_runway_sweep(cfg: Dict, shock_dates: List[_date],
         results = run_optimization(cfg_variant, input_path, objective=objective,
                                     overlay=overlay)
         # The winner's runway (the strategy the household would actually run).
-        best = max(results, key=lambda r: r.get('net_benefit', 0))
+        best = _sort_as_family_optimize(results, report='runway sweep')[0]
         rw = best.get('runway', absent_runway())
         bracket = rw.get('runway_months_bracket')
         if bracket is None:
@@ -2375,12 +2377,17 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
     deduction against a 10-year spread — apples to oranges), this runs the
     engine for each discovered strategy both ways (``deduct_later=False`` and
     ``deduct_later=True``), mirroring how ``simulate.py`` enumerates the
-    ``deduct_later_options`` anchor. It reports the best of each bucket.
+    ``deduct_later_options`` anchor.
 
-    Returns a dict with ``deduct_now`` / ``deduct_later`` objective scores
-    (best in each bucket), the advantage of deducting later (later - now), and
-    the representative strategy names, or ``None`` if the new input format /
-    property data is unavailable.
+    It reports the strategy of the first plan in the order of the main ranking (#822).
+    When the timing changes nothing for that one, it reports the strategy with the
+    largest difference instead, among those that pay with both timings.
+
+    Returns a dict with the ``strategy``, its ``deduct_now`` / ``deduct_later``
+    objective scores, ``now_pays`` / ``later_pays`` (False when that plan runs short
+    or leaves bills unpaid), the ``advantage_later`` (later - now) and the
+    ``objective_name``. Returns ``None`` if the new input format / property data is
+    unavailable.
     """
     from dataclasses import replace
 
@@ -2459,9 +2466,9 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
     # timing differs). The previous closed-form compared a one-year lump
     # deduction against a 10-year spread, which is what produced the bogus
     # ~$43k "advantage" (issue #251).
-    pairs = []  # list of (name, score_now, score_later)
+    pairs = {}  # name -> (the plan that deducts now, the plan that deducts later)
     for name, strategy in discovered.items():
-        scores = {}
+        plans = []
         for deduct_later in (False, True):
             strat = replace(strategy, deduct_later=deduct_later)
             res = evaluate_strategy_with_simulation(
@@ -2475,32 +2482,87 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
                 objective=objective,
                 include_year_by_year=False,  # score-only caller — skip year_by_year serialization, #1058
             )
-            scores[deduct_later] = res.get('objective_score', res.get('net_benefit', 0))
-        pairs.append((name, scores[False], scores[True]))
+            plans.append(res)
+        pairs[name] = tuple(plans)
 
     if not pairs:
         return None
 
-    # Report the deduct-now vs deduct-later delta of the strategy that is best
-    # with the household's own withdrawal order, the only order priced here.
-    # The full ranking also tries the other orders (issue #618), so it can
-    # recommend another strategy. If this one is timing-neutral, surface the
-    # most deduct-timing-sensitive strategy instead so the user sees the real
-    # signal (still simulated, never the bogus closed-form $43k).
-    top_ranked = max(pairs, key=lambda p: max(p[1], p[2]))
-    if abs(top_ranked[2] - top_ranked[1]) < 1.0:
-        chosen = max(pairs, key=lambda p: abs(p[2] - p[1]))
-    else:
-        chosen = top_ranked
-    name, score_now, score_later = chosen
+    # Report the strategy that is best with the household's own withdrawal order,
+    # the only order priced here. The full ranking also tries the other orders
+    # (issue #618), so it can recommend another strategy.
+    from output_plugins import _sort_as_family_optimize
+    top = _sort_as_family_optimize([plan for pair in pairs.values() for plan in pair],
+                                   report='deduction timing')[0]
+    chosen = next(name for name, pair in pairs.items() if any(plan is top for plan in pair))
+    # If the timing changes nothing for it, show the strategy that it changes the
+    # most, so the user sees the real signal. That one must pay with both timings:
+    # a plan that can't pay is no reason to prefer a timing (#822).
+    paying = [name for name, (now, later) in pairs.items()
+              if _pays_everything(now) and _pays_everything(later)]
+    if chosen in paying and _same_score(*pairs[chosen], objective):
+        chosen = max(paying, key=lambda name: abs(
+            pairs[name][1]['objective_score'] - pairs[name][0]['objective_score']))
+    now, later = pairs[chosen]
 
     return {
-        'strategy': name,
-        'deduct_now': score_now,
-        'deduct_later': score_later,
-        'advantage_later': score_later - score_now,
+        'strategy': chosen,
+        'deduct_now': now['objective_score'],
+        'deduct_later': later['objective_score'],
+        'now_pays': _pays_everything(now),
+        'later_pays': _pays_everything(later),
+        'advantage_later': later['objective_score'] - now['objective_score'],
         'objective_name': objective.name,
     }
+
+
+def _pays_everything(plan: Dict) -> bool:
+    """Whether ``ranking_key`` puts the plan in its first group: it doesn't run short, and
+    has no known unpaid bill."""
+    return ranking_key(plan, 0.0) == ranking_key({}, 0.0)
+
+
+def _same_score(a: Dict, b: Dict, objective: ObjectiveFunction) -> bool:
+    """Whether two scores are too close to tell apart: less than a dollar for net
+    benefit, or less than half a cent of the score for another objective."""
+    a, b = a['objective_score'], b['objective_score']
+    if objective.name == MAX_NET_BENEFIT.name:
+        return abs(b - a) < 1.0
+    return round(abs(b - a), 2) == 0
+
+
+def _print_deduct_timing(timing: Dict, rrsp_room: float) -> None:
+    """Print what ``simulated_deduct_timing`` found. An advantage is shown only between two
+    plans that pay, because an amount from a plan that can't pay means nothing (#822)."""
+    title = f"\n  🎯 RRSP DEDUCTION TIMING (Room: ${rrsp_room:,.0f}) — simulated"
+    if not timing['now_pays'] and not timing['later_pays']:
+        print(title)
+        print("     No strategy pays with both timings: each one runs short or leaves bills unpaid.")
+        return
+
+    basis = ranked_by(timing['objective_name'])
+
+    def amount(score: float, pays: bool = True) -> str:
+        if not pays:
+            return "runs short or leaves bills unpaid"
+        return f"${score:,.0f}" if basis is None else format_score(score)
+
+    print(f"{title} [{timing['strategy']}]")
+    if basis is not None:
+        print(f"     {basis}")
+    print(f"     Deduct now:   {amount(timing['deduct_now'], timing['now_pays'])}")
+    print(f"     Deduct later: {amount(timing['deduct_later'], timing['later_pays'])}")
+    advantage = timing['advantage_later']
+    if not timing['now_pays']:
+        print("     Only the plan that deducts later pays.")
+    elif not timing['later_pays']:
+        print("     Only the plan that deducts now pays.")
+    elif advantage == 0 or (basis is not None and amount(advantage) in ('0.00', '-0.00')):
+        print("     Deduct timing is neutral for this strategy.")
+    elif advantage > 0:
+        print(f"     Advantage of deduct later: {amount(advantage)}")
+    else:
+        print(f"     Advantage of deduct now:   {amount(-advantage)}")
 
 
 def _has_property_data(cfg: Dict) -> bool:
@@ -2817,14 +2879,17 @@ def compose_preset(cfg: Dict, anchor_name: str = None, overlay_name: str = None,
     return cfg
 
 
-def run_rate_comparison(cfg: Dict, input_path: str, discovered_anchors: Dict) -> List[Dict]:
+def run_rate_comparison(cfg: Dict, input_path: str, discovered_anchors: Dict,
+                        objective: ObjectiveFunction = None) -> List[Dict]:
     """Run optimization across all discovered rate anchors and return comparison.
 
     For each rate anchor (renewal option, refinance option), runs the
-    full optimization at the best LTV level and produces a comparison table.
+    full optimization at the best LTV level under ``objective`` (default:
+    MAX_NET_BENEFIT) and keeps the first plan in the order of the main ranking (#822).
 
     Returns list of result dicts with rate anchor info added.
     """
+    from output_plugins import _sort_as_family_optimize
     results = []
     brackets = default_tax_provider().get_combined_brackets()
     income = next((m['gross_income'] for m in cfg.get('family', {}).get('members', [])
@@ -2840,12 +2905,12 @@ def run_rate_comparison(cfg: Dict, input_path: str, discovered_anchors: Dict) ->
         anchor_ltv = max_refinance_ltv(cfg_anchor)
         anchor_overlay = _scenario_overlay(cfg_anchor, anchor_ltv,
                                            label=anchor.get('label', anchor_name))
-        anchor_results = run_optimization(cfg_anchor, input_path,
+        anchor_results = run_optimization(cfg_anchor, input_path, objective=objective,
                                           overlay=anchor_overlay)
 
         # Find best result
         if anchor_results:
-            best = max(anchor_results, key=lambda r: r.get('net_benefit', 0))
+            best = _sort_as_family_optimize(anchor_results, report='rate comparison')[0]
             best['anchor_name'] = anchor_name
             best['anchor_label'] = anchor.get('label', anchor_name)
             best['mortgage_rate'] = anchor.get('mortgage_rate', 0)
@@ -2864,31 +2929,41 @@ def run_rate_comparison(cfg: Dict, input_path: str, discovered_anchors: Dict) ->
 
 
 def print_rate_comparison(results: List[Dict]) -> None:
-    """Print formatted rate comparison table."""
+    """Print formatted rate comparison table, in the order of the main ranking (#822).
+    The first row is the recommended rate."""
     if not results:
         return
+    from output_plugins import _ranking_basis, _sort_as_family_optimize
+    basis = _ranking_basis(results, report='rate comparison')
+    score_header = '' if basis is None else f" {'Score':>16}"
+    ranked = _sort_as_family_optimize(results, report='rate comparison')
 
     print(f"\n{'=' * 120}")
     print(f"  💹 RATE COMPARISON — Best strategy at each rate option")
     print(f"{'=' * 120}")
-    print(f"\n  {'Rate Option':<30s} {'Rate':>6s} {'After-tax':>10s} {'Spread':>8s} {'Net Benefit':>12s} {'Total Debt':>12s}")
+    if basis is not None:
+        print(f"\n  {basis}")
+    print(f"\n  {'Rate Option':<30s} {'Rate':>6s} {'After-tax':>10s} {'Spread':>8s} {'Net Benefit':>12s} {'Total Debt':>12s}{score_header}")
     print(f"  {'-' * 80}")
 
-    for r in sorted(results, key=lambda x: ranking_key(x, x.get('net_benefit', 0)), reverse=True):
+    for i, r in enumerate(ranked):
         rate_pct = f"{r.get('mortgage_rate', 0)*100:.2f}%"
         at_cost = f"{r.get('after_tax_heloc_cost', 0)*100:.2f}%"
         spread = f"{r.get('net_spread', 0)*100:.2f}%"
         net = r.get('net_benefit', 0)
         debt = r.get('total_debt', 0)
         label = r.get('anchor_label', r.get('anchor_name', '?'))
-        marker = ' ★' if r == max(results, key=lambda x: x.get('net_benefit', 0)) else ''
-        print(f"  {label:<30s} {rate_pct:>6s} {at_cost:>10s} {spread:>8s} ${net:>10,.0f} ${debt:>10,.0f}{marker}")
+        score = '' if basis is None else f" {format_score(r['objective_score']):>16}"
+        marker = ' ★' if i == 0 else ''
+        print(f"  {label:<30s} {rate_pct:>6s} {at_cost:>10s} {spread:>8s} ${net:>10,.0f} ${debt:>10,.0f}{score}{marker}")
 
     # Print recommendation
-    best = max(results, key=lambda x: x.get('net_benefit', 0))
+    best = ranked[0]
+    amount = (f"Net benefit ${best.get('net_benefit', 0):,.0f}" if basis is None
+              else f"Score {format_score(best['objective_score'])}")
     print(f"\n  💡 Best rate option: {best.get('anchor_label', best.get('anchor_name', '?'))} "
           f"at {best.get('mortgage_rate', 0)*100:.2f}% "
-          f"→ Net benefit ${best.get('net_benefit', 0):,.0f}")
+          f"→ {amount}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -3166,7 +3241,8 @@ def main():
 
     # --compare-rates: run across all rate anchors and show comparison
     if args.compare_rates:
-        rate_results = run_rate_comparison(cfg, args.input, discovered_anchors)
+        rate_results = run_rate_comparison(cfg, args.input, discovered_anchors,
+                                           objective=objective)
         if rate_results:
             print_rate_comparison(rate_results)
         else:
@@ -3287,20 +3363,11 @@ def main():
     if rrsp_room > 0:
         # Issue #251: the deduct-timing comparison is DERIVED FROM THE SIMULATION
         # (the single source of truth), not a standalone closed-form. We run each
-        # discovered strategy both ways (deduct_later False/True) and report the
-        # best of each bucket — mirroring simulate.py's deduct_later_options anchor.
+        # discovered strategy both ways (deduct_later False/True), mirroring
+        # simulate.py's deduct_later_options anchor.
         timing = simulated_deduct_timing(cfg, args.input, objective=objective)
         if timing is not None:
-            advantage = timing['advantage_later']
-            print(f"\n  🎯 RRSP DEDUCTION TIMING (Room: ${rrsp_room:,.0f}) — simulated [{timing['strategy']}]")
-            print(f"     Deduct now:   ${timing['deduct_now']:,.0f}")
-            print(f"     Deduct later: ${timing['deduct_later']:,.0f}")
-            if advantage > 0:
-                print(f"     Advantage of deduct later: ${advantage:,.0f}")
-            elif advantage < 0:
-                print(f"     Advantage of deduct now:   ${-advantage:,.0f}")
-            else:
-                print("     Deduct timing is neutral for this strategy.")
+            _print_deduct_timing(timing, rrsp_room)
 
     # ── Auto: Minimum extraction analysis (when property data available) ──
     if _has_property_data(cfg):
