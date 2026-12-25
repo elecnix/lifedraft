@@ -202,8 +202,12 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      and solvency_oas_taken_back (solvency, for the reports).
     #  301: #556 added solvency_taxable, written by solvency for the minimum tax.
     #  302: #805 added spending_unpaid, written by solvency.
-    assert total_fields == 302, (
-        f"expected 302 ws fields, got {total_fields} -- the scanner missed "
+    #  301: one price for every withdrawal. drawdown_income_by_owner and
+    #      sale_income_by_owner, by kind of income, replace the two drawdown_taxable_*
+    #      fields and sale_taxable_by_owner. employer_pension_by_owner and
+    #      interest_in_pension_base replace the two retiree_marginal_rate_* fields.
+    assert total_fields == 301, (
+        f"expected 301 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )

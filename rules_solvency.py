@@ -23,9 +23,12 @@ from member_config import find_member_by_role
 from owned_accounts import (
     Group, Kind, accounts_in_progress, lif_room_left, store_in_progress)
 from rule_registry import RuleContext, YearWorkingState, rule
+from rules_drawdown import income_before_sales, rrif_owners
+from rules_retirement_income import record_sale_income, tax_of_the_year
 
 if TYPE_CHECKING:
     from countries.canada.retirement_transition import DrawdownResult
+    from countries.canada.withdrawal_tax import Income
 
 
 def _still_locked(ctx: 'RuleContext', kind: str, owner: Optional[str] = None) -> float:
@@ -64,35 +67,34 @@ def _fhsa_buyers(ctx: 'RuleContext') -> set:
             if p['year'] == ctx.calendar_year}
 
 
-def taxable_income_so_far(ws: YearWorkingState, ctx: 'RuleContext', role: str) -> float:
+def income_so_far(ws: YearWorkingState, ctx: 'RuleContext', role: str) -> 'Income':
     """Issue #691: the income that ``role``'s emergency sale is taxed on top of.
 
     A retired adult starts from QPP and pension, as the planned withdrawal does. A
     working adult starts from this year's taxable income, less the RRSP deductions
     claimed and the interest deducted. Both add what the year already took out or
-    sold for them. OAS is left out, because its recovery is priced apart.
+    sold for them.
 
     What this leaves out, as the planned withdrawal does: a retired adult's rent, loan
     interest received and RRSP deductions, and Quebec's limit on the interest that a
     borrower deducts."""
     if role == 'primary':
         retired, start = ctx.primary_retired, ctx.primary_taxable_income
-        pension = ws.drawdown_other_taxable_income_primary
         # The pot that these two sold is the first adult's, as is the interest.
         interest = ws.sm_interest_deduction
-        added = (ws.drawdown_taxable_primary + ws.heloc_servicing_taxable
-                 + ws.loan_prepayment_taxable)
+        gains = ws.heloc_servicing_taxable + ws.loan_prepayment_taxable
     else:
         retired, start = ctx.spouse_retired, ctx.spouse_taxable_income
-        pension = ws.drawdown_other_taxable_income_spouse
-        interest = 0.0
-        added = ws.drawdown_taxable_spouse
-    if retired:
-        base = pension
-    else:
-        base = max(0.0, start - ws.rrsp_deducted_by_owner.get(role, 0.0) - interest)
-    return max(0.0, base + added + ws.forced_taxable_by_owner.get(role, 0.0)
-               + ws.sale_taxable_by_owner.get(role, 0.0))
+        interest = gains = 0.0
+    income = income_before_sales(ws, role)
+    if not retired:
+        income = income._replace(qpp_cpp=0.0, employer_pension=0.0, interest_paid=0.0, pay=max(
+            0.0, start - ws.rrsp_deducted_by_owner.get(role, 0.0) - interest))
+    income = income.plus('taxable_gains', gains).plus(
+        'rrif_or_lif', ws.forced_taxable_by_owner.get(role, 0.0))
+    if role in ws.sale_income_by_owner:
+        income += ws.sale_income_by_owner[role]
+    return income
 
 
 # Issue #760: the ANNUAL amount a dated, finite-term living-cost segment
@@ -374,28 +376,19 @@ def plan_sale(ws: YearWorkingState, ctx: 'RuleContext', net_need: float) -> Draw
     sellable = _sellable(ws, ctx)
     if net_need <= 0 or not any(sellable.values()):
         return DrawdownResult()
-    if not ctx.year_brackets:
-        raise ValueError(f'no tax brackets for {ctx.calendar_year}: '
-                         'an emergency sale cannot be taxed')
     investments = sellable['non_reg_balance']
     # The part that can be sold carries its share of the cost.
     cost = ws.new_nonreg_acb * investments / ws.new_nonreg_bal if investments > 0 else 0.0
     plan = plan_drawdown_net(
         net_need, list(_SALE_ORDER), sellable, investments, cost,
-        marginal_rate=0.0,  # read only without brackets, which is refused above
+        tax_of_the_year(ws, ctx), {role: income_so_far(ws, ctx, role) for role in ('primary', 'spouse')},
         cg_inclusion=ctx.config.capital_gains_inclusion,
-        brackets=ctx.year_brackets,
-        oas_clawback_threshold=ws.drawdown_oas_threshold,
-        per_member={
-            role: {'other_taxable_income': taxable_income_so_far(ws, ctx, role),
-                   'oas_gross': oas,
-                   'oas_taken_back': ws.oas_taken_back_by_owner.get(role, 0.0)}
-            for role, oas in (('primary', ws.drawdown_oas_gross_primary),
-                              ('spouse', ws.drawdown_oas_gross_spouse))},
+        oas_booked=ws.oas_taken_back_by_owner,
         lif_max_withdrawal=lif_room_left(ws),
         # The losses of past years don't lower this tax yet (#140).
         cg_loss_offset=0.0,
-        fhsa_taxable=True)
+        fhsa_taxable=True,
+        rrif_owners=rrif_owners(ws))
     # With nothing to sell, no OAS is taken back. What the pension alone makes
     # someone owe in a year without a withdrawal is #329's.
     return plan if plan.total_withdrawn > 0 else DrawdownResult()
@@ -457,10 +450,11 @@ def _book_sale(ws: YearWorkingState, ctx: 'RuleContext', plan: DrawdownResult) -
     ws.solvency_taxable += plan.taxable_withdrawn
     # Signed (#140): the minimum tax and the loss ledger need a loss as well as a gain.
     ws.solvency_realized_gain += plan.realized_capital_gain + plan.realized_capital_loss
+    for role, income in plan.income_added.items():
+        record_sale_income(ws, role, income)
     from_lif = {role: taken[key] for (kind, role), key in _LAST_RESORT_KEYS.items()
                 if kind is Kind.LIF and key in taken}
-    for so_far, more in ((ws.sale_taxable_by_owner, plan.taxable_by_owner),
-                         (ws.oas_taken_back_by_owner, plan.oas_clawback_by_owner),
+    for so_far, more in ((ws.oas_taken_back_by_owner, plan.oas_clawback_by_owner),
                          (ws.lif_drawn_by_owner, from_lif)):
         for role, amount in more.items():
             so_far[role] = amount + (so_far[role] if role in so_far else 0.0)

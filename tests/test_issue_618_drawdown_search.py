@@ -26,9 +26,8 @@ import copy
 
 import pytest
 
-from countries.canada.retirement_transition import (
-    plan_drawdown_net, DRAWDOWN_ORDER_CANDIDATES,
-)
+from _planner import plan_from_numbers as plan_drawdown_net
+from countries.canada.retirement_transition import DRAWDOWN_ORDER_CANDIDATES
 from tax_calculator import bracket_ceiling
 from scenario_discovery import discover_drawdown_orders
 from objective import MAX_AFTER_TAX_ESTATE, MAX_NET_BENEFIT, MAX_TERMINAL_WEALTH

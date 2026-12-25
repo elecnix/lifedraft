@@ -5,7 +5,7 @@ Before this fix, ``apply_rrif_minimum`` reinvested the forced RRIF excess net of
 a single flat marginal rate (evaluated at a nominal ``$40,000`` slice), and the
 OAS 15% recovery tax the mandatory minimum triggers was omitted entirely. The
 fix reuses the discretionary drawdown's now-correct pricing
-(``retirement_transition.price_forced_rrif_tax``): progressive re-bracketing
+(``withdrawal_tax.added_tax``): progressive re-bracketing
 (#363 PR 1) on the spouse's own recognized income, plus the incremental OAS
 clawback (#363 PR 2) it triggers, per spouse (#363 PR 4).
 
@@ -13,7 +13,7 @@ Fabricated round numbers and role-based names only (DP#4, DP#15).
 """
 
 from countries.canada.adapter import CanadaAdapter
-from countries.canada.retirement_transition import price_forced_rrif_tax
+from countries.canada.withdrawal_tax import BracketTax, Income, added_tax
 from simulation import FamilySimulation
 import simulation_rules  # noqa: F401 -- populates RULES via rules_* imports
 from simulation_config import SimulationConfig
@@ -24,6 +24,14 @@ _BRACKETS = [
     {'min': 0, 'max': 50_000, 'rate': 0.20},
     {'min': 50_000, 'max': None, 'rate': 0.40},
 ]
+
+
+def price_forced_rrif_tax(*, other_taxable_income, oas_gross, prior_taxable_draw, forced_taxable,
+                          brackets, oas_clawback_threshold):
+    before = Income(qpp_cpp=other_taxable_income, oas=oas_gross, rrsp=prior_taxable_draw)
+    added = added_tax(BracketTax(_START_YEAR, brackets, oas_clawback_threshold), {'primary': before},
+                      {'primary': before.plus('rrif_or_lif', forced_taxable)})['primary']
+    return added.income_tax, added.oas_given_back
 
 
 def test_zero_forced_is_a_no_op():
@@ -91,16 +99,6 @@ def test_below_threshold_forced_slice_claws_back_nothing():
     assert claw == 0.0
 
 
-def test_flat_fallback_when_no_brackets_supplied():
-    """Bracket-absent callers fall back to the deprecated flat rate (the #579
-    residual), exactly as the discretionary per-source pricing does."""
-    tax, _ = price_forced_rrif_tax(
-        other_taxable_income=20_000, oas_gross=0.0, prior_taxable_draw=0.0,
-        forced_taxable=50_000, brackets=None, oas_clawback_threshold=None,
-        flat_rate=0.30)
-    assert abs(tax - 50_000 * 0.30) < 1e-6
-
-
 # ── Engine-level: the fold books the clawback as reduced OAS income ──────────
 
 _START_YEAR = 2026
@@ -161,11 +159,8 @@ def _run_no_oas_baseline():
 
 # ── Per-spouse attribution: spouse retired, primary still working ───────────
 #
-# When only ONE spouse is retired the drawdown uses the single 'household'
-# schedule (no two-member split), so apply_retirement_drawdown must attribute
-# the whole taxable draw to whichever spouse is actually retired — the branch
-# `ws.drawdown_taxable_spouse = tbo['household']` when the SPOUSE is the sole
-# retiree. That per-spouse taxable draw is exactly what the forced RRIF minimum
+# When only ONE spouse is retired, apply_retirement_drawdown must attribute the
+# whole taxable draw to that spouse in `ws.drawdown_income_by_owner`. That per-spouse taxable draw is exactly what the forced RRIF minimum
 # (apply_rrif_minimum) then re-brackets its own forced slice on top of (#825),
 # so mis-attributing it to the working primary would price the spouse's forced
 # minimum on the wrong base. This drives the fold directly (like #711/#712).
@@ -231,5 +226,5 @@ def test_household_draw_is_attributed_to_the_sole_retired_spouse():
     re-bracket on the spouse's OWN income."""
     ws = _run_spouse_only_retired_fold()
     assert ws.drawdown_total > 0                     # a draw actually fired
-    assert ws.drawdown_taxable_primary == 0.0        # nothing to the working primary
-    assert abs(ws.drawdown_taxable_spouse - ws.drawdown_total) < 1e-6
+    assert set(ws.drawdown_income_by_owner) == {'spouse'}  # nothing to the working primary
+    assert abs(ws.drawdown_income_by_owner['spouse'].rrif_or_lif - ws.drawdown_total) < 1e-6

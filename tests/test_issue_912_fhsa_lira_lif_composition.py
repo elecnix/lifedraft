@@ -39,6 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from countries.canada.portfolio import PortfolioConfig
+from tax_data import default_tax_provider
 from test_golden_trajectory_581 import golden_household_config, _run
 
 
@@ -134,7 +135,7 @@ class TestPureFoldHonoursWhtDrag:
                 # LIRA->LIF conversion and LIF factor lookups are date-computed from
                 # birth_year, so a real calendar year is needed (an owner born 1980
                 # is 46 -- pre-conversion; one born 1950 is 76 -- in decumulation).
-                calendar_year=2026,
+                calendar_year=2026, year_brackets=default_tax_provider().get_combined_brackets(2026, 'quebec'),
             ),
         )
         return result

@@ -356,7 +356,7 @@ class TestDrawdownPricingSeam(unittest.TestCase):
     slice in plan_drawdown_net (cg_loss_offset)."""
 
     def test_lead_slice_delivered_tax_free(self):
-        from countries.canada.retirement_transition import plan_drawdown_net
+        from _planner import plan_from_numbers as plan_drawdown_net
         # Non-reg pot at 100k with a 50k ACB (gain_frac 0.5); inclusion
         # 0.5 -> every gross dollar is 0.25 taxable. A $10k net need from a
         # $5k includable offset: the whole draw lands in the lead tax-free
@@ -376,7 +376,7 @@ class TestDrawdownPricingSeam(unittest.TestCase):
         assert plan.realized_capital_gain == pytest.approx(5_000.0)
 
     def test_offset_capped_at_the_draws_taxable_slice(self):
-        from countries.canada.retirement_transition import plan_drawdown_net
+        from _planner import plan_from_numbers as plan_drawdown_net
         # A larger pool than the draw needs: only the draw's taxable slice
         # is sheltered; the unused offset is NOT consumed.
         canada = {'tfsa_primary_balance': 0}
@@ -389,7 +389,7 @@ class TestDrawdownPricingSeam(unittest.TestCase):
         assert plan.cg_loss_offset_used == pytest.approx(2_500.0)
 
     def test_partial_shelter(self):
-        from countries.canada.retirement_transition import plan_drawdown_net
+        from _planner import plan_from_numbers as plan_drawdown_net
         # A $1k includable offset shelters the FIRST $1k of the draw's
         # taxable slice; the rest is priced at the flat rate.
         canada = {'tfsa_primary_balance': 0}
@@ -405,12 +405,9 @@ class TestDrawdownPricingSeam(unittest.TestCase):
         assert plan.net_delivered == pytest.approx(10_000.0)
 
     def test_offset_larger_than_the_pot_exhausts_it_tax_free(self):
-        # The offset covers the ENTIRE pot (gross_free = min(offset/inclusion,
-        # max_gross) == max_gross) while the net need exceeds what the pot can
-        # deliver: the taxed body is then called with max_gross - gross_free
-        # == 0 and must return its loud zero rather than price an empty draw.
-        # The pot empties through the lead tax-free slice alone.
-        from countries.canada.retirement_transition import plan_drawdown_net
+        # The offset covers the ENTIRE pot while the net need exceeds what the
+        # pot can deliver, so the pot empties without any tax.
+        from _planner import plan_from_numbers as plan_drawdown_net
         canada = {'tfsa_primary_balance': 0}
         plan = plan_drawdown_net(
             20_000, ['non_reg'], canada, non_reg_balance=10_000,
@@ -425,7 +422,7 @@ class TestDrawdownPricingSeam(unittest.TestCase):
         assert plan.realized_capital_gain == pytest.approx(5_000.0)
 
     def test_no_offset_is_byte_identical_to_pre_140(self):
-        from countries.canada.retirement_transition import plan_drawdown_net
+        from _planner import plan_from_numbers as plan_drawdown_net
         canada = {'tfsa_primary_balance': 0}
         baseline = plan_drawdown_net(
             10_000, ['non_reg'], canada, non_reg_balance=100_000,

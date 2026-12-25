@@ -30,6 +30,7 @@ from decumulation import SPENDING_GAP_ROUNDING
 from tax_data import default_tax_provider
 
 from rule_registry import RuleContext, YearWorkingState, rule
+from rules_retirement_income import record_sale_gain
 
 logger = logging.getLogger(__name__)
 
@@ -1058,8 +1059,7 @@ def apply_sm_unwind(ws: YearWorkingState, ctx: RuleContext) -> bool:
     taxable = unwind.realized_gain * ctx.config.capital_gains_inclusion
     ws.drawdown_taxable += taxable
     # Issue #691: an emergency sale later this year is taxed on top of it.
-    ws.sale_taxable_by_owner['primary'] = taxable + (
-        ws.sale_taxable_by_owner['primary'] if 'primary' in ws.sale_taxable_by_owner else 0.0)
+    record_sale_gain(ws, 'primary', taxable)
     ws.drawdown_realized_capital_gain += unwind.realized_gain
     ws.sm_unwind_proceeds = unwind.gross_sold
     ws.sm_unwind_tax = unwind.tax

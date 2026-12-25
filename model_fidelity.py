@@ -333,7 +333,7 @@ def to_dict(cfg: dict, objective_name: Optional[str] = None) -> Dict:
 #   though it is received net of the recovery tax, so the ceiling no longer
 #   omits it and the bracket-fill order no longer over-draws by the OAS slice
 #   (simulation_rules.apply_retirement_income: `bracket_fill_base = ... + oas`;
-#   plan_drawdown_net's `bracket_fill_base` headroom). The entry's SECONDARY
+#   plan_drawdown_net's `bracket_room`). The entry's SECONDARY
 #   claim — that the bracket-fill draw is not split across two spouses' separate
 #   brackets — was the SAME single-household simplification carried by
 #   `drawdown_flat_marginal_rate` clause (c); #363 PR 4 has since split the draw
@@ -363,8 +363,8 @@ def to_dict(cfg: dict, objective_name: Optional[str] = None) -> Dict:
 #   OAS 15% recovery tax not folded into the rate — retired by #363 PR 2 (the
 #   clawback fixpoint); and finally (c) a couple's draw and its clawback priced
 #   against ONE household schedule rather than split across two spouses' separate
-#   bracket sets — retired by #363 PR 4. plan_drawdown_net now takes a
-#   `per_member` split: each spouse's RRSP/RRIF slice re-brackets against, and
+#   bracket sets — retired by #363 PR 4. plan_drawdown_net now takes
+#   an `Income` per adult: each spouse's RRSP/RRIF slice re-brackets against, and
 #   claws back OAS from, that spouse's OWN income
 #   (retirement_transition.py:_KEY_OWNER; simulation_rules.apply_retirement_income
 #   computes the per-member bases; apply_retirement_drawdown passes them when both
@@ -381,7 +381,7 @@ def to_dict(cfg: dict, objective_name: Optional[str] = None) -> Dict:
 #   whole forced slice, with the OAS 15% recovery tax the minimum triggers
 #   omitted entirely. Issue #825 routes it through the SAME machinery the
 #   discretionary drawdown already uses: apply_rrif_minimum now prices each
-#   spouse's forced slice via retirement_transition.price_forced_rrif_tax —
+#   spouse's forced slice via rules_retirement_income.forced_minimum_tax —
 #   progressive re-bracketing (#363 PR 1) on top of that spouse's own recognized
 #   income, the incremental OAS clawback (#363 PR 2) it triggers booked as
 #   reduced OAS income, per spouse (#363 PR 4). With the flat placeholder gone

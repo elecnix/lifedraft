@@ -299,6 +299,13 @@ class DrawdownOrder(Enum):
 # Pure Functions — OAS, CPP, RRIF
 # =============================================================================
 
+def oas_given_back(oas: float, net_income: float, threshold: float,
+                   rate: float = OAS_CLAWBACK_RATE) -> float:
+    """The OAS that someone gives back: ``rate`` of their net income over ``threshold``, up
+    to all of it. Net income includes the OAS. Every other calculation calls this one."""
+    return min(oas, max(0.0, net_income - threshold) * rate)
+
+
 def oas_clawback(net_income: float, threshold: float = None,
                  oas_amount: float = None,
                  recovery_rate: float = OAS_CLAWBACK_RATE,
@@ -343,8 +350,7 @@ def oas_clawback(net_income: float, threshold: float = None,
             'full_clawback_threshold': threshold + oas_amount / recovery_rate,
         }
 
-    excess = net_income - threshold
-    clawback = min(oas_amount, excess * recovery_rate)
+    clawback = oas_given_back(oas_amount, net_income, threshold, recovery_rate)
     net_oas = oas_amount - clawback
     clawback_pct = clawback / oas_amount * 100 if oas_amount > 0 else 0
 

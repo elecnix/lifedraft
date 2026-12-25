@@ -10,7 +10,64 @@ Split out of ``simulation_rules.py``; the rule body is unchanged.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Dict
+
 from rule_registry import RuleContext, YearWorkingState, rule
+
+if TYPE_CHECKING:
+    from countries.canada.withdrawal_tax import CoupleTax, Income, Tax
+
+
+def tax_of_the_year(ws: YearWorkingState, ctx: RuleContext) -> 'CoupleTax':
+    """The tax that every withdrawal and sale of the year is priced with."""
+    from countries.canada.withdrawal_tax import BracketTax
+    if not ctx.year_brackets:
+        raise ValueError(f'no tax brackets for {ctx.calendar_year}: '
+                         'a withdrawal cannot be taxed')
+    return BracketTax(ctx.calendar_year, ctx.year_brackets, ws.drawdown_oas_threshold)
+
+
+def pension_income(ws: YearWorkingState, role: str, interest: float = 0.0) -> 'Income':
+    """What ``role`` receives in retirement before any withdrawal. Nothing for someone who
+    still works. ``interest`` is the part of the year's interest that their base absorbed:
+    the base is already lower by that much."""
+    from countries.canada.withdrawal_tax import Income
+    if role == 'primary':
+        base, oas = ws.drawdown_other_taxable_income_primary, ws.drawdown_oas_gross_primary
+    else:
+        base, oas = ws.drawdown_other_taxable_income_spouse, ws.drawdown_oas_gross_spouse
+    employer = (ws.employer_pension_by_owner[role]
+                if role in ws.employer_pension_by_owner else 0.0)
+    return Income(qpp_cpp=base + interest - employer, employer_pension=employer, oas=oas,
+                  interest_paid=interest)
+
+
+def record_sale_income(ws: YearWorkingState, role: str, income: 'Income') -> None:
+    """Issue #691: an emergency sale later in the year is taxed on top of this."""
+    if role in ws.sale_income_by_owner:
+        income = ws.sale_income_by_owner[role] + income
+    ws.sale_income_by_owner[role] = income
+
+
+def record_sale_gain(ws: YearWorkingState, role: str, taxable: float) -> None:
+    """``record_sale_income`` for the taxable part of a gain."""
+    from countries.canada.withdrawal_tax import Income
+    record_sale_income(ws, role, Income(taxable_gains=taxable))
+
+
+def forced_minimum_tax(ws: YearWorkingState, ctx: RuleContext, income: Dict[str, 'Income'],
+                       forced: Dict[str, float], from_lif: Dict[str, float]) -> Dict[str, 'Tax']:
+    """What the RRIF and LIF minimums add to each adult's tax, on top of ``income``.
+    ``forced`` is both minimums, and ``from_lif`` is the LIF's part.
+
+    Only the OAS that the minimum itself takes back is counted. What a pension alone takes
+    back is booked by a planned withdrawal, or by nothing (#329)."""
+    from countries.canada.withdrawal_tax import added_tax
+    from rules_registered_plans import working_income_under_lif
+    before = {role: income[role].plus('pay', working_income_under_lif(ctx, role, from_lif[role]))
+              for role in forced}
+    after = {role: before[role].plus('rrif_or_lif', forced[role]) for role in forced}
+    return added_tax(tax_of_the_year(ws, ctx), before, after)
 
 
 @rule('retirement_income')
@@ -128,8 +185,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # the drawdown net target are byte-unchanged (money conservation) — only the
     # per-spouse SPLIT moves, so each spouse's own progressive-drawdown stack and
     # OAS-clawback base shift, and the household's retirement tax with them. The
-    # per-spouse marginal rates the drawdown prices against (this rule's
-    # draw_rate_primary/spouse, #363 PR 4) are the same rates that decide the
+    # per-spouse marginal rates the drawdown prices against (#363 PR 4) are the same rates that decide the
     # split direction — no parallel tax model is built. Both are no-ops unless
     # BOTH spouses are retired (there is no spouse to share/split with otherwise)
     # AND the election is present; absent the election they default to 0 and the
@@ -231,14 +287,11 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # TRUE residual shortfall, not the full gap. The RRIF after-tax is priced
     # here (pure, no side effects — apply_rrif_minimum books the tax/clawback
     # exactly once, later) using the SAME per-spouse machinery
-    # (price_forced_rrif_tax) and the per-spouse bases built below, then netted
+    # (forced_minimum_tax) and the per-spouse bases built below, then netted
     # into the shortfall. See the #1001 block after the per-spouse bases.
     net_shortfall = net_shortfall_pre_rrif
-    # DEPRECATED flat-rate fallback (#579). Since #363 the drawdown re-brackets
-    # the taxable draw progressively against the year-versioned `year_brackets`
-    # (passed to plan_drawdown_net via ws.drawdown_other_taxable_income); this
-    # scalar is only consulted when no bracket table is available. Kept so the
-    # plan_drawdown_net signature stays additive.
+    # DEPRECATED flat-rate fallback (#579). Only the sale of the borrowed portfolio
+    # (`price_sm_unwind`) reads it, when no bracket table is available.
     draw_rate = marginal_rate(cpp + pension + net_shortfall, year_brackets)
 
     # `other_taxable_income` is the taxable income the progressive draw stacks
@@ -269,8 +322,8 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # own progressive base is their own CPP + pension; their bracket-fill headroom
     # sits on their own OAS-inclusive base (same #618 rule as the household one),
     # and an explicit `bracket_fill_target` override applies per spouse just as it
-    # does household-wide. In a one-retiree year the split is off and these are
-    # unused (the household schedule above prices the draw exactly as pre-PR-4).
+    # does household-wide. In a one-retiree year the split is off: the retiree's
+    # income prices the whole draw, and the other adult's is zero.
     two_member_split = both_retired  # (computed above for the split elections)
     other_taxable_primary = ri_p.cpp + ri_p.pension
     other_taxable_spouse = ri_s.cpp + ri_s.pension
@@ -281,10 +334,6 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     else:
         bracket_target_primary = bracket_ceiling(bracket_fill_base_primary, year_brackets)
         bracket_target_spouse = bracket_ceiling(bracket_fill_base_spouse, year_brackets)
-    # Deprecated per-spouse flat fallbacks (consulted only when no brackets are
-    # supplied — never in the live fold, which always passes year_brackets).
-    draw_rate_primary = marginal_rate(other_taxable_primary, year_brackets)
-    draw_rate_spouse = marginal_rate(other_taxable_spouse, year_brackets)
 
     # -- RRIF minimum-withdrawal rates (mandatory decumulation) --
     # Once the RRSP is a RRIF (required by age 71), the CRA age factor forces
@@ -313,7 +362,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Issue #825: the tax on the forced RRIF minimum is no longer a flat
     # placeholder rate computed here. apply_rrif_minimum now prices each spouse's
     # forced slice through the SAME progressive re-bracketing + OAS-clawback
-    # machinery as the discretionary drawdown (price_forced_rrif_tax), using the
+    # machinery as the discretionary drawdown (forced_minimum_tax), using the
     # per-spouse bases already written below.
 
     ws.cpp_income = cpp
@@ -369,8 +418,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.drawdown_bracket_target_spouse = bracket_target_spouse
     ws.drawdown_bracket_fill_base_primary = bracket_fill_base_primary
     ws.drawdown_bracket_fill_base_spouse = bracket_fill_base_spouse
-    ws.retiree_marginal_rate_primary = draw_rate_primary
-    ws.retiree_marginal_rate_spouse = draw_rate_spouse
+    ws.employer_pension_by_owner = {'primary': ri_p.pension, 'spouse': ri_s.pension}
 
     # Issue #1001: price the forced RRIF minimum's AFTER-TAX proceeds (pure —
     # no side effects on ws.oas_income / balances; apply_rrif_minimum books the
@@ -381,17 +429,14 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # defect where the household drew tax-free TFSA it did not need while the
     # already-taxed RRIF surplus was reinvested into taxable non-reg for 25
     # years. The per-spouse forced slice re-brackets on that spouse's own
-    # CPP/pension base (prior_taxable_draw=0 here — the discretionary draw has
+    # CPP/pension base (nothing sold yet here — the discretionary draw has
     # not run yet; it draws TFSA-first so its taxable slice is ~0, making this
     # pricing consistent with apply_rrif_minimum's post-draw pricing in the
     # common case). Both the income tax and the incremental OAS recovery tax
     # reduce the after-tax proceeds available to cover spending.
     forced_rrif_after_tax = 0.0
     if net_shortfall_pre_rrif > 0.0:
-        from countries.canada.retirement_transition import price_forced_rrif_tax
-        from rules_registered_plans import (
-            lif_minimum_of, planned_lif_minimums, working_income_under_lif,
-        )
+        from rules_registered_plans import lif_minimum_of, planned_lif_minimums
         # Issue #601: the LIF minimum is forced cash like the RRIF minimum, so
         # it covers spending through the same netting.
         lif_minimums = planned_lif_minimums(ws, ctx)
@@ -403,30 +448,14 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
                           + ws.opening_spousal_rrsp_balance) * rrif_min_rate_spouse
                          if rrif_min_rate_spouse > 0 else 0.0) + lif_s
         if (forced_primary > 0.0 or forced_spouse > 0.0):
-            tax_p, claw_p = price_forced_rrif_tax(
-                other_taxable_income=(
-                    other_taxable_primary
-                    + working_income_under_lif(ctx, 'primary', lif_p)),
-                oas_gross=ri_p.oas,
-                prior_taxable_draw=0.0,
-                forced_taxable=forced_primary,
-                brackets=ctx.year_brackets,
-                oas_clawback_threshold=oas_threshold,
-                flat_rate=draw_rate_primary)
-            tax_s, claw_s = price_forced_rrif_tax(
-                other_taxable_income=(
-                    other_taxable_spouse
-                    + working_income_under_lif(ctx, 'spouse', lif_s)),
-                oas_gross=ri_s.oas,
-                prior_taxable_draw=0.0,
-                forced_taxable=forced_spouse,
-                brackets=ctx.year_brackets,
-                oas_clawback_threshold=oas_threshold,
-                flat_rate=draw_rate_spouse)
+            taxes = forced_minimum_tax(
+                ws, ctx, {role: pension_income(ws, role) for role in ('primary', 'spouse')},
+                {'primary': forced_primary, 'spouse': forced_spouse},
+                {'primary': lif_p, 'spouse': lif_s})
             forced_rrif_after_tax = (
                 (forced_primary + forced_spouse)
-                - (tax_p + tax_s))
-            # (The incremental OAS recovery tax claw_p+claw_s is NOT subtracted
+                - sum(tax.income_tax for tax in taxes.values()))
+            # (The incremental OAS recovery tax is NOT subtracted
             # here: it is booked in apply_rrif_minimum as ws.oas_income -= claw,
             # and OAS income already flows into covered_net above and the
             # solvency `available` below, so subtracting it here would

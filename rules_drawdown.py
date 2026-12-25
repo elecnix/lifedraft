@@ -14,8 +14,14 @@ Split out of ``simulation_rules.py``; the rule bodies are unchanged.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, FrozenSet
+
 from decumulation import SPENDING_GAP_ROUNDING
 from rule_registry import RuleContext, YearWorkingState, rule
+from rules_retirement_income import forced_minimum_tax, pension_income, tax_of_the_year
+
+if TYPE_CHECKING:
+    from countries.canada.withdrawal_tax import Income
 
 
 @rule('retirement_drawdown')
@@ -95,6 +101,7 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
         _current_in_base = min(_current, _base_primary_pre)
         _current_remainder = _current - _current_in_base
         _prior_remainder = _prior_loss
+        ws.interest_in_pension_base = _current_in_base
         ws.drawdown_other_taxable_income = max(
             0.0, ws.drawdown_other_taxable_income - _current)
         ws.drawdown_other_taxable_income_primary = max(
@@ -234,24 +241,21 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # across their two SEPARATE bracket sets (each spouse's RRSP/RRIF priced
     # against — and clawing back OAS from — that spouse's own income). The net
     # target stays the single pooled `drawdown_net_target` (money conservation
-    # unchanged). In a one-retiree year `per_member` stays None and the household
-    # schedule prices the whole draw exactly as pre-PR-4.
-    per_member = None
+    # unchanged). In a one-retiree year every account is taxed to the retiree.
     if ws.drawdown_two_member_split:
-        per_member = {
-            'primary': {
-                'other_taxable_income': ws.drawdown_other_taxable_income_primary,
-                'oas_gross': ws.drawdown_oas_gross_primary,
-                'bracket_target': ws.drawdown_bracket_target_primary,
-                'bracket_fill_base': ws.drawdown_bracket_fill_base_primary,
-            },
-            'spouse': {
-                'other_taxable_income': ws.drawdown_other_taxable_income_spouse,
-                'oas_gross': ws.drawdown_oas_gross_spouse,
-                'bracket_target': ws.drawdown_bracket_target_spouse,
-                'bracket_fill_base': ws.drawdown_bracket_fill_base_spouse,
-            },
-        }
+        fill = {'primary': (ws.drawdown_bracket_target_primary,
+                            ws.drawdown_bracket_fill_base_primary),
+                'spouse': (ws.drawdown_bracket_target_spouse,
+                           ws.drawdown_bracket_fill_base_spouse)}
+    else:
+        retiree = 'spouse' if ctx.spouse_retired and not ctx.primary_retired else 'primary'
+        fill = {retiree: (ws.drawdown_bracket_target, ws.drawdown_bracket_fill_base)}
+    # Nothing is withdrawn yet, so this is what the withdrawal is taxed on top of.
+    incomes = {role: income_before_sales(ws, role) for role in fill}
+    # No target is no limit. Without a base, the room starts from the income besides OAS.
+    bracket_room = {
+        role: max(0.0, target - (incomes[role].besides_oas if base is None else base))
+        for role, (target, base) in fill.items() if target is not None}
     # Issue #1002: the LIF statutory maximum caps the DISCRETIONARY LIF draw
     # so the forced minimum (apply_lira_lif, already taken and recorded on
     # ws.lif_withdrawal) + this discretionary draw never exceed the annual
@@ -280,16 +284,11 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
         0.0, ws.opening_capital_loss_carryforward - ws.cg_loss_offset_used)
     plan = plan_drawdown_net(
         ws.drawdown_net_target, order, draw_canada, ws.new_nonreg_bal,
-        ws.new_nonreg_acb, ws.retiree_marginal_rate,
-        bracket_target=ws.drawdown_bracket_target,
-        other_taxable_income=ws.drawdown_other_taxable_income,
-        brackets=ctx.year_brackets,
-        bracket_fill_base=ws.drawdown_bracket_fill_base,
-        oas_gross=ws.drawdown_oas_gross,
-        oas_clawback_threshold=ws.drawdown_oas_threshold,
-        per_member=per_member,
+        ws.new_nonreg_acb, tax_of_the_year(ws, ctx), incomes,
+        bracket_room=bracket_room,
         lif_max_withdrawal=lif_discretionary_ceiling,
-        cg_loss_offset=cg_loss_offset)
+        cg_loss_offset=cg_loss_offset,
+        rrif_owners=rrif_owners(ws))
 
     ws.drawdown_total = plan.total_withdrawn
     ws.drawdown_taxable = plan.taxable_withdrawn
@@ -304,27 +303,10 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # the NOT-yet-sheltered position (the sheltered slice is consumed once).
     ws.cg_loss_offset_used += plan.cg_loss_offset_used
 
-    # Issue #825: the per-spouse taxable draw recognized this year, so the
-    # forced RRIF minimum (apply_rrif_minimum, later in the fold) can re-bracket
-    # its own forced slice on TOP of it (per spouse) instead of on a flat
-    # placeholder. In the per-member split each owner's taxable is explicit; in
-    # the single 'household' schedule the whole taxable draw belongs to the sole
-    # retiree, so attribute it to whichever member is retired.
-    tbo = plan.taxable_by_owner or {}
-    if 'household' in tbo:
-        if ctx.spouse_retired and not ctx.primary_retired:
-            ws.drawdown_taxable_spouse = tbo['household']
-        else:
-            ws.drawdown_taxable_primary = tbo['household']
-    else:
-        ws.drawdown_taxable_primary = tbo.get('primary', 0.0)
-        ws.drawdown_taxable_spouse = tbo.get('spouse', 0.0)
-
-    # Issue #691: the same split for the OAS recovery tax booked just below.
-    ws.oas_taken_back_by_owner = {
-        (('spouse' if ctx.spouse_retired and not ctx.primary_retired else 'primary')
-         if owner == 'household' else owner): amount
-        for owner, amount in plan.oas_clawback_by_owner.items()}
+    # Issue #825: what the draw added to each adult's income, so that the forced RRIF
+    # minimum (apply_rrif_minimum, later in the fold) is taxed on top of it.
+    ws.drawdown_income_by_owner = plan.income_added
+    ws.oas_taken_back_by_owner = dict(plan.oas_clawback_by_owner)
 
     # Issue #363 PR 2: book the OAS clawback the taxable draw triggered. The
     # draw grossed up to REPLACE the clawed OAS (plan.net_delivered already
@@ -368,6 +350,22 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # What this delivers short of the target is settled with the forced minimums, in
     # _settle_rrif_spending_slice, because the same savings may have to pay for both.
     return plan.total_withdrawn > 0
+
+
+def income_before_sales(ws: YearWorkingState, role: str) -> 'Income':
+    """``role``'s income once the planned withdrawal is made: pensions, less the interest that
+    they absorbed, and that withdrawal."""
+    income = pension_income(ws, role, ws.interest_in_pension_base if role == 'primary' else 0.0)
+    if role in ws.drawdown_income_by_owner:
+        income += ws.drawdown_income_by_owner[role]
+    return income
+
+
+def rrif_owners(ws: YearWorkingState) -> FrozenSet[str]:
+    """The adults who must withdraw a RRIF minimum this year. The engine asks for none while
+    an adult still works, whatever their age."""
+    rates = {'primary': ws.rrif_min_rate_primary, 'spouse': ws.rrif_min_rate_spouse}
+    return frozenset(role for role, rate in rates.items() if rate > 0)
 
 
 def _add(by_owner: dict, role: str, amount: float) -> None:
@@ -512,41 +510,21 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # recovery tax it triggers as reduced OAS income (mirroring the discretionary
     # path's `ws.oas_income -= plan.oas_clawback`). The after-income-tax proceeds
     # are reinvested in non-reg; the clawback is a real reduction in OAS income.
-    from countries.canada.retirement_transition import price_forced_rrif_tax
-    from rules_registered_plans import (
-        lif_minimum_of, working_income_under_lif,
-    )
+    from rules_registered_plans import lif_minimum_of
     lif_p = lif_minimum_of(ws.forced_lif_by_owner, 'primary')
     lif_s = lif_minimum_of(ws.forced_lif_by_owner, 'spouse')
-    tax_p, claw_p = price_forced_rrif_tax(
-        other_taxable_income=(
-            ws.drawdown_other_taxable_income_primary
-            + working_income_under_lif(ctx, 'primary', lif_p)),
-        oas_gross=ws.drawdown_oas_gross_primary,
-        prior_taxable_draw=ws.drawdown_taxable_primary,
-        forced_taxable=forced_primary + lif_p,
-        brackets=ctx.year_brackets,
-        oas_clawback_threshold=ws.drawdown_oas_threshold,
-        flat_rate=ws.retiree_marginal_rate)
-    tax_s, claw_s = price_forced_rrif_tax(
-        other_taxable_income=(
-            ws.drawdown_other_taxable_income_spouse
-            + working_income_under_lif(ctx, 'spouse', lif_s)),
-        oas_gross=ws.drawdown_oas_gross_spouse,
-        prior_taxable_draw=ws.drawdown_taxable_spouse,
-        forced_taxable=forced_spouse + lif_s,
-        brackets=ctx.year_brackets,
-        oas_clawback_threshold=ws.drawdown_oas_threshold,
-        flat_rate=ws.retiree_marginal_rate)
+    forced = {'primary': forced_primary + lif_p, 'spouse': forced_spouse + lif_s}
+    taxes = forced_minimum_tax(
+        ws, ctx, {role: income_before_sales(ws, role) for role in forced}, forced,
+        {'primary': lif_p, 'spouse': lif_s})
 
     # Issue #691: an emergency sale later this year starts above all this.
-    ws.forced_taxable_by_owner = {'primary': forced_primary + lif_p,
-                                  'spouse': forced_spouse + lif_s}
-    for role, amount in (('primary', claw_p), ('spouse', claw_s)):
-        _add(ws.oas_taken_back_by_owner, role, amount)
+    ws.forced_taxable_by_owner = forced
+    for role, tax in taxes.items():
+        _add(ws.oas_taken_back_by_owner, role, tax.oas_given_back)
 
-    income_tax = tax_p + tax_s
-    oas_clawback = claw_p + claw_s
+    income_tax = sum(tax.income_tax for tax in taxes.values())
+    oas_clawback = sum(tax.oas_given_back for tax in taxes.values())
     after_tax_cash = max(0.0, forced_total - income_tax)
     # Issue #1001: the after-tax cash funds the net spending need FIRST (up to
     # the pre-RRIF shortfall priced in apply_retirement_income), and only the

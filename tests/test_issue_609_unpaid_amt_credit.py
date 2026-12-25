@@ -14,6 +14,7 @@ from countries.canada.amt import AMTCredit
 from rule_registry import RULES, YearWorkingState
 from simulation_config import SimulationConfig
 from simulation_state import SimState, _build_year_inputs, simulate_year_pure
+from tax_data import default_tax_provider
 from test_issue_710_wire_amt import _amt_ctx, _retired_config
 
 GAIN = 600_000.0
@@ -63,6 +64,7 @@ def test_no_money_appears_across_two_engine_years():
     first, state = simulate_year_pure(state=state, year=0, inputs=_build_year_inputs(
         allocations={'_primary_income': 0, '_annual_savings': 0},
         config=_retired_config(), investment_return=0.0, calendar_year=2026,
+        year_brackets=default_tax_provider().get_combined_brackets(2026, 'quebec'),
         primary_marginal_rate=0.53, retiree_marginal_rate=0.53,
         drawdown_net_target=2_000_000.0, drawdown_order=['non_reg'],
         any_retired=True, retirement_spending_target=2_000_000.0))

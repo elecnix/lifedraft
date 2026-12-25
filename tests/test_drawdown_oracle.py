@@ -58,8 +58,7 @@ from tax_calculator import tax_on_income, marginal_rate
 from countries.canada.retirement import (
     oas_clawback, get_oas_annual_max, get_oas_clawback_threshold,
 )
-import countries.canada.retirement_transition as rt
-from countries.canada.retirement_transition import plan_drawdown_net
+from _planner import plan_from_numbers as plan_drawdown_net
 
 
 # The simulation's default tax year / province (see get_combined_brackets
@@ -78,10 +77,8 @@ def _flat_engine_rate(other_taxable_income, net_shortfall):
 
     ``apply_retirement_income`` computes exactly this (simulation_rules.py
     ~855): ``marginal_rate(cpp + pension + net_shortfall, year_brackets)``,
-    then stores it as ``ws.retiree_marginal_rate`` and passes it to
-    ``plan_drawdown_net``. We call the SAME public primitive with the SAME
-    argument so the flat rate driving ``plan_drawdown_net`` below is the real
-    engine rate, not a re-derivation of it. ``other_taxable_income`` here is
+    and used to price the whole draw with it, before #363. These tests keep it to
+    show what one flat rate gets wrong. ``other_taxable_income`` here is
     ``cpp + pension``.
     """
     return marginal_rate(other_taxable_income + net_shortfall, BRACKETS)
@@ -348,10 +345,9 @@ class DrawdownOASClawbackOracle(unittest.TestCase):
 
 
 class DrawdownOASClawbackFixpoint(unittest.TestCase):
-    """PR 2 (#363): the OAS-clawback draw is a fixpoint, resolved by a bounded,
-    deterministic solve. These pin the two properties that make that solve
-    trustworthy — it is a PURE function landing on the true fixed point
-    (independent of how many iterations reach it), and it is MONOTONE."""
+    """PR 2 (#363): the OAS that the draw takes back depends on the draw, and
+    the draw must replace it. These pin that the planner is a PURE function that
+    lands where the two agree, and that it is MONOTONE."""
 
     OTHER_TAXABLE = 25_000.0
     OAS_MAX = get_oas_annual_max(YEAR)
@@ -422,25 +418,6 @@ class DrawdownOASClawbackFixpoint(unittest.TestCase):
         self.assertGreaterEqual(large.oas_clawback, small.oas_clawback)
         # Both still in the partial band here, so it strictly increases.
         self.assertGreater(large.oas_clawback, small.oas_clawback)
-
-    def test_non_convergence_is_a_loud_failure_not_a_silent_draw(self):
-        """AGENTS.md: prefer the loud failure. If the clawback fixpoint is
-        starved of iterations (here forced to a single pass, well short of the
-        ~15 a real draw needs), it must RAISE rather than return an
-        under-resolved draw. Statutory brackets converge inside the real cap, so
-        this path is unreachable in production — the test reaches it by shrinking
-        the cap, which also proves the cap is the only thing standing between a
-        converged and a non-converged answer (i.e. the result is iteration-count
-        independent only BECAUSE it converges)."""
-        original = rt._MAX_CLAWBACK_ITERS
-        rt._MAX_CLAWBACK_ITERS = 1
-        try:
-            with self.assertRaises(RuntimeError):
-                self._plan(50_000.0)
-        finally:
-            rt._MAX_CLAWBACK_ITERS = original
-        # And with the real cap restored it converges cleanly (no leak).
-        self.assertGreater(self._plan(50_000.0).oas_clawback, 0.0)
 
     def test_clawback_only_raises_the_draw(self):
         """Folding the clawback in never REDUCES the gross vs the clawback-free
@@ -537,16 +514,6 @@ class DrawdownProgressiveRegimes(unittest.TestCase):
         tax = tax_on_income(35_000.0, BRACKETS) - tax_on_income(25_000.0, BRACKETS)
         self.assertAlmostEqual(plan.net_delivered, 10_000.0 - tax, places=4)
 
-    def test_flat_fallback_prices_whole_draw_when_brackets_absent(self):
-        """Omitting ``brackets`` keeps the deprecated single-flat-rate path
-        (the #579 residual) — one rate for the whole draw."""
-        rate, net = 0.3612, 40_000.0
-        plan = plan_drawdown_net(
-            net, ['rrsp'], canada={'rrsp_balance': BIG_RRSP},
-            non_reg_balance=0.0, non_reg_acb=0.0,
-            marginal_rate=rate, other_taxable_income=25_000.0)  # brackets=None
-        self.assertAlmostEqual(plan.total_withdrawn, net / (1 - rate), places=6)
-
     def test_unknown_drawdown_token_is_skipped(self):
         """A token not in the source map is skipped (not an error, not a draw)
         — the draw falls through to the next, real token in the order."""
@@ -557,23 +524,6 @@ class DrawdownProgressiveRegimes(unittest.TestCase):
             marginal_rate=0.3, other_taxable_income=25_000.0, brackets=BRACKETS)
         self.assertGreater(plan.total_withdrawn, 0.0)
         self.assertAlmostEqual(plan.net_delivered, 10_000.0, places=4)
-
-    def test_price_source_draw_edge_guards(self):
-        """The pure per-source primitive: non-positive net or gross is a hard
-        no-op; a tax-free slice delivers $1 net per $1 gross; the top bracket
-        reports an infinite ceiling."""
-        from countries.canada.retirement_transition import (
-            _price_source_draw, _bracket_at,
-        )
-        self.assertEqual(
-            _price_source_draw(0.0, 1.0, 0.0, 100.0, BRACKETS, 0.3), (0.0, 0.0))
-        self.assertEqual(
-            _price_source_draw(0.0, 1.0, 100.0, 0.0, BRACKETS, 0.3), (0.0, 0.0))
-        self.assertEqual(
-            _price_source_draw(0.0, 0.0, 50.0, 100.0, BRACKETS, 0.3), (50.0, 50.0))
-        rate, ceil = _bracket_at(300_000.0, BRACKETS)
-        self.assertEqual(rate, 0.5331)
-        self.assertEqual(ceil, float('inf'))
 
 
 class DrawdownTwoSpouseSplit(unittest.TestCase):

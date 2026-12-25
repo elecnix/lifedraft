@@ -2462,6 +2462,9 @@ def simulate_year_pure(
     ws.retiree_marginal_rate = retiree_marginal_rate
     ws.drawdown_bracket_target = drawdown_bracket_target
     ws.drawdown_other_taxable_income = drawdown_other_taxable_income
+    # The drawdown reads each adult's own income. ``retirement_income`` replaces both seeds as
+    # soon as someone is retired.
+    ws.drawdown_other_taxable_income_primary = drawdown_other_taxable_income
     ws.any_retired = any_retired
     ws.retirement_spending_target = retirement_spending_target
     run_rules(ws, ctx)

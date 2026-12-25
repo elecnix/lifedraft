@@ -12,7 +12,8 @@ from types import SimpleNamespace
 import pytest
 
 from rule_registry import RULES, YearWorkingState
-from rules_solvency import sell_for_cash, taxable_income_so_far
+from countries.canada.withdrawal_tax import Income
+from rules_solvency import income_so_far as income_before_a_sale, sell_for_cash
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from tax_calculator import tax_on_income
@@ -244,15 +245,15 @@ def test_one_persons_locked_rrsp_does_not_hold_back_the_others(mode):
 
 @pytest.mark.parametrize('retired, base', [(False, 100_000), (True, 16_000)])
 @pytest.mark.parametrize('role, already, change', [
-    ('primary', {'drawdown_taxable_primary': 7_000}, 7_000),
+    ('primary', {'drawdown_income_by_owner': {'primary': Income(rrsp=7_000)}}, 7_000),
     ('primary', {'heloc_servicing_taxable': 7_000}, 7_000),
     ('primary', {'loan_prepayment_taxable': 7_000}, 7_000),
     ('primary', {'forced_taxable_by_owner': {'primary': 7_000, 'spouse': 900}}, 7_000),
-    ('primary', {'sale_taxable_by_owner': {'primary': 7_000, 'spouse': 900}}, 7_000),
-    ('primary', {'drawdown_taxable_spouse': 7_000}, 0),
-    ('spouse', {'drawdown_taxable_spouse': 7_000}, 7_000),
+    ('primary', {'sale_income_by_owner': {'primary': Income(taxable_gains=7_000), 'spouse': Income(other=900)}}, 7_000),
+    ('primary', {'drawdown_income_by_owner': {'spouse': Income(rrsp=7_000)}}, 0),
+    ('spouse', {'drawdown_income_by_owner': {'spouse': Income(rrsp=7_000)}}, 7_000),
     ('spouse', {'forced_taxable_by_owner': {'primary': 900, 'spouse': 7_000}}, 7_000),
-    ('spouse', {'sale_taxable_by_owner': {'primary': 900, 'spouse': 7_000}}, 7_000),
+    ('spouse', {'sale_income_by_owner': {'primary': Income(taxable_gains=900), 'spouse': Income(other=7_000)}}, 7_000),
     ('spouse', {'heloc_servicing_taxable': 7_000, 'loan_prepayment_taxable': 7_000}, 0)])
 def test_what_the_year_already_took_out_comes_first(retired, base, role, already, change):
     assert income_so_far(retired, role, **already) == base + change
@@ -273,7 +274,7 @@ def income_so_far(retired, role, **already):
                           spouse_taxable_income=100_000)
     year = YearWorkingState(year=0, drawdown_other_taxable_income_primary=16_000,
                             drawdown_other_taxable_income_spouse=16_000, **already)
-    return taxable_income_so_far(year, ctx, role)
+    return income_before_a_sale(year, ctx, role).besides_oas
 
 
 # --- two sales in the same year ---

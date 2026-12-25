@@ -49,6 +49,7 @@ from simulation_config import SimulationConfig
 from simulation_state import (
     SimState, simulate_year_pure, _build_year_inputs,
 )
+from tax_data import default_tax_provider
 from canada_state_accessors import (
     _default_canada_state, adult_lira_slot, adult_lif_slot,
 )
@@ -112,7 +113,7 @@ def _run_year(state, year, config, investment_return=0.07):
         inputs=_build_year_inputs(
             allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
             config=config, investment_return=investment_return,
-            primary_marginal_rate=0.40,
+            primary_marginal_rate=0.40, year_brackets=default_tax_provider().get_combined_brackets(2026, 'quebec'),
         ),
     )
 

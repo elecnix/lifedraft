@@ -9,7 +9,7 @@ and QPP, and 8,908 of OAS, in Quebec in 2026.
 
 import pytest
 
-from countries.canada.retirement_transition import plan_drawdown_net
+from _planner import plan_from_numbers as plan_drawdown_net
 from tax_calculator import tax_on_income
 from tax_data import default_tax_provider
 

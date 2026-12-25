@@ -30,6 +30,7 @@ from canada_state_accessors import (
 
 from simulation_config import SimulationConfig
 from year_result import YearResult
+from tax_data import default_tax_provider
 
 
 def _lira_bal(state):
@@ -260,7 +261,7 @@ class TestLIFWithdrawals:
                 allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config,
                 investment_return=0.07,
-                primary_marginal_rate=0.40,
+                primary_marginal_rate=0.40, year_brackets=default_tax_provider().get_combined_brackets(2026, 'quebec'),
             ),
         )
         assert result.lif_withdrawal > 0, \
@@ -283,7 +284,7 @@ class TestLIFWithdrawals:
                 allocations={'_primary_income': 130000, '_primary_taxable_income': 130000, '_annual_savings': 0},
                 config=config,
                 investment_return=0.07,
-                primary_marginal_rate=0.40,
+                primary_marginal_rate=0.40, year_brackets=default_tax_provider().get_combined_brackets(2026, 'quebec'),
             ),
         )
         # LIF balance after withdrawal and growth:

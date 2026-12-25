@@ -2,8 +2,8 @@
   "engine_entry": "input_contract.load_and_map -> SimulationConfig.from_dict -> FamilySimulation(config, adapter=CanadaAdapter(config)).run()",
   "mode": "simulate",
   "projection": {
-    "full_report_bytes": 394641,
-    "full_report_digest": "sha256:4ec96837ee4a194f1a5e473b6875ae06d43a23c88b49215e466b94fc8415cdb3",
+    "full_report_bytes": 394637,
+    "full_report_digest": "sha256:aa2058fe51988afe22825c1b9a6eccef6fdae11c2bba718e68fa9209a3463a0c",
     "function": "tools/examples.py::project_simulation",
     "series_columns": [
       "year",
@@ -560,7 +560,7 @@
     {
       "after_tax_income": -70.0,
       "cpp_income": 25781.28,
-      "drawdown_income": 46705.91820042939,
+      "drawdown_income": 46705.9182004294,
       "gis_income": 0,
       "heloc_balance": 340000.00000000023,
       "lif_balance": 0.0,
@@ -574,7 +574,7 @@
       "ruined": false,
       "total_assets": 3843507.701295106,
       "total_debt": 354228.0755337986,
-      "total_family_income": 90303.19820042938,
+      "total_family_income": 90303.1982004294,
       "total_rrsp": 2134084.5539834043,
       "total_tfsa": 0.0,
       "year": 24

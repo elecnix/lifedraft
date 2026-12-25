@@ -31,6 +31,7 @@ from simulation_config import SimulationConfig
 import simulation_rules  # noqa: F401 -- populates RULES via rules_* imports
 from rule_registry import RULES, RuleContext, YearWorkingState
 from countries.canada.amt import AMTCredit
+from tax_data import default_tax_provider
 
 
 def _quebec_config():
@@ -140,7 +141,7 @@ class TestCreditThreadsThroughFoldState:
                 allocations={'_primary_income': 0, '_annual_savings': 0},
                 config=_quebec_config(), investment_return=0.05,
                 primary_marginal_rate=0.53, retiree_marginal_rate=0.53,
-                calendar_year=2026,
+                calendar_year=2026, year_brackets=default_tax_provider().get_combined_brackets(2026, 'quebec'),
                 drawdown_net_target=1_200_000, drawdown_order=['non_reg'],
                 any_retired=True, retirement_spending_target=1_200_000,
             ),

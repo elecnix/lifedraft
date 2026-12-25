@@ -47,7 +47,7 @@ import warnings
 
 import pytest
 
-from countries.canada.retirement_transition import plan_drawdown_net
+from _planner import plan_from_numbers as plan_drawdown_net
 from simulation_config import SimulationConfig
 from simulation import FamilySimulation
 from countries.canada.adapter import CanadaAdapter

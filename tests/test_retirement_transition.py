@@ -23,10 +23,11 @@ import unittest
 from simulation import FamilySimulation, SimulationConfig
 from countries.canada.retirement_transition import (
     cpp_from_estimate, oas_gross, oas_after_clawback,
-    plan_drawdown_net, retirement_spending_target,
+    retirement_spending_target,
     member_retirement_income,
     DEFAULT_NET_REPLACEMENT_RATE,
 )
+from _planner import plan_from_numbers as plan_drawdown_net
 from tax_calculator import tax_on_income
 
 

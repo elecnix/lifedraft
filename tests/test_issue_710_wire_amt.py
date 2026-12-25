@@ -71,7 +71,7 @@ def _run_year(non_reg_balance, non_reg_acb, net_target):
             allocations={'_primary_income': 0, '_annual_savings': 0},
             config=_retired_config(), investment_return=0.05,
             primary_marginal_rate=0.53, retiree_marginal_rate=0.53,
-            calendar_year=2026,
+            calendar_year=2026, year_brackets=default_tax_provider().get_combined_brackets(2026, 'quebec'),
             drawdown_net_target=net_target, drawdown_order=['non_reg'],
             any_retired=True, retirement_spending_target=net_target,
         ),

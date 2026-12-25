@@ -6,8 +6,8 @@ drawdown bases that drive the two-bracket-set split.
 to household scalars — when both spouses are retired it also writes each spouse's
 OWN progressive base, OAS-inclusive bracket-fill headroom base, gross OAS and
 bracket ceiling, and sets the ``drawdown_two_member_split`` gate that
-``apply_retirement_drawdown`` reads to pass ``per_member`` into
-``plan_drawdown_net``.
+``apply_retirement_drawdown`` reads to give
+``plan_drawdown_net`` each adult's income.
 
 These are lean, single-responsibility checks on THAT wiring (the tax arithmetic
 of the split itself is pinned by ``DrawdownTwoSpouseSplit`` in

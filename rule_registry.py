@@ -21,7 +21,7 @@ imported inside each rule function body.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields
-from typing import TYPE_CHECKING, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from owned_accounts import Kind, single_account_owners
 from simulation_config import SimulationConfig
@@ -761,29 +761,25 @@ class YearWorkingState:
     drawdown_bracket_target_explicit: bool = False
     drawdown_other_taxable_income: float = 0.0
     # Issue #618: OAS-inclusive taxable base (CPP + pension + full OAS) the
-    # 'rrsp_bracket_fill' headroom fills against. None => plan_drawdown_net
+    # 'rrsp_bracket_fill' headroom fills against. None => the drawdown rule
     # falls back to drawdown_other_taxable_income (the pre-#618 OAS-excluded
     # ceiling), so it only ever tightens the bracket-fill cap.
     drawdown_bracket_fill_base: Optional[float] = None
-    # Issue #363 PR 2: gross OAS + recovery-tax threshold handed to the drawdown
-    # so it can fold the 15% OAS clawback the taxable draw triggers into the
-    # draw (combined household figures — the single-spouse approximation). 0.0 /
-    # None disable the fold (zero-OAS household, or no year-versioned threshold).
+    # The household's gross OAS, which the bracket-fill base counts. The OAS recovery
+    # reads each adult's own OAS instead, in the ``_primary`` and ``_spouse`` fields, above
+    # the threshold below. None is no recovery.
     drawdown_oas_gross: float = 0.0
     drawdown_oas_threshold: Optional[float] = None
     # Issue #363 PR 4: per-spouse drawdown pricing. When BOTH members are
     # retired the discretionary draw is split across the two spouses' SEPARATE
     # bracket sets (Canada has no joint filing): each spouse's own RRSP/RRIF
     # slice re-brackets against — and claws back OAS from — that spouse's own
-    # income. ``drawdown_two_member_split`` gates it (False => the single
-    # 'household' schedule above, i.e. the pre-PR-4 path used in every
-    # one-retiree year and by direct constructors). The *_primary / *_spouse
+    # income. ``drawdown_two_member_split`` gates it (False => every
+    # account is taxed to the one retiree). The *_primary / *_spouse
     # fields carry each spouse's own other-taxable-income, gross OAS,
     # bracket-fill ceiling and OAS-inclusive headroom base; the net TARGET stays
     # the single pooled ``drawdown_net_target`` (money conservation is unchanged
-    # — only the tax pricing is per-spouse). retiree_marginal_rate_* are the
-    # deprecated per-spouse flat fallbacks (consulted only when no brackets are
-    # supplied — never in the live fold).
+    # — only the tax pricing is per-spouse).
     drawdown_two_member_split: bool = False
     drawdown_other_taxable_income_primary: float = 0.0
     drawdown_other_taxable_income_spouse: float = 0.0
@@ -793,8 +789,10 @@ class YearWorkingState:
     drawdown_bracket_target_spouse: Optional[float] = None
     drawdown_bracket_fill_base_primary: Optional[float] = None
     drawdown_bracket_fill_base_spouse: Optional[float] = None
-    retiree_marginal_rate_primary: float = 0.0
-    retiree_marginal_rate_spouse: float = 0.0
+    # The part of each base that is an employer's pension, and the interest already taken
+    # off the first adult's base.
+    employer_pension_by_owner: Dict[str, float] = field(default_factory=dict)
+    interest_in_pension_base: float = 0.0
     any_retired: bool = False
     retirement_spending_target: float = 0.0
     # Issue #1009: opt-in "die-with-(near)-zero" drawdown mode. When True the
@@ -861,15 +859,14 @@ class YearWorkingState:
     rrif_slice_covered: float = 0.0
     # Issue #825: per-spouse taxable draw the discretionary drawdown recognized
     # this year (set in apply_retirement_drawdown), so the forced RRIF minimum
-    # re-brackets its own forced slice on top of it — 0.0 when no discretionary
-    # draw fired, which correctly stacks the forced slice on CPP/pension alone.
-    drawdown_taxable_primary: float = 0.0
-    drawdown_taxable_spouse: float = 0.0
+    # re-brackets its own forced slice on top of it. By adult and kind of income
+    # (``withdrawal_tax.Income``); empty when no discretionary draw fired, which correctly stacks the forced slice on CPP/pension alone.
+    drawdown_income_by_owner: Dict[str, Any] = field(default_factory=dict)
     # Issue #691: what else an emergency sale must know for each adult. The taxable
     # part of the forced RRIF and LIF minimums, and of a sold property, and the OAS
     # recovery tax already booked this year.
     forced_taxable_by_owner: Dict[str, float] = field(default_factory=dict)
-    sale_taxable_by_owner: Dict[str, float] = field(default_factory=dict)
+    sale_income_by_owner: Dict[str, Any] = field(default_factory=dict)
     oas_taken_back_by_owner: Dict[str, float] = field(default_factory=dict)
 
     # ── emergency_reserve_growth rule (issue #688) ──

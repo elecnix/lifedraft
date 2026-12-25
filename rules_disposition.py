@@ -20,13 +20,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from rule_registry import RuleContext, YearWorkingState, rule
-
-
-def _record_taxable(ws: YearWorkingState, by_owner: Dict[str, float]) -> None:
-    """Issue #691: an emergency sale later in the year is taxed on top of this."""
-    for role, amount in by_owner.items():
-        ws.sale_taxable_by_owner[role] = amount + (
-            ws.sale_taxable_by_owner[role] if role in ws.sale_taxable_by_owner else 0.0)
+from rules_retirement_income import record_sale_gain
 
 
 def _taxable_gain_by_owner(gain: float, sale: Dict[str, Any],
@@ -407,7 +401,8 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         total_p_net += p_net
         total_tax += figures['disposition_tax']
         total_gain += figures['realized_gain']
-        _record_taxable(ws, figures['taxable_by_owner'])
+        for role, amount in figures['taxable_by_owner'].items():
+            record_sale_gain(ws, role, amount)
 
     ws.sale_proceeds_invested = total_p_net
     ws.sale_disposition_tax = total_tax
@@ -654,7 +649,8 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ws.principal_sale_proceeds_invested = p_net
         ws.principal_sale_disposition_tax = figures['disposition_tax']
         ws.principal_sale_realized_gain = figures['realized_gain']
-        _record_taxable(ws, figures['taxable_by_owner'])
+        for role, amount in figures['taxable_by_owner'].items():
+            record_sale_gain(ws, role, amount)
     # Post-sale years: only the debt-zeroing fires (above) -- no proceeds,
     # tax, or gain to price (the sale settled once, in its sale year).
     return True

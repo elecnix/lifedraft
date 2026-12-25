@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest
 
-from countries.canada.retirement_transition import plan_drawdown_net
+from _planner import plan_from_numbers as plan_drawdown_net
 from countries.canada.adapter import CanadaAdapter
 from simulation import FamilySimulation, SimulationConfig
 
