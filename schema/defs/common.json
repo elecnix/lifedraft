@@ -24,7 +24,7 @@
 
     "property_id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
 
-    "income_id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "income_id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "Names one income. No other income in the document has the same id, whoever it belongs to: decisions.income[] finds an income by its id alone (issue #618)." },
 
     "province": {
       "type": "string",

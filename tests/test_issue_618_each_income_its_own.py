@@ -163,6 +163,23 @@ def test_two_incomes_replaced_at_the_same_time_are_both_replaced():
     assert pay(cfg, 2027, 2028) == pytest.approx([80_000 * GROWTH, 30_000])
 
 
+@pytest.mark.parametrize("owner, owners", [(0, "'p1'"), (1, "'p1', 'p2'"), (2, "'p1', 'ca'")],
+                         ids=["one person", "two adults", "a child"])
+def test_two_incomes_with_the_same_id_are_refused(owner, owners):
+    """A scenario names an income by its id, so it would change the wrong pay, or both."""
+    def share_the_id(doc):
+        doc["people"][owner]["incomes"].append(job(amount=20_000))
+    with pytest.raises(ContractAdaptationError, match=f"'job'.*belong to {owners}[.].*its own id"):
+        load(job(), change=share_the_id)
+
+
+def test_a_person_with_two_incomes_of_the_same_id_is_refused_without_a_document():
+    member = copy.deepcopy(load(job(), second_job())["family"]["members"][0])
+    member["incomes"][1]["id"] = "job"
+    with pytest.raises(ValueError, match="'primary'.*'job'.*its own id"):
+        member_year_income(member, 2027, 0.02, 1)
+
+
 def test_a_pay_that_the_jobs_do_not_add_up_to_is_refused():
     member = copy.deepcopy(load(job())["family"]["members"][0])
     member["gross_income"] = 70_000

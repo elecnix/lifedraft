@@ -58,8 +58,16 @@ def _incomes(member: Dict) -> List[Dict]:
 def _overrides_by_income(member: Dict, incomes: List[Dict]) -> Dict[Optional[str], List[Dict]]:
     """``member['income_overrides']`` under the ``income_id`` each replaces. An override of an
     unknown income is refused, and so are two of one income on the same day: paying only one
-    of them, or neither, would lose money without a word (DP#32)."""
-    found: Dict[Optional[str], List[Dict]] = {income['id']: [] for income in incomes}
+    of them, or neither, would lose money without a word (DP#32). Two incomes with one id
+    are refused too."""
+    found: Dict[Optional[str], List[Dict]] = {}
+    for income in incomes:
+        if income['id'] in found:
+            raise ValueError(
+                f"{member['role']!r} has two incomes with the id {income['id']!r}, so an "
+                f"override of one would replace both. Give each income its own id "
+                f"(issue #618).")
+        found[income['id']] = []
     for override in sorted(member.get('income_overrides', []), key=lambda o: o['from']):
         name = override.get('income_id')
         if name not in found:

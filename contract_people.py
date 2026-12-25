@@ -403,6 +403,23 @@ def refuse_unmodelled_incomes(doc: Dict) -> None:
             )
 
 
+def refuse_shared_income_ids(doc: Dict) -> None:
+    """Issue #618: refuse two incomes with one id. ``decisions.income[]`` names an income by
+    its id only, so a scenario would change the wrong person's pay, or pay one override twice."""
+    owners: Dict[str, List[str]] = {}
+    for person in doc["people"]:
+        for inc in person.get("incomes", []):
+            owners.setdefault(inc["id"], []).append(person["id"])
+    for income_id, people in owners.items():
+        if len(people) > 1:
+            raise ContractAdaptationError(
+                f"{len(people)} incomes have the same id, {income_id!r}. They belong to "
+                f"{', '.join(repr(p) for p in dict.fromkeys(people))}. An income scenario "
+                f"names an income by its id, so it could change the wrong pay. Give each "
+                f"income in people[].incomes[] its own id (issue #618)."
+            )
+
+
 def _income_streams(person: Dict, as_of: str, scenarios: Sequence[Dict] = ()) -> List[Dict]:
     """The jobs and businesses that have a day in the ``as_of`` year or after it, as the
     projection reads them (``member_income.member_year_income``). DP#1: each keeps its dates.
