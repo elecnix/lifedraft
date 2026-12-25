@@ -13,6 +13,7 @@ Left out, and not guessed:
   their gross-up and their credit (#792).
 - employees' premiums and the credit and deduction they give (#289)
 - medical expenses, gifts and tuition, which their own rules take off the tax afterwards
+- Quebec's credit for working from 65 on (#365) and its deduction for workers (#341)
 - the Guaranteed Income Supplement (#327) and Quebec's senior assistance (#336)
 - pension splitting between spouses (#343): the caller fixes the share and its direction
   before it searches for a withdrawal, so the split never flips during the search
@@ -26,7 +27,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
+from types import MappingProxyType
+from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 from countries.canada.provinces.ontario.ontario_credits import ontario_surtax
 from countries.canada.provinces.quebec.quebec_credits import (
@@ -217,7 +219,7 @@ class TaxReturn:
     """
     year: int
     province: str
-    adults: Dict[str, Adult]
+    adults: Mapping[str, Adult]
     provider: TaxDataProvider = field(default_factory=default_tax_provider, repr=False)
     oas_threshold: Optional[float] = None
     # The year's records, looked up once: a sale's search asks for the tax many times.
@@ -225,13 +227,16 @@ class TaxReturn:
     _regional: TaxYearData = field(init=False, repr=False, compare=False)
     # What this return has already worked out. A search asks again for the same incomes, or
     # changes those of one adult only. The keys are whole ``Income`` tuples, so they hold
-    # every field, one added later included.
+    # every field, one added later included. Nothing is ever dropped: build a return for one
+    # sale or one search, and don't keep it for a whole projection, or it only grows.
     _answers: Dict[Tuple[Income, ...], Dict[str, ReturnLines]] = field(
         default_factory=dict, init=False, repr=False, compare=False)
     _own_parts: Dict[Tuple[str, Income], _OwnPart] = field(
         default_factory=dict, init=False, repr=False, compare=False)
 
     def __post_init__(self):
+        # A copy, read-only: the answers remembered below are those of these adults.
+        object.__setattr__(self, 'adults', MappingProxyType(dict(self.adults)))
         if not 1 <= len(self.adults) <= 2:
             raise ValueError(f"a household has one or two adults, got {len(self.adults)}")
         if len(self.adults) == 2 and any(a.lives_alone for a in self.adults.values()):

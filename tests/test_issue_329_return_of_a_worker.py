@@ -214,6 +214,65 @@ def test_todays_tax_counts_the_new_kinds_of_income(kind):
     assert today({'a': Income(**{kind: 1_000}, other_deductions=250)})['a'].income_tax == 300
 
 
+# --- Worked out by hand from the official figures of 2026 -----------------------------------
+
+#: Province, adults, incomes, then the federal and the provincial tax of each adult. A reviewer
+#: worked them out from CRA's and Finances Québec's documents, without the program's answers,
+#: except the last one. Each of their lines is rounded to the cent.
+_BY_HAND = {
+    'both work': ('quebec', [Adult(45), Adult(43)],
+                  [Income(pay=60_000), Income(pay=14_000)], [(4_995.46, 6_029.47), (0, 0)]),
+    'a worker of 67': ('quebec', [Adult(67), Adult(60)],
+                       [Income(pay=30_000, oas=8_900, qpp_cpp=9_000), Income(pay=52_000)],
+                       [(2_450.13, 4_052.72), (3_980.09, 4_626.72)]),
+    'OAS repaid': ('quebec', [Adult(72), Adult(70)],
+                   [Income(oas=9_000, qpp_cpp=14_000, rrif_or_lif=95_000),
+                    Income(oas=9_000, qpp_cpp=6_000, employer_pension=8_000)],
+                   [(14_283.02, 16_699.10), (0, 566.72)]),
+    'alone': ('quebec', [Adult(66, lives_alone=True)],
+              [Income(oas=8_900, qpp_cpp=10_000, employer_pension=25_000, taxable_gains=6_000)],
+              [(2_660.67, 3_157.17)]),
+    'interest and rent': ('quebec', [Adult(50, quebec_interest_allowed=3_000), Adult(48)],
+                          [Income(pay=130_000, interest=3_000, interest_paid=9_000),
+                           Income(self_employment=40_000, rent=7_000)],
+                          [(16_270.07, 20_395.47), (3_571.06, 3_926.72)]),
+    'Ontario, one works': ('ontario', [Adult(52), Adult(68)],
+                           [Income(pay=165_000), Income(oas=8_900, qpp_cpp=12_000, rrsp=20_000)],
+                           [(30_145.11, 17_265.84), (2_133.60, 1_089.23)]),
+    'Ontario, an old loss': ('ontario', [Adult(71), Adult(66)],
+                             [Income(oas=9_000, qpp_cpp=15_000, rrif_or_lif=110_000,
+                                     losses_carried_forward=10_000),
+                              Income(oas=8_900, employer_pension=30_000)],
+                             [(17_906.85, 8_742.39), (1_573.60, 897.54)]),
+    'a worker of 69 with a gain': ('quebec', [Adult(66), Adult(69)],
+                                   [Income(oas=8_900, qpp_cpp=3_000, rrif_or_lif=2_000),
+                                    Income(pay=45_000, oas=9_000, taxable_gains=60_000)],
+                                   [(0, 0), (13_759.36, 15_883.10)]),
+    'the worker uses the shared credit': ('quebec', [Adult(68), Adult(60)],
+                                          [Income(oas=8_900, qpp_cpp=1_100), Income(pay=30_000)],
+                                          [(0, 0), (1_408.29, 988.68)]),
+    'the second one uses it': ('quebec', [Adult(70), Adult(66)],
+                               [Income(oas=9_000, rrif_or_lif=3_000),
+                                Income(oas=8_900, employer_pension=26_000)],
+                               [(0, 0), (846.36, 228.72)]),
+    # The credit is worth 14% x (15,054 - 18.75% x (53,000 - 42,955)) = 1,843.88. The first one
+    # needs 566.72, and the rest lowers the second one's 1,546.72. Federal: 327.60 x 83.5%.
+    'both use it and it runs out': ('quebec', [Adult(72), Adult(71)],
+                                    [Income(oas=9_000, qpp_cpp=6_000, rrif_or_lif=8_000),
+                                     Income(oas=9_000, qpp_cpp=8_000, employer_pension=13_000)],
+                                    [(0, 0), (273.55, 269.56)]),
+}
+
+
+@pytest.mark.parametrize('case', _BY_HAND)
+def test_the_tax_is_the_one_worked_out_by_hand(case):
+    province, adults, incomes, expected = _BY_HAND[case]
+    names = ['a', 'b'][:len(adults)]
+    lines = TaxReturn(2026, province, dict(zip(names, adults))).lines(dict(zip(names, incomes)))
+    assert [(line.federal_tax, line.provincial_tax) for line in lines.values()] == [
+        pytest.approx(pair, abs=0.011) for pair in expected]
+
+
 # --- What one return remembers ------------------------------------------------------------
 
 def _return_of(province):
@@ -247,6 +306,18 @@ def test_a_caller_cannot_change_what_a_return_remembers():
     expected = dict(first)
     first.clear()
     assert tax.lines(_BEFORE) == expected
+
+
+def test_a_caller_that_changes_its_adults_later_does_not_change_the_return():
+    adults = {'a': Adult(70)}
+    tax, pension = TaxReturn(2026, 'ontario', adults), {'a': Income(employer_pension=40_000.0)}
+    before = tax.lines(pension)
+    adults['a'] = Adult(50)
+    more = {'a': Income(employer_pension=41_000.0)}
+    assert tax.lines(pension) == before
+    assert tax.lines(more) == TaxReturn(2026, 'ontario', {'a': Adult(70)}).lines(more)
+    with pytest.raises(TypeError):
+        tax.adults['a'] = Adult(50)
 
 
 def test_two_adults_with_the_same_income_keep_their_own_returns():
