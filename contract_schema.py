@@ -161,6 +161,28 @@ def get_validator():
     return _VALIDATOR
 
 
+def _reasons(error):
+    """The errors to print for ``error``.
+
+    A field that is "a value or nothing" fails with "is not valid under any of
+    the given schemas", which names no limit. Its reason is in the one branch
+    that isn't ``null`` (issue #865). A value of the wrong type fails both
+    branches, so ``null`` stays in the list of accepted types.
+    """
+    branches = ([i for i, branch in enumerate(error.validator_value)
+                 if branch != {"type": "null"}]
+                if error.validator == "anyOf" else [])
+    if len(branches) != 1:
+        return [error]
+    reasons = [reason for cause in error.context
+               if cause.schema_path[0] == branches[0]
+               for reason in _reasons(cause)]
+    for reason in reasons:
+        if reason.validator == "type" and reason.absolute_path == error.absolute_path:
+            reason.message += ", 'null'"
+    return reasons
+
+
 def validate_contract(document: Dict) -> None:
     """Validate ``document`` against the composed target schema.
 
@@ -168,10 +190,12 @@ def validate_contract(document: Dict) -> None:
     first) when invalid. Returns None (no exception) when valid.
     """
     validator = get_validator()
-    errors = sorted(validator.iter_errors(document), key=lambda e: list(e.path))
+    errors = sorted((reason for error in validator.iter_errors(document)
+                     for reason in _reasons(error)),
+                    key=lambda e: list(e.absolute_path))
     if errors:
         formatted = "\n".join(
-            f"  - {'/'.join(str(p) for p in e.path) or '<root>'}: {e.message}"
+            f"  - {'/'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.message}"
             for e in errors
         )
         raise ContractValidationError(
