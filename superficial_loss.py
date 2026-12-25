@@ -49,7 +49,9 @@ reinvests (https://github.com/elecnix/lifedraft/issues/437). Cash in the account
 bought back nor sold at a loss.
 
 The law counts only the distributions reinvested within 30 days of the sale. The engine counts
-those of the whole year, so it can deny a little too much. It comes back through the cost.
+those of the whole year, and of the next, so it can deny too much. A household that sells less
+in a year than its distributions buy can have the whole loss denied. What is denied comes back
+through the cost.
 
 RESP money and a tax refund are invested first. When the year's bills then need a sale, they
 still count as bought, up to what the account still holds. The part of a RRIF minimum that pays
