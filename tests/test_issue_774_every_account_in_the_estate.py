@@ -12,11 +12,13 @@ https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/first-ho
 import ast
 import copy
 import json
+import re
 from pathlib import Path
 
 import pytest
 
 import input_contract
+import retirement_analysis
 from objective import (
     compute_after_tax_estate, compute_net_benefit, objective_cfg, terminal_registered_tax,
 )
@@ -170,6 +172,40 @@ def test_the_report_says_whose_tax_rate_prices_the_fhsa():
         told.append('fhsa_taxed_at_its_owners_rate' in [
             limit.id for limit in active_approximations(cfg.to_dict())])
     assert told == [True, False]
+
+
+def test_a_reserve_in_the_only_fhsa_is_taxed_to_the_second_adult():
+    """The first adult has no FHSA and no RRSP. The second also leaves an RRSP of 100,000,
+    so the reserve would be taxed less on the first adult's return."""
+    fhsa, rrsp = account('fhsa', 'p2', 40_000), account('rrsp', 'p2', RRSP)
+    apart = ran(with_accounts(fhsa, rrsp, reserve_in='p2_fhsa'))
+    together = ran(with_accounts(fhsa, rrsp))
+    assert apart[0][-1].emergency_reserve_balance > 0
+    assert apart[0][-1].emergency_reserve_held_in == 'fhsa_spouse'
+    for score in (lambda *run: compute_after_tax_estate(*run).net_estate, compute_net_benefit):
+        assert score(*apart) == pytest.approx(score(*together), abs=0.01)
+
+
+def test_the_printed_estate_adds_up_with_the_reserve(tmp_path, monkeypatch, capsys):
+    """One run of the engine stands in for each run of the report."""
+    doc = with_accounts(account('fhsa', 'p1', 40_000), reserve_in='p1_tfsa')
+    path = tmp_path / 'household.json'
+    path.write_text(json.dumps(doc), encoding='utf-8')
+    cfg = SimulationConfig.from_dict(input_contract.to_internal_config(doc))
+    cfg.projection_years = 1
+    results = FamilySimulation(cfg).run()
+    monkeypatch.setattr(retirement_analysis, 'run_sim', lambda *args, **kwargs: (results, cfg))
+    monkeypatch.setattr('sys.argv', ['retirement_analysis.py', '--input', str(path)])
+    retirement_analysis.main()
+
+    detail = capsys.readouterr().out.split('RRSP-meltdown:')[-1]
+    def printed(label):
+        amount, = re.findall(re.escape(label) + r' +\$ *(-?[\d,]+)', detail)
+        return int(amount.replace(',', ''))
+    assert printed('Reserve and deposits') == round(results[-1].emergency_reserve_balance) > 0
+    parts = ['TFSA (tax-free)', 'Home equity (exempt)', 'Registered (RRSP/FHSA)', 'Non-reg',
+             'Reserve and deposits', 'less debts']
+    assert sum(map(printed, parts)) == pytest.approx(printed('GROSS ESTATE'), abs=3)
 
 
 # --- The guard ---
