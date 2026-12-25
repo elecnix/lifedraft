@@ -23,9 +23,12 @@ from rules_growth import _blended_pot_rate, _record_foreign_withholding_tax
 _LIF_OWNER = 'primary'
 
 
-def _lif_minimum_and_maximum(fund, calendar_year: int) -> tuple:
-    """One LIF's forced minimum, held to its statutory maximum, and that maximum."""
-    minimum = fund.minimum_withdrawal(calendar_year)
+def _lif_minimum_and_maximum(fund, ctx: RuleContext) -> tuple:
+    """One LIF's forced minimum, held to its statutory maximum, and that maximum. No
+    minimum is due in the year the LIF opens (issue #814)."""
+    calendar_year = ctx.calendar_year
+    minimum = (0.0 if ctx.config.lira_data.get('lif_opening_year') == calendar_year
+               else fund.minimum_withdrawal(calendar_year))
     maximum = fund.maximum_withdrawal(calendar_year)
     if minimum > maximum and maximum > 0:
         minimum = maximum
@@ -37,12 +40,11 @@ def planned_lif_minimums(ws: YearWorkingState, ctx: RuleContext) -> dict:
 
     Rules that run before it need the figure (#601): the drawdown is sized, and
     deductions are valued, knowing that this taxable cash arrives. It reads only
-    opening balances. Empty in a year with no open LIF, including the conversion
-    year, which takes no minimum.
+    opening balances. Empty in a year that starts with no open LIF, such as the year
+    the only LIRA converts, which takes no minimum.
     """
     planned = {}
-    if (ws.opening_lif_balance > 0 and ws.opening_lif_birth_year > 0
-            and not ws.opening_lira_balance > 0):
+    if ws.opening_lif_balance > 0:
         from canada_state_accessors import _get_lif_conversion_provider
         fund = _get_lif_conversion_provider().make_lif_fund(
             balance=ws.opening_lif_balance,
@@ -50,7 +52,7 @@ def planned_lif_minimums(ws: YearWorkingState, ctx: RuleContext) -> dict:
             reference_rate=ws.opening_lif_reference_rate,
             jurisdiction=ws.opening_lif_jurisdiction,
         )
-        planned[_LIF_OWNER], _ = _lif_minimum_and_maximum(fund, ctx.calendar_year)
+        planned[_LIF_OWNER], _ = _lif_minimum_and_maximum(fund, ctx)
     return planned
 
 
@@ -105,23 +107,34 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
     new_lif_jurisdiction = ws.opening_lif_jurisdiction
     new_lif_reference_rate = ws.opening_lif_reference_rate
 
-    fired = False
-    lif_provider = None
-    if ((ws.opening_lira_balance > 0 and ws.opening_lira_birth_year > 0)
-            or (ws.opening_lif_balance > 0 and ws.opening_lif_birth_year > 0)):
-        lif_provider = _get_lif_conversion_provider()
+    has_lira = ws.opening_lira_balance > 0 and ws.opening_lira_birth_year > 0
+    has_lif = ws.opening_lif_balance > 0
 
-    # Issue #1002: the LIF statutory MAXIMUM withdrawal for the year, computed
-    # on the same fund the forced-minimum path builds (opening balance for an
-    # existing LIF, the just-converted balance in a LIRA->LIF conversion year).
-    # Stays 0.0 when there is no LIF activity this year. Stored on ws so the
+    # Issue #1002: the LIF statutory MAXIMUM withdrawal for the year. Stays 0.0
+    # when there is no LIF activity this year. Stored on ws so the
     # discretionary drawdown (apply_retirement_drawdown, later in the fold) can
     # cap the discretionary LIF draw at ``max - lif_withdrawal`` -- preventing
     # the total (forced min + discretionary) from exceeding the annual ceiling
     # the forced path already enforces on its own slice.
     lif_maximum_withdrawal = 0.0
+    # What stays invested this year: in the LIRA, in the open LIF, and just converted.
+    locked = open_lif = converted = 0.0
 
-    if ws.opening_lira_balance > 0 and ws.opening_lira_birth_year > 0:
+    if has_lif:
+        # Issue #814: an open LIF pays its minimum whether or not a LIRA still waits.
+        fund = _get_lif_conversion_provider().make_lif_fund(
+            balance=ws.opening_lif_balance,
+            owner_birth_year=ws.opening_lif_birth_year,
+            reference_rate=ws.opening_lif_reference_rate,
+            jurisdiction=ws.opening_lif_jurisdiction,
+        )
+        lif_withdrawal, lif_maximum_withdrawal = _lif_minimum_and_maximum(fund, ctx)
+        if lif_withdrawal > 0:  # ``withdraw`` would raise a zero to the minimum
+            _, fund = fund.withdraw(lif_withdrawal, ctx.calendar_year)
+        open_lif = fund.balance
+
+    if has_lira:
+        lif_provider = _get_lif_conversion_provider()
         # Issue #343: compare against the absolute calendar year, not the
         # 0-based projection index.
         # Issue #708: the conversion year is event-driven — the EARLIER of an
@@ -143,58 +156,27 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 birth_year=ws.opening_lira_birth_year,
                 jurisdiction=ws.opening_lira_jurisdiction,
             )
-            lif_fund, depleted_account = account.convert_to_lif(
+            new_fund, _ = account.convert_to_lif(
                 ctx.calendar_year, reference_rate=ws.opening_lira_reference_rate)
-            new_lira_balance = 0.0
-            lif_rate = _blended_pot_rate(ctx, 'lira', lif_fund.balance)
-            _record_foreign_withholding_tax(ws, ctx, 'lira', lif_fund.balance)
-            new_lif_balance = lif_fund.balance * (1 + lif_rate)
-            new_lif_birth_year = lif_fund.owner_birth_year
-            new_lif_jurisdiction = lif_fund.jurisdiction
-            new_lif_reference_rate = lif_fund.reference_rate
-            # Issue #1002: the freshly-converted LIF is a live account this
-            # year -- record its statutory maximum so a discretionary draw
-            # ordered against it (drawdown_order front-loads 'lif') is capped
-            # rather than over-drawing. No forced minimum is taken in the
-            # conversion year (the block below is gated on opening_lif_balance
-            # > 0, which is 0 here), so the whole ceiling is discretionary room.
-            lif_maximum_withdrawal = lif_fund.maximum_withdrawal(ctx.calendar_year)
-            fired = True
+            new_lif_birth_year = new_fund.owner_birth_year
+            new_lif_jurisdiction = new_fund.jurisdiction
+            new_lif_reference_rate = new_fund.reference_rate
+            # Issue #1002: the freshly-converted money is live this year, so a
+            # discretionary draw is capped at its statutory maximum too. It owes
+            # no minimum in the conversion year.
+            lif_maximum_withdrawal += new_fund.maximum_withdrawal(ctx.calendar_year)
+            converted = new_fund.balance
         else:
-            lira_rate = _blended_pot_rate(ctx, 'lira', ws.opening_lira_balance)
-            _record_foreign_withholding_tax(
-                ws, ctx, 'lira', ws.opening_lira_balance)
-            new_lira_balance = ws.opening_lira_balance * (1 + lira_rate)
-            fired = True
+            locked = ws.opening_lira_balance
 
-    if ws.opening_lif_balance > 0 and ws.opening_lif_birth_year > 0 and new_lira_balance == 0:
-        fund = lif_provider.make_lif_fund(
-            balance=new_lif_balance if new_lif_balance > 0 else ws.opening_lif_balance,
-            owner_birth_year=ws.opening_lif_birth_year,
-            reference_rate=ws.opening_lif_reference_rate,
-            jurisdiction=ws.opening_lif_jurisdiction,
-        )
-        lif_withdrawal, max_withdrawal = _lif_minimum_and_maximum(
-            fund, ctx.calendar_year)
-        # Issue #1002: record the statutory maximum (on the opening fund) so the
-        # discretionary drawdown caps the residual at ``max - lif_withdrawal``.
-        lif_maximum_withdrawal = max_withdrawal
-        actual_withdrawal, updated_fund = fund.withdraw(lif_withdrawal, ctx.calendar_year)
-        lif_rate = _blended_pot_rate(ctx, 'lira', updated_fund.balance)
-        _record_foreign_withholding_tax(ws, ctx, 'lira', updated_fund.balance)
-        _, grown_fund = updated_fund.grow(lif_rate)
-        new_lif_balance = grown_fund.balance
-        new_lif_birth_year = grown_fund.owner_birth_year
-        new_lif_jurisdiction = grown_fund.jurisdiction
-        new_lif_reference_rate = grown_fund.reference_rate
-        fired = True
-    elif ws.opening_lif_balance > 0 and ws.opening_lira_balance > 0:
-        # Defensive: LIF exists but LIRA hasn't converted yet.
-        lif_rate = _blended_pot_rate(ctx, 'lira', ws.opening_lif_balance)
-        _record_foreign_withholding_tax(
-            ws, ctx, 'lira', ws.opening_lif_balance)
-        new_lif_balance = ws.opening_lif_balance * (1 + lif_rate)
-        fired = True
+    if has_lira or has_lif:
+        # One rate on the whole pot: what one of its accounts declares is already
+        # weighted by that account's share of it (#671).
+        pot = locked + open_lif + converted
+        rate = _blended_pot_rate(ctx, 'lira', pot)
+        _record_foreign_withholding_tax(ws, ctx, 'lira', pot)
+        new_lira_balance = locked * (1 + rate)
+        new_lif_balance = open_lif + open_lif * rate + converted * (1 + rate)
 
     ws.lif_withdrawal = lif_withdrawal
     ws.forced_lif_by_owner = {_LIF_OWNER: lif_withdrawal}
@@ -204,7 +186,8 @@ def apply_lira_lif(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.new_lif_birth_year = new_lif_birth_year
     ws.new_lif_jurisdiction = new_lif_jurisdiction
     ws.new_lif_reference_rate = new_lif_reference_rate
-    return fired
+    return has_lira or has_lif
+
 
 def _open_rrsps(ctx: RuleContext) -> dict:
     """Whose RRSP still takes contributions this year (issue #820)."""

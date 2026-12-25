@@ -161,7 +161,7 @@ KNOWN_SITES: Dict[str, Dict[str, str]] = {
             '.primary_marginal_rate',
         'planned_lif_minimums':
             '.opening_lif_balance .opening_lif_birth_year .opening_lif_jurisdiction '
-            '.opening_lif_reference_rate .opening_lira_balance',
+            '.opening_lif_reference_rate',
     },
     'rules_retirement_income.py': {
         'apply_retirement_income':

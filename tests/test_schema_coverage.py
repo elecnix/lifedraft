@@ -927,8 +927,8 @@ _BALANCE_AMOUNT_CITATION = {
     "fhsa": ("contract_people.py", 'balances[owner]["fhsa_balance"] = balances[owner].get("fhsa_balance", 0) + amount'),
     "non_reg": ("contract_accounts.py", '"balance": sum(a["balance"]["amount"] for a in non_reg_accounts),'),
     "resp": ("contract_accounts.py", 'resp_balance = sum(a["balance"]["amount"] for a in resp_accounts)'),
-    "lira": ("contract_accounts.py", '"balance": sum(a["balance"]["amount"] for a in lira_accounts),'),
-    "lif": ("contract_accounts.py", '"balance": sum(a["balance"]["amount"] for a in lira_accounts),'),
+    "lira": ("contract_accounts.py", '"balance": sum(a["balance"]["amount"] for a in liras),'),
+    "lif": ("contract_accounts.py", '"lif_balance": sum(a["balance"]["amount"] for a in lifs)'),
     "lsif": ("contract_accounts.py", 'purchase_amount = acc["balance"]["amount"]'),
 }
 

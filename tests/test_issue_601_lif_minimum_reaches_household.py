@@ -22,7 +22,7 @@ EXAMPLE = (Path(__file__).resolve().parent.parent
 
 
 def _run(lif=500_000.0, *, spending=1_000.0, pension=40_000.0, tfsa=0.0,
-         non_reg=0.0, years=7, retirement_age=65, salary=0.0,
+         years=7, retirement_age=65, salary=0.0,
          birth_year=1970, spouse_birth_year=1972, conversion_year=None,
          strategy=None, fhsa_room=None, **overrides):
     lira = {'balance': lif, 'birth_year': birth_year,
@@ -43,7 +43,6 @@ def _run(lif=500_000.0, *, spending=1_000.0, pension=40_000.0, tfsa=0.0,
             {'role': 'spouse', 'gross_income': 0, 'birth_year': spouse_birth_year,
              'retirement_age': 65, 'cpp_monthly_estimated': 0,
              'pension_income_annual': 0, **fhsa}],
-        portfolio_data={'non_registered_balance': non_reg},
         retirement_data={'spending_target': spending, 'oas_annual_max': 0},
         **overrides)
     return FamilySimulation(cfg, strategy=strategy).run()
@@ -302,10 +301,11 @@ def test_the_yearly_check_covers_the_lif():
 
 @pytest.mark.parametrize("balance, adults, told", [
     (38_000, 2, True), (0, 2, False), (38_000, 1, False)])
-def test_the_report_says_whose_income_the_lif_is(balance, adults, told):
+@pytest.mark.parametrize('kind', ['balance', 'lif_balance'])
+def test_the_report_says_whose_income_the_lif_is(kind, balance, adults, told):
     import model_fidelity
     members = [{'role': 'primary'}, {'role': 'spouse'}][:adults]
-    cfg = {'lira': {'balance': balance}, 'family': {'members': members}}
+    cfg = {'lira': {'balance': 0, kind: balance}, 'family': {'members': members}}
     ids = {a.id for a in model_fidelity.active_approximations(cfg)}
     assert ('lif_taxed_as_the_first_adults' in ids) == told
 

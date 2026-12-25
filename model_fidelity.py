@@ -1846,7 +1846,8 @@ register(Approximation(
 
 def _couple_with_a_locked_in_account(ctx: FidelityContext) -> bool:
     lira = ctx.cfg.get('lira')
-    return (isinstance(lira, dict) and 'balance' in lira and lira['balance'] > 0
+    return (isinstance(lira, dict)
+            and any(lira[key] > 0 for key in ('balance', 'lif_balance') if key in lira)
             and len(_adult_rrsp_members(ctx.cfg)) == 2)
 
 

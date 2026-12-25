@@ -180,26 +180,23 @@ class TestPureFoldHonoursWhtDrag:
         assert flat.lif_balance > 0
         assert dragged.lif_balance < flat.lif_balance
 
-    def test_lif_defensive_branch_honours_drag(self):
-        """The defensive path -- a LIF balance still coexisting with an
-        unconverted LIRA (young owner) -- grows the LIF at the WHT-dragged rate
-        too, not the flat one."""
+    def test_lif_beside_a_waiting_lira_honours_drag(self):
+        """A LIF beside a LIRA that is still locked in grows at the WHT-dragged
+        rate too, not the flat one, after its minimum (issue #814)."""
         def seed(canada):
-            # Owner age 46 -> LIRA does not convert, so new_lira_balance stays
-            # > 0; the LIF's own withdrawal branch is skipped and the defensive
-            # elif (opening_lif_balance > 0 and opening_lira_balance > 0) fires.
+            # Owner age 45 on January 1: the LIRA waits, and the LIF pays 1/45.
             canada['adult_lira']['primary'].update(
                 {'balance': 80000, 'birth_year': 1980,
                  'jurisdiction': 'federal', 'reference_rate': 0.06,
                  'conversion_year': 0})
             canada['adult_lif']['primary'].update(
-                {'balance': 50000, 'birth_year': 0,
+                {'balance': 50000, 'birth_year': 1980,
                  'jurisdiction': 'federal', 'reference_rate': 0.06})
 
         flat = self._run_year(None, seed=seed)
         dragged = self._run_year({'lira': 0.003}, seed=seed)
-        assert flat.lif_balance == pytest.approx(50000 * 1.07, abs=1)
-        assert dragged.lif_balance == pytest.approx(50000 * 1.067, abs=1)
+        assert flat.lif_balance == pytest.approx(50000 * 44 / 45 * 1.07, abs=1)
+        assert dragged.lif_balance == pytest.approx(50000 * 44 / 45 * 1.067, abs=1)
         assert dragged.lif_balance < flat.lif_balance
 
 

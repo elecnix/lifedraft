@@ -37,7 +37,8 @@ def _config(*accounts, time_step='yearly', other_holdings=True):
         account.update({**declared, 'id': f'locked_{n}'})
         account['balance'] = {'amount': declared.get('balance', 100_000),
                               'as_of': doc['as_of']}
-        account['lira']['conversion_date'] = f'{CONVERSION}-03-01'
+        if account['kind'] == 'lira':  # a LIF is already open (issue #814)
+            account['lira']['conversion_date'] = f'{CONVERSION}-03-01'
         doc['accounts'].append(account)
     cfg = SimulationConfig.from_dict(input_contract.to_internal_config(doc))
     cfg.projection_years = 6
@@ -51,7 +52,10 @@ def _growth_and_tax(*accounts, **kwargs):
     results = {START + r.year - 1: r
                for r in FamilySimulation(cfg, adapter=CanadaAdapter(cfg)).run()}
     held = {year: r.lira_balance + r.lif_balance for year, r in results.items()}
-    assert results[CONVERSION - 1].lif_balance == 0 < results[CONVERSION].lif_balance
+    if any(account.get('kind', 'lira') == 'lira' for account in accounts):
+        assert results[CONVERSION - 1].lira_balance > 0 == results[CONVERSION].lira_balance
+    else:
+        assert results[START].lif_withdrawal > 0
     assert results[CONVERSION + 1].lif_withdrawal > 0
     invested = {year: held[year - 1] - results[year].lif_withdrawal for year in YEARS}
     return ({year: held[year] / invested[year] - 1 for year in YEARS},

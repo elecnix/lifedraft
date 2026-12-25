@@ -1332,8 +1332,11 @@ class SimState:
                                     else 0),
             }
             adult_lif[_pid] = {
-                'balance': 0.0,  # LIF created from CRI/LIRA conversion at age 71
-                'birth_year': 0,  # Set at conversion time
+                # Issue #814: a LIF declared as already open. Otherwise it is created
+                # when the LIRA converts, which also sets its owner's birth year.
+                'balance': lira_cfg.get('lif_balance', 0.0),
+                'birth_year': (adult_lira[_pid]['birth_year']
+                               if 'lif_balance' in lira_cfg else 0),
                 'jurisdiction': lira_cfg.get('jurisdiction', 'federal'),
                 'reference_rate': lira_cfg.get('reference_rate', 0.06),
             }

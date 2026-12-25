@@ -20,7 +20,7 @@ leaves its pot on today's global rate, fully liquid and fee-free (DP#32).
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError
 from contract_people import _active_employment_income, _owner_shares, _people_by_id
@@ -657,6 +657,27 @@ def _map_resp_beneficiary_history(doc: Dict,
     return out
 
 
+def _lif_opening_year(lifs: List[Dict], as_of: str) -> Optional[int]:
+    """The first projected year when the declared LIFs opened in it, or None when they
+    were open before: no minimum is due in the year a LIF opens (issue #814)."""
+    start_year = int(as_of[:4])
+    opened_this_year = []
+    for account in lifs:
+        opened = account["lira"].get("conversion_date")
+        if opened and opened > as_of:
+            raise ContractAdaptationError(
+                f"Account {account['id']!r} is declared as a lif, which is already open, "
+                f"but its conversion_date {opened} is after the document's date, {as_of}. "
+                f"Declare it as a lira until then, or give the date the LIF opened.")
+        opened_this_year.append(bool(opened) and int(opened[:4]) == start_year)
+    if len(set(opened_this_year)) > 1:
+        raise ContractAdaptationError(
+            f"Accounts {', '.join(repr(a['id']) for a in lifs)} are all lif, but only some "
+            f"of them opened in {start_year}. A LIF owes no minimum in the year it opens, "
+            f"and the program holds a single LIF balance, so it can't represent both.")
+    return start_year if any(opened_this_year) else None
+
+
 def map_account_pots(doc: Dict, as_of: str) -> tuple:
     """The household-pooled account blocks, as
     ``(accounts_cfg, lira_cfg, lsif_cfg, portfolio_cfg)``.
@@ -712,14 +733,18 @@ def map_account_pots(doc: Dict, as_of: str) -> tuple:
         # applies (unchanged behaviour). Two LIRA/LIF accounts must agree on
         # the election (the engine tracks one pot, #643) — refuse rather than
         # silently pick one.
-        first_conversion_date = first["lira"].get("conversion_date")
+        # A LIF is already open, so its date says when it opened (issue #814).
+        liras = [a for a in lira_accounts if a["kind"] == "lira"]
+        lifs = [a for a in lira_accounts if a["kind"] == "lif"]
+        first_conversion_date = liras[0]["lira"].get("conversion_date") if liras else None
         for acc in lira_accounts[1:]:
             acc_bd = _people_by_id(doc)[acc["owner"]].get("birth_date")
             acc_birth_year = int(acc_bd[:4]) if acc_bd else None
             if (acc_birth_year != first_birth_year
                     or acc["lira"]["jurisdiction"] != first["lira"]["jurisdiction"]
                     or acc["lira"]["reference_rate"] != first["lira"]["reference_rate"]
-                    or acc["lira"].get("conversion_date") != first_conversion_date):
+                    or (acc["kind"] == "lira" and acc["lira"].get("conversion_date")
+                        != first_conversion_date)):
                 raise ContractAdaptationError(
                     f"Accounts {first['id']!r} and {acc['id']!r} are both "
                     f"kind=lira/lif, but disagree on owner birth year, "
@@ -734,13 +759,18 @@ def map_account_pots(doc: Dict, as_of: str) -> tuple:
         # calendar-year boundary, so derive the election year from it.
         conversion_year = (int(first_conversion_date[:4])
                            if first_conversion_date else None)
+        lif_opening_year = _lif_opening_year(lifs, as_of)
         # Issue #602: whose account it is. The engine stores a spouse's under the
         # spouse and any other under the primary. Two owners pooled into one LIRA
         # have no single owner to name.
         owners = {a["owner"] for a in lira_accounts}
         lira_cfg = {
             **({"owner": first["owner"]} if len(owners) == 1 else {}),
-            "balance": sum(a["balance"]["amount"] for a in lira_accounts),
+            "balance": sum(a["balance"]["amount"] for a in liras),
+            # Issue #814: the money already in a LIF, and the year that LIF opened when
+            # it is the first projected one, which has no minimum.
+            **({"lif_balance": sum(a["balance"]["amount"] for a in lifs)} if lifs else {}),
+            **({"lif_opening_year": lif_opening_year} if lif_opening_year else {}),
             "birth_year": first_birth_year,
             "jurisdiction": first["lira"]["jurisdiction"],
             "reference_rate": first["lira"]["reference_rate"],
