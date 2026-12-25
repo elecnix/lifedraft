@@ -31,7 +31,7 @@ from typing import Dict, List, Optional, Any, Tuple
 
 import model_fidelity
 from decumulation import ranking_key
-from ranking import format_score, ranked_by
+from ranking import format_score, ranked_by, ranks_above, score_gap
 from report_fields import Fields
 
 
@@ -832,7 +832,8 @@ RESP_COMPOSITION_DERIVED_REASON = (
 
 def _category_bests(results: List[Dict], *,
                     report: str = 'report') -> List[Dict]:
-    """Find best result per decision category (issue #789: single source of truth).
+    """The first plan of the ranking in each decision category (#822), with the
+    categories in the order of those plans (issue #789: single source of truth).
 
     Every label on a category_bests entry -- ``cash_out``,
     ``use_readvanceable``, ``deduct_later`` -- is derived from the SAME result
@@ -855,7 +856,7 @@ def _category_bests(results: List[Dict], *,
     "No Refinance" result.
     """
     groups: Dict[Tuple[str, bool, bool], Tuple[Dict, Fields]] = {}
-    for i, r in enumerate(results):
+    for i, r in enumerate(_sort_results(results, report=report)):
         row = Fields(r, report=report, where=f'results[{i}]')
         # Skip RESP-cashout variants (they belong to the RESP comparison,
         # not the refinance category bests).
@@ -868,9 +869,7 @@ def _category_bests(results: List[Dict], *,
             key = (_cash_out_label(row.num('cash_out')),
                    row.flag('readvanceable_mortgage'),
                    row.flag('deduct_later'))
-            cur = groups.get(key)
-            if cur is None or row.num('net_benefit') > cur[1].num('net_benefit'):
-                groups[key] = (r, row)
+            groups.setdefault(key, (r, row))
 
     categories: List[Dict] = []
     for (co_label, sm, dl), (best, b) in groups.items():
@@ -892,7 +891,7 @@ def _category_bests(results: List[Dict], *,
             'liquid_nw': b.num('future_value') - b.num('total_debt'),
         })
 
-    return sorted(categories, key=lambda c: c['net_benefit'], reverse=True)
+    return categories
 
 
 def _optimal_refi_level(results: List[Dict], *,
@@ -994,9 +993,27 @@ def _model_fidelity_text_lines(cfg: Dict, objective_name: Optional[str] = None) 
     return lines
 
 
+def _amount_and_score(net_benefit: float, score: float, basis: Optional[str],
+                      width: int = 0) -> str:
+    """A plan's net benefit, and its score when ``basis`` says that it ordered the plans."""
+    amount = f"${net_benefit:>{width},.0f}"
+    return amount if basis is None else f"{amount} (score {format_score(score)})"
+
+
+def _resp_difference(gap: Optional[float], basis: Optional[str], width: int = 0) -> str:
+    """How an RESP choice compares with keeping it, unless one of the plans fails."""
+    if gap is None:
+        return "not compared, a plan runs short or leaves bills unpaid"
+    return f"${gap:>+{width},.0f}" if basis is None else f"{gap:+,.2f}"
+
+
 def _resp_cashout_comparison(results: List[Dict], cfg: Dict, *,
                              report: str = 'report') -> List[Dict]:
-    """Compare RESP keep vs EAP vs collapse using actual scenario results.
+    """Compare RESP keep vs EAP vs collapse, each by its first plan in the ranking.
+
+    Issue #822: a choice wins when its plan ranks above the one that keeps the RESP.
+    ``*_diff`` is how much more it scores, and None when either plan runs short or
+    leaves bills unpaid.
 
     Issue #483: the balance and every scenario figure are read loudly; the
     composition split, which the contract may not declare, is an explicit
@@ -1030,46 +1047,46 @@ def _resp_cashout_comparison(results: List[Dict], cfg: Dict, *,
     grant_clawback = cesg + qesi
 
     # One loud view per row, built once and reused for both refinance bands.
+    ranked = _sort_results(results, report=report)
     viewed = [Fields(r, report=report, where=f'results[{i}]')
-              for i, r in enumerate(results)]
+              for i, r in enumerate(ranked)]
     for cash_out in [0, 500000]:
         label = "No Refinance" if cash_out == 0 else "Maximum Refinance (80%)"
-        keep = [(r, f) for r, f in zip(results, viewed)
+        keep = [(r, f) for r, f in zip(ranked, viewed)
                 if abs(f.num('cash_out') - cash_out) < 50000
                 and f.opt_num('resp_cash_out', absent=0.0,
                               reason=NO_RESP_CASHOUT_REASON) == 0]
-        eap = [(r, f) for r, f in zip(results, viewed)
+        eap = [(r, f) for r, f in zip(ranked, viewed)
                if abs(f.num('cash_out') - cash_out) < 50000
                and f.opt_num('resp_cash_out', absent=0.0,
                              reason=NO_RESP_CASHOUT_REASON) > 0
                and 'EAP' in f.text('label')]
-        collapse = [(r, f) for r, f in zip(results, viewed)
+        collapse = [(r, f) for r, f in zip(ranked, viewed)
                     if abs(f.num('cash_out') - cash_out) < 50000
                     and f.opt_num('resp_cash_out', absent=0.0,
                                   reason=NO_RESP_CASHOUT_REASON) > 0
                     and 'Collapse' in f.text('label')]
 
         if keep:
-            best_keep = max(keep, key=lambda t: t[1].num('net_benefit'))
+            best_keep, kept = keep[0]
             row = {
                 'refi_level': label,
                 'resp_balance': resp_balance,
-                'keep_net_benefit': best_keep[1].num('net_benefit'),
+                'keep_net_benefit': kept.num('net_benefit'),
+                'keep_score': kept.num('objective_score'),
                 'contributions': contributions,
                 'grant_clawback': grant_clawback,
                 'earnings': earnings,
             }
+            for choice, plans in (('eap', eap), ('collapse', collapse)):
+                if plans:
+                    best, fields = plans[0]
+                    row[f'{choice}_net_benefit'] = fields.num('net_benefit')
+                    row[f'{choice}_score'] = fields.num('objective_score')
+                    row[f'{choice}_diff'] = score_gap(best, best_keep)
+                    row[f'{choice}_wins'] = ranks_above(best, best_keep)
             if eap:
-                best_eap = max(eap, key=lambda t: t[1].num('net_benefit'))
-                row['eap_net_benefit'] = best_eap[1].num('net_benefit')
-                row['eap_diff'] = (best_eap[1].num('net_benefit')
-                                   - best_keep[1].num('net_benefit'))
                 row['eap_tax'] = earnings * 0.15  # student MTR
-            if collapse:
-                best_col = max(collapse, key=lambda t: t[1].num('net_benefit'))
-                row['collapse_net_benefit'] = best_col[1].num('net_benefit')
-                row['collapse_diff'] = (best_col[1].num('net_benefit')
-                                        - best_keep[1].num('net_benefit'))
             rows.append(row)
 
     return rows
@@ -1116,9 +1133,13 @@ class TextReport(OutputReport):
 
         # Category bests
         cats = _category_bests(results, report=report)
+        basis = _ranking_basis(results, report=report)
         lines.append(f"\n  🏆 Best per category:")
+        if basis is not None:
+            lines.append(f"  {basis}")
         for c in cats[:8]:
-            lines.append(f"     {c['label']:<35s}: ${c['net_benefit']:>12,.0f}")
+            amount = _amount_and_score(c['net_benefit'], c['objective_score'], basis, 12)
+            lines.append(f"     {c['label']:<35s}: {amount}")
 
         # Optimal refi level
         levels = _optimal_refi_level(results, report=report)
@@ -1130,7 +1151,6 @@ class TextReport(OutputReport):
         # Top results
         title, top_plans = _top_plans(results)
         lines.append(f"\n  📈 {title[0]}{title[1:].lower()}:")
-        basis = _ranking_basis(results, report=report)
         if basis is not None:
             lines.append(f"  {basis}")
         several_jobs = any(job is not None for _, _, job in top_plans)
@@ -1212,16 +1232,23 @@ class TextReport(OutputReport):
         resp = _resp_cashout_comparison(results, self.base_cfg, report=report)
         if resp:
             lines.append(f"\n  📚 RESP Cash-Out Analysis:")
+            if basis is not None:
+                lines.append(f"  {basis}")
             for r in resp:
                 row = Fields(r, report=report, where=f"RESP row {r['refi_level']}")
+
+                def amount(choice: str) -> str:
+                    return _amount_and_score(row.num(f'{choice}_net_benefit'),
+                                             row.num(f'{choice}_score'), basis, 10)
+
                 lines.append(f"     {r['refi_level']}:")
-                lines.append(f"       Keep RESP:        ${row.num('keep_net_benefit'):>10,.0f}")
+                lines.append(f"       Keep RESP:        {amount('keep')}")
                 if row.has('eap_net_benefit'):
-                    wins = "✅ EAP wins" if row.num('eap_diff') > 0 else "❌ Keep RESP"
-                    lines.append(f"       RESP → EAP:       ${row.num('eap_net_benefit'):>10,.0f}  Δ ${row.num('eap_diff'):>+10,.0f} — {wins}")
+                    wins = "✅ EAP wins" if row.flag('eap_wins') else "❌ Keep RESP"
+                    lines.append(f"       RESP → EAP:       {amount('eap')}  Δ {_resp_difference(r['eap_diff'], basis, 10)} — {wins}")
                 if row.has('collapse_net_benefit'):
-                    wins = "Collapse wins" if row.num('collapse_diff') > 0 else "Keep RESP"
-                    lines.append(f"       RESP ↘ Collapse:   ${row.num('collapse_net_benefit'):>10,.0f}  Δ ${row.num('collapse_diff'):>+10,.0f} — {wins}")
+                    wins = "Collapse wins" if row.flag('collapse_wins') else "Keep RESP"
+                    lines.append(f"       RESP ↘ Collapse:   {amount('collapse')}  Δ {_resp_difference(r['collapse_diff'], basis, 10)} — {wins}")
                 # Tax breakdown
                 lines.append(f"       (Contributions ${row.num('contributions'):,.0f} tax-free, grants ${row.num('grant_clawback'):,.0f} clawed back)")
 
@@ -1485,9 +1512,9 @@ class HtmlReport(OutputReport):
   {self._render_equity_grants()}
 
   <div class="card">
-    <h2>🏆 Best Per Category</h2>
+    <h2>🏆 Best Per Category</h2>{basis_line}
     <div>
-      {self._render_category_bars(cats)}
+      {self._render_category_bars(cats, basis)}
     </div>
   </div>
 
@@ -1523,7 +1550,7 @@ class HtmlReport(OutputReport):
 
   {self._render_year_by_year_card(results, report=report)}
 
-  {self._render_resp_card(resp, report=report)}
+  {self._render_resp_card(resp, basis, report=report)}
 
   {self._render_runway_card(results, report=report)}
 
@@ -1589,15 +1616,16 @@ class HtmlReport(OutputReport):
                 f'grant is not a liquid asset — issue #768, DP#32).</p>'
                 f'<ul>{items}</ul></div>')
 
-    def _render_category_bars(self, cats: List[Dict]) -> str:
+    def _render_category_bars(self, cats: List[Dict], basis: Optional[str] = None) -> str:
         if not cats:
             return ""
         max_val = max(c['net_benefit'] for c in cats)
         rows = []
         for c in cats[:8]:
             pct = (c['net_benefit'] / max_val * 100) if max_val else 0
+            amount = _amount_and_score(c['net_benefit'], c['objective_score'], basis)
             rows.append(
-                f'<div class="bar-label">{html_text(c["label"])}: ${c["net_benefit"]:,.0f}</div>'
+                f'<div class="bar-label">{html_text(c["label"])}: {amount}</div>'
                 f'<div class="bar-container"><div class="bar" style="width:{pct:.0f}%"></div></div>'
             )
         return "\n".join(rows)
@@ -2334,23 +2362,28 @@ class HtmlReport(OutputReport):
     </script>
   </div>"""
 
-    def _render_resp_card(self, resp: List[Dict], *,
+    def _render_resp_card(self, resp: List[Dict], basis: Optional[str] = None, *,
                           report: str = 'HTML report') -> str:
         if not resp:
             return ""
         rows = []
         for r in resp:
             row = Fields(r, report=report, where=f"RESP row {r['refi_level']}")
+
+            def amount(choice: str) -> str:
+                return _amount_and_score(row.num(f'{choice}_net_benefit'),
+                                         row.num(f'{choice}_score'), basis)
+
             # Keep RESP row
-            rows.append(f'<tr><td>{r["refi_level"]}</td><td>Keep RESP</td><td>${r["keep_net_benefit"]:,.0f}</td><td>—</td><td><span class="tag tag-neutral">Baseline</span></td></tr>')
+            rows.append(f'<tr><td>{r["refi_level"]}</td><td>Keep RESP</td><td>{amount("keep")}</td><td>—</td><td><span class="tag tag-neutral">Baseline</span></td></tr>')
             if row.has('eap_net_benefit'):
-                wins = "✅ EAP wins" if row.num('eap_diff') > 0 else "❌ Keep RESP"
-                tag_class = "tag-yes" if row.num('eap_diff') > 0 else "tag-no"
-                rows.append(f'<tr><td>{r["refi_level"]}</td><td>RESP → EAP</td><td>${row.num("eap_net_benefit"):,.0f}</td><td>${row.num("eap_diff"):+,.0f}</td><td><span class="tag {tag_class}">{wins}</span></td></tr>')
+                wins = "✅ EAP wins" if row.flag('eap_wins') else "❌ Keep RESP"
+                tag_class = "tag-yes" if row.flag('eap_wins') else "tag-no"
+                rows.append(f'<tr><td>{r["refi_level"]}</td><td>RESP → EAP</td><td>{amount("eap")}</td><td>{_resp_difference(r["eap_diff"], basis)}</td><td><span class="tag {tag_class}">{wins}</span></td></tr>')
             if row.has('collapse_net_benefit'):
-                wins = "Collapse wins" if row.num('collapse_diff') > 0 else "Keep RESP"
-                tag_class = "tag-yes" if row.num('collapse_diff') > 0 else "tag-no"
-                rows.append(f'<tr><td>{r["refi_level"]}</td><td>RESP ↘ Collapse</td><td>${row.num("collapse_net_benefit"):,.0f}</td><td>${row.num("collapse_diff"):+,.0f}</td><td><span class="tag {tag_class}">{wins}</span></td></tr>')
+                wins = "Collapse wins" if row.flag('collapse_wins') else "Keep RESP"
+                tag_class = "tag-yes" if row.flag('collapse_wins') else "tag-no"
+                rows.append(f'<tr><td>{r["refi_level"]}</td><td>RESP ↘ Collapse</td><td>{amount("collapse")}</td><td>{_resp_difference(r["collapse_diff"], basis)}</td><td><span class="tag {tag_class}">{wins}</span></td></tr>')
         head = Fields(resp[0], report=report, where='RESP row 0')
         balance = head.num('resp_balance')
         contrib = head.num('contributions')
@@ -2358,7 +2391,7 @@ class HtmlReport(OutputReport):
         earnings = head.num('earnings')
         return f"""
   <div class="card">
-    <h2>📚 RESP Cash-Out Analysis</h2>
+    <h2>📚 RESP Cash-Out Analysis</h2>{'' if basis is None else f'<p>{html_text(basis)}</p>'}
     <p>RESP Balance: <strong>${balance:,.2f}</strong> | Contributions: <strong>${contrib:,.2f}</strong> | Grants (clawed back): <strong>${clawback:,.2f}</strong> | Earnings: <strong>${earnings:,.2f}</strong></p>
     <table>
       <thead><tr><th>Refi Level</th><th>Strategy</th><th>Net Benefit</th><th>Δ vs Keep</th><th>Verdict</th></tr></thead>
@@ -2522,11 +2555,16 @@ class MarkdownReport(OutputReport):
 
         # Best per category
         cats = _category_bests(results, report=report)
+        basis = _ranking_basis(results, report=report)
+        basis_lines = [] if basis is None else [md_text(basis), ""]
         parts.append("## Best Per Category")
         parts.append("")
+        parts += basis_lines
         parts.append(_md_table(
             ["Category", "Net Benefit"],
-            [[md_text(c['label']), f"${c['net_benefit']:,.0f}"] for c in cats[:8]],
+            [[md_text(c['label']),
+              _amount_and_score(c['net_benefit'], c['objective_score'], basis)]
+             for c in cats[:8]],
         ))
         parts.append("")
 
@@ -2641,21 +2679,24 @@ class MarkdownReport(OutputReport):
                 f"**${contrib:,.2f}** | Grants (clawed back): **${clawback:,.2f}** "
                 f"| Earnings: **${earnings:,.2f}**")
             parts.append("")
+            parts += basis_lines
             resp_rows = []
             for r in resp:
                 row = Fields(r, report=report, where=f"RESP row {r['refi_level']}")
-                resp_rows.append([r['refi_level'], "Keep RESP",
-                                  f"${row.num('keep_net_benefit'):,.0f}", "—", "Baseline"])
+
+                def amount(choice: str) -> str:
+                    return _amount_and_score(row.num(f'{choice}_net_benefit'),
+                                             row.num(f'{choice}_score'), basis)
+
+                resp_rows.append([r['refi_level'], "Keep RESP", amount('keep'), "—", "Baseline"])
                 if row.has('eap_net_benefit'):
-                    wins = "✅ EAP wins" if row.num('eap_diff') > 0 else "❌ Keep RESP"
-                    resp_rows.append([r['refi_level'], "RESP → EAP",
-                                      f"${row.num('eap_net_benefit'):,.0f}",
-                                      f"${row.num('eap_diff'):+,.0f}", wins])
+                    wins = "✅ EAP wins" if row.flag('eap_wins') else "❌ Keep RESP"
+                    resp_rows.append([r['refi_level'], "RESP → EAP", amount('eap'),
+                                      _resp_difference(r['eap_diff'], basis), wins])
                 if row.has('collapse_net_benefit'):
-                    wins = "Collapse wins" if row.num('collapse_diff') > 0 else "Keep RESP"
-                    resp_rows.append([r['refi_level'], "RESP ↘ Collapse",
-                                      f"${row.num('collapse_net_benefit'):,.0f}",
-                                      f"${row.num('collapse_diff'):+,.0f}", wins])
+                    wins = "Collapse wins" if row.flag('collapse_wins') else "Keep RESP"
+                    resp_rows.append([r['refi_level'], "RESP ↘ Collapse", amount('collapse'),
+                                      _resp_difference(r['collapse_diff'], basis), wins])
             parts.append(_md_table(
                 ["Refi Level", "Strategy", "Net Benefit", "Δ vs Keep", "Verdict"],
                 resp_rows,

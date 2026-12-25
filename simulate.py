@@ -34,7 +34,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from itertools import product
 from html import escape
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from scenario_discovery import discover_anchors
 # DP#25 (#998): inject the simulation-layer callables scenario_discovery needs
@@ -49,7 +49,9 @@ from simulation_config import SimulationConfig
 from year_result import YearResult
 from objective import MAX_NET_BENEFIT, ObjectiveFunction
 from optimize import evaluate_strategy_with_simulation, resolve_objective
-from ranking import RankedRow, Ranking, format_score, rank_results, ranked_by
+from ranking import (
+    RankedRow, Ranking, format_score, pays_everything, rank_results, ranked_by, ranks_above,
+    score_gap)
 from countries.canada.resp_rules import RESPCalculator
 from tax_calculator import marginal_rate
 
@@ -872,11 +874,25 @@ def run_monte_carlo(
 # Output exporters
 # ──────────────────────────────────────────────────────
 
-def print_category_comparison(results: List[Dict]):
-    """Print best result in each decision category."""
+def _first_plan(ranking: Ranking, matches: Callable[[Dict], bool]) -> Optional[RankedRow]:
+    """The plan of a group that the ranking puts first, or None for an empty group."""
+    return next((row for row in ranking.rows if matches(row.result)), None)
+
+
+def _amount_and_score(ranking: Ranking, row: RankedRow, width: int) -> str:
+    """A plan's net benefit, and its score when that is what ordered the plans."""
+    amount = f"${row.result['net_benefit']:>{width},.0f}"
+    if _ranked_by_net_benefit(ranking):
+        return amount
+    return f"{amount}  score {format_score(row.score)}"
+
+
+def print_category_comparison(ranking: Ranking):
+    """Print the first plan of the ranking in each decision category."""
     print(f"\n{'=' * 100}")
     print(f"  🏆 BEST PER CATEGORY")
     print(f"{'=' * 100}")
+    _print_ranking_basis(ranking)
     
     categories = [
         ("No Refinance, no Readvanceable, no Stagger", lambda r: r['cash_out'] == 0 and not r['use_readvanceable'] and not r['deduct_later']),
@@ -890,10 +906,9 @@ def print_category_comparison(results: List[Dict]):
     ]
     
     for cat, pred in categories:
-        matches = [r for r in results if pred(r) and r.get('resp_cash_out', 0) == 0]
-        if matches:
-            best = max(matches, key=lambda r: r.get('net_benefit', 0))
-            print(f"  {cat:<45s}: ${best.get('net_benefit', 0):>12,.0f}")
+        best = _first_plan(ranking, lambda r: pred(r) and r.get('resp_cash_out', 0) == 0)
+        if best is not None:
+            print(f"  {cat:<45s}: {_amount_and_score(ranking, best, 12)}{_plan_warnings(best)}")
     
     print()
 
@@ -938,47 +953,60 @@ def print_optimal_refi_level(results: List[Dict]):
     print()
 
 
-def print_retirement_age_comparison(results: List[Dict]):
-    """Issue #303: rank retirement ages by best net benefit / terminal net worth.
+def print_retirement_age_comparison(ranking: Ranking):
+    """Issue #303: the first plan of the ranking for each retirement age.
 
     Only prints when the retirement-age dimension actually varied (more than one
-    distinct, non-null retirement_age across results). For each candidate age it
-    reports the best-performing scenario's net benefit and terminal net worth so
-    the user sees the tradeoff of retiring earlier vs later.
+    distinct, non-null retirement_age across the plans). For each candidate age it
+    reports that plan's net benefit and terminal net worth, so the user sees the
+    tradeoff of retiring earlier vs later.
     """
-    ages = sorted({r.get('retirement_age') for r in results
-                   if r.get('retirement_age') is not None})
+    ages = sorted({row.result.get('retirement_age') for row in ranking.rows
+                   if row.result.get('retirement_age') is not None})
     if len(ages) < 2:
         return
 
+    show_score = not _ranked_by_net_benefit(ranking)
     print(f"\n{'=' * 100}")
     print(f"  🏖️  RETIREMENT-AGE COMPARISON (Issue #303)")
     print(f"{'=' * 100}")
-    print(f"  {'Retire @':>9}  {'Best Net Benefit':>18}  {'Terminal Net Worth':>20}")
+    _print_ranking_basis(ranking)
+    print(f"  {'Retire @':>9}  {'Net Benefit':>18}  {'Terminal Net Worth':>20}"
+          + (f"  {'Score':>16}" if show_score else ""))
     print(f"  {'-' * 96}")
 
-    rows = []
-    for age in ages:
-        subset = [r for r in results if r.get('retirement_age') == age]
-        best = max(subset, key=lambda r: r.get('net_benefit', 0))
-        terminal_nw = best.get('future_value', 0) - best.get('total_debt', 0)
-        rows.append((age, best.get('net_benefit', 0), terminal_nw))
-
-    for age, nb, nw in rows:
-        print(f"  {age:>9}  ${nb:>16,.0f}  ${nw:>18,.0f}")
+    best = {age: _first_plan(ranking, lambda r: r.get('retirement_age') == age) for age in ages}
+    for age, row in best.items():
+        plan = row.result
+        terminal_nw = plan.get('future_value', 0) - plan.get('total_debt', 0)
+        print(f"  {age:>9}  ${plan['net_benefit']:>16,.0f}  ${terminal_nw:>18,.0f}"
+              + (f"  {format_score(row.score):>16}" if show_score else "")
+              + _plan_warnings(row))
 
     # Tradeoff vs the latest age (most accumulation): show the cost of retiring
     # earlier relative to the latest candidate.
-    latest_nb = rows[-1][1]
+    last = ages[-1]
     print(f"  {'-' * 96}")
-    for age, nb, _ in rows[:-1]:
-        delta = nb - latest_nb
-        print(f"  Retiring at {age} vs {rows[-1][0]}: "
-              f"{'+' if delta >= 0 else '-'}${abs(delta):,.0f} net benefit")
+    for age in ages[:-1]:
+        print(f"  Retiring at {age} vs {last}: "
+              f"{_age_difference(ranking, best, age, last)}")
     print()
 
 
-def print_resp_cashout_analysis(results: List[Dict], base_cfg: dict, n_mtr: float):
+def _age_difference(ranking: Ranking, best: Dict[int, RankedRow], age: int, last: int) -> str:
+    """What retiring at ``age`` changes, or which age has no plan to compare."""
+    gap = score_gap(best[age].result, best[last].result)
+    if gap is None:
+        failing = [a for a in (age, last) if not pays_everything(best[a].result)]
+        if len(failing) == 2:
+            return "not compared, both run short or leave bills unpaid"
+        return f"not compared, retiring at {failing[0]} runs short or leaves bills unpaid"
+    if _ranked_by_net_benefit(ranking):
+        return f"{'+' if gap >= 0 else '-'}${abs(gap):,.0f} net benefit"
+    return f"{gap:+,.2f} score"
+
+
+def print_resp_cashout_analysis(ranking: Ranking, base_cfg: dict, n_mtr: float):
     """RESP cash-out decision analysis using actual scenario results."""
     print(f"\n{'=' * 100}")
     print(f"  📚 RESP CASH-OUT ANALYSIS")
@@ -1010,38 +1038,37 @@ def print_resp_cashout_analysis(results: List[Dict], base_cfg: dict, n_mtr: floa
     
     # ── C. Scenario comparison ──
     print(f"\n  ── Scenario Comparison (Keep RESP vs Collapse vs EAP) ──")
+    _print_ranking_basis(ranking)
     
     # Compare per refi level: keep vs EAP vs collapse
     for refi_label, cash_out in [("No Refi", 0), ("80% LTV", 500000)]:
         margin = 50000 if cash_out == 0 else 0  # No Refi: all cash-outs are 0
-        keep_results = [r for r in results 
-                       if abs(r.get('cash_out', 0) - cash_out) < margin
-                       and r.get('resp_cash_out', 0) == 0]
-        eap_results = [r for r in results 
-                      if abs(r.get('cash_out', 0) - cash_out) < margin
-                      and r.get('resp_cash_out', 0) > 0
-                      and 'EAP' in r.get('label', '')]
-        collapse_results = [r for r in results 
-                          if abs(r.get('cash_out', 0) - cash_out) < margin
-                          and r.get('resp_cash_out', 0) > 0
-                          and 'Collapse' in r.get('label', '')]
-        
-        if keep_results:
-            best_keep = max(keep_results, key=lambda r: r.get('net_benefit', 0))
-            print(f"  {refi_label}:")
-            print(f"    Keep RESP:      ${best_keep['net_benefit']:>10,.0f}")
-            if eap_results:
-                best_eap = max(eap_results, key=lambda r: r.get('net_benefit', 0))
-                diff_eap = best_eap['net_benefit'] - best_keep['net_benefit']
-                wins_eap = "EAP wins" if diff_eap > 0 else "Keep RESP"
-                print(f"    RESP → EAP:     ${best_eap['net_benefit']:>10,.0f}  Δ ${diff_eap:>+10,.0f} → {wins_eap}")
-            if collapse_results:
-                best_col = max(collapse_results, key=lambda r: r.get('net_benefit', 0))
-                diff_col = best_col['net_benefit'] - best_keep['net_benefit']
-                wins_col = "Collapse wins" if diff_col > 0 else "Keep RESP"
-                print(f"    RESP ↘ Collapse: ${best_col['net_benefit']:>10,.0f}  Δ ${diff_col:>+10,.0f} → {wins_col}")
+        def first(resp_choice: Callable[[Dict], bool]) -> Optional[RankedRow]:
+            return _first_plan(ranking, lambda r: (
+                abs(r.get('cash_out', 0) - cash_out) < margin and resp_choice(r)))
+
+        best_keep = first(lambda r: r.get('resp_cash_out', 0) == 0)
+        if best_keep is None:
+            continue
+        print(f"  {refi_label}:")
+        print(f"    Keep RESP:      {_amount_and_score(ranking, best_keep, 10)}"
+              f"{_plan_warnings(best_keep)}")
+        for name, line in [("EAP", "RESP → EAP:     "), ("Collapse", "RESP ↘ Collapse: ")]:
+            best = first(lambda r: r.get('resp_cash_out', 0) > 0 and name in r.get('label', ''))
+            if best is not None:
+                wins = f"{name} wins" if ranks_above(best.result, best_keep.result) else "Keep RESP"
+                print(f"    {line}{_amount_and_score(ranking, best, 10)}  "
+                      f"{_resp_difference(ranking, best, best_keep)} → {wins}{_plan_warnings(best)}")
     
     print()
+
+
+def _resp_difference(ranking: Ranking, choice: RankedRow, keep: RankedRow) -> str:
+    """What an RESP choice changes from keeping it, unless one of the plans fails."""
+    gap = score_gap(choice.result, keep.result)
+    if gap is None:
+        return "not compared, a plan runs short or leaves bills unpaid"
+    return f"Δ ${gap:>+10,.0f}" if _ranked_by_net_benefit(ranking) else f"Δ {gap:+,.2f}"
 
 
 def export_csv(ranking: Ranking, path: str, refused: Sequence[Dict] = ()):
@@ -1538,11 +1565,11 @@ def main():
                   refused=refused)
 
     # ── 6b. Detailed analysis from enumerate_scenarios ──
-    print_category_comparison(results)
+    print_category_comparison(ranking)
     print_optimal_refi_level(results)
-    print_retirement_age_comparison(results)
+    print_retirement_age_comparison(ranking)
     if any(r.get('resp_cash_out', 0) > 0 for r in results):
-        print_resp_cashout_analysis(results, base_cfg, n_mtr)
+        print_resp_cashout_analysis(ranking, base_cfg, n_mtr)
 
     # ── 7. Optional: sensitivity sweep ──
     if args.sensitivity:

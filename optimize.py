@@ -92,7 +92,7 @@ from decumulation import (
     summarize_drawdown_shortfall, worst_drawdown_shortfall, ranking_key,
 )
 import model_fidelity
-from ranking import format_score, ranked_by
+from ranking import format_score, pays_everything, ranked_by
 from datetime import date as _date
 
 import os
@@ -2499,7 +2499,7 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
     # most, so the user sees the real signal. That one must pay with both timings:
     # a plan that can't pay is no reason to prefer a timing (#822).
     paying = [name for name, (now, later) in pairs.items()
-              if _pays_everything(now) and _pays_everything(later)]
+              if pays_everything(now) and pays_everything(later)]
     if chosen in paying and _same_score(*pairs[chosen], objective):
         chosen = max(paying, key=lambda name: abs(
             pairs[name][1]['objective_score'] - pairs[name][0]['objective_score']))
@@ -2509,18 +2509,12 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
         'strategy': chosen,
         'deduct_now': now['objective_score'],
         'deduct_later': later['objective_score'],
-        'now_pays': _pays_everything(now),
-        'later_pays': _pays_everything(later),
+        'now_pays': pays_everything(now),
+        'later_pays': pays_everything(later),
         'advantage_later': later['objective_score'] - now['objective_score'],
         'neutral': _same_score(now, later, objective),
         'objective_name': objective.name,
     }
-
-
-def _pays_everything(plan: Dict) -> bool:
-    """Whether ``ranking_key`` puts the plan in its first group: it doesn't run short, and
-    has no known unpaid bill."""
-    return ranking_key(plan, 0.0) == ranking_key({'ruined': False, 'exhausted': False}, 0.0)
 
 
 def _same_score(a: Dict, b: Dict, objective: ObjectiveFunction) -> bool:

@@ -52,6 +52,26 @@ def format_score(score: float) -> str:
     return f"{score:,.2f}"
 
 
+def pays_everything(plan: Dict) -> bool:
+    """Whether ``ranking_key`` puts the plan in its first group: it doesn't run short, and
+    has no known unpaid bill."""
+    return ranking_key(plan, 0.0) == ranking_key({'ruined': False, 'exhausted': False}, 0.0)
+
+
+def ranks_above(plan: Dict, other: Dict) -> bool:
+    """Whether ``plan`` ranks strictly above ``other``. Equal plans don't."""
+    return (ranking_key(plan, plan['objective_score'])
+            > ranking_key(other, other['objective_score']))
+
+
+def score_gap(plan: Dict, other: Dict) -> Optional[float]:
+    """How much more ``plan`` scores than ``other``. None when either one runs short or
+    leaves bills unpaid, because the amount of such a plan means nothing (#822)."""
+    if not (pays_everything(plan) and pays_everything(other)):
+        return None
+    return plan['objective_score'] - other['objective_score']
+
+
 def rank_results(results: Sequence[Dict], objective: ObjectiveFunction) -> Ranking:
     """Order evaluated ``results`` under ``objective``.
 
