@@ -133,7 +133,8 @@ def zev_incentive_total(cfg) -> float:
 
     Fires only when the household declares a zev_purchases[] acquisition;
     absent the block this is 0.0 and every existing household's number is
-    byte-identical (DP#32).
+    byte-identical (DP#32). A car bought before the document's date adds nothing:
+    its rebates are already in the declared balances (#802).
 
     Two INDEPENDENT programs are priced per acquisition and summed: the
     federal iZEV incentive (closed 2025-03-31) and, for a Quebec household,
@@ -152,6 +153,8 @@ def zev_incentive_total(cfg) -> float:
     total = 0.0
     _province = cfg.get('tax', {}).get('province')
     for _entry in cfg.get('zev_purchases', []):
+        if _entry['bought_before_start']:
+            continue
         _purchase = zev_purchase_from_dict(_entry)
         total += compute_izev_incentive(_purchase).amount
         if _province == 'quebec':
