@@ -22,6 +22,7 @@ import copy
 import json
 
 from countries.canada.adapter import CanadaAdapter
+from liquidation_waterfall import unchecked_reason
 from objective import compute_after_tax_estate
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
@@ -86,6 +87,35 @@ def longevity(results, start_year, retire_age, birth_year):
             ran_out_age = age
             break
     return (ran_out_age is None), ran_out_age, terminal_liq
+
+
+def outcome(results, start_year, retire_age, birth_year):
+    """``(long, short)``: how the plan ends, in words, for each kind of table (#714).
+
+    Savings that last mean nothing when bills went unpaid before retirement, or when
+    nobody could check those years. Costs left out can only make money run out sooner.
+    """
+    _, ran_out, _ = longevity(results, start_year, retire_age, birth_year)
+    unpaid = next((start_year + i - birth_year for i, r in enumerate(results) if r.ruined),
+                  None)
+    if unpaid is not None and (unpaid < retire_age or ran_out is None):
+        return f"BILLS UNPAID at age {unpaid}", f"UNPAID@{unpaid}"
+    unchecked = unchecked_reason(results) is not None
+    if ran_out is not None:
+        sooner = " or sooner" if unchecked else ""
+        return f"RUNS OUT at age {ran_out}{sooner}", f"OUT@{ran_out}{sooner}"
+    if unchecked:
+        return "WORKING YEARS NOT CHECKED", "NOT CHECKED"
+    return "lasts to 95+", "to 95+"
+
+
+def print_unchecked(rows):
+    """Under a table, what the check left out of its first unchecked row, by name."""
+    for name, results in rows:
+        reason = unchecked_reason(results)
+        if reason is not None:
+            print(f"  Not checked, for {name}: {reason}")
+            return
 
 
 def estate_of(results, cfg):
@@ -179,16 +209,18 @@ def main():
     print("\n  [1] WILL THE MONEY LAST?  (retire@60, TFSA-first drawdown)")
     print("  Net spend/yr →  outcome (real $ left at 95, or age money runs out)")
     print("  " + "-" * 90)
+    rows = []
     for spend in [90000, 100000, 110000, 125000, 140000, 160000]:
         res, cfg = run_sim(base, retire_age=60,
                            drawdown_order=strategies['TFSA-first (default)'],
                            spending_target=spend)
-        lasts, ran, term_liq = longevity(res, start_year, 60, primary_birth_year)
         est = estate_of(res, cfg)
-        tag = "lasts to 95+" if lasts else f"RUNS OUT at age {ran}"
-        mark = "  " if lasts else ">>"
-        print(f"{mark}{money(spend)}/yr → {tag:<22} | financial assets left @95: {money(term_liq)} "
-              f"| net estate (incl. house): {money(est.net_estate)}")
+        tag, _ = outcome(res, start_year, 60, primary_birth_year)
+        rows.append((f"{money(spend)}/yr", res))
+        mark = "  " if tag == "lasts to 95+" else ">>"
+        print(f"{mark}{money(spend)}/yr → {tag:<28} | financial assets left @95: "
+              f"{money(liquid(res[-1]))} | net estate (incl. house): {money(est.net_estate)}")
+    print_unchecked(rows)
 
     # ── 3 & 4: Legacy trade-off — retirement age × drawdown strategy ──
     for label, order in strategies.items():
@@ -197,23 +229,26 @@ def main():
         print(f"  {'Retire@':>7} {'Assets?':>16} {'GrossEstate':>15} {'DeathTax':>13} "
               f"{'NetEstate':>13} {'TaxRate':>8}  Registered@95 (taxbomb)")
         print("  " + "-" * 96)
+        rows = []
         for age in ages:
             res, cfg = run_sim(base, retire_age=age, drawdown_order=order,
                                spending_target=base_spend)
-            lasts, ran, term_liq = longevity(res, start_year, age, primary_birth_year)
             est = estate_of(res, cfg)
-            lasts_s = "to 95+" if lasts else f"OUT@{ran}"
+            _, lasts_s = outcome(res, start_year, age, primary_birth_year)
+            rows.append((f"retirement at {age}", res))
             print(f"  {age:>7} {lasts_s:>16} {money(est.gross_estate)} "
                   f"{money(est.total_tax)} {money(est.net_estate)} "
                   f"{est.effective_tax_rate:>7.1%}  {money(est.registered_gross)}")
+        print_unchecked(rows)
 
-    # ── Detail: sustainable case decomposition (retire@65) ──
-    print(f"\n  [DETAIL] Estate composition — retire@65 (sustainable), spend {money(base_spend)}/yr")
+    # ── Detail: estate composition (retire@65) ──
+    print(f"\n  [DETAIL] Estate composition — retire@65, spend {money(base_spend)}/yr")
     for label, order in strategies.items():
         res, cfg = run_sim(base, retire_age=65, drawdown_order=order,
                            spending_target=base_spend)
         est = estate_of(res, cfg)
-        print(f"\n   · {label}:")
+        ends, _ = outcome(res, start_year, 65, primary_birth_year)
+        print(f"\n   · {label} ({ends}):")
         print(f"       TFSA (tax-free)          {money(est.tfsa)}")
         print(f"       Home equity (exempt)     {money(est.house_equity)}")
         print(f"       Registered (RRSP/RRIF)   {money(est.registered_gross)}  "
