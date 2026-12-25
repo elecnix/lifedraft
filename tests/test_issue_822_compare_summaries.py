@@ -128,6 +128,17 @@ _PLAIN = "No Refinance, no Readvanceable, no Stagger"
 _PLAIN_IN_REPORTS = "No Refinance No No"
 
 
+def _savers():
+    """The savers with a fully mortgaged home, who declare that they won't refinance.
+
+    They have no line of credit, and without one the command only runs the refinance
+    options that the household declares. With none declared, it would build no plan."""
+    doc = savers_with_a_fully_mortgaged_home()
+    doc["decisions"]["mortgage"]["refinance_options"] = [
+        {"id": "no_refi", "label": "No refinance", "cash_out": 0, "amortization_years": 18}]
+    return doc
+
+
 def _best_that_pays(plans):
     """The best plan without a refinance that pays everything. The one with the best net
     benefit must leave bills unpaid, or the case shows nothing."""
@@ -137,14 +148,14 @@ def _best_that_pays(plans):
 
 
 def test_a_category_shows_the_plan_that_pays(compared):
-    ran = compared(savers_with_a_fully_mortgaged_home())
+    ran = compared(_savers())
     amount = f"{_best_that_pays(ran.plans)['net_benefit']:,.0f}"
     assert _screen_line(ran.printed, _PLAIN).split() == ["$", amount]
     assert f"{_PLAIN_IN_REPORTS}: ${amount}</div>" in ran.html
 
 
 def test_a_category_follows_the_household_s_objective(compared):
-    ran = compared(savers_with_a_fully_mortgaged_home(), _LEAVE_LESS)
+    ran = compared(_savers(), _LEAVE_LESS)
     best = _best_that_pays(ran.plans)
     amount, score = f"{best['net_benefit']:,.0f}", format_score(best["objective_score"])
     assert _screen_line(ran.printed, _PLAIN).split() == ["$", amount, "score", score]
