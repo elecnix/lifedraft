@@ -15,7 +15,7 @@ import input_contract
 import optimize
 import output_plugins
 from _issue_819_household import savers_with_a_home
-from objective import MAX_NET_BENEFIT, MIN_AFTER_TAX_ESTATE
+from objective import MAX_NET_BENEFIT, MAX_PROBABILITY_SUCCESS, MIN_AFTER_TAX_ESTATE
 from ranking import format_score
 
 _BASIS = f"Ranked by {MIN_AFTER_TAX_ESTATE.name}: a higher score is better."
@@ -74,6 +74,17 @@ def test_a_refinance_level_follows_the_household_s_objective(capsys):
     assert format_score(best["objective_score"]) in row[0]
 
 
+def test_a_refinance_level_breaks_a_tie_as_the_main_ranking_does(capsys):
+    """Equal scores leave the higher net benefit first. The plans are the engine's, and the
+    equal scores are made up."""
+    tied = {"objective_score": 1.0, "objective_name": MAX_PROBABILITY_SUCCESS.name}
+    plans = [{**r, **tied} for r in _without_refinance() if not r["ruined"]]
+    plans.sort(key=lambda r: r["net_benefit"])
+    assert plans[0]["net_benefit"] < plans[-1]["net_benefit"]
+    printed = _printed(capsys, output_plugins._print_ltv_exploration, plans)
+    assert _line(printed, _LEVEL)[1] == plans[-1]["strategy"]
+
+
 # ── each mortgage structure ──────────────────────────────────────────────────
 
 _ALL_MORTGAGE = r"^  \d +All mortgage +(\w+) .*$"
@@ -103,7 +114,8 @@ def test_a_structure_follows_the_household_s_objective(capsys):
 
 
 def _structure(name, job, net_benefit, unpaid=0.0, **more):
-    """A made-up plan for one structure and one job choice."""
+    """A made-up plan for one structure and one job choice. Its score is its net benefit,
+    unless ``more`` gives another one."""
     return {
         "structure_id": name, "structure_label": name, "income_scenario_id": job,
         "income_scenario_label": job, "strategy": "balanced", "deduct_later": False,
@@ -121,6 +133,14 @@ def test_a_structure_that_leaves_bills_unpaid_comes_after_one_that_pays(capsys):
     job_loss = printed.split("Under 'Job loss':", 1)[1]
     assert re.findall(r"^  \d +(Fixed|Line) ", job_loss, flags=re.MULTILINE) == ["Line", "Fixed"]
     assert "Best STRUCTURE changes under 'Job loss': 'Line' wins here" in job_loss
+
+
+def test_the_structures_are_ordered_by_the_household_s_objective(capsys):
+    named = {"objective_name": MIN_AFTER_TAX_ESTATE.name}
+    printed = _printed(capsys, output_plugins._print_structure_report, [
+        _structure("Fixed", "Stay", 900.0, **named, objective_score=-900.0),
+        _structure("Line", "Stay", 500.0, **named, objective_score=-500.0)])
+    assert re.findall(r"^  \d +(Fixed|Line) ", printed, flags=re.MULTILINE) == ["Line", "Fixed"]
 
 
 def test_a_ruined_structure_shows_no_score(capsys):
@@ -173,8 +193,27 @@ def test_a_way_to_pay_for_a_property_shows_the_score_that_ordered_it(capsys):
     assert row[0].split()[-1] == "-500,000.00"
 
 
+def test_a_way_to_pay_for_a_property_breaks_a_tie_as_the_main_ranking_does(capsys):
+    """Equal scores leave the higher net benefit first."""
+    printed = _printed(capsys, output_plugins._print_property_funding_report, [
+        _funding("Cash", "rrsp", 100_000.0, 1.0, objective=MAX_PROBABILITY_SUCCESS),
+        _funding("Cash", "tfsa", 200_000.0, 1.0, objective=MAX_PROBABILITY_SUCCESS)])
+    assert _line(printed, r"^  1 +Cash +(\w+) ")[1] == "tfsa"
+
+
 def test_an_amount_borrowed_to_invest_shows_the_plan_that_pays(capsys):
     plans = _explored("borrow_to_invest")
     best = _expected([r for r in plans if r["borrow_to_invest_id"] == "no_draw"])
     printed = _printed(capsys, output_plugins._print_borrow_to_invest_report, plans)
     assert _line(printed, r"^  \d +No draw \(baseline\) +— +(\w+) ")[1] == best["strategy"]
+
+
+@pytest.mark.parametrize("report, plans", [
+    pytest.param(output_plugins._print_property_funding_report,
+                 lambda: [_funding("Cash", "tfsa", 500_000.0, 500_000.0)], id="ways to pay"),
+    pytest.param(output_plugins._print_borrow_to_invest_report,
+                 lambda: _explored("borrow_to_invest"), id="amounts to borrow")])
+def test_the_line_under_the_table_says_what_makes_row_1_the_best(capsys, report, plans):
+    printed = " ".join(_printed(capsys, report, plans()).split())
+    assert ("Row 1 is the best under the objective. A plan that runs short or leaves bills "
+            "unpaid comes after the others.") in printed
