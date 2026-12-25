@@ -227,8 +227,8 @@ def test_the_ages_are_compared_by_the_household_s_objective(made_up):
 
 # ── the best plan of each RESP choice ────────────────────────────────────────
 
-_EAP = {"label": "RESP EAP", "resp_cash_out": 1_000}
-_COLLAPSE = {"label": "RESP Collapse", "resp_cash_out": 1_000}
+_EAP = {"resp_action": "eap", "resp_cash_out": 1_000}
+_COLLAPSE = {"resp_action": "collapse", "resp_cash_out": 1_000}
 
 
 def _resp(ran, where, choice):
@@ -242,11 +242,11 @@ def _resp(ran, where, choice):
 
 
 @pytest.mark.parametrize("fails", ["unpaid", "short"])
-@pytest.mark.parametrize("choice, label", [("EAP", _EAP), ("Collapse", _COLLAPSE)])
+@pytest.mark.parametrize("choice, action", [("EAP", _EAP), ("Collapse", _COLLAPSE)])
 @pytest.mark.parametrize("where", ["screen", *_FORMATS])
 def test_an_resp_choice_that_pays_wins_over_keeping_a_plan_that_fails(
-        made_up, where, choice, label, fails):
-    line = _resp(made_up(_plan(900.0, fails), _plan(500.0, **label)), where, choice)
+        made_up, where, choice, action, fails):
+    line = _resp(made_up(_plan(900.0, fails), _plan(500.0, **action)), where, choice)
     assert f"{choice} wins" in line
     assert f"not compared, a plan {_FAILS}" in line
     assert "400" not in line
@@ -274,3 +274,74 @@ def test_the_json_report_gives_no_difference_with_a_plan_that_fails(made_up):
     row = json.loads(_report(ran, "json"))["resp_cashout"][0]
     assert (row["eap_diff"], row.get("eap_wins")) == (None, True)
     assert (row["collapse_diff"], row.get("collapse_wins")) == (None, True)
+
+
+# ── which RESP choices have a row (#848) ─────────────────────────────────────
+
+_RESP_ROWS = {"keep": "Keep RESP", "eap": "RESP → EAP", "collapse": "RESP ↘ Collapse"}
+
+
+def _example_with_three_loans():
+    """The shipped example over two years: an RESP, and a choice of three loans."""
+    doc = minimal_example()
+    decisions = doc["decisions"]
+    decisions["horizon"]["until_age"] = 48
+    decisions["income"] = []
+    decisions["mortgage"]["renewal_options"] = []
+    return doc
+
+
+def _loan_title(plan):
+    return ("No refinance" if plan["cash_out"] == 0 else
+            f"Refinance of ${plan['cash_out']:,.0f} ({plan['ltv']:.0%} loan-to-value)")
+
+
+def _first_plans(plans):
+    """(loan, choice, net benefit) of the first plan for each loan and RESP choice. The choice
+    is read at the end of the plan's name, where the command writes "RESP eap"."""
+    first = {}
+    for plan in plans:
+        named = re.search(r"\| RESP (\w+)", plan["label"])
+        choice = named[1] if named else "keep"
+        first.setdefault((plan["cash_out"], list(_RESP_ROWS).index(choice)), plan)
+    # Without three choices for each of several loans, the case shows nothing.
+    assert len(first) == 3 * len({loan for loan, _ in first}) > 3
+    return [(_loan_title(plan), list(_RESP_ROWS.values())[choice], f"{plan['net_benefit']:,.0f}")
+            for (_, choice), plan in sorted(first.items(), key=lambda item: item[0])]
+
+
+def test_the_screen_has_a_row_for_each_resp_choice_and_loan(compared):
+    ran = compared(_example_with_three_loans())
+    text = _section(ran.printed, "RESP CASH-OUT ANALYSIS").split("Scenario Comparison", 1)[1]
+    rows, loan = [], None
+    for line in text.splitlines():
+        if title := re.fullmatch(r"  (\S.*):", line):
+            loan = title[1]
+        elif row := re.match(r"    (\S.*?): +\$ *(-?[\d,]+)", line):
+            rows.append((loan, row[1], row[2]))
+    assert rows == _first_plans(ran.plans)
+
+
+def test_the_html_report_has_a_row_for_each_resp_choice_and_loan(compared):
+    ran = compared(_example_with_three_loans())
+    text = re.split(r"RESP Cash-Out Analysis", ran.html, maxsplit=1)[1].split("</table>")[0]
+    rows = re.findall(r"<tr><td>([^<]*)</td><td>([^<]*)</td><td>\$(-?[\d,]+)</td>", text)
+    assert rows == _first_plans(ran.plans)
+
+
+@pytest.mark.parametrize("where", ["screen", *_FORMATS])
+def test_a_plan_s_name_never_gives_its_resp_choice(made_up, where):
+    ran = made_up(_plan(900.0), _plan(500.0, label="Collapse of EAP Inc.", **_EAP))
+    assert "500" in _resp(ran, where, "EAP")
+    text = ran.printed if where == "screen" else _report(ran, where)
+    assert "RESP ↘ Collapse" not in text
+
+
+@pytest.mark.parametrize("where", _FORMATS)
+def test_a_report_has_no_resp_section_when_every_plan_keeps_it(made_up, where):
+    assert "RESP Cash-Out Analysis" not in _report(made_up(_plan(900.0), _plan(500.0)), where)
+
+
+def test_the_json_report_has_no_resp_rows_when_every_plan_keeps_it(made_up):
+    ran = made_up(_plan(900.0), _plan(500.0))
+    assert json.loads(_report(ran, "json"))["resp_cashout"] == []
