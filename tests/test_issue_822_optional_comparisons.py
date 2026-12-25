@@ -147,7 +147,9 @@ def timing(command, monkeypatch):
     """The lines that the real command prints on the timing, for made-up scores.
 
     ``scores`` gives, for a strategy, its score when the deduction is taken now, then later,
-    and the timings that leave bills unpaid. The other strategies can't pay with either."""
+    and the timings that fail: "now" leaves bills unpaid, "short now" runs short. The other
+    strategies can't pay with either. Under another objective, the net benefit is the
+    opposite of the score, so a mix-up between them shows."""
     real = optimize.evaluate_strategy_with_simulation
 
     def lines(scores, *flags):
@@ -156,11 +158,12 @@ def timing(command, monkeypatch):
                        include_year_by_year=include_year_by_year, **kwargs)
             if include_year_by_year:   # a plan of one of the tables, not of this comparison
                 return row
-            now, later, *unpaid = scores.get(name, (0.0, 0.0, "now", "later"))
-            score = later if deduct_later else now
-            ruined = ("later" if deduct_later else "now") in unpaid
-            return {**row, "net_benefit": score, "objective_score": score, "exhausted": False,
-                    "ruined": ruined, "solvency": {"uncovered_shortfall": 100.0 if ruined else 0.0}}
+            now, later, *fails = scores.get(name, (0.0, 0.0, "now", "later"))
+            when, score = ("later", later) if deduct_later else ("now", now)
+            same = kwargs["objective"].name == MAX_NET_BENEFIT.name
+            return {**row, "net_benefit": score if same else -score, "objective_score": score,
+                    "exhausted": f"short {when}" in fails, "ruined": when in fails,
+                    "solvency": {"uncovered_shortfall": 100.0 if when in fails else 0.0}}
 
         monkeypatch.setattr(optimize, "evaluate_strategy_with_simulation", evaluate)
         doc = couple_saving_in_a_tfsa_or_an_fhsa()
@@ -176,11 +179,16 @@ def test_the_timing_is_about_a_strategy_that_pays(timing):
     assert re.search(r"Advantage of deduct now: +\$100$", printed, flags=re.MULTILINE)
 
 
-def test_a_timing_that_leaves_bills_unpaid_has_no_advantage(timing):
-    printed = timing({"tfsa": (500.0, 600.0, "later")})
+@pytest.mark.parametrize("scores, paid, failed", [
+    ((500.0, 600.0, "later"), "now", "later"),
+    ((600.0, 500.0, "short now"), "later", "now")], ids=["later unpaid", "now runs short"])
+def test_a_timing_that_fails_has_no_advantage(timing, scores, paid, failed):
+    printed = timing({"tfsa": scores})
     assert "[tfsa]" in printed
-    assert re.search(r"Deduct now: +\$500$", printed, flags=re.MULTILINE)
-    assert "Deduct later: runs short or leaves bills unpaid" in printed
+    assert re.search(rf"Deduct {paid}: +\$500$", printed, flags=re.MULTILINE)
+    assert re.search(rf"Deduct {failed}: +runs short or leaves bills unpaid$", printed, flags=re.MULTILINE)
+    assert printed.count("With this strategy, deducting") == 1
+    assert f"With this strategy, deducting {failed} isn't affordable." in printed
     assert "Advantage" not in printed
     assert "600" not in printed
 
@@ -192,9 +200,16 @@ def test_a_neutral_strategy_gives_way_only_to_one_that_pays_with_both_timings(ti
     assert re.search(r"Advantage of deduct later: +\$50$", printed, flags=re.MULTILINE)
 
 
+def test_a_difference_of_less_than_a_dollar_is_neutral(timing):
+    printed = timing({"tfsa": (500.0, 500.3)})
+    assert "Deduct timing is neutral for this strategy." in printed
+    assert "Advantage" not in printed
+
+
 def test_no_strategy_pays_with_either_timing(timing):
     printed = timing({"tfsa": (500.0, 500.0, "now", "later")})
-    assert "No strategy pays with either timing" in printed
+    assert ("No strategy tried here pays with either timing. The ranking below can include "
+            "other plans that pay.") in printed
     assert "neutral" not in printed
     assert "Advantage" not in printed
     assert "$500" not in printed
