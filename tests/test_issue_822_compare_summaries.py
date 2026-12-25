@@ -225,7 +225,9 @@ def _resp(ran, where, choice):
     else:
         text = re.split(r"RESP Cash-Out Analysis", _report(ran, where), maxsplit=1)[1]
     row = {"EAP": "RESP → EAP", "Collapse": "RESP ↘ Collapse"}[choice]
-    return re.search(rf"{row}.*", text)[0]
+    found = re.search(rf"{row}.*", text)
+    assert found, f"no row for {row}"
+    return found[0]
 
 
 @pytest.mark.parametrize("fails", ["unpaid", "short"])
