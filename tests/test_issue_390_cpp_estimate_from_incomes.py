@@ -105,7 +105,9 @@ class BuildEarningsSeries(unittest.TestCase):
         years = [e.year for e in entries]
         self.assertEqual(max(years), 2027)  # to year exclusive → 2027
 
-    def test_fallback_grows_last_history_when_no_active_income(self):
+    def test_no_earnings_are_added_without_a_job(self):
+        """Issue #621: #390 repeated the last salary until 65. The projection pays no
+        salary without a job, so the pension can't count one."""
         history = [{"year": y, "employment_income": 50_000} for y in range(1995, 2016)]
         entries = build_earnings_for_estimate(
             earnings_history=history,
@@ -117,9 +119,7 @@ class BuildEarningsSeries(unittest.TestCase):
         )
         by_year = {e.year: e.employment_income for e in entries}
         self.assertEqual(by_year[2015], 50_000)
-        # Grown from 2015 forward through 2029 (1965+65-1).
-        self.assertEqual(max(by_year), 2029)
-        self.assertAlmostEqual(by_year[2017], 50_000 * (1.02 ** 2), places=2)
+        self.assertEqual(max(by_year), 2015)
 
 
 class EstimatorBackwardPad(unittest.TestCase):
@@ -213,22 +213,13 @@ class AlwaysOnFromIncomes(unittest.TestCase):
 
 
 class BuildEarningsEdgeCases(unittest.TestCase):
-    def test_skips_history_rows_missing_year_or_income(self):
+    def test_a_null_year_counts_as_zero(self):
         entries = build_earnings_for_estimate(
-            earnings_history=[
-                {"year": None, "employment_income": 50_000},
-                {"year": 2010, "employment_income": None},
-                {"year": 2011, "employment_income": 50_000},
-            ],
-            incomes=[],
-            salary_growth=0.0,
-            as_of_year=2026,
-            birth_year=1965,
-            end_age=65,
-        )
-        years = [e.year for e in entries]
-        self.assertIn(2011, years)
-        self.assertNotIn(2010, years)
+            earnings_history=[{"year": 2010, "employment_income": None},
+                              {"year": 2011, "employment_income": 50_000}],
+            as_of_year=2026, birth_year=1965)
+        self.assertEqual([(e.year, e.employment_income) for e in entries],
+                         [(2010, 0.0), (2011, 50_000)])
 
     def test_to_on_year_end_still_active_mid_year(self):
         """to=YYYY-12-31 remains active for an as_of earlier that year."""
@@ -244,7 +235,7 @@ class BuildEarningsEdgeCases(unittest.TestCase):
             as_of_date="2026-07-12",
         )
         by_year = {e.year: e.employment_income for e in entries}
-        self.assertEqual(by_year[2026], 70_000)
+        self.assertAlmostEqual(by_year[2026], 70_000 * 364 / 365)
         # Closed at year-end 2026 → no projection into 2027+.
         self.assertEqual(max(by_year), 2026)
 
@@ -261,51 +252,19 @@ class BuildEarningsEdgeCases(unittest.TestCase):
             as_of_date="2026-07-12",
         )
         by_year = {e.year: e.employment_income for e in entries}
-        # [2020-01-01, 2026-01-01) overlaps 2025; inactive at as_of 2026-07-12
-        # so 2026+ come from last-known fallback growth, not active income.
         self.assertEqual(by_year[2025], 50_000)
-        self.assertEqual(max(by_year), 2044)
+        self.assertEqual(max(by_year), 2025)
 
-    def test_skips_income_missing_amount(self):
-        entries = build_earnings_for_estimate(
-            incomes=[{
-                "kind": "employment",
-                "from": "2015-01-01", "to": None,
-            }],
-            salary_growth=0.0,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-        )
-        self.assertEqual(entries, [])
+    def test_a_date_that_is_not_a_date_is_refused(self):
+        """These incomes used to be left out without a word."""
+        for dates in ({"from": "June 2026", "to": None},
+                      {"from": "2015-01-01", "to": "June 2030"}):
+            with self.assertRaisesRegex(ValueError, "June 20"):
+                build_earnings_for_estimate(
+                    incomes=[{"kind": "employment", "amount": 60_000, **dates}],
+                    as_of_year=2026, birth_year=1980)
 
-    def test_skips_non_numeric_from(self):
-        entries = build_earnings_for_estimate(
-            incomes=[{
-                "kind": "employment", "amount": 60_000,
-                "from": "June 2026", "to": None,
-            }],
-            salary_growth=0.0,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-        )
-        self.assertEqual(entries, [])
-
-    def test_skips_income_without_from(self):
-        entries = build_earnings_for_estimate(
-            incomes=[{
-                "kind": "employment", "amount": 60_000,
-                "from": None, "to": None,
-            }],
-            salary_growth=0.0,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-        )
-        self.assertEqual(entries, [])
-
-    def test_skips_future_and_already_ended_incomes(self):
+    def test_future_and_already_ended_incomes_count_on_their_dates(self):
         entries = build_earnings_for_estimate(
             incomes=[
                 {"kind": "employment", "amount": 40_000,
@@ -324,8 +283,9 @@ class BuildEarningsEdgeCases(unittest.TestCase):
         self.assertEqual(by_year[2026], 55_000)
         # Ended income still overlays its [from, to) years.
         self.assertEqual(by_year[2015], 30_000)
-        # Future-start income is not active and does not add on top of 55k.
-        self.assertEqual(by_year[2030], 55_000)
+        # A later job replaces the running one, as in the projection (#653).
+        self.assertEqual(by_year[2029], 55_000)
+        self.assertEqual(by_year[2030], 40_000)
 
     def test_history_wins_over_projected_year(self):
         entries = build_earnings_for_estimate(
@@ -443,35 +403,6 @@ class ConcurrentPensionableIncomes(unittest.TestCase):
             as_of_year=2026, birth_year=1980, end_age=65)
         by_year = {e.year: e.employment_income for e in entries}
         self.assertEqual(by_year[2019], 100_000)
-
-
-class BuildEarningsGuards(unittest.TestCase):
-    def test_skips_non_digit_to_in_overlay(self):
-        entries = build_earnings_for_estimate(
-            incomes=[{
-                "kind": "employment", "amount": 60_000,
-                "from": "2015-01-01", "to": "not-a-date",
-            }],
-            salary_growth=0.0,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-        )
-        self.assertEqual(entries, [])
-
-    def test_skips_active_income_with_non_digit_to(self):
-        entries = build_earnings_for_estimate(
-            incomes=[{
-                "kind": "employment", "amount": 60_000,
-                "from": "2015-01-01", "to": "June 2030",
-            }],
-            salary_growth=0.0,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-            as_of_date="2026-07-12",
-        )
-        self.assertEqual(entries, [])
 
 
 class ProjectedEarningsKey(unittest.TestCase):

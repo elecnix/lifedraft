@@ -34,7 +34,8 @@ CLOSED = {"product_definition-category", "holding-product", "decisions-objective
 #: Dates that are read as dates. The loader takes any text for the other ones.
 READ_AS_DATES = {
     "root-as_of", "person-birth_date", "rrsp_room_grant-as_of", "room_grant-as_of",
-    "liability-renewal_date", "income_override-from", "income_override-to",
+    "liability-renewal_date", "income-from", "income-to",
+    "income_override-from", "income_override-to",
     "installment_plan-start_date", "insurance_policy-term_end_date",
     "expense_segment-from", "expense_segment-to"}
 
@@ -237,7 +238,7 @@ NEVER_PRINTED = {
     "deposit_product-label", "designation_period-from", "equity_grant-grant_date",
     "equity_grant-grantor", "equity_grant-notes", "equity_vesting-cliff_date",
     "equity_vesting-schedule", "estate_election_candidate-id",
-    "estate_election_candidate-label", "expense_segment-description", "income-from",
+    "estate_election_candidate-label", "expense_segment-description",
     "income-geography", "income-scope", "income_scenario-id",
     "installment_plan-description", "insurance_policy-as_of", "insurance_policy-id",
     "insurance_policy-renewal_end_date", "liability-term_start_date",
@@ -254,7 +255,7 @@ NOT_IN_THE_DOCUMENT = {
     "account-conversion_date", "account-date", "account-redeemed_date",
     "benefit_claim-as_of", "benefit_claim-start_date", "benefit_entitlement-as_of",
     "borrow_to_invest_option-label", "borrow_to_invest_option-source",
-    "designation_period-to", "income-probation_end", "income-to", "loan_prepayment-on",
+    "designation_period-to", "income-probation_end", "loan_prepayment-on",
     "mortality_belief-assumed_death_date", "person-death_date", "property-as_of",
     "property-date", "property-jurisdiction", "property_funding_option-label",
     "registered_contribution-date", "registered_contribution-deduct_from",

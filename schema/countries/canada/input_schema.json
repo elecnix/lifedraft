@@ -136,7 +136,7 @@
         "earnings_history": {
           "type": "array",
           "items": { "$ref": "#/$defs/earnings_entry" },
-          "description": "Issue #389/#390: optional CPP/QPP contributory earnings history. When the person has no in-pay benefits.cpp and no pre-claim entitlements.cpp (Service Canada / Retraite Québec Statement), contract_people._map_member always derives an age-65 monthly estimate (incl. CPP2) via cpp_estimator: from this history when present, otherwise from employment/self_employment incomes, extending future years through age 65 with assumptions.salary_growth (never zero-padding after the last known/projected year). A Statement always wins — never blended. Provenance lands on cpp_benefit_source (statement | estimated_from_earnings_history | estimated_from_incomes). Quebec residency selects QPP max-benefit tables; YMPE/YAMPE/CPP2 remain CPP-table-centric."
+          "description": "Issue #389/#390: optional CPP/QPP contributory earnings history. When the person has no in-pay benefits.cpp and no pre-claim entitlements.cpp (Service Canada / Retraite Québec Statement), contract_people._map_member always derives an age-65 monthly estimate (incl. CPP2) via cpp_estimator: from this history when present, otherwise from employment/self_employment incomes, and each declared job counts on its own dates, until retirement or age 65. A year with neither counts as zero. A Statement always wins — never blended. Provenance lands on cpp_benefit_source (statement | estimated_from_earnings_history | estimated_from_incomes). Quebec residency selects QPP max-benefit tables; YMPE/YAMPE/CPP2 remain CPP-table-centric."
         }
       }
     },

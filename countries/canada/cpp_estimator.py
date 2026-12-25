@@ -42,6 +42,7 @@ References:
 """
 
 from dataclasses import dataclass
+from datetime import date
 from typing import List, Mapping, Optional, Sequence
 
 from countries.canada.retirement import (
@@ -348,7 +349,7 @@ def _dropout_average(ratios: list) -> tuple:
 
 # ── Earnings series construction (issue #390) ────────────────────────────────
 
-_PENSIONABLE_KINDS = frozenset({"employment", "self_employment"})
+PENSIONABLE_KINDS = frozenset({"employment", "self_employment"})
 
 
 def build_earnings_for_estimate(
@@ -361,137 +362,57 @@ def build_earnings_for_estimate(
     end_age: int = 65,
     as_of_date: Optional[str] = None,
 ) -> List[EarningsEntry]:
-    """Build a contributory earnings series for ``compute_benefit_estimate``.
+    """The person's pensionable earnings by calendar year, from their document.
 
-    Pure (DP#3). Issue #390:
+    Pure (DP#3). A year counts what the document declares, and nothing else (#621):
 
-    1. Seed from explicit ``earnings_history`` when present (wins year-by-year
-       over income-derived amounts).
-    2. Overlay dated ``incomes`` of kind employment / self_employment for
-       years not already covered by history (declared amount on calendar
-       years that overlap half-open ``[from, to)``; no reverse
-       ``salary_growth`` into the past).
-    3. Extend through ``birth_year + end_age - 1`` using active employment
-       income at ``as_of``, grown forward with ``salary_growth`` — but never
-       past a closed income's ``to`` when every active income is closed.
-       Fallback when no active income at as_of: last known series year,
-       grown the same way.
-    4. Never invent zero years after the last known/projected year — that is
-       the contract with ``compute_benefit_estimate``'s backward pad.
+    1. ``earnings_history`` wins for every year it names. ``null`` is a year known to
+       have no earnings, so it counts as zero.
+    2. In every other year, each job (employment or self-employment) counts from its
+       start to its end, by day. Jobs held at the same time add up.
+    3. After the ``as_of`` year, a job counts until the person reaches ``end_age``. As in
+       the projection, a job running on ``as_of`` grows with ``salary_growth``, and an
+       employment that starts later keeps its declared amount and replaces the
+       employment running before it (issue #653).
 
-    ``as_of_date`` (ISO ``YYYY-MM-DD``) is the snapshot for half-open
-    ``[from, to)`` activity checks; defaults to Dec 31 of ``as_of_year``.
+    Someone without a job is not credited with one: no year is added after the last
+    declared earnings.
+
+    ``as_of_date`` (ISO ``YYYY-MM-DD``) defaults to Dec 31 of ``as_of_year``.
     ``self_employment`` uses gross ``amount`` (T2125 netting out of scope).
     """
-    as_of = as_of_date or f"{as_of_year}-12-31"
+    as_of = date.fromisoformat(as_of_date or f"{as_of_year}-12-31")
+    last_year = max(as_of_year, birth_year + end_age - 1)
+    jobs = [
+        (inc["kind"] == "employment", float(inc["amount"]), date.fromisoformat(inc["from"]),
+         date.fromisoformat(inc["to"]) if inc["to"] else date(last_year + 1, 1, 1))
+        for inc in incomes or () if inc["kind"] in PENSIONABLE_KINDS
+    ]
+    later_jobs = [(start, end) for employed, _, start, end in jobs if employed and start > as_of]
 
     by_year: dict[int, float] = {}
-    # Years the DECLARED history covers. History wins outright (documented
-    # above); income-derived amounts never add to a year the history already
-    # states, so a declared figure is never inflated.
-    history_years: set[int] = set()
+    for employed, amount, start, end in jobs:
+        for year in range(start.year, min(end.year, last_year) + 1):
+            new_year = date(year, 1, 1), date(year + 1, 1, 1)
+            window = max(start, new_year[0]), min(end, new_year[1])
+            days = _days_shared(window, new_year)
+            if start <= as_of:
+                if employed:
+                    days -= sum(_days_shared(window, later) for later in later_jobs)
+                paid = amount * (1.0 + salary_growth) ** max(0, year - as_of_year)
+            else:
+                paid = amount
+            if days > 0:
+                share = days / (new_year[1] - new_year[0]).days
+                by_year[year] = by_year.get(year, 0.0) + paid * share
 
-    for raw in earnings_history or ():
-        year = raw.get("year")
-        if year is None:
-            continue
-        income = raw.get("employment_income")
-        if income is None:
-            continue
-        by_year[int(year)] = float(income)
-        history_years.add(int(year))
+    for entry in earnings_history or ():
+        declared = entry["employment_income"]
+        by_year[entry["year"]] = 0.0 if declared is None else float(declared)
 
-    pensionable = [
-        inc for inc in (incomes or ())
-        if inc.get("kind") in _PENSIONABLE_KINDS
-    ]
-    for inc in pensionable:
-        if not inc.get("from"):
-            continue
-        amount_raw = inc.get("amount")
-        if amount_raw is None:
-            continue
-        start_s = str(inc["from"])
-        if not start_s[:4].isdigit():
-            continue
-        amount = float(amount_raw)
-        start = int(start_s[:4])
-        end_raw = inc.get("to")
-        if end_raw is not None and not str(end_raw)[:4].isdigit():
-            continue
-        # Calendar year Y overlaps [from, to) when
-        # from < (Y+1)-01-01 and (to is null or to > Y-01-01).
-        # Loop starts at start_year, so from is never after year_end_excl.
-        for y in range(start, as_of_year + 1):
-            year_start = f"{y}-01-01"
-            if end_raw is not None and str(end_raw)[:10] <= year_start:
-                continue
-            # Concurrent pensionable incomes in the SAME calendar year are
-            # ADDED, not raced: a household with employment + self-employment
-            # (or two jobs) contributes both, and returning the first match
-            # would silently drop the rest -- the AGENTS.md trap that once cost
-            # a household 40% of its debt. A year the declared history already
-            # states is left alone, so history still wins outright.
-            if y in history_years:
-                continue
-            by_year[y] = by_year.get(y, 0.0) + amount
+    return [EarningsEntry(year=y, employment_income=by_year[y]) for y in sorted(by_year)]
 
-    end_year = birth_year + end_age - 1
 
-    active_at_as_of = 0.0
-    open_ended = False
-    closed_future_ends: List[int] = []
-    for inc in pensionable:
-        if not inc.get("from"):
-            continue
-        start_s = str(inc["from"])
-        if not start_s[:4].isdigit():
-            continue
-        if start_s[:10] > as_of[:10]:
-            continue
-        if inc.get("amount") is None:
-            continue
-        end = inc.get("to")
-        if end is not None and not str(end)[:4].isdigit():
-            continue  # same guard as the overlay loop
-        # Half-open [from, to): inactive when to <= as_of.
-        if end is not None and str(end)[:10] <= as_of[:10]:
-            continue
-        active_at_as_of += float(inc["amount"])
-        if end is None:
-            open_ended = True
-        else:
-            to_s = str(end)[:10]
-            # Last calendar year overlapping [from, to). to on Jan 1 of Y
-            # means the last overlapping year is Y-1 (half-open).
-            last_y = int(to_s[:4]) - (0 if to_s[5:10] > "01-01" else 1)
-            closed_future_ends.append(last_y)
-
-    growth = float(salary_growth) if salary_growth else 0.0
-
-    if active_at_as_of > 0:
-        by_year.setdefault(as_of_year, active_at_as_of)
-        project_until = end_year
-        if not open_ended and closed_future_ends:
-            project_until = min(end_year, max(closed_future_ends))
-        base_amount = active_at_as_of
-        growth_origin = as_of_year
-        first_project = as_of_year + 1
-    elif by_year:
-        last_known = max(by_year)
-        base_amount = by_year[last_known]
-        growth_origin = last_known
-        project_until = end_year
-        first_project = last_known + 1
-    else:
-        return []
-
-    for y in range(first_project, project_until + 1):
-        if y in by_year:
-            continue  # explicit history wins
-        by_year[y] = base_amount * ((1.0 + growth) ** (y - growth_origin))
-
-    return [
-        EarningsEntry(year=y, employment_income=amt)
-        for y, amt in sorted(by_year.items())
-    ]
+def _days_shared(a: tuple, b: tuple) -> int:
+    """The days two ``[from, to)`` windows have in common."""
+    return max(0, (min(a[1], b[1]) - max(a[0], b[0])).days)

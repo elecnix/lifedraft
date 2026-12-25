@@ -413,6 +413,21 @@ def refuse_unmodelled_incomes(doc: Dict) -> None:
             )
 
 
+def _refuse_unreadable_date(person_id: str, income: Dict, field: str) -> None:
+    """Issue #621: the schema accepts any text as a date, and a pension estimate used to
+    leave out a job whose dates it couldn't read, without a word."""
+    if income[field] is None:       # only `to`: the job is still running
+        return
+    try:
+        _date.fromisoformat(income[field])
+    except ValueError as exc:
+        raise ContractAdaptationError(
+            f"people[{person_id!r}].incomes[{income['id']!r}].{field} is "
+            f"{income[field]!r}, which is not a YYYY-MM-DD date. The CPP or QPP pension "
+            f"is estimated from the dates of each job, so this job can't be counted."
+        ) from exc
+
+
 def _active_employment_income(person: Dict, as_of: str) -> float:
     return sum((inc["amount"] for inc in person.get("incomes", [])
                 if _is_active_employment(inc, as_of)), 0.0)
@@ -860,8 +875,8 @@ def _map_member(doc: Dict, person_id: str, role: str,
     # Issue #389 / #390: CPP/QPP estimate on the contract → optimize path.
     # Statement (benefits.cpp / entitlements.cpp) always wins — never blend.
     # When no Statement: build a contributory series from earnings_history
-    # and/or employment incomes, extend future years with salary_growth
-    # through age 65 (do not zero-pad after last history), then estimate.
+    # and/or the declared jobs, which count until retirement or 65, then estimate.
+    # Nobody is credited with a job the document doesn't declare (#621).
     # DP#1/DP#32: birth_year comes from birth_date above (or is absent);
     # never invent a hardcoded birth year.
     # Always carry declared earnings_history for provenance / later tools,
@@ -889,6 +904,7 @@ def _map_member(doc: Dict, person_id: str, role: str,
                     f"refusing rather than inventing a fabricated birth year."
                 )
             from countries.canada.cpp_estimator import (
+                PENSIONABLE_KINDS,
                 build_earnings_for_estimate,
                 compute_benefit_estimate,
             )
@@ -902,6 +918,10 @@ def _map_member(doc: Dict, person_id: str, role: str,
                 if cand["person"] == person_id and cand.get("candidate_ages"):
                     end_age = min(65, min(cand["candidate_ages"]))
                     break
+            for inc in p.get("incomes", []):
+                if inc["kind"] in PENSIONABLE_KINDS:
+                    _refuse_unreadable_date(person_id, inc, "from")
+                    _refuse_unreadable_date(person_id, inc, "to")
             entries = build_earnings_for_estimate(
                 earnings_history=earnings_history,
                 incomes=p.get("incomes"),
