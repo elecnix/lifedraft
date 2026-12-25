@@ -454,6 +454,19 @@ def _report_steps(ws: YearWorkingState, steps: List[dict]) -> None:
     ws.solvency_realized_loss += sum(min(0.0, step['realized_gain']) for step in steps)
 
 
+def pay_unpaid_bills(ws: YearWorkingState, cash: float) -> float:
+    """Pay what the check left unpaid this year with ``cash`` that came in after it, and
+    return what is left (#713). Sales that the check already made stay as they are."""
+    paid = min(cash, ws.solvency_shortfall - ws.solvency_covered)
+    if paid <= 0:
+        return cash
+    ws.solvency_covered += paid
+    unpaid = ws.solvency_shortfall - ws.solvency_covered
+    ws.solvency_ruined = unpaid > 1e-6
+    ws.spending_unpaid = min(ws.drawdown_shortfall, unpaid) if ws.solvency_ruined else 0.0
+    return cash - paid
+
+
 @rule('solvency')
 def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """The cash-flow identity (issue #679), enforced every year, and what
