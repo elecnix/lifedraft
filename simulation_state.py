@@ -2439,6 +2439,8 @@ def simulate_year_pure(
         'qc_carry_forward': ws.new_qc_carry_forward,
         # Issue #796: the part that comes from private loans, by adult.
         'qc_loan_carry_forward': ws.new_qc_loan_carry_forward,
+        # Issue #834: the balance of Quebec's minimum tax, by adult.
+        'qc_minimum_tax_carry': ws.new_qc_minimum_tax_carry,
         # Issue #570: the dated FEDERAL non-capital-loss ledger. Separate from
         # Quebec's Schedule L carry-forward above; [] for a household whose
         # deductions always fit inside its income (the golden path).

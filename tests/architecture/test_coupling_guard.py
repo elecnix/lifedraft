@@ -187,8 +187,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      private loan interest above Quebec's limit, by adult), and
     #      qc_expense_limit_tax_primary and qc_expense_limit_tax_spouse, written by
     #      sm_interest and read by tuition_credit, credits and solvency.
-    assert total_fields == 309, (
-        f"expected 309 ws fields, got {total_fields} -- the scanner missed "
+    #  313: #834 added qc_minimum_tax_income_by_owner, qc_minimum_tax_expenses, and
+    #       opening_ and new_qc_minimum_tax_carry.
+    assert total_fields == 313, (
+        f"expected 313 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -270,10 +272,12 @@ def test_seam_inventory(inventory: _Inventory):
     #  72: #610 also takes the year's capital losses off its gains, except the part
     #      that superficial_loss denies or holds: superficial_loss -> amt.
     # 73: #711 added first_home_withdrawal -> solvency (ws.first_home_withdrawal).
-    # 76: #796 added sm_interest -> tuition_credit, credits and solvency (the Quebec tax
-    #      on private loan interest above the limit).
-    assert len(seam_pairs) == 76, (
-        f"expected 76 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    # 75: #796 added sm_interest -> tuition_credit and credits (the Quebec tax on private
+    #      loan interest above the limit).
+    # 78: #834 added quebec_minimum_tax_expenses, which reads what the regular tax allowed
+    #      and the year's gains.
+    assert len(seam_pairs) == 78, (
+        f"expected 78 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

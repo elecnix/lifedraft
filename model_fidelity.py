@@ -2007,13 +2007,15 @@ register(Approximation(
 
 
 def _quebec_couple_that_borrows_to_invest(ctx: FidelityContext) -> bool:
+    return len(_adult_rrsp_members(ctx.cfg)) >= 2 and _borrows_to_invest_in_quebec(ctx)
+
+
+def _borrows_to_invest_in_quebec(ctx: FidelityContext) -> bool:
     """A loan from an individual, or money borrowed or available on the home."""
     tax, family = ctx.cfg.get('tax'), ctx.cfg.get('family')
     if not isinstance(tax, dict) or not isinstance(family, dict):
         return False
     if str(tax.get('province')).strip().lower() not in ('qc', 'quebec', 'québec'):
-        return False
-    if len(_adult_rrsp_members(ctx.cfg)) < 2:
         return False
     if any(loan['use'] == 'investment' for loan in _private_loans(ctx)):
         return True
@@ -2036,6 +2038,19 @@ register(Approximation(
             "the limit."),
     issue='#602',
     applies=_quebec_couple_that_borrows_to_invest,
+))
+
+
+register(Approximation(
+    id='quebec_waiting_interest_starts_at_zero',
+    summary=("Investment interest that Quebec didn't let you deduct before the projection "
+             "starts can't be declared, so the program counts none"),
+    biased_figure='Quebec tax in a year with much investment income, and at death',
+    direction=Direction.OVERSTATES,
+    detail=("Quebec's return and its minimum tax each keep such an amount for later years. "
+            "If you have one, that year's tax is too high here."),
+    issue='#834',
+    applies=_borrows_to_invest_in_quebec,
 ))
 
 

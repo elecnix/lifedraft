@@ -89,6 +89,7 @@ convention.
                               (medical, donations, solidarity), priced by the
                               engine's own credit rules
     rules_solvency            was it affordable, and what had to be sold
+    rules_quebec_limit        what Quebec's limit on investment expenses leaves
     rules_amt                 the year-end minimum-tax assessment
 
 Splitting the file moved NO rule and reordered NOTHING: ``RULE_ORDER`` below is
@@ -124,6 +125,7 @@ import rules_first_home       # noqa: F401
 import rules_growth           # noqa: F401
 import rules_leverage         # noqa: F401
 import rules_management_fee   # noqa: F401
+import rules_quebec_limit     # noqa: F401
 import rules_registered_plans  # noqa: F401
 import rules_retirement_income  # noqa: F401
 import rules_solvency         # noqa: F401
@@ -370,6 +372,9 @@ RULE_ORDER: tuple = (
     # with an empty pool and no realized capital gains/losses (the golden
     # fixture) -- the golden invariant is unchanged by construction (DP#32).
     'capital_loss',
+    # Issue #834: what Quebec's minimum tax deducts of the same expenses. It needs what
+    # the regular tax allowed and the year's gains, and 'amt' reads the result.
+    'quebec_minimum_tax_expenses',
     # issue #710/#747: the Alternative Minimum Tax is a YEAR-END assessment over
     # all of the year's realized income, so it runs DEAD LAST -- after solvency
     # has run every forced liquidation (each of which can realize a capital gain

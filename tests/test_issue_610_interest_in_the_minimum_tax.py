@@ -14,14 +14,20 @@ GAIN = 600_000.0
 
 
 def _assess(interest=0.0, quebec=None, *, pay=150_000.0, gain=GAIN, loss=0.0):
+    """``quebec`` is the investment income, up to which Quebec allows the interest, as
+    ``sm_interest`` leaves it. The rest waits."""
     ws = YearWorkingState(year=0)
     ws.drawdown_realized_capital_gain = gain
     ws.drawdown_taxable_primary = gain / 2
     ws.sm_interest_deduction = interest
     ws.qc_deductible = interest if quebec is None else quebec
+    ws.new_qc_carry_forward = interest - ws.qc_deductible
+    ws.qc_minimum_tax_income_by_owner = {'primary': ws.qc_deductible}
     ws.federal_non_capital_loss_deducted = loss
     ws.new_nonreg_bal = ws.new_nonreg_acb = 1_000_000.0
-    RULES['amt'](ws, _amt_ctx(primary_income_pre=pay, primary_retired=False))
+    ctx = _amt_ctx(primary_income_pre=pay, primary_retired=False)
+    for name in ('quebec_minimum_tax_expenses', 'amt'):
+        RULES[name](ws, ctx)
     return ws
 
 
@@ -35,9 +41,10 @@ def test_quebec_loses_the_deduction_at_25_75_and_gets_half_of_it_back_at_19():
 
 
 def test_quebec_counts_only_the_interest_it_allows():
-    """Quebec limits the interest to investment income. Here it allows 5,000 of 20,000."""
+    """Quebec's regular tax allows 5,000 of 20,000. The minimum tax deducts half of the
+    20,000, because the whole gain is investment income there (issue #834)."""
     more = _assess(20_000.0, 5_000.0).qc_imr_surcharge - _assess().qc_imr_surcharge
-    assert more == pytest.approx(5_000 * 0.2575 - 2_500 * 0.19)
+    assert more == pytest.approx(5_000 * 0.2575 - 10_000 * 0.19)
 
 
 def test_the_federal_side_loses_the_deduction_too():
@@ -50,12 +57,15 @@ def test_the_federal_side_loses_the_deduction_too():
 
 
 def test_interest_above_the_income_isnt_added_back():
-    """Only what lowered the income comes back, so more interest than income changes
-    nothing further."""
+    """On the federal side only what lowered the income comes back, so more interest than
+    income changes nothing further. Quebec's minimum tax still deducts half of all of it, up
+    to the gain and the income: 75,000 of 150,000, then 200,000 of 400,000."""
     enough, more = (_assess(i, pay=0.0, gain=300_000.0) for i in (150_000.0, 400_000.0))
     assert enough.amt_taxable_income == more.amt_taxable_income == 0.0
     assert enough.amt_surcharge == more.amt_surcharge
-    assert enough.qc_imr_surcharge == more.qc_imr_surcharge
+    assert enough.qc_imr_surcharge == pytest.approx(
+        0.19 * (300_000 - 75_000 - 183_680) - 18_952 * 0.14 / 2)
+    assert more.qc_imr_surcharge == 0.0
 
 
 def test_the_interest_comes_before_the_loss_of_another_year():

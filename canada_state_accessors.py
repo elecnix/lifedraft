@@ -171,6 +171,9 @@ def _default_canada_state() -> dict:
         'qc_carry_forward': 0.0,
         # Issue #796: the part that comes from private loans, by adult.
         'qc_loan_carry_forward': {},
+        # Issue #834: by adult, the investment expenses that wait for Quebec's minimum
+        # tax. It keeps a balance of its own (TP-776.42, Work Chart 6, line 234).
+        'qc_minimum_tax_carry': {},
 
         # Issue #747: minimum-tax credit carry-forward balances (ITA s.120.2;
         # Revenu Québec TP-776.42). For each adult (#610), the AMTCredits (frozen year+amount)
