@@ -84,7 +84,7 @@ def _run(province: str, kind: str) -> float:
         family_members=[
             {"role": "primary", "birth_year": 1985, "gross_income": GROSS,
              "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
-             "income_segments": [
+             "income_overrides": [
                  {"kind": kind, "amount": GROSS,
                   "from": f"{YEAR}-01-01", "to": None},
              ]},
@@ -163,7 +163,7 @@ class TestSelfEmployedContributionStack(unittest.TestCase):
                     {"role": "primary", "birth_year": 1985,
                      "gross_income": gross,
                      "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
-                     "income_segments": [
+                     "income_overrides": [
                          {"kind": kind, "amount": gross,
                           "from": f"{YEAR}-01-01", "to": None}]},
                 ],
@@ -245,7 +245,7 @@ class TestSelfEmployedContributionStack(unittest.TestCase):
                  "gross_income": GROSS, "retirement_age": 65,
                  "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
                  "rrsp_balance": 0, "tfsa_balance": 0,
-                 "income_segments": [
+                 "income_overrides": [
                      {"kind": "self_employment", "amount": GROSS,
                       "from": f"{YEAR}-01-01", "to": None}]},
                 # A spouse who also retires within the horizon, so the
@@ -254,7 +254,7 @@ class TestSelfEmployedContributionStack(unittest.TestCase):
                  "gross_income": 60_000, "retirement_age": 65,
                  "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
                  "rrsp_balance": 0, "tfsa_balance": 0,
-                 "income_segments": [
+                 "income_overrides": [
                      {"kind": "self_employment", "amount": 60_000,
                       "from": f"{YEAR}-01-01", "to": None}]},
             ],

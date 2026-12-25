@@ -25,15 +25,15 @@ from simulation_config import SimulationConfig
 from tax_calculator import deduction_value, default_tax_provider
 
 
-def _cfg(income_segments=None, projection_years=1):
+def _cfg(income_overrides=None, projection_years=1):
     """A working primary whose only deductible charge is drawn-margin interest."""
     member = {
         "role": "primary", "id": "p1", "birth_year": 1990,
         "retirement_age": 65, "gross_income": 0,
         "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
     }
-    if income_segments is not None:
-        member["income_segments"] = income_segments
+    if income_overrides is not None:
+        member["income_overrides"] = income_overrides
     return {
         "family": {"members": [member], "children": []},
         "property": {

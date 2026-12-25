@@ -8,7 +8,7 @@ is the mirror case: ``_is_active_employment`` reads it as inactive, so it was
 left out of the base scalar, and no other reader took it. Its days of salary
 vanished from year-0 taxable and earned income, silently.
 
-The fix keeps such an income on the member as ``income_ended`` (the declared
+The fix keeps such an income on the member as ``ended`` (the declared
 annual rate and its ``[from, to)`` window), and the fold pays it for its days in
 the year by day count. It stays out of the base scalar, so later years and the
 retirement replacement target never see it.
@@ -23,7 +23,7 @@ from datetime import date
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import contract_people
-from member_income import _ended_employment_income_for_year
+from member_income import _ended_employment_income_for_year, pay_by_state
 from simulation_config import SimulationConfig
 from test_issue_492_year0_proration import (
     AMOUNT, AS_OF, _config, _days_from, _days_in, _doc, _primary_member, _run,
@@ -31,6 +31,10 @@ from test_issue_492_year0_proration import (
 
 OLD_RATE = 120_000.0
 NEW_FROM = "2026-06-01"
+
+
+def _rates(jobs):
+    return [(job["amount"], job["from"], job["to"]) for job in jobs]
 
 
 def _old_job(to: str, frm: str = "2020-01-01") -> dict:
@@ -55,8 +59,8 @@ class TestTheEndedJobReachesTheEngine(unittest.TestCase):
     def test_the_member_carries_the_ended_income_outside_the_base(self):
         member = _primary_member(_switcher())
         self.assertEqual(member["gross_income"], AMOUNT)
-        self.assertEqual(member["income_ended"], [
-            {"amount": OLD_RATE, "from": "2020-01-01", "to": "2026-04-01"}])
+        self.assertEqual(_rates(pay_by_state(member, 2026).ended),
+                         [(OLD_RATE, "2020-01-01", "2026-04-01")])
 
     def test_year0_pays_each_job_for_its_own_days(self):
         expected = (OLD_RATE * _days("2026-01-01", "2026-04-01")
@@ -88,14 +92,14 @@ class TestTheEndedJobReachesTheEngine(unittest.TestCase):
 
 class TestNothingToPayOutsideTheYear(unittest.TestCase):
     """A job that ended before the ``as_of`` year, or on its first day, has no
-    day in year 0: the member carries no ``income_ended`` key and the run is
+    day in year 0: the member doesn't carry it and the run is
     the one without that income."""
 
     def test_no_key_when_the_job_has_no_day_in_the_year(self):
         for to in ("2025-10-01", "2026-01-01"):
             with self.subTest(to=to):
                 cfg = _switcher(to=to)
-                self.assertNotIn("income_ended", _primary_member(cfg))
+                self.assertEqual(pay_by_state(_primary_member(cfg), 2026).ended, [])
                 self.assertAlmostEqual(
                     _run(cfg)[0].primary_income,
                     _run(_config(_doc(NEW_FROM)))[0].primary_income, places=6)
@@ -115,7 +119,8 @@ class TestEarnedIncomeAndRoom(unittest.TestCase):
             member = {"role": "primary", "birth_year": 1985, "gross_income": 0,
                       "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0}
             if ended is not None:
-                member["income_ended"] = ended
+                member["incomes"] = [{**job, "kind": "employment", "at_snapshot": "ended",
+                                      "paid": True} for job in ended]
             cfg = SimulationConfig(
                 projection_years=1, salary_growth=0.0, house_value=0,
                 mortgage_balance=0, margin_available=0, start_year=2026,
@@ -149,8 +154,9 @@ class TestEndedIncomeHelpers(unittest.TestCase):
              "from": "2026-01-01", "to": "2026-05-01"},
         ]}
         self.assertEqual(
-            contract_people._ended_employment_incomes(person, AS_OF),
-            [{"amount": 15_000, "from": "2026-02-01", "to": "2026-06-01"}])
+            _rates(pay_by_state(
+                {"incomes": contract_people._income_streams(person, AS_OF)}, 2026).ended),
+            [(15_000, "2026-02-01", "2026-06-01")])
 
     def test_pays_the_overlap_with_the_year_by_day_count(self):
         ended = [{"amount": 36_500, "from": "2025-12-01", "to": "2026-01-11"}]

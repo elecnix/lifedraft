@@ -250,7 +250,7 @@ class TestOverlayFunctionsReachTheEngine:
         )
 
     def test_apply_income_scenario(self):
-        """_apply_income_scenario writes ``income_segments`` onto family
+        """_apply_income_scenario writes ``income_overrides`` onto family
         members from the income_scenario dict; this guard proves the
         engine reads those segments (issue #674 -- a scenario that writes
         dated segments but the engine never reads them is a dead write)."""
@@ -280,7 +280,7 @@ class TestOverlayFunctionsReachTheEngine:
         cfg_full = _apply_income_scenario(deepcopy(base), full)
         assert _best_fingerprint(cfg_loss) != _best_fingerprint(cfg_full), (
             "_apply_income_scenario('job_loss_6m') and ('full_time') produced "
-            "IDENTICAL engine output -- the income_segments write is a dead "
+            "IDENTICAL engine output -- the income_overrides write is a dead "
             "write (#674-class bug)."
         )
 

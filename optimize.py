@@ -43,6 +43,7 @@ from scenario_overlay import (ScenarioOverlay, build_overlay_config, max_refinan
 from simulation_config import SimulationConfig
 from year_result import YearResult
 from member_config import find_member_by_role  # DP#25 (#998): data-layer helper
+from member_income import with_income_overrides
 # DP#25 (#998): inject the simulation-layer callables scenario_discovery needs
 # (marginal_rate, strategy types/engine, rate resolvers) so the scenario layer
 # has ZERO runtime imports from tax_calculator / strategy / simulation_config.
@@ -946,10 +947,10 @@ def _apply_income_scenario(cfg: Dict, income_scenario: Dict) -> Dict:
     Issue #674 fix: a role WITH segments no longer overwrites
     ``gross_income`` directly (that was the flat-forever bug -- a "job
     loss" scenario could only ever mean "permanently lower income for the
-    whole projection"). It instead attaches ``income_segments`` -- the
+    whole projection"). It instead attaches ``income_overrides`` -- the
     dated, kind-classified schedule -- alongside the untouched base
     ``gross_income``. ``member_income.py``'s ``_income_components_for_year``
-    consults ``income_segments`` first for whatever calendar year it is
+    consults them first for whatever calendar year it is
     asked about, and falls back to the base (salary-grown) ``gross_income``
     for any year -- or any part of a year -- no segment covers. This is
     what lets a scenario express "N months of EI, then re-employment" and
@@ -967,11 +968,11 @@ def _apply_income_scenario(cfg: Dict, income_scenario: Dict) -> Dict:
     # then never passed").
     primary_segments = income_scenario['primary_segments']
     spouse_segments = income_scenario['spouse_segments']
-    for m in members:
+    for i, m in enumerate(members):
         if m.get('role') == 'primary' and primary_segments:
-            m['income_segments'] = primary_segments
+            members[i] = with_income_overrides(m, primary_segments)
         elif m.get('role') == 'spouse' and spouse_segments:
-            m['income_segments'] = spouse_segments
+            members[i] = with_income_overrides(m, spouse_segments)
     return cfg_variant
 
 

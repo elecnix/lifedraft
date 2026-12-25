@@ -139,7 +139,7 @@ def _after_tax_income(year: int, kind: str) -> float:
         family_members=[
             {"role": "primary", "birth_year": 1985, "gross_income": GROSS,
              "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
-             "income_segments": [
+             "income_overrides": [
                  {"kind": kind, "amount": GROSS,
                   "from": f"{year}-01-01", "to": None},
              ]},

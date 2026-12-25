@@ -11,8 +11,8 @@ earner's salary as $0 for the WHOLE horizon: the marginal rate came out
 roughly half, RRSP deductions looked worthless, and the ranked strategy
 flipped -- all silently.
 
-The fix models a future-dated employment income as a dated ``income_segments``
-entry on the member (the same machinery #674 added for job-loss scenarios), so
+The fix models a future-dated employment income as a dated entry of
+``member["incomes"]`` (the same machinery #674 added for job-loss scenarios), so
 simulation.py's ``_income_components_for_year`` turns the income ON in the
 calendar year it actually begins -- $0 before, the declared amount after --
 instead of never.
@@ -28,7 +28,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import input_contract as ic
-from member_income import _income_components_for_year
+from member_income import _income_components_for_year, pay_by_state
 import contract_people
 import contract_schema
 
@@ -67,9 +67,9 @@ def _primary_member(doc):
 class TestFutureDatedIncomeReachesEngine(unittest.TestCase):
     def test_future_income_is_modelled_as_a_dated_segment(self):
         """A ``from`` strictly after ``as_of`` must not vanish: the member
-        carries an income_segments entry describing when it starts."""
+        carries it with the date it starts."""
         member = _primary_member(_single_earner_doc("2029-01-01"))
-        segments = member.get("income_segments")
+        segments = pay_by_state(member, 2026).replacing
         self.assertTrue(segments, "future-dated income was silently dropped")
         self.assertEqual(segments[0]["from"], "2029-01-01")
         self.assertEqual(segments[0]["amount"], 200_000.0)
@@ -81,7 +81,7 @@ class TestFutureDatedIncomeReachesEngine(unittest.TestCase):
         exact behaviour that was silently zeroed across the whole horizon."""
         member = _primary_member(_single_earner_doc("2029-01-01"))
         base = member["gross_income"]
-        segments = member.get("income_segments")
+        segments = pay_by_state(member, 2026).replacing
 
         # start_year 2026 (as_of), 0% salary growth to isolate the schedule.
         for calendar_year, year_index in [(2026, 0), (2027, 1), (2028, 2)]:
@@ -100,8 +100,13 @@ class TestFutureDatedIncomeReachesEngine(unittest.TestCase):
         self.assertAlmostEqual(total, 200_000.0)
 
 
+def _later(person):
+    streams = contract_people._income_streams(person, "2026-01-01")
+    return pay_by_state({"incomes": streams}, 2026).replacing
+
+
 class TestFutureSegmentsHelper(unittest.TestCase):
-    """Unit coverage of ``_future_employment_segments`` in isolation (DP#11):
+    """Unit coverage of the jobs that start later, as the fold reads them, (DP#11):
     it selects strictly-future EMPLOYMENT incomes and nothing else."""
 
     def test_only_future_employment_incomes_become_segments(self):
@@ -113,24 +118,24 @@ class TestFutureSegmentsHelper(unittest.TestCase):
             {"id": "future_other", "kind": "self_employment", "amount": 50_000,
              "from": "2030-01-01", "to": None},           # not employment -> skipped
         ]}
-        segments = contract_people._future_employment_segments(person, "2026-01-01")
+        segments = _later(person)
         self.assertEqual([s["from"] for s in segments], ["2029-01-01"])
         self.assertEqual(segments[0]["amount"], 200_000)
 
     def test_no_incomes_yields_no_segments(self):
-        self.assertEqual(contract_people._future_employment_segments({"incomes": []}, "2026-01-01"), [])
+        self.assertEqual(_later({"incomes": []}), [])
 
 
 class TestActiveIncomeIsUnchanged(unittest.TestCase):
     """DP#32 / golden invariant: a person whose income is ACTIVE at as_of is
-    mapped exactly as before -- a flat base ``gross_income`` and NO
-    income_segments key. The fix is a strict no-op unless a future start date
+    mapped exactly as before -- a flat base ``gross_income`` that
+    nothing replaces. The fix is a strict no-op unless a future start date
     is declared."""
 
     def test_currently_active_income_has_no_segments(self):
         member = _primary_member(_single_earner_doc("2015-01-01"))
         self.assertEqual(member["gross_income"], 200_000.0)
-        self.assertNotIn("income_segments", member)
+        self.assertEqual(pay_by_state(member, 2026).replacing, [])
 
 
 if __name__ == "__main__":

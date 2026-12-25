@@ -2,7 +2,7 @@
 the dated income segments the engine already folds.
 
 A long-term disability needs no new state in the simulation. It is a dated
-change in one person's income, which is what ``income_segments`` express
+change in one person's income, which is what ``income_overrides`` express
 (#674): over ``[from, to)`` a segment replaces the person's base salary, and on
 every day no segment covers the base salary (grown, #492/#514) is paid. So the
 event becomes, in order:
@@ -222,10 +222,10 @@ def refuse_past_retirement(person_id: str, segments: List[Dict],
         )
 
 
-def merge_segments(person_id: str, existing: List[Dict], added: List[Dict]) -> List[Dict]:
-    """The person's segments with the disability's added; an overlap is
-    refused, because the fold could pay only one of the two."""
-    merged = sorted(existing + added, key=lambda s: s["from"])
+def refuse_overlap(person_id: str, jobs: List[Dict], disability: List[Dict]) -> None:
+    """Refuse a job that starts later and overlaps the disability, or another such job:
+    the fold could pay only one of the two."""
+    merged = sorted(jobs + disability, key=lambda s: s["from"])
     for prev, cur in zip(merged, merged[1:]):
         if prev["to"] is None or prev["to"] > cur["from"]:
             raise ContractAdaptationError(
@@ -234,4 +234,3 @@ def merge_segments(person_id: str, existing: List[Dict], added: List[Dict]) -> L
                 f"{prev['to']}, and one from {cur['from']}). Move the event, or "
                 f"the income (issue #516)."
             )
-    return merged

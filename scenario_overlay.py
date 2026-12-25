@@ -473,6 +473,7 @@ def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
     cfg = deepcopy(base_cfg)
 
     # Override income - only if overlay explicitly sets it (DP#18: null means no change)
+    # A scenario's first amount then lasts for the whole projection, whatever its dates (#618).
     for member in cfg['family']['members']:
         if member['role'] == 'primary' and overlay.primary_income is not None:
             member['gross_income'] = overlay.primary_income

@@ -306,7 +306,7 @@ class TestRunwaySweepDriver(unittest.TestCase):
         # dated segments to the primary member so shock_date_from_members can
         # read the shock date, and expose the scenario via scenarios.income
         # (the internal path scenario_discovery reads).
-        cfg['family']['members'][0]['income_segments'] = [
+        cfg['family']['members'][0]['income_overrides'] = [
             {'kind': 'ei', 'amount': 28000, 'from': '2027-01-01', 'to': None}]
         curve = run_runway_sweep(
             cfg, [date(2026, 7, 1), date(2027, 1, 1), date(2028, 1, 1)],
@@ -348,7 +348,7 @@ class TestRunwaySweepDriver(unittest.TestCase):
                 {'role': 'primary', 'gross_income': 200000, 'birth_year': 1985,
                  'rrsp_room_accumulated': 40000, 'tfsa_room_accumulated': 20000,
                  'rrsp_balance': 80000, 'tfsa_balance': 40000,
-                 'income_segments': [
+                 'income_overrides': [
                      {'kind': 'ei', 'amount': 28000, 'from': '2027-01-01',
                       'to': '2027-11-08'},
                      {'kind': 'employment', 'amount': 200000,
@@ -383,7 +383,7 @@ class TestRunwaySweepDriver(unittest.TestCase):
                             'capital_gains_inclusion': 0.5, 'inflation': 0.02},
             'family': {'members': [
                 {'role': 'primary', 'gross_income': 200000, 'birth_year': 1985,
-                 'income_segments': [{'kind': 'ei', 'amount': 28000,
+                 'income_overrides': [{'kind': 'ei', 'amount': 28000,
                                       'from': '2027-01-01', 'to': None}]}]},
             'property': {'house_value': 900000, 'mortgage_balance': 300000,
                          'mortgage_rate': 0.05, 'ltv_max': 0.80},
@@ -480,7 +480,7 @@ class TestRetirementDoubleCountAndWorkingLifeScoping(unittest.TestCase):
         # (the shock year). The retirement mortgage gap (year 9+) must NOT
         # be reported as stress_begins.
         cfg = copy.deepcopy(self._stay_cfg())
-        cfg['family']['members'][0]['income_segments'] = [
+        cfg['family']['members'][0]['income_overrides'] = [
             {'kind': 'ei', 'amount': 0, 'from': '2027-01-01', 'to': None}]
         res = run_optimization(cfg, 'inline')
         rw = res[0]['runway']
@@ -656,7 +656,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
 
     def test_shock_date_from_members_earliest_from(self):
         from runway import shock_date_from_members
-        members = [{'role': 'primary', 'income_segments': [
+        members = [{'role': 'primary', 'income_overrides': [
             {'kind': 'ei', 'amount': 28000, 'from': '2027-06-01', 'to': None},
             {'kind': 'employment', 'amount': 200000, 'from': '2028-01-08',
              'to': None}]}]
@@ -666,7 +666,7 @@ class TestRunwayHelpersAndRenderers(unittest.TestCase):
         from runway import shock_date_from_members
         # A segment with 'from' absent is skipped (not crashed on) -- the
         # earliest present 'from' wins.
-        members = [{'role': 'primary', 'income_segments': [
+        members = [{'role': 'primary', 'income_overrides': [
             {'kind': 'ei', 'amount': 28000, 'to': None},  # no 'from'
             {'kind': 'employment', 'amount': 200000, 'from': '2028-01-08',
              'to': None}]}]
@@ -834,7 +834,7 @@ class TestOptimizeRunwayConsoleAndSweep(unittest.TestCase):
                 {'role': 'primary', 'gross_income': 200_000, 'birth_year': 1985,
                  'rrsp_room_accumulated': 40_000, 'tfsa_room_accumulated': 20_000,
                  'rrsp_balance': 80_000, 'tfsa_balance': 40_000,
-                 'income_segments': [{'kind': 'ei', 'amount': 28_000,
+                 'income_overrides': [{'kind': 'ei', 'amount': 28_000,
                                       'from': '2027-01-01', 'to': None}]}]},
             'property': {'house_value': 900_000, 'mortgage_balance': 300_000,
                          'mortgage_rate': 0.05, 'ltv_max': 0.80},

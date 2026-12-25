@@ -7,7 +7,7 @@ whatever end date the contract declared.
 effect on ``as_of`` into the member's undated ``gross_income`` scalar, and the
 fold paid that scalar on every year until ``retirement_age``. The income's
 ``to`` reached no reader after the ``as_of`` year. The fix is the mirror of
-#492's ``income_starts``: the member carries ``income_stops`` (the declared
+#492's start dates: ``pay_by_state(...).stops`` has the parts that end (the declared
 annual rate and its ``to``), and the fold pays that part of the base only on
 days before ``to``, in every year.
 
@@ -27,7 +27,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import contract_people
 import sweep
-from member_income import _income_components_for_year, _income_shock_active_for_year
+from member_income import (
+    _income_components_for_year, _income_shock_active_for_year, pay_by_state,
+)
 from test_issue_492_year0_proration import AMOUNT, AS_OF, _config, _doc, _primary_member, _run
 
 GROWTH = 0.02          # the example's assumptions.salary_growth
@@ -50,15 +52,20 @@ def _days(frm: str, to: str) -> int:
     return (date.fromisoformat(to) - date.fromisoformat(frm)).days
 
 
+def _stops(member):
+    return [(job["amount"], job["to"]) for job in pay_by_state(member, 2026).stops]
+
+
+
 class TestTheEndDateReachesTheEngine(unittest.TestCase):
 
     def test_the_member_carries_the_end_of_its_base_income(self):
         member = _primary_member(_config(_ending(END)))
         self.assertEqual(member["gross_income"], AMOUNT)
-        self.assertEqual(member["income_stops"], [{"amount": AMOUNT, "to": END}])
+        self.assertEqual(_stops(member), [(AMOUNT, END)])
 
     def test_no_key_without_an_end_date(self):
-        self.assertNotIn("income_stops", _primary_member(_config(_ending(None))))
+        self.assertEqual(_stops(_primary_member(_config(_ending(None)))), [])
 
     def test_selects_active_employment_with_an_end_date_only(self):
         person = {"incomes": [
@@ -69,10 +76,9 @@ class TestTheEndDateReachesTheEngine(unittest.TestCase):
             {"id": "future", "kind": "employment", "amount": 15_000, "from": "2027-01-01", "to": "2031-01-01"},
             {"id": "rent", "kind": "rental", "amount": 15_000, "from": "2015-01-01", "to": "2031-01-01"},
         ]}
-        self.assertEqual(contract_people._employment_income_stops(person, AS_OF), [
-            {"amount": 15_000, "to": "2031-01-01"},
-            {"amount": 5_000, "to": AS_OF},
-        ])
+        self.assertEqual(
+            _stops({"incomes": contract_people._income_streams(person, AS_OF)}),
+            [(15_000, "2031-01-01"), (5_000, AS_OF)])
 
 
 class TestTheFoldStopsPaying(unittest.TestCase):

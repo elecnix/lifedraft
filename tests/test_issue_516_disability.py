@@ -121,14 +121,14 @@ class TestTheEventBecomesDatedSegments(unittest.TestCase):
 
     def test_no_event_adds_nothing(self):
         member = _primary(_internal(_doc(coverage=_coverage(), event=None)))
-        self.assertNotIn("income_segments", member)
+        self.assertNotIn("income_overrides", member)
         member = _primary(_internal(_doc(coverage=_coverage())))
-        self.assertNotIn("income_segments", member)
+        self.assertNotIn("income_overrides", member)
 
     def test_waiting_period_then_capped_benefit(self):
         member = _primary(_internal(_doc(coverage=_coverage(), event=_event())))
         benefit = min(0.6 * _salary_in(2030), 5_000.0 * 12)
-        self.assertEqual(member["income_segments"], [
+        self.assertEqual(member["income_overrides"], [
             {"kind": "other", "amount": 0.0, "from": START.isoformat(),
              "to": BENEFIT_FROM.isoformat(), "taxable": True},
             {"kind": "other", "amount": benefit, "from": BENEFIT_FROM.isoformat(),
@@ -139,33 +139,33 @@ class TestTheEventBecomesDatedSegments(unittest.TestCase):
         high = _primary(_internal(_doc(coverage=_coverage(), event=_event())))
         low = _primary(_internal(_doc(
             coverage=_coverage(monthly_cap=50_000.0), event=_event())))
-        self.assertEqual(high["income_segments"][1]["amount"], 60_000.0)
-        self.assertAlmostEqual(low["income_segments"][1]["amount"],
+        self.assertEqual(high["income_overrides"][1]["amount"], 60_000.0)
+        self.assertAlmostEqual(low["income_overrides"][1]["amount"],
                                0.6 * _salary_in(2030))
 
     def test_no_coverage_pays_nothing_for_the_whole_event(self):
         member = _primary(_internal(_doc(coverage=None, event=_event())))
-        self.assertEqual(member["income_segments"], [
+        self.assertEqual(member["income_overrides"], [
             {"kind": "other", "amount": 0.0, "from": START.isoformat(),
              "to": END.isoformat(), "taxable": True}])
 
     def test_a_waiting_period_longer_than_the_event_pays_nothing(self):
         member = _primary(_internal(_doc(
             coverage=_coverage(waiting_period_days=1_000), event=_event())))
-        self.assertEqual(len(member["income_segments"]), 1)
-        self.assertEqual(member["income_segments"][0]["amount"], 0.0)
+        self.assertEqual(len(member["income_overrides"]), 1)
+        self.assertEqual(member["income_overrides"][0]["amount"], 0.0)
 
     def test_employee_paid_premium_makes_the_benefit_tax_free(self):
         member = _primary(_internal(_doc(
             coverage=_coverage(taxable=False, premium_payer="employee"),
             event=_event())))
-        self.assertIs(member["income_segments"][1]["taxable"], False)
+        self.assertIs(member["income_overrides"][1]["taxable"], False)
 
     def test_partial_return_at_a_reduced_salary_then_the_base(self):
         member = _primary(_internal(_doc(
             coverage=_coverage(),
             event=_event(partial_return={"salary_fraction": 0.5, "months": 6}))))
-        last = member["income_segments"][-1]
+        last = member["income_overrides"][-1]
         self.assertEqual(last, {
             "kind": "employment", "amount": 0.5 * _salary_in(2032),
             "from": END.isoformat(), "to": date(2032, 9, 14).isoformat(),
@@ -269,7 +269,7 @@ class TestSeveralPlans(unittest.TestCase):
         second_from = date(2030, 4, 13)   # start + 30 days
         first = min(0.6 * _salary_in(2030), 60_000.0)
         second = min(0.6 * 40_000.0 * (1 + GROWTH) ** 4, 12_000.0)
-        segs = _primary(_internal(doc))["income_segments"]
+        segs = _primary(_internal(doc))["income_overrides"]
         self.assertEqual([(s["from"], s["to"]) for s in segs], [
             (START.isoformat(), second_from.isoformat()),
             (second_from.isoformat(), BENEFIT_FROM.isoformat()),
@@ -287,7 +287,7 @@ class TestSeveralPlans(unittest.TestCase):
 
     def test_a_plan_that_pays_nothing_leaves_one_unpaid_segment(self):
         segs = _primary(_internal(_doc(coverage=_coverage(monthly_cap=0.0),
-                                       event=_event())))["income_segments"]
+                                       event=_event())))["income_overrides"]
         self.assertEqual([(s["from"], s["to"], s["amount"]) for s in segs],
                          [(START.isoformat(), END.isoformat(), 0.0)])
 
@@ -303,7 +303,7 @@ class TestTheFoldPaysTheSegments(unittest.TestCase):
     def test_income_in_the_start_year(self):
         member = _primary(_internal(_doc(coverage=_coverage(), event=_event())))
         total, earned = _income_components_for_year(
-            SALARY, member["income_segments"], 2030, GROWTH, 4)
+            SALARY, member["income_overrides"], 2030, GROWTH, 4)
         days = (date(2031, 1, 1) - date(2030, 1, 1)).days
         base_days = (START - date(2030, 1, 1)).days
         benefit_days = (date(2031, 1, 1) - BENEFIT_FROM).days

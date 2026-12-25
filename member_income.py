@@ -34,7 +34,7 @@ def _income_components_for_year(base_amount: float, segments: Optional[List[Dict
     """Issue #674 (Gap 1 + Gap 2): ``(total_income, earned_income)`` for ONE
     family member for ONE calendar year.
 
-    ``segments`` is the member's ``income_segments`` -- a list of dated
+    ``segments`` is ``PayByState.replacing`` -- a list of dated
     overrides (``{'kind', 'amount', 'from', 'to'}``, ``to=None`` meaning
     open-ended) attached by ``optimize.py``'s ``_apply_income_scenario``.
     DP#1: the source of truth is the stored ``[from, to)`` window, never a
@@ -68,7 +68,7 @@ def _income_components_for_year(base_amount: float, segments: Optional[List[Dict
     the other is exactly the "returning the first match" trap this codebase
     has fallen into before (AGENTS.md); it raises ``ValueError`` instead.
 
-    Issue #492: ``base_starts`` is the member's ``income_starts`` -- the parts
+    Issue #492: ``base_starts`` is ``PayByState.starts`` -- the parts
     of ``base_amount`` (``{'amount', 'from'}``, annual rates) that began on
     ``from``. Each part is paid only on the uncovered days on and after its
     ``from``, so an income that started in March is not paid from January 1
@@ -76,7 +76,7 @@ def _income_components_for_year(base_amount: float, segments: Optional[List[Dict
     are slices of the base, so together they may not exceed it; a larger sum
     would pay a negative salary and raises ``ValueError`` instead.
 
-    Issue #517: ``base_stops`` is the member's ``income_stops`` -- the parts of
+    Issue #517: ``base_stops`` is ``PayByState.stops`` -- the parts of
     ``base_amount`` (``{'amount', 'to'}``) that end on ``to``. Each part is not
     paid on the uncovered days on and after its ``to``, in any year, so a
     declared end of employment stops the salary instead of being ignored after
@@ -187,7 +187,7 @@ def _self_employment_income_for_year(base_amount: float, segments: Optional[List
 
     The fold's tax path already reads the year's total income via
     :func:`_income_components_for_year`; this companion extracts the slice of
-    it that came from ``income_segments`` whose ``kind == 'self_employment'``
+    it that came from ``segments`` whose ``kind == 'self_employment'``
     (DP#1: the source of truth is the stored dated window, never a flat whole-
     horizon flag). That slice is the base for the mandatory Quebec self-employed
     contribution stack (QPP both halves + QPIP self-employed + the individual
@@ -246,7 +246,7 @@ def _income_shock_active_for_year(base_amount: float, segments: Optional[List[Di
                                   year_index: int,
                                   base_starts: Optional[List[Dict]] = None,
                                   base_stops: Optional[List[Dict]] = None) -> bool:
-    """Issue #761: True when a dated ``income_segments`` override ACTIVE this
+    """Issue #761: True when a dated override ACTIVE this
     calendar year reduces this member's income BELOW the no-override baseline
     -- i.e. a job-loss / salary-cut shock, the scenario ``decisions.income[]``
     exists to model.
@@ -266,7 +266,7 @@ def _income_shock_active_for_year(base_amount: float, segments: Optional[List[Di
     contract that declares a split but runs a no-shock scenario reproduces
     today's numbers byte-for-byte (the DP#32/no-op property #761 requires).
 
-    Issue #492: ``base_starts`` (the member's ``income_starts``) reaches BOTH
+    Issue #492: ``base_starts`` reaches BOTH
     sides of the comparison. The no-override baseline is what the fold pays
     without segments, so for an income that started this year it is the
     prorated salary, not the full annual rate; the actual figure is what the
@@ -293,7 +293,7 @@ def _income_shock_active_for_year(base_amount: float, segments: Optional[List[Di
 
 def _ended_employment_income_for_year(ended: Optional[List[Dict]],
                                       calendar_year: int) -> float:
-    """Issue #514: the year's pay from the member's ``income_ended`` -- the
+    """Issue #514: the year's pay from ``PayByState.ended`` -- the
     employment incomes that ended before ``as_of`` in the ``as_of`` year.
 
     Each entry is an annual rate over ``[from, to)``; it is paid by day count
@@ -339,6 +339,54 @@ def _tax_free_income_for_year(segments: Optional[List[Dict]],
         calendar_year)
 
 
+class PayByState(NamedTuple):
+    """A member's income streams, sorted by how the year's pay reads them."""
+    replacing: List[Dict]   # paid instead of the base salary, on their own dates
+    starts: List[Dict]      # parts of the base salary that began in the first year
+    stops: List[Dict]       # parts of the base salary that end
+    ended: List[Dict]       # jobs over before the snapshot, in its year
+    unpaid: List[Dict]      # self-employment, which the projection doesn't pay (#599)
+
+
+def pay_by_state(member: Dict, first_year: int) -> PayByState:
+    """Sort ``member['incomes']`` and ``member['income_overrides']`` (both optional).
+
+    ``incomes`` has one entry per declared income: ``id``, ``kind``, ``amount``,
+    ``expenses_annual``, ``from`` and ``to``, with ``at_snapshot`` and ``paid``.
+    ``income_overrides`` has what a scenario or a disability puts in their place, with the
+    ``income_id`` that a scenario names.
+
+    Two marks keep wrong results that later changes remove:
+
+    - ``at_snapshot`` is ``held``, ``later`` or ``ended``. A ``later`` job replaces all of the
+      person's pay, where it should add to it (#618), and never grows (#619). The held jobs
+      are summed in ``gross_income``, which a scenario comparison can overwrite (#618).
+    - ``paid`` is False for self-employment, which only the pension counts (#599).
+    """
+    incomes = [i for i in member.get('incomes', []) if i['paid']]
+    held = [i for i in incomes if i['at_snapshot'] == 'held']
+    return PayByState(
+        # An override replaces all the pay too, not only the income it names (#618).
+        replacing=sorted([i for i in incomes if i['at_snapshot'] == 'later']
+                         + member.get('income_overrides', []), key=lambda i: i['from']),
+        starts=[i for i in held if i['from'] > f'{first_year}-01-01'],
+        stops=[i for i in held if i['to']],
+        ended=[i for i in incomes if i['at_snapshot'] == 'ended'],
+        unpaid=[i for i in member.get('incomes', []) if not i['paid']],
+    )
+
+
+def with_income_overrides(member: Dict, overrides: List[Dict]) -> Dict:
+    """``member`` with a scenario's overrides.
+
+    The scenario also discards the jobs that start after the snapshot, which should stay
+    in place (#618).
+    """
+    return {**member, 'income_overrides': overrides,
+            'incomes': [i for i in member.get('incomes', [])
+                        if not (i['paid'] and i['at_snapshot'] == 'later')]}
+
+
 class MemberYearIncome(NamedTuple):
     """One member's income figures for one calendar year (issue #492)."""
     income: float           # taxable: segments + the base on uncovered days
@@ -357,23 +405,19 @@ def member_year_income(base_amount: float, member: Dict, calendar_year: int,
     (``FamilySimulation._run_monthly``) both need the member's taxable and
     earned income, the self-employment slice and the shock flag. Each of them
     used to call the four readers itself, so a new input (such as
-    ``income_starts``) had to be threaded through two copies, and a reader
+    a start date) had to be threaded through two copies, and a reader
     missed in one copy left the two folds disagreeing. Both now call this.
 
-    ``member`` is the member's config dict; its ``income_segments``,
-    ``income_starts``, ``income_stops`` and ``income_ended`` keys are optional (absent = none
-    declared).
+    ``member`` is the member's config dict, with the two lists of ``pay_by_state``.
     """
-    segments = member.get('income_segments')
-    starts = member.get('income_starts')
-    stops = member.get('income_stops')  # issue #517
+    base = pay_by_state(member, calendar_year - year_index)
+    segments, starts, stops = base.replacing, base.starts, base.stops
     income, earned = _income_components_for_year(
         base_amount, segments, calendar_year, salary_growth, year_index,
         base_starts=starts, base_stops=stops)
     # Issue #514: employment that ended earlier in the as_of year is paid on
     # its own days, on top of the base; it is employment, so it is earned.
-    ended = _ended_employment_income_for_year(
-        member.get('income_ended'), calendar_year)
+    ended = _ended_employment_income_for_year(base.ended, calendar_year)
     income += ended
     earned += ended
     return MemberYearIncome(
@@ -388,10 +432,10 @@ def member_year_income(base_amount: float, member: Dict, calendar_year: int,
     )
 
 
-def _days_replaced(work: Dict, segments: Optional[List[Dict]]) -> List[Dict]:
+def _days_replaced(work: Dict, overrides: List[Dict]) -> List[Dict]:
     """The parts of ``work`` that a scenario replaces: its overrides of the same income."""
     parts = []
-    for seg in segments or []:
+    for seg in overrides:
         if seg.get('income_id') == work['id']:
             ends = [day for day in (work['to'], seg['to']) if day is not None]
             part = {**work, 'from': max(work['from'], seg['from']),
@@ -427,11 +471,14 @@ def with_pension_estimates(config: SimulationConfig) -> SimulationConfig:
                 year: member_year_income(member['gross_income'], member, year,
                                           config.salary_growth, year - start).earned
                 for year in range(start, born + 66) if not is_retired(born, age, year)}
-            for work in facts['self_employment']:   # not in the pay yet (#599)
-                replaced = _days_replaced(work, member.get('income_segments'))
+            for work in pay_by_state(member, start).unpaid:
+                # A business that starts later doesn't grow, like a job (#619).
+                grows = work['at_snapshot'] != 'later'
+                net = {**work, 'amount': self_employment_net_amount(work)}
+                replaced = _days_replaced(net, member.get('income_overrides', []))
                 for year in pay:
-                    growth = (1 + config.salary_growth) ** (year - start) if work['grows'] else 1
-                    pay[year] += growth * (_paid_by_day_count([work], year)
+                    growth = (1 + config.salary_growth) ** (year - start) if grows else 1
+                    pay[year] += growth * (_paid_by_day_count([net], year)
                                            - _paid_by_day_count(replaced, year))
             member = {**member, 'cpp_monthly_estimated': estimate_with_pay(facts, pay)}
         members.append(member)

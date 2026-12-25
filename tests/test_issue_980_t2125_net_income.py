@@ -98,7 +98,7 @@ def _run(province: str, amount: float, expenses=None) -> float:
         family_members=[
             {"role": "primary", "birth_year": 1985, "gross_income": amount,
              "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
-             "income_segments": [_segment(amount, expenses)]},
+             "income_overrides": [_segment(amount, expenses)]},
         ],
     )
     sim = FamilySimulation(cfg, adapter=CanadaAdapter(cfg))
@@ -117,7 +117,7 @@ def _run_and_get_room(amount: float, expenses=None) -> float:
         family_members=[
             {"role": "primary", "birth_year": 1985, "gross_income": amount,
              "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
-             "income_segments": [_segment(amount, expenses)]},
+             "income_overrides": [_segment(amount, expenses)]},
         ],
     )
     sim = FamilySimulation(cfg, adapter=CanadaAdapter(cfg))
@@ -334,7 +334,7 @@ class TestAbsenceSafe(unittest.TestCase):
                                  "gross_income": GROSS,
                                  "rrsp_room_accumulated": 0,
                                  "tfsa_room_accumulated": 0,
-                                 "income_segments": [seg]}],
+                                 "income_overrides": [seg]}],
             )
             return FamilySimulation(cfg, adapter=CanadaAdapter(cfg)).run()[0]\
                 .after_tax_income

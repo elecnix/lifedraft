@@ -1911,6 +1911,6 @@ register(Approximation(
             "projection doesn't pay it, tax it or charge its contributions. A "
             "self_employment override in decisions.income[] is paid."),
     issue='#599',
-    applies=lambda ctx: any(m.get('self_employment_not_paid')
-                            for m in ctx.cfg.get('family', {}).get('members', [])),
+    applies=lambda ctx: any(not i['paid'] for m in ctx.cfg.get('family', {}).get('members', [])
+                            for i in m.get('incomes', [])),
 ))

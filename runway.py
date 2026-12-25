@@ -265,7 +265,7 @@ def compute_runway(results: Sequence,
             year (calendar ``start_year``); ``YearResult.year`` is the
             0-based projection index.
         shock_date: the calendar date the income shock begins (the ``from``
-            of the shock's first ``income_segments`` entry, #674). The
+            of the shock's first ``income_overrides`` entry, #674). The
             runway is measured FROM this date, not from the projection
             start, so a swept shock date (now vs in 12 months) subtracts
             the pre-shock months honestly. When None, runway is measured
@@ -448,33 +448,22 @@ def compute_runway(results: Sequence,
 # ── Reading the shock date off a config (issue #758) ────────────────────
 
 def shock_date_from_members(members: Sequence[Dict]) -> Optional[date]:
-    """The earliest ``from`` date among every member's dated income segments
-    (#674) -- the calendar date the income shock begins.
+    """The day the income shock begins: the earliest date of what replaces a member's pay.
 
-    Duck-typed over the config's ``family.members`` list (DP#25: this module
-    does not import ``SimulationConfig``). Returns ``None`` when no member
-    carries any ``income_segments`` -- the baseline / no-shock case, for which
-    runway is measured from the projection start (the day-one-shock
-    convention the caller falls back to when ``shock_date`` is None).
-
-    A member with an empty ``income_segments`` list contributes nothing; a
-    member with no ``income_segments`` key at all contributes nothing. Both are
-    real (the baseline scenario emits ``[]`` per #674's total-shape contract),
-    so neither is an error here -- absence of EVERY segment is the no-shock
-    signal, not a missing input.
+    Duck-typed over the config's ``family.members`` list (DP#25: this module does not
+    import ``SimulationConfig``). ``None`` when nothing does: the runway is then measured
+    from the start of the projection. A job that starts later counts as a shock too, which
+    is wrong (#618).
     """
     earliest: Optional[date] = None
     for m in members or []:
-        # `income_segments` is a list when present (#674's total-shape contract);
-        # explicit default arg, never an `or []` coercion (DP#32 -- an empty
-        # list is a real value: this member is on baseline income this run).
-        for seg in m.get('income_segments', []):
-            seg_from = seg.get('from')
-            if seg_from is None:
+        later = [i for i in m.get('incomes', []) if i['paid'] and i['at_snapshot'] == 'later']
+        for entry in later + m.get('income_overrides', []):
+            if entry.get('from') is None:
                 continue
-            d = date.fromisoformat(seg_from)
-            if earliest is None or d < earliest:
-                earliest = d
+            starts = date.fromisoformat(entry['from'])
+            if earliest is None or starts < earliest:
+                earliest = starts
     return earliest
 
 

@@ -8,7 +8,7 @@ could only express a flat, whole-horizon amount with no kind). Two gaps:
 Gap 1 -- duration: ``income_override`` now carries ``from``/``to`` (``to``
 null = permanent). ``simulation.py``'s ``_income_components_for_year``
 computes, for any calendar year, the day-weighted blend of whatever
-``income_segments`` are declared on a family member and the base (pre-
+``income_overrides`` are declared on a family member and the base (pre-
 scenario) salary-grown income for any part of the year no segment covers --
 so a shock is present inside its window and absent (reverted to the base
 income) outside it (DP#17, both sides).
@@ -59,7 +59,7 @@ import contract_schema
 
 class TestIncomeComponentsForYear(unittest.TestCase):
     def test_no_segments_falls_back_to_base_salary_growth(self):
-        """Unchanged pre-#674 behaviour when a member has no income_segments
+        """Unchanged pre-#674 behaviour when a member has no income_overrides
         at all: base * (1 + salary_growth) ** year_index, fully earned."""
         total, earned = _income_components_for_year(100_000, None, 2026, 0.02, 3)
         expected = 100_000 * (1.02 ** 3)
@@ -164,7 +164,7 @@ def _room_household(kind: str) -> SimulationConfig:
         family_members=[
             {"role": "primary", "birth_year": 1985, "gross_income": 50_000,
              "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
-             "income_segments": [
+             "income_overrides": [
                  {"kind": kind, "amount": 50_000, "from": "2026-01-01", "to": None},
              ]},
         ],
@@ -395,7 +395,7 @@ def _job_loss_household(ei_to) -> SimulationConfig:
         family_members=[
             {"role": "primary", "birth_year": 1985, "gross_income": 150_000,
              "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
-             "income_segments": [
+             "income_overrides": [
                  {"kind": "ei", "amount": 20_000,
                   "from": "2027-01-01", "to": ei_to},
              ]},

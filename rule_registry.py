@@ -173,7 +173,7 @@ class RuleContext:
     free_cash_invested: float = 0.0
     # Issue #761: True in a WORKING-LIFE year whose income is reduced below
     # the no-override baseline by a dated decisions.income[] shock (a job
-    # loss / salary cut -- simulation.py detects this from income_segments).
+    # loss / salary cut -- simulation.py detects this from income_overrides).
     # When True AND the household declared household_budget.discretionary_fraction,
     # apply_solvency compresses the discretionary portion of living_costs to
     # zero in the identity's `required` term (groceries/insurance/utilities

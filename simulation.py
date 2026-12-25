@@ -1156,7 +1156,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     salary_growth = cfg.salary_growth
     sim_year = ctx.start_year + year
 
-    # ── Compute incomes for this year (issue #674: dated income_segments,
+    # ── Compute incomes for this year (issue #674: dated incomes,
     # not just the base salary-grown flat amount) ──
     primary_member = next((m for m in cfg.family_members if m.get('role') == 'primary'), {})
     spouse_member = next((m for m in cfg.family_members if m.get('role') == 'spouse'), {})
@@ -2539,7 +2539,7 @@ class FamilySimulation:
             sim_year = self.start_year + year
 
             # ── Compute incomes for this year (issue #674: dated
-            # income_segments, not just the base salary-grown flat amount) ──
+            # incomes, not just the base salary-grown flat amount) ──
             # The same per-member figures as the yearly fold (#978
             # self-employment stack base, #761 shock flag), from one helper.
             p_year = member_year_income(self._primary_income, primary_member,

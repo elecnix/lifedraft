@@ -9,8 +9,8 @@ Three jobs, in the order ``to_internal_config`` needs them:
    refusal for anyone the engine could only hold by dropping a fact about them
    (issues #698/#899).
 2. **Dated income** -- an employment income that has not started at ``as_of``
-   pays nothing today but IS reached by the projection, so it becomes a dated
-   ``income_segments`` entry rather than a flattened $0 (issue #653).
+   pays nothing today but IS reached by the projection, so every income keeps its dates
+   in ``member["incomes"]`` rather than becoming a flattened $0 (issue #653).
 3. **Mapping** -- ``_map_member`` / ``_map_child`` turn one person into the
    member dict ``SimState.initial`` seeds, and ``_map_registered_balances``
    attributes every rrsp/tfsa/spousal_rrsp/fhsa opening balance to its owner
@@ -28,10 +28,9 @@ from typing import Any, Dict, List, Optional
 
 from contract_claim_schedule import validate_claim_slices
 from contract_disability import (
-    disability_segments, merge_segments, refuse_past_retirement,
+    disability_segments, refuse_overlap, refuse_past_retirement,
 )
 from contract_errors import ContractAdaptationError, ContractValidationError
-from member_config import self_employment_net_amount
 
 logger = logging.getLogger(__name__)
 
@@ -184,7 +183,8 @@ def _needs_adult_compute(doc: Dict, person_id: str, person: Dict) -> bool:
     # `_map_child` would silently drop -- trip the adult-compute boundary.
     if person.get("earnings_history"):
         return True
-    if _future_employment_segments(person, doc["as_of"]):
+    if any(inc["kind"] == "employment" and inc["from"] > doc["as_of"]
+           for inc in person.get("incomes", [])):
         return True
     for cand in doc["decisions"]["retirement_age"]:  # both keys schema-required
         if cand["person"] == person_id and cand["candidate_ages"]:
@@ -414,11 +414,22 @@ def refuse_unmodelled_incomes(doc: Dict) -> None:
             )
 
 
-def _unpaid_self_employment(person: Dict, as_of_year: int) -> List[Dict]:
-    """The self-employment that the projection should pay and doesn't yet (#599)."""
-    return [inc for inc in person.get("incomes", [])
-            if inc["kind"] == "self_employment"
-            and (inc["to"] is None or inc["to"] > f"{as_of_year}-01-01")]
+def _income_streams(person: Dict, as_of: str) -> List[Dict]:
+    """The jobs and businesses that have a day in the ``as_of`` year or after it, as the
+    projection reads them (``member_income.pay_by_state``). DP#1: each keeps its dates."""
+    streams = []
+    for inc in person.get("incomes", []):
+        if inc["kind"] not in ("employment", "self_employment") or (
+                inc["to"] and inc["to"] <= f"{as_of[:4]}-01-01"):
+            continue
+        state = ("later" if inc["from"] > as_of
+                 else "ended" if inc["to"] and inc["to"] < as_of else "held")
+        streams.append({
+            "id": inc["id"], "kind": inc["kind"], "amount": inc["amount"],
+            "expenses_annual": inc.get("expenses_annual"),
+            "from": inc["from"], "to": inc["to"], "at_snapshot": state,
+            "paid": inc["kind"] != "self_employment"})      # #599
+    return streams
 
 
 def _refuse_unreadable_date(person_id: str, income: Dict, field: str) -> None:
@@ -439,111 +450,6 @@ def _refuse_unreadable_date(person_id: str, income: Dict, field: str) -> None:
 def _active_employment_income(person: Dict, as_of: str) -> float:
     return sum((inc["amount"] for inc in person.get("incomes", [])
                 if _is_active_employment(inc, as_of)), 0.0)
-
-
-def _active_employment_dates(person: Dict, as_of: str, field: str,
-                             after: str) -> List[Dict]:
-    """``[{"amount", field}]`` for each employment income in
-    ``_active_employment_income`` whose ``field`` date is set and later than
-    ``after`` (ISO dates compare as strings; ``""`` admits any set date). The
-    one reader behind ``income_starts`` (#492) and ``income_stops`` (#517)."""
-    return [{"amount": inc["amount"], field: inc[field]}
-            for inc in person.get("incomes", [])
-            if _is_active_employment(inc, as_of)
-            and inc[field] and inc[field] > after]
-
-
-def _employment_income_starts(person: Dict, as_of: str) -> List[Dict]:
-    """Issue #492: the start dates of the employment incomes in
-    ``_active_employment_income`` that began during the ``as_of`` calendar
-    year, after January 1 -- ``[{"amount", "from"}]``.
-
-    The base scalar is the annual rate in effect on ``as_of`` and carries no
-    date, and the fold pays it on every day of the year no dated segment
-    covers. Without these dates an income that started in March was paid from
-    January 1 in year 0, while one starting the day after ``as_of`` was
-    prorated by day count (#653). The fold reads each entry as "this part of
-    the base salary is paid only on and after ``from``" (DP#1: keep the date,
-    not a derived figure). The ``amount`` stays the declared annual rate: the
-    fold prorates it once, by day count, so it is never prorated twice.
-
-    An income that started on or before January 1 of the ``as_of`` year is
-    paid for the whole year and yields no entry, so a document without such a
-    start maps exactly as before.
-    """
-    return _active_employment_dates(person, as_of, "from", f"{as_of[:4]}-01-01")
-
-
-def _employment_income_stops(person: Dict, as_of: str) -> List[Dict]:
-    """Issue #517: the end dates of the employment incomes in
-    ``_active_employment_income`` that declare one -- ``[{"amount", "to"}]``.
-
-    The mirror of ``_employment_income_starts`` (#492). The base scalar is the
-    annual rate in effect on ``as_of`` and carries no date, so without these
-    entries an income's ``to`` reached no reader after the ``as_of`` year and
-    the salary was paid until the retirement age, whatever end the contract
-    declared. The fold reads each entry as "this part of the base salary is
-    not paid on and after ``to``", in every year (DP#1: keep the date). An
-    active income with no ``to`` yields no entry, so a document without an end
-    date maps exactly as before.
-    """
-    return _active_employment_dates(person, as_of, "to", "")
-
-
-def _ended_employment_incomes(person: Dict, as_of: str) -> List[Dict]:
-    """Issue #514: the employment incomes that ended during the ``as_of``
-    calendar year, before ``as_of`` -- ``[{"amount", "from", "to"}]``.
-
-    ``_is_active_employment`` reads such an income as inactive, so it is not in
-    the base scalar, and it did not start after ``as_of``, so it is not a
-    future segment either. Yet year 0 is the whole ``as_of`` calendar year, and
-    the job paid a salary on its days in it. Without this list the income
-    vanished from year 0, silently (the "date window that skips" trap).
-
-    Each entry keeps the declared annual rate and its ``[from, to)`` window
-    (DP#1); the fold pays it by day count on the days the window shares with
-    the year, in addition to the base. An income whose ``to`` is on or before
-    January 1 of the ``as_of`` year has no day in it and yields no entry.
-    """
-    year_start = f"{as_of[:4]}-01-01"
-    return [{"amount": inc["amount"], "from": inc["from"], "to": inc["to"]}
-            for inc in person.get("incomes", [])
-            if inc["kind"] == "employment"
-            and inc["to"] and year_start < inc["to"] < as_of]
-
-
-def _future_employment_segments(person: Dict, as_of: str) -> List[Dict]:
-    """Issue #653: the employment incomes whose ``from`` starts strictly AFTER
-    ``as_of`` -- returned as dated ``income_segments`` for the engine.
-
-    ``_active_employment_income`` (rightly) skips these: a job that has not
-    started pays nothing on the snapshot date, so it contributes nothing to the
-    flat base scalar. But the projection begins at ``as_of`` and reaches that
-    start date within its first year(s); flattening the schedule to one scalar
-    read the earner's salary as $0 for the WHOLE horizon (top marginal rate
-    halved, RRSP deductions worthless, the ranked strategy silently flipped).
-
-    Modelling each as an ``income_segments`` entry -- the same mechanism #674
-    added for job-loss shocks -- lets ``member_income.py``'s
-    ``_income_components_for_year`` turn the income ON in the calendar year it
-    actually begins (DP#1: derive the year's income from the stored ``[from,
-    to)`` window every time, never a flat whole-horizon number). An income
-    active at ``as_of`` stays in the base scalar and produces NO segment, so
-    this is a strict no-op unless a future start date is declared.
-    """
-    segments = []
-    for inc in person.get("incomes", []):
-        if inc["kind"] != "employment":
-            continue
-        if not (inc["from"] and inc["from"] > as_of):
-            continue
-        segments.append({
-            "kind": inc["kind"],
-            "amount": inc["amount"],
-            "from": inc["from"],
-            "to": inc["to"],
-        })
-    return segments
 
 
 def _owner_shares(owner) -> Dict[str, float]:
@@ -754,40 +660,16 @@ def _map_member(doc: Dict, person_id: str, role: str,
         "id": person_id,
         "gross_income": _active_employment_income(p, as_of),
     }
-    # Issue #653: an employment income that starts AFTER as_of is not in the
-    # base scalar above (it pays $0 on the snapshot date), but the projection
-    # reaches its start date -- carry it as a dated income_segment so the
-    # engine turns it on in the right calendar year instead of reading the
-    # salary as $0 forever. Absent (no future income) => key omitted => no-op.
-    future_segments = _future_employment_segments(p, as_of)
-    # Issue #516: a declared disability of this person joins the same dated
-    # schedule (waiting period, benefit, partial return); an overlap with a
-    # future job is refused. No event => [] => the key stays as it was.
+    streams = _income_streams(p, as_of)
+    if streams:
+        member["incomes"] = streams
+    # Issue #516: a declared disability stops the person's pay on its own dates. An overlap
+    # with a job that starts later is refused.
     disability = disability_segments(doc, person_id)
-    segments = merge_segments(person_id, future_segments, disability)
-    if segments:
-        member["income_segments"] = segments
-    # Issue #492: an employment income in the base scalar that started during
-    # the as_of year, after January 1, is paid in year 0 only from its start
-    # date. Absent (every active income started before the year) => key
-    # omitted => no-op.
-    if _unpaid_self_employment(p, int(as_of[:4])):
-        member["self_employment_not_paid"] = True
-    income_starts = _employment_income_starts(p, as_of)
-    if income_starts:
-        member["income_starts"] = income_starts
-    # Issue #514: an employment income that ended earlier in the as_of year is
-    # paid for its days in year 0, outside the base scalar. Absent (no such
-    # income) => key omitted => no-op.
-    income_ended = _ended_employment_incomes(p, as_of)
-    if income_ended:
-        member["income_ended"] = income_ended
-    # Issue #517: an employment income in the base scalar that declares an
-    # end date stops being paid on it, in whatever year it falls. Absent (no
-    # active income declares a `to`) => key omitted => no-op.
-    income_stops = _employment_income_stops(p, as_of)
-    if income_stops:
-        member["income_stops"] = income_stops
+    refuse_overlap(person_id, [i for i in streams if i["paid"] and i["at_snapshot"] == "later"],
+                   disability)
+    if disability:
+        member["income_overrides"] = disability
     if p.get("birth_date"):
         member["birth_year"] = int(p["birth_date"][:4])
     # Note (issue #100): a person admitted as a SIMULATED ADULT member must have
@@ -943,12 +825,6 @@ def _map_member(doc: Dict, person_id: str, role: str,
                 "price_year": as_of_year,
                 "earnings": [{"year": e.year, "employment_income": e.employment_income}
                              for e in entries],
-                # The projection doesn't pay this income yet (#599), but it counts
-                # toward the pension like a salary.
-                "self_employment": [
-                    {"id": inc["id"], "amount": self_employment_net_amount(inc),
-                     "from": inc["from"], "to": inc["to"], "grows": inc["from"] <= as_of}
-                    for inc in _unpaid_self_employment(p, as_of_year)],
             }
             member.setdefault("cpp_start_age", 65)
             member["cpp_benefit_source"] = (

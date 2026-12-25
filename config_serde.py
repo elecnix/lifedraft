@@ -33,6 +33,11 @@ if TYPE_CHECKING:
     from simulation_config import SimulationConfig
 
 
+#: How a member's dated pay was written before ``incomes`` and ``income_overrides``. A
+#: configuration that still has one would lose that pay without a word (#618).
+_REPLACED_INCOME_KEYS = {'income_segments', 'income_starts', 'income_stops', 'income_ended'}
+
+
 def config_fields_from_dict(cfg: Dict) -> Dict:
     """The ``SimulationConfig`` constructor kwargs described by ``cfg``.
 
@@ -55,6 +60,12 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
     # is read uniformly downstream (simulation.py / retirement_transition).
     members = [dict(m) for m in family.get('members', [])]
     for m in members:
+        replaced = sorted(_REPLACED_INCOME_KEYS & set(m))
+        if replaced:
+            raise ValueError(
+                f"The member {m.get('role')!r} has {replaced}, which nothing reads any more. "
+                f"Dated pay goes in 'incomes' and 'income_overrides' "
+                f"(member_income.pay_by_state).")
         m.setdefault('retirement_age', 65)
         # Issue #699: every member carries a stable entity id. The contract
         # loader (input_contract._map_member) already sets the schema

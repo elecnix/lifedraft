@@ -30,7 +30,7 @@ rigid or fully compressible, and both are wrong for the runway metric.
    ``model_fidelity`` surfaces the labelled assumption on either branch
    (all-rigid when no split, compresses-to-zero when a split is declared).
 6. **Integration via ``FamilySimulation.run()``.** A dated
-   ``income_segments`` job-loss shock auto-detects ``income_shock_active``
+   ``income_overrides`` job-loss shock auto-detects ``income_shock_active``
    and compresses the discretionary portion only in the shock years -- the
    pre-shock years and the no-shock (``stay``) scenario are unchanged.
 """
@@ -390,7 +390,7 @@ class TestAbsenceFailsLoudly(unittest.TestCase):
 
 
 # ─── Integration: FamilySimulation.run() auto-detects the shock from the ──
-# dated income_segments and compresses only in the shock years. Reuses the
+# dated income_overrides and compresses only in the shock years. Reuses the
 # #674 job-loss household shape (fabricated, role-based names).
 
 def _job_loss_config(*, discretionary_fraction, ei_to=None):
@@ -411,7 +411,7 @@ def _job_loss_config(*, discretionary_fraction, ei_to=None):
         family_members=[
             {'role': 'primary', 'birth_year': 1985, 'gross_income': 150_000,
              'rrsp_room_accumulated': 0, 'tfsa_room_accumulated': 0,
-             'income_segments': [
+             'income_overrides': [
                  {'kind': 'ei', 'amount': 20_000,
                   'from': '2027-01-01', 'to': ei_to},
              ]},
@@ -422,7 +422,7 @@ def _job_loss_config(*, discretionary_fraction, ei_to=None):
 
 class TestFamilySimulationAutoDetectsShock(unittest.TestCase):
     """The live loop (simulation.py) computes income_shock_active from the
-    dated income_segments and threads it to apply_solvency -- no caller has
+    dated income_overrides and threads it to apply_solvency -- no caller has
     to pass it by hand."""
 
     def test_shock_year_compresses_when_split_declared(self):
@@ -457,7 +457,7 @@ class TestFamilySimulationAutoDetectsShock(unittest.TestCase):
             self.assertAlmostEqual(r.solvency_spending_outflow, 54_000)
 
     def test_stay_scenario_does_not_compress(self):
-        # A no-shock scenario (no income_segments) never compresses, even
+        # A no-shock scenario (no income_overrides) never compresses, even
         # with a split declared -- the no-op property at the engine level.
         from countries.canada.adapter import CanadaAdapter
         from simulation import FamilySimulation

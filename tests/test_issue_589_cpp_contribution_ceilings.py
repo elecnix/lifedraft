@@ -72,7 +72,7 @@ def _config(kind: str, gross: float, year: int) -> SimulationConfig:
         family_members=[
             {"role": "primary", "birth_year": 1985, "gross_income": gross,
              "rrsp_room_accumulated": 0, "tfsa_room_accumulated": 0,
-             "income_segments": [
+             "income_overrides": [
                  {"kind": kind, "amount": gross,
                   "from": f"{year}-01-01", "to": None}]},
         ],
