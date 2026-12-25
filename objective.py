@@ -872,6 +872,7 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
         plan=plan,
         fhsa_primary=final.primary_fhsa + (reserve if held_in == 'fhsa' else 0.0),
         fhsa_spouse=final.spouse_fhsa + (reserve if held_in == 'fhsa_spouse' else 0.0),
+        undeducted=final.rrsp_undeducted_by_owner,
     )
     resp_args = {}
     if final.resp_balance > 0.0:

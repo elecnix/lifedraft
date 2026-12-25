@@ -229,7 +229,8 @@ class TestEngine:
     def test_income_path_recorded_only_when_declared(self, baseline):
         assert all(r.rrsp_deduction_base is None for r in baseline)
         _, r = _run(_doc(_contrib()))
-        assert all(set(y.rrsp_deduction_base) == {'primary', 'spouse', 'brackets', 'not_taxed'}
+        assert all(set(y.rrsp_deduction_base) == {
+            'primary', 'spouse', 'brackets', 'delay_is_over', 'not_taxed'}
                    for y in r)
         assert r[0].rrsp_deduction_base['primary'] > 0
 

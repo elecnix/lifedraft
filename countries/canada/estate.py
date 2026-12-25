@@ -305,6 +305,12 @@ class EstateResult:
     # carry-forward -> byte-identical (DP#32).
     qc_carryforward_relief: float = 0.0
 
+    # Issue #869: what still waited to be deducted, on the last returns, and what they had no
+    # income left for. That part is lost under this rollover. Whoever settles the estate could
+    # leave part of the RRSP on that return instead, and the program doesn't look for that.
+    rrsp_deducted: float = 0.0
+    rrsp_deduction_lost: float = 0.0
+
     # The elections that produced these numbers, carried on the result so an
     # output surface can STATE them rather than leave the reader to assume
     # (DP#32 / #585: an assumption that moves the headline must be surfaced).
@@ -552,18 +558,23 @@ class TerminalReturn:
         property_share: this member's SHARE (0..1) of the household real-property
             pot, carried the same way and following the same capital-property
             rollover election (ITA s.70(6)).
+        undeducted: what this member contributed to an RRSP before they died and never
+            deducted. It comes off their own last return (line 20800, #869). It never rolls
+            over, so a full rollover leaves it nothing to be deducted from.
     """
     registered: float = 0.0
     non_reg_share: float = 0.0
     property_share: float = 0.0
     fhsa: float = 0.0
+    undeducted: float = 0.0
 
 
 def couple_terminal_returns(*, registered_primary: float,
                             registered_spouse: float,
                             plan: EstatePlan,
                             fhsa_primary: float = 0.0,
-                            fhsa_spouse: float = 0.0) -> List[TerminalReturn]:
+                            fhsa_spouse: float = 0.0,
+                            undeducted: Optional[Dict[str, float]] = None) -> List[TerminalReturn]:
     """Map a two-adult couple + its ``EstatePlan`` onto the death-ordered list
     of terminal returns ``compute_estate`` consumes.
 
@@ -590,12 +601,17 @@ def couple_terminal_returns(*, registered_primary: float,
     pp_share = plan.property_primary_share
     prop_first_share = pp_share if plan.primary_dies_first else (1.0 - pp_share)
 
+    undeducted = {} if undeducted is None else undeducted
+    waiting = [undeducted.get(who, 0.0) for who in ('primary', 'spouse')]
+    if not plan.primary_dies_first:
+        waiting.reverse()
+
     return [
         TerminalReturn(registered=first_registered, non_reg_share=first_share,
-                       property_share=prop_first_share, fhsa=first_fhsa),
+                       property_share=prop_first_share, fhsa=first_fhsa, undeducted=waiting[0]),
         TerminalReturn(registered=second_registered,
                        non_reg_share=1.0 - first_share,
-                       property_share=1.0 - prop_first_share, fhsa=second_fhsa),
+                       property_share=1.0 - prop_first_share, fhsa=second_fhsa, undeducted=waiting[1]),
     ]
 
 
@@ -756,17 +772,20 @@ def compute_estate(*, members: Sequence[TerminalReturn],
             g['fmv'] for g in plan.property_gains if not g['is_principal'])
 
     def _return_tax(registered_on_return: float, nr_share: float,
-                    prop_share: float) -> tuple:
+                    prop_share: float, undeducted: float) -> tuple:
         """Tax one terminal return: the registered lump runs the progressive
         brackets from $0, then each capital gain stacks on top in sequence so it
         is priced at the marginal band it actually lands in.
 
         Returns (registered_tax, non_reg_tax, sm_tax, property_tax,
-        cca_recapture_tax, qc_carryforward_relief) for this return. The relief
+        cca_recapture_tax, qc_carryforward_relief, rrsp_deduction_lost) for this return.
+        ``undeducted`` comes off all of its income: whatever is stacked first, the total tax
+        is the same. A negative sum is what no income is left for. The relief
         consumes the household's remaining QC carry-forward (single-element
         list so the closure can mutate it across returns).
         """
         from tax_calculator import tax_on_income
+        registered_on_return -= undeducted
         reg_tax = tax_on_registered_at_death(registered_on_return, brackets)
 
         # Issue #694: CCA recapture on the rental's deemed disposition is ORDINARY
@@ -817,23 +836,24 @@ def compute_estate(*, members: Sequence[TerminalReturn],
         # THIS return's investment income -- the taxable capital gains on the
         # financial pots (non-reg + SM sleeve; the same pots the annual cap's
         # Schedule L base counts). Applied in death order, up to each return's
-        # income; valued on the QUEBEC provincial brackets only (the federal
-        # deduction was never capped), at the marginal band of the return's
-        # full income stack. 0.0 when nothing is carried forward -> every
-        # pre-existing figure byte-identical (DP#32).
+        # income, and to what the RRSP deduction left of it (#869); valued on
+        # the QUEBEC provincial brackets only (the federal deduction was never
+        # capped), at the marginal band of the return's full income stack. 0.0
+        # when nothing is carried forward -> every pre-existing figure
+        # byte-identical (DP#32).
         qc_relief = 0.0
         if qc_remaining[0] > 0:
             investment_income_this_return = (
                 max(0.0, (non_reg_fmv - non_reg_acb) * nr_share) * inclusion_rate
                 + max(0.0, (sm_investment_fmv - sm_investment_acb) * nr_share)
                 * inclusion_rate)
-            allowed = min(qc_remaining[0], investment_income_this_return)
+            allowed = min(qc_remaining[0], investment_income_this_return, max(0.0, running))
             if allowed > 0:
                 from tax_calculator import deduction_value as _dv
                 qc_relief = _dv(running, allowed, qc_provincial_brackets)
                 qc_remaining[0] -= allowed
 
-        return reg_tax, nr_tax, sm_tax, prop_tax, recapture_tax, qc_relief
+        return reg_tax, nr_tax, sm_tax, prop_tax, recapture_tax, qc_relief, max(0.0, -running)
 
     # Roll each first-to-die's assets forward onto the NEXT member's return, in
     # death order (the two-member case reduces to the old first->second roll).
@@ -854,6 +874,7 @@ def compute_estate(*, members: Sequence[TerminalReturn],
     property_tax = 0.0
     cca_recapture_tax = 0.0
     qc_carryforward_relief = 0.0
+    rrsp_deduction_lost = 0.0
     qc_remaining = [qc_carry_forward]  # mutated across returns (death order)
     for i in range(n):
         if i < n - 1:
@@ -875,14 +896,15 @@ def compute_estate(*, members: Sequence[TerminalReturn],
             nr_share_on_return = nr_share_carried
             prop_share_on_return = prop_share_carried
 
-        r, nr, sm, p, rec, relief = _return_tax(
-            reg_on_return, nr_share_on_return, prop_share_on_return)
+        r, nr, sm, p, rec, relief, lost = _return_tax(
+            reg_on_return, nr_share_on_return, prop_share_on_return, members[i].undeducted)
         registered_tax += r
         non_reg_tax += nr
         sm_tax += sm
         property_tax += p
         cca_recapture_tax += rec
         qc_carryforward_relief += relief
+        rrsp_deduction_lost += lost
 
     registered_gross = sum(m.registered + m.fhsa for m in members)
 
@@ -907,6 +929,8 @@ def compute_estate(*, members: Sequence[TerminalReturn],
         taxable_property_tax=property_tax,
         cca_recapture_tax=cca_recapture_tax,
         qc_carryforward_relief=qc_carryforward_relief,
+        rrsp_deducted=sum(m.undeducted for m in members) - rrsp_deduction_lost,
+        rrsp_deduction_lost=rrsp_deduction_lost,
         spousal_rollover=plan.spousal_rollover,
         tfsa_shelter_ends=not plan.tfsa_successor_holder,
     )

@@ -841,6 +841,27 @@ def _member_year_income(base_amount: float, member: Dict, calendar_year: int,
     )
 
 
+def _delay_is_over(deduct_later: bool, base_amount: float, member: Dict, calendar_year: int,
+                   salary_growth: float, year_index: int, projection_years: int) -> bool:
+    """Issue #869: whether a plan that delays its RRSP deductions has reached the first
+    adult's last year of pay, or passed it.
+
+    Any later pay before retirement counts, such as a part-time job after a gap. The year
+    after the projection is looked at too: someone still paid then dies at work, and their
+    delay never ends."""
+    from countries.canada.retirement_transition import is_retired, DEFAULT_RETIREMENT_AGE
+    if not deduct_later:
+        return False
+    for later in range(1, projection_years - year_index + 1):
+        if is_retired(member.get('birth_year', 0),
+                      member.get('retirement_age', DEFAULT_RETIREMENT_AGE), calendar_year + later):
+            return True
+        if _member_year_income(base_amount, member, calendar_year + later, salary_growth,
+                               year_index + later).income > 0.0:
+            return False
+    return True
+
+
 def _private_loan_interest_for(
         cfg, sim_year: int, primary_member: dict, spouse_member: dict
 ) -> Tuple[float, float, float, float]:
@@ -2233,6 +2254,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             mortgage_data=mort,
             use_readvanceable=ctx.use_readvanceable,
             deduct_later=ctx.deduct_later,
+            delay_is_over=_delay_is_over(ctx.deduct_later, ctx.primary_income, primary_member,
+                                         sim_year, salary_growth, year, cfg.projection_years),
             primary_marginal_rate=primary_rate,
             spouse_marginal_rate=spouse_rate,
             resp_data=resp_data if resp_data else None,
@@ -3405,6 +3428,9 @@ class FamilySimulation:
                     mortgage_data=mort,
                     use_readvanceable=self.use_readvanceable,
                     deduct_later=self.deduct_later,
+                    delay_is_over=_delay_is_over(
+                        self.deduct_later, self._primary_income, primary_member, sim_year,
+                        salary_growth, year, cfg.projection_years),
                     primary_marginal_rate=primary_rate,
                     spouse_marginal_rate=spouse_rate,
                     resp_data=resp_data if resp_data else None,

@@ -77,6 +77,9 @@ class YearResult:
     # whenever every contribution fit inside the year's taxable income (and
     # for the primary's chosen deduct-later stagger, which is not a cap).
     rrsp_deduction_carried_forward: float = 0.0
+    # Issue #869: everything each adult contributed to an RRSP and hasn't deducted, delayed on
+    # purpose or not. The last year's is deducted on their last return.
+    rrsp_undeducted_by_owner: Dict[str, float] = field(default_factory=dict)
     # Issue #546: per-year deduct-later claim slices, each
     # {'year': contribution_year, 'amount': claimed, 'rate': bracket-fill rate}.
     deduction_claims: List[Dict] = field(default_factory=list)
