@@ -345,7 +345,7 @@ class YearResult:
     # ``oas_income`` above and NOT broken out here). Surfaced for TEST /
     # OPTIMIZER observability: the s.20(1)(c) investment-interest deduction
     # (routed through ``drawdown_other_taxable_income`` in
-    # ``apply_retirement_drawdown``) REDUCES this, and the deferred
+    # ``rules_drawdown._deduct_the_interest``) REDUCES this, and the deferred
     # income-flowing half will later RAISE it. NOTE: this field is NOT in
     # ``output_plugins.YEAR_COLUMNS`` -- it is read by tests/optimizer, not by
     # the report renderer (NEW-4: the docstring no longer overstates "observable
@@ -394,24 +394,6 @@ class YearResult:
     # short. ``drawdown_shortfall`` only says what the planned withdrawals didn't cover,
     # and is 0 when savings outside the withdrawal order could cover it.
     spending_unpaid: float = 0.0
-    # Issue #491: the forced-RRIF after-tax slice netted out of
-    # ``drawdown_net_target`` (#1001): spending the drawdown was told the
-    # forced minimum would fund. 0.0 in a year with no netting.
-    rrif_slice_netted: float = 0.0
-    # Issue #491: the part of ``rrif_slice_netted`` that never reached spending. The
-    # drawdown is sized to ``target - slice``, so when the slice falls short
-    # the household is short by this much even though delivered == target.
-    # Issue #537: that gap is not all unmet spending -- the remaining drawable
-    # balance can be liquidated for part of it, and ``rrif_slice_covered`` is
-    # the after-tax proceeds that liquidation delivers. So in an exhausted year
-    # ``drawdown_shortfall`` is ``(target - delivered) + rrif_slice_unfunded
-    # - rrif_slice_covered``, and a year whose balance cannot cover the slice
-    # bears only the difference.
-    rrif_slice_unfunded: float = 0.0
-    # Issue #537: the part of ``rrif_slice_unfunded`` that the remaining drawable
-    # balance delivers when liquidated for the slice, after tax. 0.0 when
-    # nothing was left to liquidate.
-    rrif_slice_covered: float = 0.0
     # Issue #601: the cash forced out by the RRIF and LIF minimums, and where it
     # went. ``forced_rrif_withdrawal + lif_withdrawal`` equals the other three.
     forced_rrif_withdrawal: float = 0.0

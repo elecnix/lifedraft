@@ -160,10 +160,9 @@ def _run_no_oas_baseline():
 # ── Per-spouse attribution: spouse retired, primary still working ───────────
 #
 # When only ONE spouse is retired, apply_retirement_drawdown must attribute the
-# whole taxable draw to that spouse in `ws.drawdown_income_by_owner`. That per-spouse taxable draw is exactly what the forced RRIF minimum
-# (apply_rrif_minimum) then re-brackets its own forced slice on top of (#825),
-# so mis-attributing it to the working primary would price the spouse's forced
-# minimum on the wrong base. This drives the fold directly (like #711/#712).
+# whole taxable draw to that spouse in `ws.drawdown_income_by_owner`. The later sales
+# of the year are taxed on top of it, so attributing it to the working primary
+# would tax them on the wrong adult. This drives the fold directly (like #711/#712).
 
 _SPLIT_START = 2026
 # A working (not retired) primary and a retired spouse past RRIF age. Only the
@@ -222,8 +221,7 @@ def _run_spouse_only_retired_fold():
 
 def test_household_draw_is_attributed_to_the_sole_retired_spouse():
     """With only the spouse retired, the whole taxable draw is booked to the
-    spouse (not the working primary), so the spouse's forced RRIF minimum will
-    re-bracket on the spouse's OWN income."""
+    spouse, not to the working primary."""
     ws = _run_spouse_only_retired_fold()
     assert ws.drawdown_total > 0                     # a draw actually fired
     assert set(ws.drawdown_income_by_owner) == {'spouse'}  # nothing to the working primary

@@ -95,8 +95,8 @@ EXPECTED_RULE_NAMES = frozenset({
     'loan_prepayment',             # issue #513: declared prepayments of HELOC / consumer-loan principal, funded from savings
     'fhsa',                        # FHSA contribution + growth + annual room (issue #124)
     'contribution_room',           # DP#20: add this year's year-versioned RRSP/TFSA room
-    'retirement_drawdown',         # issue #294/#363/#579: net-target retirement drawdown
     'rrif_minimum',                # issue #574: mandatory RRIF minimum withdrawal from 71
+    'retirement_drawdown',         # issue #294/#363/#579: net-target retirement drawdown
     'sm_unwind',                   # issue #1017: under liquidate_to_target, unwind the SM sleeve to fund the spending shortfall (sell SM, repay HELOC, pay cap-gains tax, deliver net)
     'property_disposition',        # issue #956 bite B: a declared mid-horizon property SALE settles in its sale year (net proceeds invested post-growth, gain taxed + PRE-apportioned, conservation identity Δtotal_assets = -(selling_costs + T))
     'tuition_credit',              # epic #795 bite 3: federal (+ QC) tuition tax credit (own credit + #784 carry-forward + #785 transfers) -- was inline in the fold's prologue
@@ -201,8 +201,8 @@ EXPECTED_RULE_ORDER = (
     'loan_prepayment',
     'fhsa',
     'contribution_room',
-    'retirement_drawdown',
     'rrif_minimum',
+    'retirement_drawdown',
     # Issue #1017: under liquidate_to_target, unwind the Smith-Manoeuvre sleeve
     # to fund the spending shortfall the ordinary financial drawdown + forced
     # RRIF minimum could not cover. Runs after rrif_minimum (so the shortfall

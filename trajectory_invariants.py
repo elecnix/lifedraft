@@ -798,15 +798,6 @@ def check_drawdown_shortfall_surfaced(results, ctx):
     Requires ``drawdown_net_target``/``drawdown_net_delivered``/
     ``drawdown_shortfall`` on ``YearResult``; a no-op on result objects that
     predate those fields.
-
-    Issue #537: the unfunded slice is NOT all unmet spending. When a drawable
-    balance remains, liquidating it pays part of the slice, and that part
-    reaches spending -- so the household went without only the difference. The
-    engine prices that liquidation through the solvency waterfall's own sources
-    and carries the after-tax proceeds as ``rrif_slice_covered``; the expected
-    gap subtracts it. Removing this subtraction (or sizing the recorded field to
-    the gross gap) is the silent under-statement #537 was, so the two sides of
-    this threshold are tested in ``tests/test_issue_537_*``.
     """
     start_year = ctx.get('start_year', 0)
     tol = ctx.get('tolerance', 1.0)
@@ -816,15 +807,7 @@ def check_drawdown_shortfall_surfaced(results, ctx):
         if target <= tol:
             continue
         delivered = getattr(r, 'drawdown_net_delivered', 0.0)
-        # Issue #491: the target was netted by the forced-RRIF slice (#1001);
-        # the part of that slice that never reached spending is spending the
-        # household did not get, exactly like target - delivered. Issue #537:
-        # minus the part the remaining balance's liquidation delivers, which did
-        # reach spending; a year with no ``rrif_slice_covered`` keeps the #491
-        # arithmetic exactly.
-        unfunded_slice = getattr(r, 'rrif_slice_unfunded', 0.0)
-        covered_slice = getattr(r, 'rrif_slice_covered', 0.0)
-        gap = target - delivered + unfunded_slice - covered_slice
+        gap = target - delivered
         if gap <= tol:
             continue
         if getattr(r, 'drawdown_shortfall', 0.0) > tol:
@@ -837,8 +820,7 @@ def check_drawdown_shortfall_surfaced(results, ctx):
                     start_year + i,
                     f'drawdown_shortfall {getattr(r, "drawdown_shortfall", 0.0):.2f} '
                     f'does not match the actual gap {gap:.2f} (target {target:.2f} - '
-                    f'delivered {delivered:.2f} + unfunded RRIF slice '
-                    f'{unfunded_slice:.2f})',
+                    f'delivered {delivered:.2f})',
                     getattr(r, 'drawdown_shortfall', 0.0)))
             continue
         # Field is 0 despite delivered < target. That is only acceptable if

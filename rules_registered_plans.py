@@ -35,8 +35,8 @@ def _lif_minimum_and_maximum(fund, calendar_year: int) -> tuple:
 def planned_lif_minimums(ws: YearWorkingState, ctx: RuleContext) -> dict:
     """What ``apply_lira_lif`` will force out this year, by owner.
 
-    Rules that run before it need the figure (#601): the drawdown is sized, and
-    deductions are valued, knowing that this taxable cash arrives. It reads only
+    A rule that runs before it needs the figure (#601): deductions are valued
+    knowing that this taxable cash arrives. It reads only
     opening balances. Empty in a year with no open LIF, including the conversion
     year, which takes no minimum.
     """

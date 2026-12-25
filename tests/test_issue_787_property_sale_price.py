@@ -135,9 +135,10 @@ def seen(monkeypatch):
     withdraw, check = RULES['retirement_drawdown'], RULES['solvency']
 
     def planned(ws, ctx):
+        before = ws.drawdown_total  # the forced minimum
         fired = withdraw(ws, ctx)
-        kept['planned'] = ws.drawdown_total
-        kept['planned_tax'] = ws.drawdown_total - ws.drawdown_net_delivered
+        kept['planned'] = ws.drawdown_total - before
+        kept['planned_tax'] = kept['planned'] - ws.drawdown_net_delivered
         return fired
 
     def last(ws, ctx):
@@ -182,15 +183,15 @@ def with_a_minimum(mode, pension, need, home_cost=None, **accounts):
 @pytest.mark.parametrize('pension, home_cost, oas_back', [
     (30_000, None, 0), (30_000, 300_000, 0), (30_000, 200_000, 3_525.75),
     (74_000, None, 2_625.75), (74_000, 200_000, 2_370.25), (74_000, 100_000, 0)])
-def test_the_minimums_tax_after_a_home_sale_is_planned_for(seen, mode, pension, home_cost, oas_back):
-    """The gain raises the tax on the minimum, and the planned withdrawal covers that. All that is left to
-    find is the OAS that the minimum itself takes back, which no year plans for, with a sale or without."""
+def test_the_cost_of_the_minimum_after_a_home_sale_is_planned_for(seen, mode, pension, home_cost, oas_back):
+    """The gain raises the tax on the minimum, and the minimum takes OAS back. The planned withdrawal covers
+    both (#508), so no emergency sale follows."""
     year = with_a_minimum(mode, pension, 60_000, home_cost, tfsa_balance=500_000)
     gain = 0 if home_cost is None else (300_000 - home_cost) / 2
     minimum_tax = tax(pension + 6_000 + gain, 23_920)
     assert year.forced_withdrawal_tax == pytest.approx(minimum_tax, abs=0.01)
-    assert seen['planned'] == pytest.approx(60_000 - (23_920 - minimum_tax), abs=0.01)
-    assert year.solvency_shortfall == pytest.approx(oas_back, abs=0.01)
+    assert seen['planned'] == pytest.approx(60_000 - (23_920 - minimum_tax - oas_back), abs=0.01)
+    assert year.solvency_shortfall == pytest.approx(0, abs=0.01)
     assert year.drawdown_shortfall == 0
 
 
@@ -203,7 +204,7 @@ def test_a_minimum_larger_than_the_need_plans_no_withdrawal(mode):
 
 @MODES
 def test_a_taxable_withdrawal_after_a_home_sale_delivers_no_more_than_the_need(seen, mode):
-    """The withdrawal takes the OAS back first and pays for it, so the minimum has none left to take."""
+    """The minimum and the withdrawal each pay for the OAS that they take back, once."""
     year = with_a_minimum(mode, 30_000, 45_000, 200_000)
     ws = seen['ws']
     assert ws.rrif_after_tax_to_spending + seen['planned'] - seen['planned_tax'] <= 45_000 + (OAS - year.oas_income) + 0.01

@@ -266,9 +266,8 @@ _LIF_CAPPED_SOURCES = {'lif'}
 # joint filing). Each key's taxable slice is then priced against — and claws
 # back OAS from — that owner alone. The primary's own RRSP is the primary's; the
 # spousal RRSP (contributed by the primary, but withdrawn by and taxed to the
-# annuitant spouse) and the spouse's own RRSP are the spouse's — the same
-# primary/spouse attribution ``apply_retirement_drawdown`` already books into
-# ``spend_draw_primary_rrsp`` / ``spend_draw_spouse_rrsp``. The household's
+# annuitant spouse) and the spouse's own RRSP are the spouse's, as ``apply_rrif_minimum``
+# attributes their minimum. The household's
 # single non-registered / LIF / LIRA balances are not tracked per member, so
 # they are attributed to the primary (the representative holder). A TFSA is
 # tax-free, so its owner is immaterial. So is an FHSA's, unless the caller asks

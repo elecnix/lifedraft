@@ -1,15 +1,11 @@
 """Decumulation rules: the discretionary draw, and the one the statute forces.
 
-``retirement_drawdown`` sizes and sources the NET spending target across the
-declared drawdown order, re-bracketing per spouse and pricing the OAS clawback;
-``rrif_minimum`` charges the mandatory RRIF minimum at 71 (#574) through the
-SAME re-bracketing machinery (#825) and nets its after-tax proceeds into the
-discretionary sizing (#1001).
+``rrif_minimum`` runs first: it takes the RRIF minimum out (#574), taxes it with the
+LIF's on each adult's own income (#825), and pays spending with what is left (#1001).
+``retirement_drawdown`` then withdraws what is still missing, in the declared order,
+taxed on top of it (#508).
 
-Both price against POST-growth balances, so both run after every growth rule;
-their relative order (drawdown, then forced minimum) is unchanged.
-
-Split out of ``simulation_rules.py``; the rule bodies are unchanged.
+Both price against POST-growth balances, so both run after every growth rule.
 """
 
 from __future__ import annotations
@@ -18,26 +14,19 @@ from typing import TYPE_CHECKING, FrozenSet
 
 from decumulation import SPENDING_GAP_ROUNDING
 from rule_registry import RuleContext, YearWorkingState, rule
-from rules_retirement_income import forced_minimum_tax, pension_income, tax_of_the_year
+from rules_retirement_income import pension_income, tax_of_the_year
 
 if TYPE_CHECKING:
     from countries.canada.withdrawal_tax import Income
 
 
-@rule('retirement_drawdown')
-def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
-    """Draw from registered/non-reg accounts (per ``drawdown_order``) to
-    cover the NET spending need not met by CPP/OAS/pension
-    (issues #294/#363/#579). Depends on every growth/contribution rule
-    above -- it prices against POST-growth balances.
-    """
+def _deduct_the_interest(ws: YearWorkingState, ctx: RuleContext) -> None:
+    """Take the interest of investment loans off the first adult's retirement income, before
+    any withdrawal is taxed."""
     # Issue #1033: route the s.20(1)(c) investment-interest deduction THROUGH
     # the OAS-clawback base and the draw's progressive base. Placed BEFORE the
-    # ``drawdown_net_target <= 0`` early return below (Blocker 2: a retiree
-    # whose spending is covered without a discretionary draw still has the
-    # forced RRIF minimum booking recovery tax in ``apply_rrif_minimum``, which
-    # reads ``drawdown_other_taxable_income_primary`` -- so the base reduction
-    # must fire even when no discretionary draw is taken). Gated on
+    # tax of the forced minimum, which reads the reduced base, and whether or not
+    # a planned withdrawal follows. Gated on
     # ``ctx.primary_retired`` (the deduction is the PRIMARY's; Canada has no
     # joint filing) so the primary's deduction never subtracts from the
     # spouse's base in a mixed-phase year (primary working, spouse retired).
@@ -77,9 +66,8 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # ``member_retirement_income`` books in ``retirement_income`` (BEFORE
     # ``sm_interest`` in RULE_ORDER) on the un-reduced CPP+pension base, so it
     # does not see this deduction; (b) ``drawdown_net_target`` was sized in
-    # ``retirement_income`` against the un-reduced base, so the deduction's
-    # cash benefit (lower tax -> smaller shortfall) is not fed back into the
-    # shortfall; (c) the QC-CAPPED slice (``qc_deductible``) and its
+    # ``retirement_income`` against the un-reduced base, so only the
+    # tax it saves on a forced minimum lowers the shortfall (#508); (c) the QC-CAPPED slice (``qc_deductible``) and its
     # carry-forward are still worth $0 once the primary retires -- the
     # provincial cap's release is #1035, out of scope here; (d) the leveraged
     # portfolio's DISTRIBUTED income still never ENTERS the base (the deferred
@@ -180,7 +168,15 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 ws.federal_non_capital_loss_nondrawdown_tax_saving = (
                     deduction_value(_prior_slice_income, _prior_remainder,
                                     federal))
-    _price_the_minimum_above_earlier_sales(ws, ctx)
+
+
+@rule('retirement_drawdown')
+def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
+    """Draw from registered/non-reg accounts (per ``drawdown_order``) to
+    cover the NET spending need not met by CPP/OAS/pension
+    (issues #294/#363/#579). Depends on every growth/contribution rule
+    above -- it prices against POST-growth balances.
+    """
     if ws.drawdown_net_target <= 0:
         return False
 
@@ -256,6 +252,9 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # No target is no limit. Without a base, the room starts from the income besides OAS.
     sold = {role: ws.sale_income_by_owner[role].besides_oas
             if role in ws.sale_income_by_owner else 0.0 for role in fill}
+    for role, amount in ws.forced_taxable_by_owner.items():
+        if role in sold:
+            sold[role] += amount
     bracket_room = {
         role: max(0.0, target - (incomes[role].besides_oas if base is None
                                  else base + sold[role]))
@@ -295,8 +294,9 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
         cg_loss_offset=cg_loss_offset,
         rrif_owners=rrif_owners(ws))
 
-    ws.drawdown_total = plan.total_withdrawn
-    ws.drawdown_taxable = plan.taxable_withdrawn
+    # The forced minimum is already in both.
+    ws.drawdown_total += plan.total_withdrawn
+    ws.drawdown_taxable += plan.taxable_withdrawn
     ws.drawdown_net_delivered = plan.net_delivered
     # Issue #754: surface the raw realized capital gain the non-reg disposition
     # crystallized (proceeds - ACB, 100%). The taxable slice of it is already in
@@ -308,8 +308,7 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # the NOT-yet-sheltered position (the sheltered slice is consumed once).
     ws.cg_loss_offset_used += plan.cg_loss_offset_used
 
-    # Issue #825: what the draw added to each adult's income, so that the forced RRIF
-    # minimum (apply_rrif_minimum, later in the fold) is taxed on top of it.
+    # What the draw added to each adult's income, for the sales that come after it.
     ws.drawdown_income_by_owner = plan.income_added
     for role, amount in plan.oas_clawback_by_owner.items():
         _add(ws.oas_taken_back_by_owner, role, amount)
@@ -338,13 +337,10 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
             ws.new_tfsa_sp_bal += delta
         elif key == 'rrsp_balance':
             ws.new_rrsp_bal += delta
-            ws.spend_draw_primary_rrsp += -delta
         elif key == 'spousal_rrsp_balance':
             ws.new_spousal_rrsp_bal += delta
-            ws.spend_draw_spouse_rrsp += -delta
         elif key == 'spouse_rrsp_balance':
             ws.new_spouse_rrsp_bal += delta
-            ws.spend_draw_spouse_rrsp += -delta
         elif key == 'lif_balance':
             ws.new_lif_balance += delta
             ws.lif_drawn_by_owner = {_KEY_OWNER[key]: -delta}
@@ -353,34 +349,8 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
         elif key == 'fhsa_balance':
             ws.new_fhsa_bal += delta
 
-    # What this delivers short of the target is settled with the forced minimums, in
-    # _settle_rrif_spending_slice, because the same savings may have to pay for both.
+    _record_what_is_missing(ws, ctx)
     return plan.total_withdrawn > 0
-
-
-def _price_the_minimum_above_earlier_sales(ws: YearWorkingState, ctx: RuleContext) -> None:
-    """Issue #787: the forced minimum was counted on before anything was sold. A home sold with
-    a gain, or investments sold for interest or for a loan, raise its tax, and the planned
-    withdrawal covers the difference.
-
-    It doesn't cover the OAS that the minimum takes back. No year does, with a sale or
-    without: that needs the minimum and the withdrawal priced together."""
-    if not ws.sale_income_by_owner or not ws.expected_minimum_by_owner:
-        return
-    from rules_registered_plans import lif_minimum_of
-    minimum = ws.expected_minimum_by_owner
-    from_lif = {role: lif_minimum_of(ws.forced_lif_by_owner, role) for role in minimum}
-    interest = {'primary': ws.interest_in_pension_base, 'spouse': 0.0}
-    without = forced_minimum_tax(
-        ws, ctx, {role: pension_income(ws, role, interest[role]) for role in minimum},
-        minimum, from_lif)
-    # Nothing is withdrawn yet, so this adds the earlier sales alone.
-    above = forced_minimum_tax(
-        ws, ctx, {role: pension_and_sales(ws, role) for role in minimum}, minimum, from_lif)
-    ws.forced_rrif_after_tax -= sum(
-        above[role].income_tax - without[role].income_tax for role in minimum)
-    ws.drawdown_net_target = max(
-        0.0, ws.drawdown_net_target_pre_rrif - ws.forced_rrif_after_tax)
 
 
 def income_before_the_withdrawal(ws: YearWorkingState, ctx: RuleContext, role: str,
@@ -402,14 +372,19 @@ def _pay_after_deductions(ws: YearWorkingState, ctx: RuleContext, role: str,
     return max(0.0, pay - ws.rrsp_deducted_by_owner.get(role, 0.0) - interest)
 
 
-def pension_and_sales(ws: YearWorkingState, role: str) -> 'Income':
-    """``role``'s pensions, less the interest that they absorbed, the planned withdrawal once
-    it is made, and the year's other sales."""
+def pension_and_earlier_sales(ws: YearWorkingState, role: str) -> 'Income':
+    """``role``'s pensions, less the interest that they absorbed, and what was sold for them
+    before the withdrawals."""
     income = pension_income(ws, role, ws.interest_in_pension_base if role == 'primary' else 0.0)
-    for taken_out in (ws.drawdown_income_by_owner, ws.sale_income_by_owner):
-        if role in taken_out:
-            income += taken_out[role]
-    return income
+    return income + ws.sale_income_by_owner[role] if role in ws.sale_income_by_owner else income
+
+
+def pension_and_sales(ws: YearWorkingState, role: str) -> 'Income':
+    """The same, with the forced minimums and the planned withdrawal."""
+    income = pension_and_earlier_sales(ws, role).plus(
+        'rrif_or_lif', ws.forced_taxable_by_owner.get(role, 0.0))
+    return (income + ws.drawdown_income_by_owner[role]
+            if role in ws.drawdown_income_by_owner else income)
 
 
 def income_so_far(ws: YearWorkingState, ctx: RuleContext, role: str) -> 'Income':
@@ -430,7 +405,7 @@ def income_so_far(ws: YearWorkingState, ctx: RuleContext, role: str) -> 'Income'
         interest = ws.sm_interest_deduction if role == 'primary' else 0.0
         income = income._replace(qpp_cpp=0.0, employer_pension=0.0, interest_paid=0.0,
                                  pay=_pay_after_deductions(ws, ctx, role, interest))
-    return income.plus('rrif_or_lif', ws.forced_taxable_by_owner.get(role, 0.0))
+    return income
 
 
 def rrif_owners(ws: YearWorkingState) -> FrozenSet[str]:
@@ -444,179 +419,74 @@ def _add(by_owner: dict, role: str, amount: float) -> None:
     by_owner[role] = amount + (by_owner[role] if role in by_owner else 0.0)
 
 
-def _settle_rrif_spending_slice(ws: YearWorkingState, ctx: RuleContext) -> None:
-    """Record what the planned withdrawals and the forced minimums left unpaid.
+def _record_what_is_missing(ws: YearWorkingState, ctx: RuleContext) -> None:
+    """Record what the planned withdrawals left unpaid (#707, #712).
 
-    **The withdrawals' own gap (#707, #712).** They can deliver less than their
-    target. When an emergency sale of what is left can pay for everything still
-    missing, the savings didn't run out and nothing is recorded. Otherwise the whole
+    They can bring less than their target. When an emergency sale of what is left can pay
+    for all of it, the savings didn't run out and nothing is recorded. Otherwise the whole
     gap is, even if that sale pays a part of it: the field says what the planned
-    withdrawals didn't cover, and the cash check says what stayed unpaid.
-
-    **The forced minimum's slice (#491)**, the part of the netted forced-RRIF slice
-    that never reached spending:
-
-    ``apply_retirement_income`` (#1001) priced the forced minimum's after-tax
-    proceeds off the OPENING balance and subtracted them from
-    ``drawdown_net_target``, so the discretionary drawdown was sized to the
-    REST of the spending need. The netted amount is
-    ``min(forced_rrif_after_tax, drawdown_net_target_pre_rrif)``. Whatever of
-    it ``apply_rrif_minimum`` could not deliver to spending
-    (``rrif_after_tax_to_spending``) is spending the household asked for and
-    did not get: ``rrif_slice_unfunded``.
-
-    That gap is a decumulation shortfall exactly like the drawdown's own
-    ``target - delivered`` gap (#707), and it is added to
-    ``drawdown_shortfall``. Before #491, the drawdown compared delivered against
-    the already-netted target, recorded nothing, and a year that ran out of
-    money on the missing slice was ``ruined`` in the solvency summary but not
-    ``exhausted`` in the drawdown summary.
-
-    **How much of the gap is unmet (#537).** The slice is a NET (after-tax)
-    spending need, so what closes it is the AFTER-TAX proceeds of whatever
-    remains -- not the gross balance. A year whose remaining drawable balance is
-    positive but too small for the slice bears only the difference: the balance
-    is liquidated and its tax is paid, and what that liquidation could not
-    deliver is what the household went without. Booking the gross gap would
-    over-state unmet spending by the tax on the liquidation; booking nothing
-    (the pre-#537 ``<= 1.0`` gate, which only caught a FULLY emptied drawdown)
-    under-states it to zero and lets the two summaries disagree about the same
-    year. So the remaining balance is priced by the emergency sale itself
-    (``rules_solvency.plan_sale``, DP#9: one spelling), and the uncovered
-    remainder is what gets booked. When nothing is left to sell, that
-    remainder is the whole gap.
-
-    The emergency reserve and the credit facility are deliberately NOT among
-    those pools: this field says what the withdrawals left. The cash check counts
-    them, so a gap they cover isn't ``exhausted`` (issue #805, see
-    ``decumulation.summarize_drawdown_shortfall``)."""
-    netted = min(ws.forced_rrif_after_tax, ws.drawdown_net_target_pre_rrif)
-    unfunded = max(0.0, netted - ws.rrif_after_tax_to_spending)
-    ws.rrif_slice_netted = netted
-    ws.rrif_slice_unfunded = unfunded
-    gap = max(0.0, ws.drawdown_net_target - ws.drawdown_net_delivered)
-    gap, slice_ = (amount if amount > SPENDING_GAP_ROUNDING else 0.0 for amount in (gap, unfunded))
-    if gap + slice_ <= 0:
+    withdrawals didn't cover, and the cash check says what stayed unpaid."""
+    gap = ws.drawdown_net_target - ws.drawdown_net_delivered
+    if gap <= SPENDING_GAP_ROUNDING:
         return
-    # Issue #537: partial coverage. Price the sale of what is left and book only
-    # what it cannot deliver, with the cash check's own tolerance of 1e-6, so a
-    # balance that covers the slice exactly does not book a 1e-12 shortfall and
-    # turn a covered year into an "exhausted" one.
     from rules_solvency import cash_from, plan_sale
-
-    cash = cash_from(plan_sale(ws, ctx, gap + slice_))
-    # Issue #537: what the liquidation of the remaining balance delivers toward
-    # the slice. Carried on the year so ``trajectory_invariants`` can subtract it
-    # from the gap it expects instead of calling this correctly-sized shortfall
-    # wrong; see its ``drawdown_shortfall_surfaced`` docstring.
-    if gap + slice_ - cash <= 1e-6:
-        ws.rrif_slice_covered = slice_
-        return
-    ws.rrif_slice_covered = min(slice_, cash)
-    ws.drawdown_shortfall = gap + slice_ - ws.rrif_slice_covered
+    if gap - cash_from(plan_sale(ws, ctx, gap)) > 1e-6:
+        ws.drawdown_shortfall = gap
 
 
 @rule('rrif_minimum')
 def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
-    """Force out the mandatory RRIF minimum (CRA T4040 age factor x the
-    OPENING Jan-1 balance) beyond whatever the spending drawdown already
-    took. Depends on ``retirement_drawdown`` (spend_draw_*) and every
-    growth rule (the forced excess is reinvested into the grown non-reg
-    balance) -- runs last because it needs both.
+    """Take the RRIF minimum out: the year's rate times the balance on January 1.
 
-    Issue #491: when ``apply_retirement_income`` netted the minimum's
-    after-tax proceeds out of the drawdown target (#1001,
-    ``forced_rrif_after_tax > 0``), the discretionary draw was sized to the
-    spending need LESS that slice. Its RRSP withdrawals then fund the rest of
-    the need, not the minimum, so they are not credited against it: the
-    whole minimum is forced (up to the balance left), and its after-tax slice
-    reaches spending as the netting assumed. Crediting the discretionary draw
-    against the minimum in that case dropped the netted slice: the household
-    received ``target - slice`` and the solvency waterfall force-sold assets
-    for the rest, at the flat marginal rate.
+    It comes before the planned withdrawal, because the law asks for it whatever the
+    household needs. So its tax is known, and what it leaves pays for spending first. The
+    planned withdrawal is then priced on top of it, for what is still missing (#508).
 
-    Issue #601: the LIF minimum, already taken out of its account by
-    ``lira_lif``, is settled here too: one price, one spending slice and one
-    reinvestment for all forced cash. It stays out of ``drawdown_total`` and
-    ``drawdown_taxable``, because income and the minimum tax add
-    ``lif_withdrawal`` themselves.
-    """
-    # The discretionary RRSP draw counts toward the minimum only when the
-    # target was NOT netted by it (no RRIF slice was assumed to arrive).
-    target_netted = ws.forced_rrif_after_tax > 0.0
-    credit_primary = 0.0 if target_netted else ws.spend_draw_primary_rrsp
-    credit_spouse = 0.0 if target_netted else ws.spend_draw_spouse_rrsp
-    forced_primary = 0.0
-    forced_spouse = 0.0
-    if ws.rrif_min_rate_primary > 0 and ws.new_rrsp_bal > 0:
-        min_primary = ws.opening_rrsp_balance * ws.rrif_min_rate_primary
-        forced = max(0.0, min_primary - credit_primary)
-        forced = min(forced, ws.new_rrsp_bal)
-        ws.new_rrsp_bal -= forced
-        forced_primary += forced
-    if ws.rrif_min_rate_spouse > 0:
-        min_spouse = (ws.opening_spouse_rrsp_balance + ws.opening_spousal_rrsp_balance) * ws.rrif_min_rate_spouse
-        forced = max(0.0, min_spouse - credit_spouse)
-        take_spouse = min(forced, ws.new_spouse_rrsp_bal)
-        ws.new_spouse_rrsp_bal -= take_spouse
-        take_spousal = min(forced - take_spouse, ws.new_spousal_rrsp_bal)
-        ws.new_spousal_rrsp_bal -= take_spousal
-        forced_spouse += take_spouse + take_spousal
+    ``lira_lif`` already took the LIF minimum out of its account. It is taxed and spent
+    here too (#601)."""
+    from countries.canada.withdrawal_tax import added_tax
+    from rules_registered_plans import lif_minimum_of, working_income_under_lif
+    _deduct_the_interest(ws, ctx)
+    primary_due = min(ws.new_rrsp_bal, ws.opening_rrsp_balance * ws.rrif_min_rate_primary)
+    ws.new_rrsp_bal -= primary_due
+    # The second adult's own RRIF first, then the one the first adult paid into.
+    spouse_due = ws.rrif_min_rate_spouse * (
+        ws.opening_spouse_rrsp_balance + ws.opening_spousal_rrsp_balance)
+    own = min(ws.new_spouse_rrsp_bal, spouse_due)
+    ws.new_spouse_rrsp_bal -= own
+    spousal = min(ws.new_spousal_rrsp_bal, spouse_due - own)
+    ws.new_spousal_rrsp_bal -= spousal
+    from_rrif = {'primary': primary_due, 'spouse': own + spousal}
 
-    forced_rrif_total = forced_primary + forced_spouse
-    ws.forced_rrif_total = forced_rrif_total
-    forced_total = forced_rrif_total + ws.lif_withdrawal
+    ws.forced_rrif_total = sum(from_rrif.values())
+    forced_total = ws.forced_rrif_total + ws.lif_withdrawal
     if forced_total <= 0:
-        _settle_rrif_spending_slice(ws, ctx)
         return False
+    ws.drawdown_total += ws.forced_rrif_total
+    ws.drawdown_taxable += ws.forced_rrif_total
 
-    ws.drawdown_total += forced_rrif_total
-    ws.drawdown_taxable += forced_rrif_total
-
-    # Issue #825: price the tax on the forced RRIF minimum through the SAME
-    # progressive re-bracketing (#363 PR 1) + OAS-clawback (#363 PR 2) machinery
-    # the discretionary drawdown uses, per spouse (#363 PR 4) — not the old flat
-    # placeholder rate that skipped the clawback. Each spouse's forced slice
-    # re-brackets on top of that spouse's own already-recognized income (CPP /
-    # pension + the discretionary taxable draw), and books the INCREMENTAL OAS
-    # recovery tax it triggers as reduced OAS income (mirroring the discretionary
-    # path's `ws.oas_income -= plan.oas_clawback`). The after-income-tax proceeds
-    # are reinvested in non-reg; the clawback is a real reduction in OAS income.
-    from rules_registered_plans import lif_minimum_of
-    lif_p = lif_minimum_of(ws.forced_lif_by_owner, 'primary')
-    lif_s = lif_minimum_of(ws.forced_lif_by_owner, 'spouse')
-    forced = {'primary': forced_primary + lif_p, 'spouse': forced_spouse + lif_s}
-    taxes = forced_minimum_tax(
-        ws, ctx, {role: pension_and_sales(ws, role) for role in forced}, forced,
-        {'primary': lif_p, 'spouse': lif_s})
-
-    # Issue #691: an emergency sale later this year starts above all this.
+    from_lif = {role: lif_minimum_of(ws.forced_lif_by_owner, role) for role in from_rrif}
+    forced = {role: from_rrif[role] + from_lif[role] for role in from_rrif}
+    before = {role: pension_and_earlier_sales(ws, role).plus(
+        'pay', working_income_under_lif(ctx, role, from_lif[role])) for role in forced}
+    taxes = added_tax(tax_of_the_year(ws, ctx), before,
+                      {role: before[role].plus('rrif_or_lif', forced[role]) for role in forced})
     ws.forced_taxable_by_owner = forced
     for role, tax in taxes.items():
         _add(ws.oas_taken_back_by_owner, role, tax.oas_given_back)
+    oas_back = sum(tax.oas_given_back for tax in taxes.values())
+    ws.oas_income -= oas_back
+    ws.forced_withdrawal_tax = sum(tax.income_tax for tax in taxes.values())
+    cash = max(0.0, forced_total - ws.forced_withdrawal_tax)
 
-    income_tax = sum(tax.income_tax for tax in taxes.values())
-    oas_clawback = sum(tax.oas_given_back for tax in taxes.values())
-    after_tax_cash = max(0.0, forced_total - income_tax)
-    # Issue #1001: the after-tax cash funds the net spending need FIRST (up to
-    # the pre-RRIF shortfall priced in apply_retirement_income), and only the
-    # EXCESS is reinvested into non-reg. The spending-funded slice flows to the
-    # cash-flow identity via ws.rrif_after_tax_to_spending (added to solvency
-    # `available`), replacing the discretionary TFSA draw that used to fund it.
-    # Money is conserved: the RRIF gross leaves the RRSP, the income tax leaves
-    # the household, the spending slice is consumed by spending, and the excess
-    # reinvests into non-reg — the discretionary draw is smaller by the spending
-    # slice, so TFSA stays higher (the wealth gain the fix produces).
-    to_spending = min(after_tax_cash, ws.drawdown_net_target_pre_rrif)
-    reinvest = after_tax_cash - to_spending
-    ws.rrif_after_tax_to_spending = to_spending
-    ws.forced_withdrawal_tax = income_tax
-    before = ws.new_nonreg_bal
+    # The OAS it takes back is missing from what the pensions pay, so it is part of the need.
+    need = max(0.0, ws.drawdown_net_target + oas_back - ws.pension_left_over)
+    ws.rrif_after_tax_to_spending = min(cash, need)
+    ws.drawdown_net_target = need - ws.rrif_after_tax_to_spending
+    reinvest = cash - ws.rrif_after_tax_to_spending
+    balance = ws.new_nonreg_bal
     ws.new_nonreg_bal += reinvest
     # Read from the account, so the yearly check sees what really arrived (#601).
-    ws.forced_withdrawal_reinvested = ws.new_nonreg_bal - before
+    ws.forced_withdrawal_reinvested = ws.new_nonreg_bal - balance
     ws.new_nonreg_acb += reinvest
-    if oas_clawback > 0:
-        ws.oas_income -= oas_clawback
-    _settle_rrif_spending_slice(ws, ctx)
     return True

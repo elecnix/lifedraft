@@ -502,10 +502,10 @@ _CODE_ANCHORS = {
         'contract_liabilities.py', 'def _reconcile_rate_paths('),
     # Issue #707: a runtime ruin, not a code approximation -- but it is
     # produced by real code (the per-year shortfall recorded in
-    # _settle_rrif_spending_slice), and this anchor proves that code still
+    # _record_what_is_missing), and this anchor proves that code still
     # exists. If the shortfall recording is removed, this caveat is stale.
     'decumulation_shortfall': (
-        'rules_drawdown.py', 'ws.drawdown_shortfall = gap + slice_ - ws.rrif_slice_covered'),
+        'rules_drawdown.py', 'ws.drawdown_shortfall = gap'),
     # Issue #766: an input contradiction (two unreconciled spending figures),
     # same class as #685. Anchored to the reconciliation that produces the
     # records; delete it and the caveat can never fire.

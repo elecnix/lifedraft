@@ -8,7 +8,7 @@ the whole deduction was stranded.
 
 ## The fix
 
-``apply_retirement_drawdown`` now splits the federal deduction (``ws.sm_
+``_deduct_the_interest`` now splits the federal deduction (``ws.sm_
 interest_deduction``) DISJOINTLY across the retiree's two taxable-income
 slices:
 
@@ -171,7 +171,7 @@ def _run(cfg_dict, lump_sum=LUMP_SUM):
 def _run_without_nondrawdown_routing(cfg_dict, lump_sum=LUMP_SUM):
     """Re-run the SAME household with ONLY the #1083 remainder routing
     disabled (``sm_interest_nondrawdown_tax_saving`` zeroed after
-    ``apply_retirement_drawdown`` fires). #1033's drawdown-base routing and
+    ``_deduct_the_interest`` fires). #1033's drawdown-base routing and
     the accumulation side-credit are untouched, so the A/B difference
     isolates exactly the remainder routing this issue adds."""
     original = rule_registry.RULES["retirement_drawdown"]
@@ -408,7 +408,7 @@ class TestNoDoubleCount:
             drawdown_other_taxable_income=0.0, primary_retired=True,
             spouse_retired=False, year_brackets=None,
             primary_taxable_income=50_000.0)
-        RULES["retirement_drawdown"](ws, ctx)
+        RULES["rrif_minimum"](ws, ctx)
         assert ws.sm_interest_nondrawdown_tax_saving == pytest.approx(
             19_600.0 * 0.2569), (
             "the no-brackets caller must get the flat-rate fallback "

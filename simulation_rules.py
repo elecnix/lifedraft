@@ -283,8 +283,8 @@ RULE_ORDER: tuple = (
     'loan_prepayment',
     'fhsa',
     'contribution_room',
-    'retirement_drawdown',
     'rrif_minimum',
+    'retirement_drawdown',
     # Issue #1017: under liquidate_to_target, unwind the Smith-Manoeuvre sleeve
     # to fund the spending shortfall the ordinary financial drawdown + forced
     # RRIF minimum could not cover (sell the SM portfolio, repay the HELOC,

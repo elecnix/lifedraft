@@ -739,8 +739,8 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                      # Empty outside a study year with a withdrawal (DP#32).
                      + sum(ws.resp_reinvestment.values())
                      # Issue #1001: the forced RRIF minimum's after-tax slice
-                     # that funds the net spending target (priced in
-                     # apply_retirement_income, split in apply_rrif_minimum).
+                     # that funds the net spending target (priced and
+                     # split in apply_rrif_minimum).
                      # The discretionary drawdown is now sized to the residual
                      # shortfall AFTER this slice, so available still equals
                      # retirement_spending_target (money conserved). 0.0 in

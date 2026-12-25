@@ -216,17 +216,12 @@ def test_the_second_owners_fhsa_means_that_savings_are_left(mode):
 def test_an_fhsa_too_small_for_the_gap_does_not_hide_it(mode, first):
     """The withdrawals leave 50,000 unpaid, and an FHSA of 5,000 can't pay that.
 
-    With an RRSP of 20,000, taxed at 25.69%, they bring 14,862 and leave 35,138. Of that, 864.97 was to come from the
-    75-year-old's forced minimum (5.82%, taxed the same), and the FHSA pays that part."""
+    With an RRSP of 20,000, taxed at 25.69%, the minimum and the planned withdrawal bring 14,862 and leave 35,138."""
     members = couple(first={'fhsa_balance': 0, 'fhsa_room_accumulated': 0, **first},
                      second={'fhsa_balance': 5_000, 'fhsa_room_accumulated': 0})
     year = first_year(mode, members, spending=INCOME + 50_000)
     assert year.ruined and year.solvency_covered > 1_000
-    if first:
-        assert year.rrif_slice_unfunded == year.rrif_slice_covered == pytest.approx(864.97, abs=0.01)
-        assert year.drawdown_shortfall == pytest.approx(34_273.03, abs=0.01)
-    else:
-        assert year.drawdown_shortfall == pytest.approx(50_000, abs=0.01)
+    assert year.drawdown_shortfall == pytest.approx(35_138 if first else 50_000, abs=0.01)
     assert run_invariant('drawdown_shortfall_surfaced', [year], {}) == []
 
 

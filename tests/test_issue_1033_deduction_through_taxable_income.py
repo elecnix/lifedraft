@@ -18,8 +18,8 @@ taxable income.
      ``deduction_value(0, ...)`` now returns 0;
   3. routes the FEDERAL ``total_deductible`` (uncapped -- the QC cap is a
      provincial limit, separate) through the OAS-clawback base in
-     ``apply_retirement_drawdown`` (BEFORE its ``drawdown_net_target <= 0``
-     early return, so the forced RRIF minimum's clawback sees it too), gated
+     ``_deduct_the_interest`` (which ``apply_rrif_minimum`` calls first, so the
+     forced RRIF minimum's clawback sees it too), gated
      on ``ctx.primary_retired`` (the deduction is the primary's; Canada has no
      joint filing), floored at 0; the side-credit is ZEROED in retirement so
      exactly one mechanism fires per phase (no double-count); and
@@ -373,8 +373,8 @@ class TestDeductionReducesOasClawback:
 # ============================================================================
 
 class TestRoutingFiresWithoutDiscretionaryDraw:
-    """The routing sits BEFORE ``apply_retirement_drawdown``'s
-    ``drawdown_net_target <= 0`` early return, so a retiree whose spending is
+    """The routing runs with the forced minimum, before any discretionary
+    draw is sized, so a retiree whose spending is
     covered by CPP/OAS/pension (no discretionary draw) STILL gets the routing
     -- the forced RRIF minimum books OAS recovery tax against the reduced
     per-spouse base. (Pre-fix the routing was AFTER the return and dead here.)"""
@@ -443,7 +443,7 @@ class TestBaseFlooredAtZero:
             retiree_marginal_rate=0.0, drawdown_bracket_target=None,
             drawdown_other_taxable_income=0.0, primary_retired=True,
             spouse_retired=False, year_brackets=brackets)
-        RULES["retirement_drawdown"](ws, ctx)
+        RULES["rrif_minimum"](ws, ctx)
         assert ws.drawdown_other_taxable_income == 0.0, (
             f"the base must floor at 0, not go negative (got "
             f"{ws.drawdown_other_taxable_income})")

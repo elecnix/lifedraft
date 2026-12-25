@@ -596,7 +596,7 @@ class YearWorkingState:
     # Issue #1033: the FEDERAL s.20(1)(c) investment-interest deduction
     # (``total_deductible`` -- the UNCAPPED sum across every purpose-traced
     # borrowing: the SM readvance line + the mortgage advance + the drawn
-    # revolving margin, #850). ``apply_retirement_drawdown`` subtracts this
+    # revolving margin, #850). ``_deduct_the_interest`` subtracts this
     # from ``drawdown_other_taxable_income`` so the deduction reduces the
     # OAS-clawback base and the draw's progressive base, instead of the
     # pre-#1033 flat ``* primary_marginal_rate`` side-credit that never
@@ -609,7 +609,7 @@ class YearWorkingState:
     sm_interest_deduction: float = 0.0
     # Issue #1083: the STATUTORY tax saving from routing the part of the
     # s.20(1)(c) deduction the drawdown base cannot absorb (the remainder after
-    # ``apply_retirement_drawdown`` floors the cpp+pension base at 0) against
+    # ``_deduct_the_interest`` floors the cpp+pension base at 0) against
     # the PRIMARY's prologue-taxed slice (``ctx.primary_taxable_income`` --
     # rental operating + private-loan interest income, which survive
     # retirement). Valued at bracket-fill via ``tax_calculator.deduction_value``
@@ -751,7 +751,7 @@ class YearWorkingState:
     # Issue #1033 round-2 NEW-1: True when ``drawdown_bracket_target`` came
     # from an EXPLICIT ``retirement.bracket_fill_target`` election (DP#13),
     # False when it was auto-derived via ``bracket_ceiling(bracket_fill_base)``.
-    # The s.20(1)(c) routing in ``apply_retirement_drawdown`` must NOT overwrite
+    # The s.20(1)(c) routing in ``_deduct_the_interest`` must NOT overwrite
     # an explicit ceiling (a fixed dollar amount the household declared) with a
     # re-derived one -- that silently discards the election, the defect class
     # this repo exists to prevent (DP#32). It only re-derives when auto-derived.
@@ -790,10 +790,10 @@ class YearWorkingState:
     # off the first adult's base.
     employer_pension_by_owner: Dict[str, float] = field(default_factory=dict)
     interest_in_pension_base: float = 0.0
-    #: The RRIF and LIF minimums that retirement_income counted on to pay for spending (#787).
-    expected_minimum_by_owner: Dict[str, float] = field(default_factory=dict)
     #: The OAS that sales took back and paid for out of their proceeds (#787).
     oas_paid_by_sales: float = 0.0
+    #: What pensions and pay leave once the year's spending is paid.
+    pension_left_over: float = 0.0
     any_retired: bool = False
     retirement_spending_target: float = 0.0
     # Issue #1009: opt-in "die-with-(near)-zero" drawdown mode. When True the
@@ -823,45 +823,22 @@ class YearWorkingState:
     drawdown_realized_capital_gain: float = 0.0
     # Issue #707: the NET spending that the planned withdrawals didn't pay, in a year
     # when what is left can't pay it either. Set in
-    # rules_drawdown._settle_rrif_spending_slice; threaded onto
+    # rules_drawdown._record_what_is_missing; threaded onto
     # YearResult.drawdown_shortfall.
     drawdown_shortfall: float = 0.0
     # Issue #805: the part of it that nothing had paid once the cash check ran.
     spending_unpaid: float = 0.0
-    spend_draw_primary_rrsp: float = 0.0
-    spend_draw_spouse_rrsp: float = 0.0
     forced_rrif_total: float = 0.0
-    # Issue #1001: the forced RRIF minimum's AFTER-TAX proceeds priced in
-    # apply_retirement_income (pure, for sizing) and the net spending shortfall
-    # BEFORE the RRIF is netted in. apply_rrif_minimum splits the after-tax into
-    # a spending-funded slice (rrif_after_tax_to_spending, up to the pre-RRIF
-    # shortfall — NOT reinvested) and the excess (reinvested into non-reg), and
-    # apply_solvency counts the spending slice in `available` so the cash-flow
-    # identity balances (available = drawdown_net_delivered + cpp+oas+pension +
-    # rrif_to_spending = retirement_spending_target, money conserved).
-    forced_rrif_after_tax: float = 0.0
-    drawdown_net_target_pre_rrif: float = 0.0
+    # What the RRIF and LIF minimums pay of the year's spending, after tax (#1001, #601).
     rrif_after_tax_to_spending: float = 0.0
     # Issue #601: where the year's forced cash (RRIF and LIF minimums) went,
     # besides the spending slice above. Threaded onto YearResult.
     forced_withdrawal_tax: float = 0.0
     forced_withdrawal_reinvested: float = 0.0
-    # Issue #491: the forced-RRIF slice netted out of the drawdown target
-    # (min(forced_rrif_after_tax, drawdown_net_target_pre_rrif)), and the part
-    # of it apply_rrif_minimum did NOT deliver to spending. Set in
-    # rules_drawdown._settle_rrif_spending_slice; threaded onto YearResult.
-    rrif_slice_netted: float = 0.0
-    rrif_slice_unfunded: float = 0.0
-    # Issue #537: the part of ``rrif_slice_unfunded`` that the remaining drawable
-    # balance delivers when it is liquidated for the slice (after tax), priced
-    # by the solvency waterfall's own sources. ``unfunded - covered`` is what the
-    # household went without, and that is what ``drawdown_shortfall`` books.
-    # 0.0 in a year where nothing was left to liquidate.
-    rrif_slice_covered: float = 0.0
     # Issue #825: per-spouse taxable draw the discretionary drawdown recognized
-    # this year (set in apply_retirement_drawdown), so the forced RRIF minimum
-    # re-brackets its own forced slice on top of it. By adult and kind of income
-    # (``withdrawal_tax.Income``); empty when no discretionary draw fired, which correctly stacks the forced slice on CPP/pension alone.
+    # this year (set in apply_retirement_drawdown), for the sales that come after it.
+    # By adult and kind of income (``withdrawal_tax.Income``); empty when no
+    # discretionary draw fired.
     drawdown_income_by_owner: Dict[str, Any] = field(default_factory=dict)
     # Issue #691: what else an emergency sale must know for each adult. The taxable
     # part of the forced RRIF and LIF minimums, and of a sold property, and the OAS

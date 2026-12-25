@@ -329,7 +329,7 @@ def _non_capital_loss_tax_saving(ctx: RuleContext, prior_used: float,
 
     Accumulation books this as a side-credit, so it is valued on the income
     left after the current year's deduction. Retirement routes the same loss
-    dollars through ``apply_retirement_drawdown`` (OAS-clawback base + draw
+    dollars through ``_deduct_the_interest`` (OAS-clawback base + draw
     re-bracketing + the prologue slice), so returning 0 here avoids counting
     the same relief twice.
     """
@@ -606,8 +606,8 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     #     Real improvement: a zero-income retiree used to get a bogus
     #     ``qc_deductible * marginal_rate(0)`` = 25.69% side-credit;
     #     ``deduction_value(0, ...)`` now returns 0.
-    #   * OAS-CLAWBACK routing (retirement only, in ``apply_retirement_
-    #     drawdown``): the FEDERAL ``total_deductible`` (uncapped -- the QC cap
+    #   * OAS-CLAWBACK routing (retirement only, in ``rules_drawdown.
+    #     _deduct_the_interest``): the FEDERAL ``total_deductible`` (uncapped -- the QC cap
     #     is a provincial limit, TA s.336.0.1, separate) reduces the clawback
     #     base, buying OAS recovery-tax relief + lowering the draw's
     #     progressive base.
@@ -619,7 +619,7 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # so the side-credit would double-count against the routing. Zeroing it in
     # retirement leaves the routing as the sole mechanism. Issue #1083 closed
     # the former non-drawdown gap: when the cpp+pension base is exhausted,
-    # ``apply_retirement_drawdown`` routes the remainder against
+    # ``_deduct_the_interest`` routes the remainder against
     # ``ctx.primary_taxable_income`` (rental operating + private-loan interest)
     # and books that saving through ``sm_interest_nondrawdown_tax_saving``. The
     # loss-ledger capacity below therefore counts BOTH routed fields, and a
@@ -660,7 +660,7 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     else:
         tax_savings = qc_deductible * ctx.primary_marginal_rate
     if ctx.primary_retired:
-        # Blocker 1: the routing in apply_retirement_drawdown handles the
+        # Blocker 1: the routing in _deduct_the_interest handles the
         # deduction in retirement; the side-credit would double-count.
         tax_savings = 0.0
     # Report-only split of ONE pooled deduction. When nothing was traced this

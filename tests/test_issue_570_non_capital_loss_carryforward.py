@@ -283,7 +283,7 @@ class TestLaterRulesSeeTheFederalLoss:
         from test_issue_142_management_fee_deduction import _ctx
 
         from rule_registry import YearWorkingState
-        from rules_drawdown import apply_retirement_drawdown
+        from rules_drawdown import apply_rrif_minimum
         from tax_calculator import deduction_value, default_tax_provider
 
         federal, _provincial = default_tax_provider().get_split_brackets(
@@ -300,7 +300,7 @@ class TestLaterRulesSeeTheFederalLoss:
         ws.drawdown_bracket_target_explicit = True
         ws.drawdown_net_target = 0.0
 
-        apply_retirement_drawdown(ws, ctx)
+        apply_rrif_minimum(ws, ctx)
         assert ws.federal_non_capital_loss_nondrawdown_tax_saving == \
             pytest.approx(deduction_value(50_000.0, 30_000.0, federal))
         assert ws.federal_non_capital_loss_nondrawdown_tax_saving > 0.0
@@ -315,7 +315,7 @@ class TestLaterRulesSeeTheFederalLoss:
 
         import rules_leverage
         from rule_registry import YearWorkingState
-        from rules_drawdown import apply_retirement_drawdown
+        from rules_drawdown import apply_rrif_minimum
 
         monkeypatch.setattr(
             rules_leverage, '_year_split_brackets_for',
@@ -330,7 +330,7 @@ class TestLaterRulesSeeTheFederalLoss:
         ws.drawdown_net_target = 0.0
 
         with pytest.raises(ValueError, match='federal split'):
-            apply_retirement_drawdown(ws, ctx)
+            apply_rrif_minimum(ws, ctx)
 
     def test_no_split_does_not_raise_when_no_prior_slice_remains(
             self, monkeypatch):
@@ -343,7 +343,7 @@ class TestLaterRulesSeeTheFederalLoss:
 
         import rules_leverage
         from rule_registry import YearWorkingState
-        from rules_drawdown import apply_retirement_drawdown
+        from rules_drawdown import apply_rrif_minimum
 
         monkeypatch.setattr(
             rules_leverage, '_year_split_brackets_for',
@@ -358,7 +358,7 @@ class TestLaterRulesSeeTheFederalLoss:
         ws.drawdown_bracket_target_explicit = True
         ws.drawdown_net_target = 0.0
 
-        apply_retirement_drawdown(ws, ctx)
+        apply_rrif_minimum(ws, ctx)
         assert ws.federal_non_capital_loss_nondrawdown_tax_saving == 0.0
 
     def test_rent_only_retiree_routes_the_charge_instead_of_discarding_it(self):
@@ -371,7 +371,7 @@ class TestLaterRulesSeeTheFederalLoss:
 
         from countries.canada.non_capital_loss import settle_year
         from rule_registry import YearWorkingState
-        from rules_drawdown import apply_retirement_drawdown
+        from rules_drawdown import apply_rrif_minimum
         from rules_leverage import _non_capital_loss_income_capacity
         from tax_calculator import deduction_value, default_tax_provider
 
@@ -385,7 +385,7 @@ class TestLaterRulesSeeTheFederalLoss:
         ws.drawdown_bracket_target_explicit = True
         ws.drawdown_net_target = 0.0
 
-        apply_retirement_drawdown(ws, ctx)
+        apply_rrif_minimum(ws, ctx)
         expected = deduction_value(50_000.0, 40_000.0, brackets)
         assert expected > 0.0
         assert ws.sm_interest_nondrawdown_tax_saving == pytest.approx(expected)
@@ -468,7 +468,7 @@ class TestLaterRulesSeeTheFederalLoss:
         from test_issue_142_management_fee_deduction import _ctx
 
         from rule_registry import YearWorkingState
-        from rules_drawdown import apply_retirement_drawdown
+        from rules_drawdown import apply_rrif_minimum
 
         ws = YearWorkingState()
         ws.sm_interest_deduction = 0.0
@@ -478,7 +478,7 @@ class TestLaterRulesSeeTheFederalLoss:
         ws.drawdown_bracket_target_explicit = True
         ws.drawdown_net_target = 0.0
 
-        apply_retirement_drawdown(ws, _ctx(SimulationConfig(), retired=True))
+        apply_rrif_minimum(ws, _ctx(SimulationConfig(), retired=True))
         assert ws.drawdown_other_taxable_income_primary == 5_000.0
         assert ws.drawdown_other_taxable_income == 5_000.0
         assert ws.federal_non_capital_loss_nondrawdown_tax_saving == 0.0
@@ -510,7 +510,7 @@ class TestLaterRulesSeeTheFederalLoss:
         from test_issue_142_management_fee_deduction import _ctx
 
         from rule_registry import YearWorkingState
-        from rules_drawdown import apply_retirement_drawdown
+        from rules_drawdown import apply_rrif_minimum
 
         ws = YearWorkingState()
         ws.sm_interest_deduction = 0.0
@@ -519,7 +519,7 @@ class TestLaterRulesSeeTheFederalLoss:
         ws.drawdown_other_taxable_income_primary = 4_000.0
         ws.drawdown_bracket_target_explicit = True
 
-        apply_retirement_drawdown(ws, _ctx(SimulationConfig(), retired=True))
+        apply_rrif_minimum(ws, _ctx(SimulationConfig(), retired=True))
         assert ws.drawdown_other_taxable_income_primary == pytest.approx(4_000.0)
         assert ws.drawdown_other_taxable_income == pytest.approx(4_000.0)
         assert ws.federal_non_capital_loss_nondrawdown_tax_saving == 0.0

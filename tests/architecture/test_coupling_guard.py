@@ -186,8 +186,12 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      interest_in_pension_base replace the two retiree_marginal_rate_* fields.
     #  303: #787 added oas_paid_by_sales, read by solvency, and expected_minimum_by_owner,
     #      written by retirement_income and read by retirement_drawdown.
-    assert total_fields == 303, (
-        f"expected 303 ws fields, got {total_fields} -- the scanner missed "
+    #  296: #508 takes the forced minimum before the planned withdrawal, so nothing has to
+    #      expect it any more. The three rrif_slice_* fields, the two spend_draw_* ones,
+    #      forced_rrif_after_tax, drawdown_net_target_pre_rrif and expected_minimum_by_owner
+    #      are gone. pension_left_over, read by rrif_minimum, is new.
+    assert total_fields == 296, (
+        f"expected 296 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -198,8 +202,9 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      before that sale paid its part of the gap.
     #  34: #787 made retirement_drawdown correct forced_rrif_after_tax, which
     #      retirement_income worked out before the year's first sales.
-    assert multi_module_writers == 34, (
-        f"expected 34 multi-module-writer fields, got {multi_module_writers}"
+    #  33: #508 removed forced_rrif_after_tax.
+    assert multi_module_writers == 33, (
+        f"expected 33 multi-module-writer fields, got {multi_module_writers}"
     )
 
 
@@ -271,8 +276,11 @@ def test_seam_inventory(inventory: _Inventory):
     #      their order. heloc_interest_servicing also stops reading two bases (retirement_income
     #      -> heloc_interest_servicing goes away), and sm_interest gains the three sales that
     #      deduct the interest: principal_disposition, loan_prepayment, property_disposition.
-    assert len(seam_pairs) == 66, (
-        f"expected 66 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  67: #508 swaps rrif_minimum and retirement_drawdown. The minimum now gives the drawdown
+    #      its target, and solvency what it paid. It also deducts the interest, so
+    #      sm_interest -> retirement_drawdown becomes sm_interest -> rrif_minimum.
+    assert len(seam_pairs) == 67, (
+        f"expected 67 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 
@@ -430,8 +438,10 @@ _INCOME_BEFORE_A_SALE = {
                               'heloc_interest_servicing'),
     'loan_prepayment': ('retirement_income', 'rrsp_deduction', 'sm_interest',
                         'heloc_interest_servicing', 'principal_disposition'),
+    'rrif_minimum': ('retirement_income', 'sm_interest', 'heloc_interest_servicing',
+                     'principal_disposition', 'loan_prepayment'),
     'retirement_drawdown': ('retirement_income', 'heloc_interest_servicing',
-                            'principal_disposition', 'loan_prepayment'),
+                            'principal_disposition', 'loan_prepayment', 'rrif_minimum'),
     'sm_unwind': ('rrsp_deduction', 'sm_interest', 'loan_prepayment', 'retirement_drawdown',
                   'rrif_minimum'),
     'property_disposition': ('rrsp_deduction', 'sm_interest', 'loan_prepayment',

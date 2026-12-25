@@ -49,7 +49,7 @@ opening_fhsa_lifetime_used opening_fhsa_lifetime_limit opening_further_fhsa open
 opening_lira_birth_year opening_lira_jurisdiction opening_lira_reference_rate
 opening_lira_conversion_year opening_lif_balance opening_lif_birth_year opening_lif_jurisdiction
 opening_lif_reference_rate p_rrsp_actual s_rrsp_actual sp_rrsp_actual p_tfsa_actual
-sp_tfsa_actual p_rrsp s_rrsp sp_rrsp p_tfsa sp_tfsa spend_draw_primary_rrsp spend_draw_spouse_rrsp
+sp_tfsa_actual p_rrsp s_rrsp sp_rrsp p_tfsa sp_tfsa
 rrsp_refused_own rrsp_refused_spousal spouse_rrsp_refused new_rrsp_bal new_spousal_rrsp_bal new_spouse_rrsp_bal new_tfsa_p_bal
 new_tfsa_sp_bal new_rrsp_room new_spousal_rrsp_room new_spouse_rrsp_room new_tfsa_p_room
 new_tfsa_sp_room lif_maximum_withdrawal new_lira_balance new_lif_balance
@@ -113,12 +113,11 @@ KNOWN_SITES: Dict[str, Dict[str, str]] = {
         'apply_retirement_drawdown':
             '.lif_maximum_withdrawal .new_fhsa_bal .new_lif_balance .new_lira_balance '
             '.new_rrsp_bal .new_spousal_rrsp_bal .new_spouse_rrsp_bal .new_tfsa_p_bal '
-            '.new_tfsa_sp_bal .primary_marginal_rate .spend_draw_primary_rrsp '
-            '.spend_draw_spouse_rrsp',
+            '.new_tfsa_sp_bal',
+        '_deduct_the_interest': '.primary_marginal_rate',
         'apply_rrif_minimum':
             '.new_rrsp_bal .new_spousal_rrsp_bal .new_spouse_rrsp_bal .opening_rrsp_balance '
-            '.opening_spousal_rrsp_balance .opening_spouse_rrsp_balance .spend_draw_primary_rrsp '
-            '.spend_draw_spouse_rrsp',
+            '.opening_spousal_rrsp_balance .opening_spouse_rrsp_balance',
     },
     'rules_growth.py': {
         'apply_deposit_product_growth': '.primary_marginal_rate',
@@ -157,10 +156,6 @@ KNOWN_SITES: Dict[str, Dict[str, str]] = {
         'planned_lif_minimums':
             '.opening_lif_balance .opening_lif_birth_year .opening_lif_jurisdiction '
             '.opening_lif_reference_rate .opening_lira_balance',
-    },
-    'rules_retirement_income.py': {
-        'apply_retirement_income':
-            '.opening_rrsp_balance .opening_spousal_rrsp_balance .opening_spouse_rrsp_balance',
     },
     'rules_solvency.py': {
         'apply_solvency':

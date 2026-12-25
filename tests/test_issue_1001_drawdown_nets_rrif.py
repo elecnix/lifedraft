@@ -12,7 +12,7 @@ for ~5.74% after-tax non-reg compounding and lowering terminal wealth.
 The fix: the forced RRIF minimum's AFTER-TAX proceeds are netted into
 ``covered_net`` BEFORE the discretionary draw is sized, so the discretionary
 draw funds only the TRUE residual shortfall
-``target_net - covered_net - forced_rrif_after_tax``. When the mandatory RRIF
+``target_net - covered_net`` less that cash. When the mandatory RRIF
 minimum's after-tax already covers the net target, the discretionary TFSA draw
 is ~0 (not the full net shortfall).
 
@@ -202,26 +202,16 @@ def test_golden_terminal_rose_above_pre_fix_value():
     # minimum's after-tax proceeds), and the full after-tax is reinvested
     # into non-reg (no spending-funded routing). This is the pre-#1001
     # behaviour.
-    originals = {k: RULES[k] for k in ('retirement_income', 'rrif_minimum')}
-
-    def _retirement_income_no_1001(ws, ctx):
-        """Call the original retirement_income rule, then undo #1001's netting:
-        set drawdown_net_target back to drawdown_net_target_pre_rrif and
-        zero forced_rrif_after_tax, so the discretionary draw sizes to the
-        full pre-RRIF shortfall."""
-        result = originals['retirement_income'](ws, ctx)
-        if ws.drawdown_net_target_pre_rrif > 0 and ws.forced_rrif_after_tax > 0:
-            ws.drawdown_net_target = ws.drawdown_net_target_pre_rrif
-            ws.forced_rrif_after_tax = 0.0
-        return result
+    original = RULES['rrif_minimum']
 
     def _rrif_minimum_no_1001(ws, ctx):
-        """Call the original rrif_minimum rule, then undo #1001's spending
-        routing: move rrif_after_tax_to_spending back to non-reg reinvestment
+        """Call the original rrif_minimum rule, then undo what it paid of
+        the spending: ask the planned withdrawal for it again, and move rrif_after_tax_to_spending back to non-reg reinvestment
         so ALL of the forced RRIF after-tax is reinvested (the pre-#1001
         behaviour where none of it funded spending directly)."""
-        result = originals['rrif_minimum'](ws, ctx)
+        result = original(ws, ctx)
         if ws.rrif_after_tax_to_spending > 0:
+            ws.drawdown_net_target += ws.rrif_after_tax_to_spending
             ws.new_nonreg_bal += ws.rrif_after_tax_to_spending
             ws.new_nonreg_acb += ws.rrif_after_tax_to_spending
             ws.forced_withdrawal_reinvested += ws.rrif_after_tax_to_spending
@@ -229,12 +219,10 @@ def test_golden_terminal_rose_above_pre_fix_value():
         return result
 
     try:
-        RULES['retirement_income'] = _retirement_income_no_1001
         RULES['rrif_minimum'] = _rrif_minimum_no_1001
         terminal_1001_off = _run(golden_household_config())[-1].total_assets
     finally:
-        RULES['retirement_income'] = originals['retirement_income']
-        RULES['rrif_minimum'] = originals['rrif_minimum']
+        RULES['rrif_minimum'] = original
 
     # #1001 ON should produce HIGHER terminal wealth than #1001 OFF
     # (the netting preserves more TFSA compounding).

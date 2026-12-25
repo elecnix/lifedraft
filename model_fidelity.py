@@ -381,7 +381,7 @@ def to_dict(cfg: dict, objective_name: Optional[str] = None) -> Dict:
 #   whole forced slice, with the OAS 15% recovery tax the minimum triggers
 #   omitted entirely. Issue #825 routes it through the SAME machinery the
 #   discretionary drawdown already uses: apply_rrif_minimum now prices each
-#   spouse's forced slice via rules_retirement_income.forced_minimum_tax —
+#   spouse's forced slice via countries.canada.withdrawal_tax.added_tax —
 #   progressive re-bracketing (#363 PR 1) on top of that spouse's own recognized
 #   income, the incremental OAS clawback (#363 PR 2) it triggers booked as
 #   reduced OAS income, per spouse (#363 PR 4). With the flat placeholder gone
@@ -1085,7 +1085,7 @@ register(Approximation(
                    "a bankrupt plan still prints with confidence, and any ranking "
                    "that scores it side-by-side with a non-bankrupt plan"),
     direction=Direction.UNKNOWN,
-    detail=("YearResult.drawdown_shortfall (rules_drawdown._settle_rrif_spending_slice) "
+    detail=("YearResult.drawdown_shortfall (rules_drawdown._record_what_is_missing) "
             "records the per-year NET gap left unfunded when selling what is left "
             "cannot pay it, and the cash check keeps the part that nothing paid as "
             "spending_unpaid; decumulation.summarize_drawdown_shortfall folds a "
