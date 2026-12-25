@@ -8,38 +8,31 @@ filing), the loop just makes that explicit and generalizes to N adults. These
 lean unit tests pin the invariants the loop must hold; the golden-trajectory
 invariant (``test_golden_trajectory_581``) guards the end-to-end isomorphism.
 
-Issue #530 changed WHICH tax the loop charges -- the engine's
-``compute_total_tax`` instead of the brackets alone -- so the ``tax_before``
-assertions below read that same component instead of ``tax_on_income``. The
-``rate`` assertions are untouched: the marginal rate is still the combined
-bracket rate.
+Issue #325 changed WHICH tax the loop charges: each adult's whole return, with the basic
+amounts of both governments, instead of a federal return and Quebec's brackets. The marginal
+rate is still the combined bracket rate.
 """
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from countries.canada.tax_calc import compute_total_tax  # noqa: E402
-from simulation import _income_tax_by_adult  # noqa: E402
+import pytest  # noqa: E402
+
+from simulation import AdultYear, _income_tax_by_adult  # noqa: E402
 from tax_calculator import marginal_rate  # noqa: E402
-from tax_data import default_tax_provider  # noqa: E402
+from tax_schedule import TaxSchedule  # noqa: E402
 
-PROVIDER = default_tax_provider()
-TAX_YEAR = 2026
+SCHEDULE = TaxSchedule('quebec', 2026, True, 0.02)
 
-
-def _regular_tax(income: float, employment: float = 0.0) -> float:
-    """The regular income tax ``compute_total_tax`` charges on ``income``."""
-    return compute_total_tax(
-        income, employment_income=employment, year=TAX_YEAR,
-        province='quebec', provider=PROVIDER,
-    )['breakdown']['combined_before_quebec_credits']
+#: The tax on pay alone, by hand, Quebec, 2026. For 60,000: 4,995.46 + 6,029.47. A dollar more
+#: at 60,000 owes 20.5% x 83.5% + 19%.
+OWED = {30_000: 2_955.01, 40_000: 5_524.01, 60_000: 11_024.93, 120_000: 33_397.14}
+NEXT_DOLLAR = 0.205 * 0.835 + 0.19
 
 
-# A tiny stand-in for the config seam the helper depends on -- it only calls
-# ``config.adults()`` (issue #699) and reads ``config.province``, so a stub
-# returning role dicts is enough to exercise the loop without building a whole
-# SimulationConfig.
+# A tiny stand-in for the config: the function only calls ``config.adults()`` and reads
+# ``config.province``.
 class _StubConfig:
     province = 'quebec'
 
@@ -58,11 +51,10 @@ BRACKETS = [
 
 
 def _tax(cfg, incomes, loans):
-    return _income_tax_by_adult(
-        cfg, incomes, loans, BRACKETS,
-        employment_by_role=dict(incomes),
-        self_employment_by_role={r: 0.0 for r in incomes},
-        tax_year=TAX_YEAR, provider=PROVIDER)
+    years = {role: AdultYear({'birth_year': 1985}, income=pay, employment=pay,
+                             loan_interest=loans[role][0], loan_interest_paid=loans[role][1])
+             for role, pay in incomes.items()}
+    return _income_tax_by_adult(cfg, years, BRACKETS, calendar_year=2026, schedule=SCHEDULE)
 
 
 def test_each_adult_taxed_in_their_own_bracket():
@@ -75,11 +67,7 @@ def test_each_adult_taxed_in_their_own_bracket():
 
     for role, income in incomes.items():
         assert result[role]['rate'] == marginal_rate(income, BRACKETS)
-        assert result[role]['tax_before'] == _regular_tax(income, income)
-    # Individual, not joint: summed tax differs from taxing the pooled income.
-    joint = _regular_tax(sum(incomes.values()), sum(incomes.values()))
-    individual = sum(result[r]['tax_before'] for r in incomes)
-    assert individual < joint
+        assert result[role]['tax_before'] == pytest.approx(OWED[income], abs=0.011)
 
 
 def test_private_loan_interest_adjusts_only_that_adults_taxable_income():
@@ -94,8 +82,11 @@ def test_private_loan_interest_adjusts_only_that_adults_taxable_income():
 
     assert result['primary']['taxable_income'] == 65_000
     assert result['spouse']['taxable_income'] == 55_000
-    assert result['primary']['tax_before'] == _regular_tax(65_000, 60_000)
-    assert result['spouse']['tax_before'] == _regular_tax(55_000, 60_000)
+    assert result['primary']['tax_before'] == pytest.approx(
+        OWED[60_000] + 5_000 * NEXT_DOLLAR, abs=0.011)
+    # Under 58,523, the federal rate is 14%.
+    assert result['spouse']['tax_before'] == pytest.approx(
+        OWED[60_000] - 1_477 * NEXT_DOLLAR - 3_523 * 0.14 * 0.835 - 3_523 * 0.19, abs=0.011)
 
 
 def test_loop_generalizes_to_more_than_two_adults():
@@ -107,7 +98,7 @@ def test_loop_generalizes_to_more_than_two_adults():
     result = _tax(cfg, incomes, loans)
 
     assert set(result) == {'primary', 'spouse', 'grandparent'}
-    assert result['grandparent']['tax_before'] == _regular_tax(30_000, 30_000)
+    assert result['grandparent']['tax_before'] == pytest.approx(OWED[30_000], abs=0.011)
 
 
 def test_absent_spouse_is_backfilled_for_the_two_slot_signature():
@@ -122,4 +113,4 @@ def test_absent_spouse_is_backfilled_for_the_two_slot_signature():
 
     assert 'spouse' in result
     assert result['spouse']['rate'] == marginal_rate(0.0, BRACKETS)
-    assert result['spouse']['tax_before'] == _regular_tax(0.0, 0.0)
+    assert result['spouse']['tax_before'] == 0.0

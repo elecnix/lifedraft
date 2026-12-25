@@ -149,25 +149,9 @@ KNOWN_UNREACHED: dict[str, str] = {
     # declared mortgage PREPAYMENT started pricing its break penalty through
     # compute_breakage_penalty (contract_liabilities._mortgage_prepayment_penalty).
     # A refinance in the optimizer is still penalty-free (#724).
-    "countries.canada.provinces.ontario.ontario_credits": (
-        "#745 — NOT a dead clone: the production tax path computes no Ontario "
-        "surtax, health premium, trillium, LIFT, or sales-tax credit, so an "
-        "Ontario household in a real run pays none of its surtax/health premium "
-        "and receives none of its refundable credits — a live omission. Wiring "
-        "is blocked on the #710-AMT shape: the refundable credits "
-        "(ontario_sales_tax_credit, ontario_trillium_benefit) need "
-        "adjusted_family_net_income + num_adults/num_children, and trillium "
-        "additionally needs oeptc/noec (energy + property-tax components) the "
-        "fold does not carry; ontario_lift_credit needs individual_net_income + "
-        "family_net_income the fold does not carry — the same 'thread a new "
-        "input through the fold' blocker as AMT's per-member realized gains. "
-        "ontario_surtax and ontario_health_premium are wireable in principle "
-        "(basic Ontario tax + taxable income), but surtax's statutory base is "
-        "basic Ontario tax AFTER non-refundable credits, which the bracket-only "
-        "model does not compute — wiring it on the pre-credit base would "
-        "over-state the surtax without a statute-interaction review. Considered "
-        "NOT YET, not a TODO."
-    ),
+    # ontario_credits left this list when the tax return of #329 called ontario_surtax. The
+    # module's other functions still have no caller: the health premium and the refundable
+    # credits (#795).
     "countries.canada.provinces.quebec.quebec_lif": (
         "#745 — Quebec LIF max/temporary-income rules; the engine uses the "
         "federal LIF path in `locked_in_account` for Quebec residents too."

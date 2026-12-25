@@ -109,7 +109,8 @@ class AccumulatorAdultAdmittedTest(unittest.TestCase):
 
     def test_third_adult_accumulates_after_tax_across_the_horizon(self):
         cfg = SimulationConfig.from_dict(ic.to_internal_config(self.doc))
-        results = FamilySimulation(cfg).run()
+        simulation = FamilySimulation(cfg)
+        results = simulation.run()
         self.assertGreater(len(results), 0)
         terminal = results[-1].extra_adult_accounts
         self.assertEqual([e["id"] for e in terminal], ["ac"])
@@ -121,31 +122,26 @@ class AccumulatorAdultAdmittedTest(unittest.TestCase):
         # after-tax savings, which is strictly less than a full-gross save.
         # A hard upper bound proves tax was withheld (not the gross $60k*rate).
         first = results[0].extra_adult_accounts[0]
-        gross_savings_yr0 = 60000 * cfg.savings_rate
-        contributed_yr0 = (first["rrsp_balance"] + first["tfsa_balance"]
+        # The tax on 60,000 is 11,024.93 by hand (#325). The year's growth is taken out.
+        contributed_yr0 = ((first["rrsp_balance"] + first["tfsa_balance"])
+                           / (1 + simulation.return_model.return_for_year(0))
                            - 15000 - 8000)
-        # after-tax savings < gross savings (positive federal+QC tax on $60k)
-        self.assertLess(contributed_yr0, gross_savings_yr0)
-        self.assertGreater(contributed_yr0, 0)
+        self.assertAlmostEqual(contributed_yr0, (60000 - 11_024.93) * cfg.savings_rate,
+                               delta=0.01)
 
     def test_third_adult_is_taxed_in_their_own_bracket(self):
-        from simulation import _income_tax_by_adult
-        from tax_data import default_tax_provider
+        from simulation import AdultYear, _income_tax_by_adult
         cfg = SimulationConfig.from_dict(ic.to_internal_config(self.doc))
-        provider = default_tax_provider()
-        brackets = provider.get_combined_brackets(
-            cfg.start_year, cfg.province)
+        schedule = cfg.tax_schedule
         incomes = {"primary": 118000, "spouse": 90000, "ac": 60000}
         tax = _income_tax_by_adult(
-            cfg, incomes,
-            {"primary": (0.0, 0.0), "spouse": (0.0, 0.0), "ac": (0.0, 0.0)},
-            brackets,
-            employment_by_role=dict(incomes),
-            self_employment_by_role={r: 0.0 for r in incomes},
-            tax_year=cfg.start_year, provider=provider)
+            cfg, {role: AdultYear({"birth_year": 1996}, income=pay, employment=pay)
+                  for role, pay in incomes.items()},
+            schedule.brackets(cfg.start_year),
+            calendar_year=cfg.start_year, schedule=schedule)
         # ac is taxed on their OWN $60k (no joint filing), at a lower marginal
         # rate than the $118k primary -- a real, separate return.
-        self.assertGreater(tax["ac"]["tax_before"], 0)
+        self.assertAlmostEqual(tax["ac"]["tax_before"], 11_024.93, delta=0.01)
         self.assertLess(tax["ac"]["rate"], tax["primary"]["rate"])
 
     def test_family_networth_values_the_extra_adult(self):

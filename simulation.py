@@ -1323,7 +1323,12 @@ def _short_term_rental_facts(cfg) -> Tuple[float, bool]:
 def _projected_income_tax(taxable_income: float, employment_income: float,
                           self_employment_income: float, *,
                           tax_year: int, province: str, provider) -> float:
-    """Issue #530: the regular income tax one projected year charges ONE adult.
+    """Issue #530: the regular income tax one projected year charges ONE RETIRED adult.
+
+    A worker's tax comes from the whole return (#325, ``taxes_of_a_year_of_work``). A retired
+    adult keeps this calculation, on their rent and private loan interest, until the pull
+    request of #329 on retired years: their pension isn't taxed yet, and Quebec's basic
+    amount would go to the rent alone.
 
     The projection used to price each adult with ``tax_calculator.
     tax_on_income``, which applies the combined brackets and NOTHING ELSE -- no
@@ -1380,144 +1385,124 @@ def _projected_income_tax(taxable_income: float, employment_income: float,
     return result['breakdown']['combined_before_quebec_credits']
 
 
-def _income_tax_by_adult(config, income_by_role, loan_by_role, brackets, *,
-                         employment_by_role, self_employment_by_role,
-                         tax_year: int, provider):
-    """Issue #701 (Step 5 of #643): tax each adult individually via a loop.
+class AdultYear(NamedTuple):
+    """What one adult's tax of the year is worked out from, before any sale."""
+    member: dict                 # their own record, for the birth year
+    income: float = 0.0          # taxable income: pay, self-employment, benefits
+    employment: float = 0.0      # the part of ``income`` paid by an employer
+    self_employment: float = 0.0  # the part of ``income`` from their own business, net
+    loan_interest: float = 0.0   # received on a private loan (#813)
+    loan_interest_paid: float = 0.0  # on a private loan used to invest
+    rent: float = 0.0            # after operating expenses (#693)
+    rent_deductions: float = 0.0  # its mortgage interest and depreciation (#694)
+    retired: bool = False
 
-    Canada has no joint filing, so each adult's marginal rate and pre-credit
-    income tax fall on that adult's OWN, private-loan-interest-adjusted income
-    (issue #813). Looping over ``config.adults()`` reproduces the former
-    hardcoded primary/spouse pair EXACTLY for a two-adult household and
-    generalizes to N adults in one place.
+    @property
+    def taxable_income(self) -> float:
+        return (self.income + self.loan_interest + self.rent
+                - self.loan_interest_paid - self.rent_deductions)
 
-    Issue #530: the tax itself is now the engine's own -- ``compute_total_tax``
-    via :func:`_projected_income_tax`, so the personal amount, the abatement and
-    the non-refundable credits are charged instead of the brackets alone. The
-    marginal RATE stays the combined bracket rate: it is the marginal decision
-    rate the rest of the fold sizes savings and drawdown against, and the
-    credits are not a rate.
+    def on_the_return(self):
+        """The same income, by the kinds of the return. A business or a rental that loses
+        money lowers the other income (#980)."""
+        from countries.canada.withdrawal_tax import Income
+        rent = self.rent - self.rent_deductions
+        other = self.income - self.employment - self.self_employment
+        return Income(
+            pay=self.employment, self_employment=max(0.0, self.self_employment),
+            other=max(0.0, other), interest=self.loan_interest, rent=max(0.0, rent),
+            interest_paid=self.loan_interest_paid,
+            other_deductions=max(0.0, -rent) + max(0.0, -self.self_employment))
 
-    ``simulate_year_pure`` keeps its two-slot (primary/spouse) signature this
-    step, so both slots are always populated: a role the household does not
-    declare (e.g. no spouse -- ``config.adults()`` omits it) is backfilled from
-    its own zero-income slot, keeping that retained interface byte-identical to
-    the prior code (``marginal_rate`` is non-zero at $0 of income only for the
-    rate, so the backfill -- not a dropped slot -- is what preserves behaviour).
+
+def _income_tax_by_adult(config, adult_years: Dict[str, AdultYear], brackets, *,
+                         calendar_year: int, schedule):
+    """Each adult's tax on the year's income, before any sale (issues #701, #325 and #329).
+
+    The two spouses have one return each, worked out together, because Quebec lets them share
+    a credit. Every other adult files alone. In a year when one spouse works and the other is
+    retired, the worker's return doesn't know the pensions yet, so it leaves that shared credit
+    out: up to 558.04 too much tax for a worker of 65 or more in 2026 (#797). A retired adult
+    keeps ``_projected_income_tax``.
+
+    ``rate`` stays the rate of the combined brackets. It sizes savings, and taxes what the
+    taxable account distributes. ``simulate_year_pure`` takes two spouses, so one that the
+    household doesn't declare gets a slot without income.
+
     Returns ``{role: {'rate', 'taxable_income', 'tax_before'}}``.
     """
-    def _slot(role):
-        income = income_by_role[role]
-        loan_inc, loan_ded = loan_by_role[role]
-        taxable = income + loan_inc - loan_ded
-        return {
-            'rate': marginal_rate(income, brackets),
-            'taxable_income': taxable,
-            'tax_before': _projected_income_tax(
-                taxable, employment_by_role[role],
-                self_employment_by_role[role],
-                tax_year=tax_year, province=config.province, provider=provider),
-        }
+    from countries.canada.tax_return import taxes_of_a_year_of_work
+    declared = [adult['role'] for adult in config.adults()]
+    # A slot that has income is taxed even when the household declares no such adult.
+    couple = [role for role in ('primary', 'spouse')
+              if role in declared or adult_years[role].taxable_income]
+    working = [role for role in couple if not adult_years[role].retired]
+    returns = [working] if working else []
+    returns += [[role] for role in declared if role not in couple]
 
-    result = {adult['role']: _slot(adult['role']) for adult in config.adults()}
-    # Backfill the roles the retained two-slot signature still consumes.
-    for role in ('primary', 'spouse'):
-        if role not in result:
-            result[role] = _slot(role)
-    return result
+    taxes = {role: 0.0 for role in ('primary', 'spouse')}
+    for roles in returns:
+        taxes.update(taxes_of_a_year_of_work(
+            schedule, calendar_year,
+            {role: (adult_years[role].member, adult_years[role].on_the_return(),
+                    adult_years[role].loan_interest_paid) for role in roles},
+            whole_household=roles != working or working == couple))
+    for role in couple:
+        year = adult_years[role]
+        if year.retired:
+            taxes[role] = _projected_income_tax(
+                year.taxable_income, year.employment, year.self_employment,
+                tax_year=schedule.tax_year(calendar_year), province=config.province,
+                provider=schedule.provider)
+    return {role: {'rate': marginal_rate(adult_years[role].income, brackets),
+                   'taxable_income': adult_years[role].taxable_income,
+                   'tax_before': tax}
+            for role, tax in taxes.items()}
 
 
 def _extra_adult_specs(cfg, sim_year: int, salary_growth: float, year: int, *,
-                       tax_year: int, provider) -> list:
+                       schedule) -> list:
     """Issue #899 (part a): for each ADDITIONAL accumulating adult (the adults
     beyond the primary couple -- ``config.adults()[2:]``), the year's income,
-    its earned-income component (RRSP-room base), the individually-computed tax
-    (Canada has no joint filing), and the OWN after-tax savings available to
-    invest this year.
+    its earned-income component (RRSP-room base), the tax of their own return,
+    and the OWN after-tax savings available to invest this year.
 
     Empty for a two-adult household, so every caller's downstream loop is a
-    strict no-op there -- the byte-identical guarantee for the golden invariant.
-    Uses the SAME dated-income mechanism (`_income_components_for_year`) and the
-    SAME income tax the primary couple's :func:`_income_tax_by_adult` charges
-    (``_projected_income_tax``, issue #530; DP#9 -- one income/tax spelling for
-    every member, so an extra adult is never priced with the other, cruder
-    formula). These adults never retire across the horizon (guaranteed by
-    input_contract's admission gate), so their income is always the
-    pre-retirement grown employment figure -- no drawdown path.
+    strict no-op there. Uses the SAME dated-income mechanism
+    (`_income_components_for_year`) and the SAME return as the couple. These
+    adults never retire across the horizon (guaranteed by input_contract's
+    admission gate), so their income is always the pre-retirement grown
+    employment figure -- no drawdown path.
     """
+    from countries.canada.tax_return import tax_alone
     specs = []
     for adult in cfg.adults()[2:]:
         adult_year = _member_year_income(
             adult.get('gross_income', 0.0), adult, sim_year, salary_growth, year)
-        income, earned = adult_year.income, adult_year.earned
-        self_employment = adult_year.self_employment
-        employment = max(0.0, income - self_employment)
-        tax = _projected_income_tax(
-            income, employment, self_employment,
-            tax_year=tax_year, province=cfg.province, provider=provider)
+        on_return = _adult_year(adult, adult_year)
+        tax = tax_alone(schedule, sim_year, adult, on_return.on_the_return())
         specs.append({
             'id': adult.get('id', adult.get('role')),
             'role': adult.get('role'),
-            'income': income,
-            'earned_income': earned,
-            # The employment/self-employment slices of the SAME income, so the
-            # per-adult loop prices the credits on the real base (#530).
-            'employment_income': employment,
-            'self_employment_income': self_employment,
+            'income': adult_year.income,
+            'earned_income': adult_year.earned,
+            'year': on_return,
             'tax': tax,
-            'savings': (income - tax) * cfg.savings_rate,
+            'savings': (adult_year.income - tax) * cfg.savings_rate,
         })
     return specs
 
 
-def _adult_maps(primary_income, spouse_income, p_loans, s_loans,
-                primary_self_emp, spouse_self_emp, extra_specs):
-    """The four per-role maps the per-adult tax loop consumes, for every adult.
-
-    Returns ``(income_by_role, loan_by_role, employment_by_role,
-    self_employment_by_role)``:
-
-    * ``income`` / ``loan`` -- issue #899 (part a): the adult's taxable income
-      before the (income, deduction) adjustment, and that adjustment itself. No
-      private-loan interest is modelled for an extra adult, so their loan entry
-      is a hard zero. For a two-adult household ``extra_specs`` is empty, so
-      these are exactly the former primary/spouse-only maps --
-      byte-identical.
-    * ``employment`` / ``self_employment`` -- issue #530: the slices of that
-      SAME income the engine's tax calculator needs so the Canada Employment
-      Amount and the Quebec payroll bases are computed on the real figures. The
-      self-employment slice is what ``_self_employment_income_for_year``
-      already extracts (a ``kind == 'self_employment'`` segment's net business
-      income, day-blended); the base salary-grown income is EMPLOYMENT income,
-      so the employment slice is the remainder. Both are hard-zero for a member
-      with neither (#899's extra adults never retire, so their slice needs no
-      retirement zeroing here).
-
-    One function, one loop over ``extra_specs``: the four maps must stay
-    aligned by role, and computing them in one place is what keeps them so
-    (DP#9 -- a second spelling is how one map silently loses a role).
-    """
-    income_by_role = {
-        'primary': primary_income,
-        'spouse': spouse_income,
-    }
-    loan_by_role = {'primary': p_loans, 'spouse': s_loans}
-    employment_by_role = {
-        'primary': max(0.0, primary_income - primary_self_emp),
-        'spouse': max(0.0, spouse_income - spouse_self_emp),
-    }
-    self_employment_by_role = {
-        'primary': primary_self_emp,
-        'spouse': spouse_self_emp,
-    }
-    for s in extra_specs:
-        role = s['role']
-        income_by_role[role] = s['income']
-        loan_by_role[role] = (0.0, 0.0)
-        employment_by_role[role] = s['employment_income']
-        self_employment_by_role[role] = s['self_employment_income']
-    return (income_by_role, loan_by_role,
-            employment_by_role, self_employment_by_role)
+def _adult_year(member: Optional[dict], year: MemberYearIncome, retired: bool = False,
+                **loan_and_rent) -> AdultYear:
+    """One adult's ``AdultYear``. Pay stops at retirement, and rent and interest don't. Only
+    pay from an employer earns the employment credit, so employment insurance and other
+    benefits are kept apart."""
+    if retired:
+        return AdultYear(member, retired=True, **loan_and_rent)
+    return AdultYear(member or {}, income=year.income,
+                     employment=year.earned - year.self_employment,
+                     self_employment=year.self_employment, **loan_and_rent)
 
 
 def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult, 'object']:
@@ -1667,36 +1652,30 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # deduction join the SAME per-role taxable-income adjustment as the private
     # loan (income added, deduction subtracted -- one spelling, DP#9).
     _extra_specs = _extra_adult_specs(
-        cfg, sim_year, salary_growth, year,
-        tax_year=schedule.tax_year(sim_year), provider=schedule.provider)
+        cfg, sim_year, salary_growth, year, schedule=schedule)
     # Issue #694: CCA is an additional NON-CASH deduction against rental income,
     # so it joins the interest deduction in the TAXABLE-income adjustment (income
     # added, deduction + CCA subtracted) but -- unlike the interest -- it is NOT
     # subtracted from after-tax cash below (see _after_tax_by_role): depreciation
     # lowers the tax bill without consuming cash.
-    # Issue #530: the employment/self-employment slices join the income/loan
-    # maps here, so the engine's tax calculator computes the credits and the
-    # payroll bases on the REAL figures (see the per-adult loop below).
-    (_income_by_role, _loan_by_role, _employment_by_role,
-     _self_employment_by_role) = _adult_maps(
-        primary_income, spouse_income,
-        (_p_loan_inc + _p_rent_op, _p_loan_ded + _p_rent_ded + _p_rent_cca),
-        (_s_loan_inc + _s_rent_op, _s_loan_ded + _s_rent_ded + _s_rent_cca),
-        primary_self_emp, spouse_self_emp, _extra_specs)
     _adult_tax = _income_tax_by_adult(
-        cfg, _income_by_role, _loan_by_role, year_brackets,
-        employment_by_role=_employment_by_role,
-        self_employment_by_role=_self_employment_by_role,
-        tax_year=schedule.tax_year(sim_year), provider=schedule.provider)
+        cfg, {
+            'primary': _adult_year(
+                primary_member, p_year, p_retired, loan_interest=_p_loan_inc,
+                loan_interest_paid=_p_loan_ded, rent=_p_rent_op,
+                rent_deductions=_p_rent_ded + _p_rent_cca),
+            'spouse': _adult_year(
+                spouse_member, s_year, s_retired, loan_interest=_s_loan_inc,
+                loan_interest_paid=_s_loan_ded, rent=_s_rent_op,
+                rent_deductions=_s_rent_ded + _s_rent_cca),
+            **{spec['role']: spec['year'] for spec in _extra_specs}},
+        year_brackets, calendar_year=sim_year, schedule=schedule)
     primary_rate = _adult_tax['primary']['rate']
     spouse_rate = _adult_tax['spouse']['rate']
 
     # Issue #679: after-tax employment income for the cash-flow solvency
-    # identity (simulation_rules.apply_solvency). The engine's OWN income tax
-    # on each earner's own income (``_projected_income_tax`` -> #530), not a
-    # flat marginal-rate approximation and not the brackets alone -- each earner
-    # is taxed separately (Canada has no joint filing), same per-person split
-    # the RRSP-deduction rules already use above/below. Approximation this
+    # identity (simulation_rules.apply_solvency), after each adult's own tax
+    # (``_income_tax_by_adult``, #325). Approximation this
     # shares with the rest of the engine's tax modeling: CPP/EI payroll premiums
     # are not separately deducted
     # (no employee-premium model exists anywhere else in this engine
@@ -1780,7 +1759,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # contributes. tax_on_income(0)=0 keeps both figures 0 for a zero-income
     # child (incl. the golden household).
     child_savings_after_tax = child_after_tax_savings_for_year(
-        cfg.children, cfg.savings_rate, salary_growth, year, year_brackets)
+        cfg.children, cfg.savings_rate, salary_growth, year, schedule, sim_year)
     # Epic #841 bite 3: parent->child gifts fund the child's registered room
     # beyond the child's own income. The gift is carved out of the ADULT base
     # too (DP#18: the parent's investable dollars are REDIRECTED to the child's
@@ -3002,21 +2981,19 @@ class FamilySimulation:
             # adjustment but -- unlike the interest -- is NOT subtracted from
             # after-tax cash below (depreciation lowers tax without consuming cash).
             _extra_specs = _extra_adult_specs(
-                cfg, sim_year, salary_growth, year,
-                tax_year=schedule.tax_year(sim_year), provider=schedule.provider)
-            # Issue #530: the employment/self-employment slices join the
-            # income/loan maps (see simulate_year's identical block).
-            (_income_by_role, _loan_by_role, _employment_by_role,
-             _self_employment_by_role) = _adult_maps(
-                primary_income, spouse_income,
-                (_p_loan_inc + _p_rent_op, _p_loan_ded + _p_rent_ded + _p_rent_cca),
-                (_s_loan_inc + _s_rent_op, _s_loan_ded + _s_rent_ded + _s_rent_cca),
-                primary_self_emp, spouse_self_emp, _extra_specs)
+                cfg, sim_year, salary_growth, year, schedule=schedule)
             _adult_tax = _income_tax_by_adult(
-                cfg, _income_by_role, _loan_by_role, year_brackets,
-                employment_by_role=_employment_by_role,
-                self_employment_by_role=_self_employment_by_role,
-                tax_year=schedule.tax_year(sim_year), provider=schedule.provider)
+                cfg, {
+                    'primary': _adult_year(
+                        primary_member, p_year, p_retired, loan_interest=_p_loan_inc,
+                        loan_interest_paid=_p_loan_ded, rent=_p_rent_op,
+                        rent_deductions=_p_rent_ded + _p_rent_cca),
+                    'spouse': _adult_year(
+                        spouse_member, s_year, s_retired, loan_interest=_s_loan_inc,
+                        loan_interest_paid=_s_loan_ded, rent=_s_rent_op,
+                        rent_deductions=_s_rent_ded + _s_rent_cca),
+                    **{spec['role']: spec['year'] for spec in _extra_specs}},
+                year_brackets, calendar_year=sim_year, schedule=schedule)
             primary_rate = _adult_tax['primary']['rate']
             spouse_rate = _adult_tax['spouse']['rate']
             primary_tax_before = _adult_tax['primary']['tax_before']
@@ -3086,7 +3063,7 @@ class FamilySimulation:
             # so gift room-capping uses the after-tax figure. Both are 0 for a
             # zero-income child (the golden household). See simulate_year.
             child_savings_after_tax = child_after_tax_savings_for_year(
-                cfg.children, cfg.savings_rate, salary_growth, year, year_brackets)
+                cfg.children, cfg.savings_rate, salary_growth, year, schedule, sim_year)
             # Epic #841 bite 3: parent->child gifts fund the child's registered
             # room beyond the child's own income, carved out of the ADULT base
             # too (DP#18: redirected, not created; capped to the child's

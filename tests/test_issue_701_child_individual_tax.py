@@ -17,16 +17,18 @@ untouched -- so ``10725233.112681072`` is byte-identical. This is verified by th
 existing golden-trajectory guard, not re-run here; below is the behaviour proof
 plus a ``TestAbsenceIsNoOp`` locking the zero-income child to bite 2.
 
-DP#15: fabricated round numbers only. DP#9: the child uses the SAME
-``tax_on_income`` seam as every adult -- one tax spelling, not a child-specific
-copy.
+Issue #325 replaced the brackets with the child's own return, so the basic amounts count:
+20,000 of pay owes 386.01 instead of 5,138.00, and 12,000 owes nothing.
+
+DP#15: fabricated round numbers only.
 """
 
 import unittest
 
 import countries.canada  # noqa: F401
 from tax_data import default_tax_provider
-from tax_calculator import tax_on_income, marginal_rate
+from tax_calculator import marginal_rate
+from tax_schedule import TaxSchedule
 from simulation_state import (
     child_savings_for_year, child_after_tax_savings_for_year,
 )
@@ -62,18 +64,22 @@ def _child(sim):
 
 
 BRACKETS = default_tax_provider().get_combined_brackets(2026, 'quebec')
+SCHEDULE = TaxSchedule('quebec', 2026, True, 0.02)
+
+#: By hand, 2026: (pay - 16,452 - 1,501) x 14% x 83.5% + (pay - 18,952) x 14%, each from 0.
+OWED = {12_000: 0.0, 20_000: 239.2943 + 146.72, 25_000: 823.7943 + 846.72,
+        30_000: 1_408.2943 + 1_546.72}
 
 
 class TestChildTaxedIndividually(unittest.TestCase):
 
     def test_child_account_funded_from_after_tax_not_gross(self):
         # A child earning $20,000 with $50,000 TFSA room, parent earning $200k.
-        # The child is taxed on their OWN return: $20,000 sits in Quebec's lowest
-        # combined bracket (25.69%) -> $5,138 tax -> $14,862 after tax. With
-        # growth off and one year, the child's TFSA holds exactly the after-tax
-        # contribution: 14_862 * 0.10 = 1_486.20 -- NOT the gross 2_000.
+        # The child is taxed on their OWN return, with the basic amounts: 386.01 of tax
+        # leaves 19,613.99. With growth off and one year, the child's TFSA holds exactly
+        # the after-tax contribution, 1,961.40 -- NOT the gross 2,000.
         child_income = 20_000
-        tax = tax_on_income(child_income, BRACKETS)
+        tax = OWED[child_income]
         after_tax = child_income - tax
         expected = after_tax * 0.10
         sim = _run([{'name': 'kid', 'birth_year': 2008, 'id': 'c1',
@@ -97,7 +103,7 @@ class TestChildTaxedIndividually(unittest.TestCase):
                         "the child's own bracket is lower than the parent's")
         # The after-tax funding reflects the CHILD's rate: if the child had been
         # taxed at the parent's marginal rate the account would be smaller still.
-        after_tax_child = (child_income - tax_on_income(child_income, BRACKETS))
+        after_tax_child = child_income - OWED[child_income]
         as_if_parent_rate = child_income * (1 - parent_rate)
         sim = _run([{'name': 'kid', 'birth_year': 2008, 'id': 'c1',
                      'gross_income': child_income,
@@ -117,22 +123,21 @@ class TestChildTaxedIndividually(unittest.TestCase):
                     {'name': 'b', 'birth_year': 2009, 'id': 'c2',
                      'gross_income': 30_000, 'tfsa_room_accumulated': 50_000}])
         accts = sim._state.jurisdiction_state['canada']['child_accounts']
-        e0 = (12_000 - tax_on_income(12_000, BRACKETS)) * 0.10
-        e1 = (30_000 - tax_on_income(30_000, BRACKETS)) * 0.10
+        e0 = (12_000 - OWED[12_000]) * 0.10
+        e1 = (30_000 - OWED[30_000]) * 0.10
         self.assertAlmostEqual(accts[0]['tfsa_balance'], e0, places=6)
         self.assertAlmostEqual(accts[1]['tfsa_balance'], e1, places=6)
 
 
 class TestAfterTaxHelperMatchesTheAdultTaxSeam(unittest.TestCase):
-    """DP#9: the child's after-tax savings use the SAME ``tax_on_income`` seam
-    as the adult loop -- one spelling. This pins the helper's arithmetic."""
+    """DP#9: the child's after-tax savings use the SAME return as the adults."""
 
     def test_after_tax_helper_equals_gross_minus_own_tax(self):
         children = [{'id': 'c1', 'gross_income': 25_000},
                     {'id': 'c2', 'gross_income': 0}]
-        at = child_after_tax_savings_for_year(children, 0.10, 0.0, 0, BRACKETS)
+        at = child_after_tax_savings_for_year(children, 0.10, 0.0, 0, SCHEDULE, 2026)
         self.assertAlmostEqual(
-            at[0], (25_000 - tax_on_income(25_000, BRACKETS)) * 0.10, places=9)
+            at[0], (25_000 - OWED[25_000]) * 0.10, places=6)
         self.assertEqual(at[1], 0.0)
 
 
@@ -146,9 +151,9 @@ class TestAbsenceIsNoOp(unittest.TestCase):
                     {'id': 'c2', 'gross_income': 0}]
         gross = child_savings_for_year(children, 0.10, 0.0, 0)
         after_tax = child_after_tax_savings_for_year(
-            children, 0.10, 0.0, 0, BRACKETS)
+            children, 0.10, 0.0, 0, SCHEDULE, 2026)
         self.assertEqual(after_tax, gross,
-                         msg="a zero-income child pays tax_on_income(0)==0, so "
+                         msg="a zero-income child pays no tax, so "
                              "after-tax funding is byte-identical to bite 2")
         self.assertEqual(after_tax, [0.0, 0.0])
 

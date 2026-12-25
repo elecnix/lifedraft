@@ -130,31 +130,21 @@ def child_savings_for_year(children: list, savings_rate: float,
 
 def child_after_tax_savings_for_year(children: list, savings_rate: float,
                                      salary_growth: float, year: int,
-                                     brackets: list) -> list:
-    """Each child's OWN AFTER-TAX savings this year (issue #701 Step 6 of #643).
+                                     tax_schedule, calendar_year: int) -> list:
+    """Each child's OWN savings this year, after tax (issue #701 Step 6 of #643).
 
-    A child is a SEPARATE taxpayer: Canada has no joint filing, so a child's own
-    income is taxed on the CHILD's own return in the CHILD's own bracket -- not
-    folded into a parent's return at the parent's (higher) marginal rate. This
-    runs each child's OWN grown income through ``tax_on_income`` at that same
-    child-level income and funds the child's OWN accounts from the AFTER-TAX
-    remainder (``(gross - tax) * savings_rate``), not the gross the pre-Step-6
-    fold used.
-
-    Parallel to ``config.children`` by index, using the SAME salary-growth curve
-    and the SAME year-versioned combined ``brackets`` the adult tax loop uses
-    (``_income_tax_by_adult``) -- one tax spelling for every member (DP#9). A
-    child with no income keeps ``tax_on_income(0) == 0``, so their after-tax
-    savings stay a MODELLED 0.0 (DP#32), byte-identical to bite 2 -- which is why
-    the golden household (children earn 0) is unchanged.
+    A child is a taxpayer of their own, so their pay is taxed on a return of their own (#325),
+    with the basic amounts, and never on a parent's. Their accounts receive ``savings_rate``
+    of what is left. Parallel to ``children`` by index. A child without income saves 0.
     """
-    from tax_calculator import tax_on_income
-    out = []
-    for ch in children:
-        grown = ch.get('gross_income', 0) * (1 + salary_growth) ** year
-        after_tax = grown - tax_on_income(grown, brackets)
-        out.append(after_tax * savings_rate)
-    return out
+    from countries.canada.tax_return import tax_alone
+    from countries.canada.withdrawal_tax import Income
+    savings = []
+    for child in children:
+        pay = child.get('gross_income', 0) * (1 + salary_growth) ** year
+        tax = tax_alone(tax_schedule, calendar_year, child, Income(pay=pay)) if pay else 0.0
+        savings.append((pay - tax) * savings_rate)
+    return savings
 
 
 def _child_registered_room_after_own(prior: dict, own: float) -> float:
@@ -2681,7 +2671,7 @@ def simulate_year_pure(
             prior_child_accounts,
             child_after_tax_savings_for_year(
                 config.children, config.savings_rate, config.salary_growth,
-                year, year_brackets),
+                year, config.tax_schedule, cal_year),
             child_allocation_pcts,
             investment_return,
             child_gift_amounts,

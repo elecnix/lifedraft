@@ -222,6 +222,9 @@ class TaxReturn:
     adults: Mapping[str, Adult]
     provider: TaxDataProvider = field(default_factory=default_tax_provider, repr=False)
     oas_threshold: Optional[float] = None
+    # False when a spouse's income of the year isn't in ``adults``. Quebec's age and retirement
+    # credit shrinks with the income of both, so it can't be worked out, and isn't given.
+    whole_household: bool = True
     # The year's records, looked up once: a sale's search asks for the tax many times.
     _federal: TaxYearData = field(init=False, repr=False, compare=False)
     _regional: TaxYearData = field(init=False, repr=False, compare=False)
@@ -301,9 +304,10 @@ class TaxReturn:
         if quebec:
             basic = regional.basic_personal_amount * regional.qc_non_refundable_credit_rate
             needs = [max(0.0, part.provincial_gross - basic) for part in parts]
-            credits = [basic + share for share in _quebec_shares(
+            shares = _quebec_shares(
                 list(self.adults.values()), incomes, [part.provincial for part in parts],
-                needs, regional)]
+                needs, regional) if self.whole_household else [0.0] * len(parts)
+            credits = [basic + share for share in shares]
         else:
             credits = [part.provincial_credits for part in parts]
 
@@ -327,3 +331,29 @@ class TaxReturn:
                 unused_federal_credits=max(0.0, part.federal_credits - part.federal_gross),
                 unused_provincial_credits=max(0.0, prov_credits - part.provincial_gross))
         return returns
+
+
+def taxes_of_a_year_of_work(schedule, calendar_year: int, people: Dict[str, tuple],
+                            whole_household: bool = True) -> Dict[str, float]:
+    """The tax each worker of one household owes on the year's income, before what their own
+    rules take off: the minimum tax, tuition, medical expenses and gifts.
+
+    ``people`` gives, by role, the member's own record, their ``Income``, and the interest
+    that Quebec lets them deduct. ``schedule`` is the household's ``TaxSchedule``. A member
+    without a birth year gets no age amount, and ``is_retired`` never retires them either.
+    """
+    adults = {}
+    for role, (member, _income, interest_allowed) in people.items():
+        born = member.get('birth_year')
+        adults[role] = Adult(calendar_year - born if born else 0,
+                             quebec_interest_allowed=interest_allowed)
+    lines = TaxReturn(schedule.tax_year(calendar_year), schedule.province, adults,
+                      schedule.provider, whole_household=whole_household).lines(
+        {role: income for role, (_member, income, _allowed) in people.items()})
+    return {role: line.total_tax for role, line in lines.items()}
+
+
+def tax_alone(schedule, calendar_year: int, member: dict, income: Income) -> float:
+    """``taxes_of_a_year_of_work`` for someone who files without a spouse, such as a child."""
+    return taxes_of_a_year_of_work(
+        schedule, calendar_year, {'alone': (member, income, 0.0)})['alone']

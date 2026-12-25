@@ -33,10 +33,7 @@ from countries.canada.tax_calc import (  # noqa: E402
     quebec_abatement_amount,
     quebec_tax,
 )
-from simulation import (  # noqa: E402
-    _income_tax_by_adult,
-    _projected_income_tax,
-)
+from simulation import _projected_income_tax  # noqa: E402
 from tax_calculator import tax_on_income  # noqa: E402
 from tax_data import default_tax_provider  # noqa: E402
 
@@ -74,7 +71,8 @@ def _total_tax(income: float, employment: float = 0.0,
 
 def _loop_tax(income: float, employment: float = 0.0,
               self_employment: float = 0.0) -> float:
-    """The tax the projection's per-adult loop charges one adult."""
+    """The tax the projection charges a RETIRED adult on rent and interest. A worker's comes
+    from the whole return since #325 (tests/test_issue_325_working_years.py)."""
     return _projected_income_tax(
         income, employment, self_employment,
         tax_year=YEAR, province=PROVINCE, provider=PROVIDER)
@@ -112,25 +110,6 @@ def test_loop_tax_is_the_tax_calculator_tax(income):
     assert result['non_refundable_credits']['canada_employment'] > 0
 
 
-def test_both_adults_are_taxed_individually_with_the_real_tax():
-    """Canada has no joint filing: each adult's tax is their OWN income's."""
-    incomes = {'primary': PRIMARY_INCOME, 'spouse': SPOUSE_INCOME}
-    result = _income_tax_by_adult(
-        _StubConfig(list(incomes)), incomes,
-        {role: (0.0, 0.0) for role in incomes},
-        _combined(PRIMARY_INCOME),
-        employment_by_role=dict(incomes),
-        self_employment_by_role={role: 0.0 for role in incomes},
-        tax_year=YEAR, provider=PROVIDER)
-
-    for role, income in incomes.items():
-        assert result[role]['tax_before'] == _loop_tax(income, employment=income)
-        # Strictly cheaper than taxing the pooled income as one return.
-    pooled = _loop_tax(sum(incomes.values()),
-                       employment=sum(incomes.values()))
-    assert sum(result[role]['tax_before'] for role in incomes) < pooled
-
-
 # ---------------------------------------------------------------------------
 # 2. The engine's YEAR RESULT carries it -- not just the helper.
 # ---------------------------------------------------------------------------
@@ -150,13 +129,10 @@ def test_engine_year_result_charges_the_full_income_tax():
     results = _run(cfg)
 
     # Year 0 is start_year with no salary growth: exactly the declared incomes.
-    expected = (
-        PRIMARY_INCOME + SPOUSE_INCOME
-        - _loop_tax(PRIMARY_INCOME, employment=PRIMARY_INCOME)
-        - _loop_tax(SPOUSE_INCOME, employment=SPOUSE_INCOME)
-    )
+    # By hand, 2026: 33,397.14 of tax on 120,000 and 18,248.43 on 80,000.
     assert results[0].year == 1
-    assert results[0].after_tax_income == expected
+    assert results[0].after_tax_income == pytest.approx(
+        200_000 - 33_397.14 - 18_248.43, abs=0.011)
     # And the figure is the POST-tax one, not gross income mislabelled.
     assert results[0].after_tax_income < PRIMARY_INCOME + SPOUSE_INCOME
 
@@ -213,7 +189,8 @@ def test_engine_gap_is_the_credits_not_a_guess():
 
     This is the regression guard: if the loop ever goes back to the brackets
     alone, the engine's after-tax income loses the credit total and this fails
-    by ~$3,800 for a two-earner household.
+    by ~$9,500 for a two-earner household. Since #325, that includes Quebec's basic
+    amount of each adult, 18,952 x 14%.
     """
     cfg = golden_household_config()
     cfg['household_budget'] = {'living_costs': 60_000}
@@ -230,7 +207,7 @@ def test_engine_gap_is_the_credits_not_a_guess():
 
     assert results[0].after_tax_income > brackets_only_after_tax
     assert (results[0].after_tax_income - brackets_only_after_tax
-            == pytest.approx(credits * WORTH_IN_QUEBEC, abs=10.0))
+            == pytest.approx(credits * WORTH_IN_QUEBEC + 2 * 2_653.28, abs=10.0))
 
 
 # ---------------------------------------------------------------------------
