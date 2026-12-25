@@ -1956,7 +1956,9 @@ register(Approximation(
     biased_figure='net worth and estate, if a lender claims more than the share',
     direction=Direction.OVERSTATES,
     detail=("contract_debt_shares.py counts only the declared share, while a lender can "
-            "usually claim the whole debt from any one borrower."),
+            "usually claim the whole debt from any one borrower. When the home is sold, the "
+            "others are assumed to repay their part themselves, while the lender is paid "
+            "from the sale."),
     issue='#696',
     applies=lambda ctx: bool(_debts_owed_by_others(ctx)),
     findings=_describe_debts_owed_by_others,

@@ -52,19 +52,25 @@ def _checked_shares(debt: Dict, people: set) -> Dict[str, float]:
 def debts_on_the_home(doc: Dict, home: Optional[Dict]) -> List[Dict]:
     """The debts the home secures, whoever owes them.
 
-    A mortgage or a home-equity line that names no property is the home's, unless
-    another one of the same kind names the home.
+    A mortgage or a home-equity line that names no property is the home's. Beside one
+    of the same kind that names the home, it could be anywhere, so the document is
+    refused.
     """
     if home is None:
         return []
     debts = doc.get("liabilities", [])
     others = {prop["id"] for prop in doc["properties"]} - {home["id"]}
     named = [debt for debt in debts if debt.get("collateral") == home["id"]]
-    kinds = {debt["kind"] for debt in named}
-    return named + [
-        debt for debt in debts
-        if debt["kind"] in ("mortgage", "heloc") and debt["kind"] not in kinds
-        and debt.get("collateral") not in others]
+    unnamed = [debt for debt in debts if debt["kind"] in ("mortgage", "heloc")
+               and debt.get("collateral") not in others | {home["id"]}]
+    for debt in unnamed:
+        for other in named:
+            if other["kind"] == debt["kind"]:
+                raise ContractAdaptationError(
+                    f"The debt {debt['id']!r} names no property, while {other['id']!r} "
+                    f"names the home. Give {debt['id']!r} its `collateral`: the id of the "
+                    f"property that secures it.")
+    return named + unnamed
 
 
 def _couples_part(debt: Dict, share: float) -> Dict:

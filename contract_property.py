@@ -187,8 +187,7 @@ def _opening_loan(doc: Dict, prop: Dict, couple: List[str], start_year: int,
     return loan
 
 
-def _refuse_a_loan_on_someone_elses_property(doc: Dict, prop: Dict,
-                                             couple: List[str]) -> None:
+def _refuse_a_loan_on_someone_elses_property(doc: Dict, prop: Dict) -> None:
     """The couple's debt would disappear with a property that isn't theirs (#661)."""
     for debt in doc.get("liabilities", []):
         if (debt["kind"] in ("mortgage", "heloc") and debt["balance"]["amount"] > 0
@@ -235,7 +234,7 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         couple_share = sum(frac for pid, frac in shares.items() if pid in couple)
         if couple_share <= 0:
             # Someone else's property, such as the grandparents' cottage.
-            _refuse_a_loan_on_someone_elses_property(doc, prop, couple)
+            _refuse_a_loan_on_someone_elses_property(doc, prop)
             continue
         opening_loan = _opening_loan(doc, prop, couple, start_year, projection_years)
         purchase = prop.get("purchase")

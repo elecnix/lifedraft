@@ -295,11 +295,28 @@ def find_decision_candidate(contract: Dict[str, Any], category: str,
     return None
 
 
-def _first_liability(contract: Dict[str, Any], kind: str) -> Optional[Dict[str, Any]]:
-    for liability in contract.get("liabilities", []):
-        if liability.get("kind") == kind:
-            return liability
-    return None
+def _couples_mortgages(
+        contract: Dict[str, Any]) -> List[Tuple[Dict[str, Any], float, List[str]]]:
+    """Each mortgage the couple owes, its share of it, and who owes the rest (#696).
+
+    A document that doesn't name its people, the person its plan is for or the debt's
+    owner keeps the mortgage, whole."""
+    horizon = contract.get("decisions", {}).get("horizon", {})
+    couple = (_find_primary_and_spouse(contract)
+              if contract.get("people") and horizon.get("person") is not None else None)
+    mortgages = []
+    for debt in contract.get("liabilities", []):
+        if debt.get("kind") != "mortgage":
+            continue
+        if couple is None or debt.get("owner") is None:
+            mortgages.append((debt, 1.0, []))
+            continue
+        shares = _owner_shares(debt["owner"])
+        share = sum(part for person, part in shares.items() if person in couple)
+        if share > 0:
+            mortgages.append((debt, share, [person for person, part in shares.items()
+                                            if part > 0 and person not in couple]))
+    return mortgages
 
 
 def action_from_winning_decision(
@@ -322,8 +339,8 @@ def action_from_winning_decision(
     wired, tells you which unknowns those are — this module doesn't need
     to import it to support the shape).
 
-    For the two mortgage categories, ``deadline`` defaults to the first
-    ``kind: mortgage`` liability's ``renewal_date`` when not supplied
+    For the two mortgage categories, ``deadline`` defaults to the
+    ``renewal_date`` of the first mortgage the couple owes when not supplied
     explicitly, since that's the natural "must decide by" date for a
     refinance/renewal choice.
     """
@@ -333,9 +350,9 @@ def action_from_winning_decision(
             f"no decisions.{category} candidate with id={candidate_id!r}"
         )
     if deadline is None and category in ("mortgage_refinance", "mortgage_renewal"):
-        mortgage = _first_liability(contract, "mortgage")
-        if mortgage is not None and mortgage.get("renewal_date"):
-            deadline = _parse_date(mortgage["renewal_date"])
+        mortgages = _couples_mortgages(contract)
+        if mortgages and mortgages[0][0].get("renewal_date"):
+            deadline = _parse_date(mortgages[0][0]["renewal_date"])
     return Action(
         what=candidate.get("label", candidate_id),
         deadline=deadline,
@@ -580,30 +597,12 @@ def term_life_renewal_actions(contract: Dict[str, Any], as_of: date,
     return actions
 
 
-def _borrowers_outside_the_couple(contract: Dict[str, Any],
-                                  debt: Dict[str, Any]) -> Optional[List[str]]:
-    """Who owes the debt besides the couple. None when the couple owes none of it (#696).
-
-    A document that doesn't name its people, the person its plan is for or the debt's
-    owner keeps its reminder."""
-    horizon = contract.get("decisions", {}).get("horizon", {})
-    if (not contract.get("people") or horizon.get("person") is None
-            or debt.get("owner") is None):
-        return []
-    couple = _find_primary_and_spouse(contract)
-    borrowers = [person for person, share in _owner_shares(debt["owner"]).items() if share > 0]
-    others = [person for person in borrowers if person not in couple]
-    return None if len(others) == len(borrowers) else others
-
-
 def mortgage_renewal_actions(contract: Dict[str, Any], as_of: date,
                               horizon_end: Optional[date] = None) -> List[Action]:
     """Mortgage renewal: ``liabilities[].renewal_date``, one action per
     mortgage liability."""
     actions: List[Action] = []
-    for liability in contract.get("liabilities", []):
-        if liability.get("kind") != "mortgage":
-            continue
+    for liability, _, others in _couples_mortgages(contract):
         deadline = _parse_date(liability.get("renewal_date"))  # #670
         if _out_of_window(deadline, as_of, horizon_end):
             continue
@@ -617,9 +616,6 @@ def mortgage_renewal_actions(contract: Dict[str, Any], as_of: date,
             "BE DATED — it may be imminent. Read it off the mortgage "
             "contract or the lender's statement."
         )
-        others = _borrowers_outside_the_couple(contract, liability)
-        if others is None:
-            continue
         if others:
             rate_note += (f" {' and '.join(map(repr, others))} owes part of it, so the "
                           f"renewal needs their agreement too.")
@@ -843,11 +839,10 @@ def emergency_reserve_shortfall_actions(contract: Dict[str, Any]) -> List[Action
         )]
 
     debt_service = 0.0
-    mortgage = _first_liability(contract, "mortgage")
-    if mortgage is not None:
+    for mortgage, share, _ in _couples_mortgages(contract):
         amortization = mortgage.get("amortization")
         if amortization is not None:
-            debt_service = amortization.get("payment_monthly", 0.0) * 12
+            debt_service += amortization.get("payment_monthly", 0.0) * 12 * share
 
     target = reserve_target(target_months, annual_living_costs=living_costs,
                             annual_debt_service=debt_service)

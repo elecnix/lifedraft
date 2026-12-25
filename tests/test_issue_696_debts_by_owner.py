@@ -16,7 +16,9 @@ from charge_limits import ChargeLimitExceededError
 from contract_errors import ContractAdaptationError
 from model_fidelity import FidelityContext, active_approximations
 from objective import compute_after_tax_estate, objective_cfg
-from next_action import mortgage_renewal_actions
+from next_action import (
+    action_from_winning_decision, emergency_reserve_shortfall_actions, mortgage_renewal_actions,
+)
 from optimize import _cashout_for_ltv, structure_refinance_bases
 from output_plugins import _situation_summary
 from scenario_discovery import _discover_refinance_scenarios, _convert_refinance_scenarios
@@ -308,7 +310,8 @@ def test_a_reminder_stays_when_the_document_names_nobody():
 def test_the_renewal_reminder_follows_the_borrowers():
     def reminders(owner):
         return mortgage_renewal_actions(household(loans=[_mortgage(owner)]), date(2026, 7, 1))
-    assert reminders('ca') == []
+    assert reminders('ca') == mortgage_renewal_actions(
+        household(loans=[_car('p1')]), date(2026, 7, 1)) == []
     assert "'ca' owes part of it" in reminders(HALF)[0].value_note
     assert 'owes part of it' not in reminders(None)[0].value_note
 
@@ -330,3 +333,54 @@ def test_the_yearly_check_counts_the_other_part():
     assert check_total_secured_debt_within_charge(
         results, {'house_value': cfg.house_value, 'start_year': START,
                   'home_debt_of_others': cfg.home_debt_of_others})
+
+
+# ── A mortgage or a line that names no property ───────────────────────────
+
+@pytest.mark.parametrize('named, unnamed', [
+    (_mortgage('ca', balance=400_000), _mortgage(balance=400_000)),
+    (_mortgage(), _mortgage(balance=200_000)),
+    (_line(), _line()),
+], ids=['a child\'s and the couple\'s', 'two of the couple\'s', 'two lines'])
+def test_an_unnamed_debt_beside_one_on_the_home_is_refused(named, unnamed):
+    """The program can't tell whether the second one is on the home too."""
+    second = {**unnamed, 'id': 'second', 'collateral': None}
+    with pytest.raises(ContractAdaptationError, match="'second' names no property.*`collateral`"):
+        _mapped(named, second)
+
+
+def test_a_single_debt_that_names_no_property_is_the_home_s():
+    prop = _mapped({**_mortgage(HALF), 'collateral': None})['property']
+    assert prop['mortgage_balance'] == prop['home_debt_of_others'][0] == 60_000
+
+
+# ── The list of next actions ──────────────────────────────────────────────
+
+def _reserve_gap(*loans):
+    """What is missing from a reserve of one month, held in an empty account."""
+    doc = household(loans=loans)
+    doc['accounts'][0]['balance'] = money(0)
+    doc['assumptions']['emergency_reserve'] = {
+        'target_months': 1, 'held_in': doc['accounts'][0]['id']}
+    action, = emergency_reserve_shortfall_actions(doc)
+    return int(action.what.split('($')[1].split(' ')[0].replace(',', ''))
+
+
+def test_the_reserve_covers_only_the_payments_the_couple_makes():
+    """A month of the 1,000 a month: all of it, half, or none. A cottage's adds to it."""
+    none = _reserve_gap()
+    assert _reserve_gap(_mortgage()) - none == 1_000
+    assert _reserve_gap(_mortgage(HALF)) - none == 500
+    assert _reserve_gap(_mortgage('ca')) == none
+    assert _reserve_gap(_mortgage('ca'), {**_mortgage(), 'id': 'second'}) - none == 1_000
+    assert _reserve_gap(_mortgage(), {**_mortgage(), 'id': 'second'}) - none == 2_000
+
+
+def test_a_mortgage_decision_is_due_when_the_couples_own_mortgage_renews():
+    doc = household(loans=[
+        _mortgage('ca', renewal_date='2027-01-01'),
+        {**_mortgage(renewal_date='2029-01-01'), 'id': 'second'}])
+    doc['decisions']['mortgage']['refinance_options'] = [{'id': 'more', 'label': 'Borrow more'}]
+    action = action_from_winning_decision(
+        doc, 'mortgage_refinance', 'more', value_note='Depends on the rate.')
+    assert action.deadline == date(2029, 1, 1)
