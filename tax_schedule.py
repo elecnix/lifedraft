@@ -10,7 +10,7 @@ from typing import Dict, List, Tuple
 
 from tax_data import TaxDataProvider, _current_registry_generation
 
-# One provider for each indexation rate. A provider's rate never changes.
+# One provider for each indexation rate, shared by every run at that rate.
 _providers: Dict[Tuple[int, float], TaxDataProvider] = {}
 
 
@@ -24,7 +24,13 @@ def _provider_at(indexation_rate: float) -> TaxDataProvider:
             # are missing, so the next lookup builds another one.
             return provider
         _providers[key] = provider
-    return _providers[key]
+    provider = _providers[key]
+    if provider.indexation_rate != indexation_rate:
+        raise RuntimeError(
+            f"The shared tax tables indexed at {indexation_rate} were changed to "
+            f"{provider.indexation_rate}. Every run at that rate would use the wrong "
+            f"brackets. Build a TaxDataProvider of your own to use another rate.")
+    return provider
 
 
 @dataclass(frozen=True)

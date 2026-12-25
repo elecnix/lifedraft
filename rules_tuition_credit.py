@@ -12,7 +12,6 @@ Split out of ``simulation_rules.py``; the rule body is unchanged.
 
 from __future__ import annotations
 
-
 from rule_registry import RuleContext, YearWorkingState, rule
 
 

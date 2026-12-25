@@ -63,6 +63,19 @@ def test_schedules_with_the_same_rate_share_one_provider():
     assert a.provider.indexation_rate == 0.025
 
 
+def test_a_changed_shared_rate_is_an_error():
+    """Every run at 2.6% shares this provider: changing its rate would change their tables."""
+    schedule = TaxSchedule('quebec', 2026, frozen=False, indexation_rate=0.026)
+    provider = schedule.provider
+    provider.indexation_rate = 0.05
+    try:
+        with pytest.raises(RuntimeError, match='0.026.*0.05'):
+            schedule.brackets(2030)
+    finally:
+        provider.indexation_rate = 0.026
+    assert schedule.provider.indexation_rate == 0.026
+
+
 def test_a_provider_with_incomplete_data_is_not_kept(monkeypatch):
     import tax_schedule
 

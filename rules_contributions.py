@@ -15,7 +15,6 @@ from __future__ import annotations
 
 from typing import Dict
 
-
 from rule_registry import RuleContext, YearWorkingState, rule
 from rules_growth import _blended_pot_rate, _record_foreign_withholding_tax
 
@@ -157,7 +156,7 @@ def _deduction_brackets(ctx: RuleContext) -> list:
     """The combined brackets the RRSP deduction is valued against: this
     year's (``ctx.year_brackets``, DP#20 -- the same brackets the prologue
     taxed the year's income with). A direct ``simulate_year_pure`` caller that
-    supplies none gets the same year's from the household's tax schedule."""""
+    supplies none gets the same year's from the household's tax schedule."""
     if ctx.year_brackets is not None:
         return ctx.year_brackets
     return ctx.config.tax_schedule.brackets(ctx.config.start_year + ctx.year)

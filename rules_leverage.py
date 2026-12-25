@@ -16,8 +16,6 @@ Split out of ``simulation_rules.py``; the rule bodies are unchanged.
 
 from __future__ import annotations
 
-import logging
-
 from simulation_config import SimulationConfig
 # The OSFI B-20 charge geometry and its typed refusal moved out of
 # simulation_config into their own module when the config was split (DP#25:
@@ -28,8 +26,6 @@ from charge_limits import (
 )
 
 from rule_registry import RuleContext, YearWorkingState, rule
-
-logger = logging.getLogger(__name__)
 
 
 def _principal_value_for_year(config: SimulationConfig, cal_year: int) -> float:

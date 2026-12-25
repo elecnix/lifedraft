@@ -2578,7 +2578,7 @@ class FamilySimulation:
         
         # Issue #21: All mutable state lives in SimState.
         # __init__ is side-effect-free: no mutable account objects, no I/O.
-        # Lazy properties (tax_provider, amort, resp_calc, resp_children)
+        # Lazy properties (amort, resp_calc, resp_children)
         # are computed from config/adapter on first access.
         #
         # Issue #583: the opening state (including any year-0 margin draw,
