@@ -265,14 +265,14 @@ def test_seam_inventory(inventory: _Inventory):
     #      solvency (the interest deducted) and heloc_interest_servicing -> solvency
     #      (the gain sold to pay interest). It lowers oas_income, so solvency becomes
     #      the last writer before amt, and rrif_minimum -> amt goes away.
-    #  65: #787 taxes every sale on its owner's income so far, which one helper in
+    #  66: #787 taxes every sale on its owner's income so far, which one helper in
     #      rules_drawdown.py adds up. This scan stays in a rule's own file, so it no longer
     #      sees solvency read what four rules put there, and test_income_is_known_before_a_sale_is_taxed holds
     #      their order. heloc_interest_servicing also stops reading two bases (retirement_income
-    #      -> heloc_interest_servicing goes away), and sm_interest gains two sales that
-    #      deduct the interest: principal_disposition and property_disposition.
-    assert len(seam_pairs) == 65, (
-        f"expected 65 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #      -> heloc_interest_servicing goes away), and sm_interest gains the three sales that
+    #      deduct the interest: principal_disposition, loan_prepayment, property_disposition.
+    assert len(seam_pairs) == 66, (
+        f"expected 66 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

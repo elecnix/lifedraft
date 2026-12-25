@@ -109,9 +109,6 @@ KNOWN_SITES: Dict[str, Dict[str, str]] = {
             '.opening_further_fhsa',
         'apply_rrsp_ledger': '.p_rrsp_actual .s_rrsp_actual .sp_rrsp_actual',
     },
-    'rules_debt.py': {
-        '_sell_non_reg_for': '.primary_marginal_rate',
-    },
     'rules_drawdown.py': {
         'apply_retirement_drawdown':
             '.lif_maximum_withdrawal .new_fhsa_bal .new_lif_balance .new_lira_balance '

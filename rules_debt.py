@@ -21,7 +21,8 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from rule_registry import RuleContext, YearWorkingState, rule
-from rules_retirement_income import record_sale_gain
+from rules_drawdown import income_before_the_withdrawal
+from rules_retirement_income import record_oas_paid_by_sale, record_sale_gain, tax_of_the_year
 
 
 @rule('mortgage')
@@ -154,7 +155,7 @@ def apply_loan_prepayment(ws: YearWorkingState, ctx: RuleContext) -> bool:
       the dollars (plus any break penalty) out of this year's contributions, so
       money is conserved.
     * ``source='non_reg'``: sells the non-registered pot through the SAME
-      cost function the solvency waterfall uses (``capital_gains_cost``), so the
+      price as every other sale of the year (``price_sm_unwind``), so the
       gain is taxed out of the proceeds; the realised gain is published on
       ``ws.loan_prepayment_realized_gain`` for the AMT, capital-loss and
       superficial-loss rules, exactly as the waterfall's is. The cost basis
@@ -246,38 +247,40 @@ def _check_mortgage_lumps_applied(ws: YearWorkingState, ctx: RuleContext,
 
 def _sell_non_reg_for(ws: YearWorkingState, ctx: RuleContext, pre: Dict[str, Any],
                       net_needed: float) -> None:
-    """Sell the non-registered pot for ``net_needed`` dollars after tax, through
-    the liquidation waterfall's own cost function (issue #513, DP#9)."""
+    """Sell the non-registered pot for ``net_needed`` dollars after its tax and the OAS it
+    takes back. The gain is the first adult's, on top of their income so far (#513, #787)."""
     if net_needed <= 0:
         return
-    from liquidation_waterfall import (
-        LiquidationSource, capital_gains_cost, run_waterfall,
-    )
+    from countries.canada.retirement_transition import price_sm_unwind
     from rules_solvency import _still_locked
 
     balance, acb = ws.new_nonreg_bal, ws.new_nonreg_acb
-    gain_frac = (balance - acb) / balance if balance > 0 else 0.0
     available = max(0.0, balance - _still_locked(ctx, 'non_reg'))
-    result = run_waterfall(net_needed, [LiquidationSource(
-        'non_reg', available,
-        capital_gains_cost(gain_frac, ctx.config.capital_gains_inclusion,
-                           ctx.primary_marginal_rate))])
-    if result.ruined:
+    # The part that can be sold carries its share of the cost.
+    cost = acb * available / balance if balance > 0 else 0.0
+    deducted = {'primary': ws.sm_interest_deduction, 'spouse': 0.0}
+    inclusion = ctx.config.capital_gains_inclusion
+    sale = price_sm_unwind(
+        net_needed, available, cost, 0.0, tax_of_the_year(ws, ctx),
+        {role: income_before_the_withdrawal(ws, ctx, role, interest)
+         for role, interest in deducted.items()},
+        inclusion_rate=inclusion)
+    if sale.net_delivered < net_needed - 1e-6:
         raise ValueError(
             f"loan prepayment {pre['id']!r} needs {net_needed:,.2f} after tax "
             f"from the non-registered pot in {ctx.calendar_year}, which can "
-            f"deliver only {result.covered:,.2f} (available {available:,.2f}). "
+            f"deliver only {sale.net_delivered:,.2f} (available {available:,.2f}). "
             f"It is refused, not clamped (issue #513, DP#32).")
-    step = result.steps[0]
-    ws.new_nonreg_bal = balance - step.gross_drawn
-    ws.new_nonreg_acb = acb - acb * (step.gross_drawn / balance)
-    ws.loan_prepayment_tax += step.tax
-    ws.loan_prepayment_realized_gain += step.realized_gain
-    # The slice that is taxable income this year. A loss is not: it reaches the
-    # carry-forward pool through the signed gain above.
-    taxable = max(0.0, step.realized_gain) * ctx.config.capital_gains_inclusion
+    sold = sale.gross_sold / balance
+    ws.new_nonreg_bal = balance - sale.gross_sold
+    ws.new_nonreg_acb = acb - acb * sold
+    ws.loan_prepayment_tax += sale.tax
+    # Signed: a loss reaches the carry-forward pool, and is never taxable income.
+    ws.loan_prepayment_realized_gain += sale.gross_sold - acb * sold
+    taxable = sale.realized_gain * inclusion
     ws.loan_prepayment_taxable += taxable
     record_sale_gain(ws, 'primary', taxable)
+    record_oas_paid_by_sale(ws, {'primary': sale.oas_given_back})
 
 
 # Issue #759: the date-scheduled payment math for a fixed-term installment

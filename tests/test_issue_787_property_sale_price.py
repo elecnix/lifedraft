@@ -238,7 +238,7 @@ def test_every_sale_of_the_year_adds_up_to_one_return(seen, mode, first, start):
     assert oas - year.oas_income == pytest.approx(sum(o for _, o in by_hand.values()), abs=0.05)
 
 
-# --- investments sold for a line's interest, and with the loan that bought them ---
+# --- investments sold for a line's interest, for a loan, and with the loan that bought them ---
 
 
 @MODES
@@ -254,6 +254,23 @@ def test_investments_sold_for_a_lines_interest(mode, members, start, oas):
     assert year.heloc_servicing_tax == pytest.approx(income_tax, abs=0.01)
     assert sold - income_tax - oas_back == pytest.approx(30_000, abs=0.01)
     assert len(members) * oas - year.oas_income == pytest.approx(oas_back, abs=0.01)
+
+
+@MODES
+@pytest.mark.parametrize('member, oas', [(retired('primary', 74_000), OAS), (working('primary', 80_000), 0.0)])
+def test_investments_sold_to_repay_a_loan(mode, member, oas):
+    loan = {'id': 'loan', 'kind': 'personal_loan', 'balance': 100_000, 'rate': 0.0, 'payment_monthly': 0.0,
+            'amortization_years': 10}
+    repay = {'id': 'repay', 'target': 'loan', 'target_kind': 'consumer_loan', 'amount': 100_000, 'on': '2026-06-01',
+             'source': 'non_reg', 'penalty': None}
+    year = first_year(mode, [member], pot=(400_000, 80_000), consumer_loans=[loan], loan_prepayments=[repay])
+    sold = 400_000 - year.non_reg_balance
+    income_tax, oas_back = tax_and_oas(80_000, sold * 0.8 / 2, oas)
+    assert year.loan_prepayment_tax == pytest.approx(income_tax, abs=0.01)
+    assert sold - income_tax - oas_back == pytest.approx(100_000, abs=0.01)
+    assert year.consumer_loan_balance == 0
+    assert oas - year.oas_income == pytest.approx(oas_back, abs=0.01)
+    assert not year.forced_liquidation_events
 
 
 def with_borrowed_portfolio(mode, members, spending, loan=0.0):
@@ -336,6 +353,17 @@ def test_a_portfolio_that_its_loan_and_tax_use_up_is_all_sold(worth, need):
     assert sale.gross_sold == worth
     assert sale.net_delivered == 0
     assert sale.heloc_repaid == pytest.approx(worth - tax(300_000, 0.4 * worth), abs=0.01)
+
+
+def test_a_loan_repayment_that_falls_short_by_cents_is_refused():
+    """50,000 of savings with no gain, for 50,000.80."""
+    loan = {'id': 'loan', 'kind': 'personal_loan', 'balance': 60_000, 'rate': 0.0, 'payment_monthly': 0.0,
+            'amortization_years': 10}
+    repay = {'id': 'repay', 'target': 'loan', 'target_kind': 'consumer_loan', 'amount': 50_000.80, 'on': '2026-06-01',
+             'source': 'non_reg', 'penalty': None}
+    with pytest.raises(ValueError, match='refused, not clamped'):
+        first_year('yearly', [working('primary', 80_000)], pot=(50_000, 50_000), consumer_loans=[loan],
+                   loan_prepayments=[repay])
 
 
 def test_a_gain_of_someone_the_couple_tax_does_not_know_is_an_error():
