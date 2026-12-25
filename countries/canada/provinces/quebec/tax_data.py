@@ -77,8 +77,11 @@ class QuebecTaxData:
             qpp_survivor_flat_rate=6498, # DP#52: QPP survivor flat-rate (annual, 2026)
             oas_annual_max=8908,
             oas_clawback_threshold=95323,
-            provincial_eligible_dtc_rate=0.11510,
-            provincial_non_eligible_dtc_rate=0.05575,
+            # Revenu Québec, guide TP-1.G, line 415 (2023 to 2025): 16.1460% of the
+            # eligible dividend received (/ 1.38) and 3.9330% of the others (/ 1.15).
+            # The 2026 guide isn't out yet (issue #792).
+            provincial_eligible_dtc_rate=0.1170,
+            provincial_non_eligible_dtc_rate=0.0342,
             # ── Quebec solidarity tax credit (2025-2026 benefit year) ──
             # Progressive reduction: 3% up to high threshold, 6% above
             # Source: Revenu Québec, Schedule E
@@ -183,8 +186,8 @@ class QuebecTaxData:
             qpp_survivor_flat_rate=6498, # DP#52: QPP survivor flat-rate (annual, 2025)
             oas_annual_max=8381,
             oas_clawback_threshold=90997,
-            provincial_eligible_dtc_rate=0.11510,
-            provincial_non_eligible_dtc_rate=0.05575,
+            provincial_eligible_dtc_rate=0.1170,
+            provincial_non_eligible_dtc_rate=0.0342,
             # ── Quebec solidarity tax credit (2024-2025 benefit year) ──
             qc_solidarity_single_max=929,
             qc_solidarity_couple_max=1380,
@@ -281,8 +284,8 @@ class QuebecTaxData:
             qpp_survivor_flat_rate=6498, # DP#52: QPP survivor flat-rate (annual, 2024)
             oas_annual_max=8291,
             oas_clawback_threshold=87068,
-            provincial_eligible_dtc_rate=0.11510,
-            provincial_non_eligible_dtc_rate=0.05575,
+            provincial_eligible_dtc_rate=0.1170,
+            provincial_non_eligible_dtc_rate=0.0342,
             # ── Quebec solidarity tax credit (2023-2024 benefit year) ──
             qc_solidarity_single_max=800,
             qc_solidarity_couple_max=1204,
@@ -399,8 +402,8 @@ class QuebecTaxData:
             qpp_survivor_flat_rate=5640, # DP#52: QPP survivor flat-rate (annual, 2023)
             oas_annual_max=8083,
             oas_clawback_threshold=83917,
-            provincial_eligible_dtc_rate=0.11510,
-            provincial_non_eligible_dtc_rate=0.05575,
+            provincial_eligible_dtc_rate=0.1170,
+            provincial_non_eligible_dtc_rate=0.0342,
             # ── Quebec solidarity tax credit (2022-2023 benefit year) ──
             qc_solidarity_single_max=743,
             qc_solidarity_couple_max=1126,

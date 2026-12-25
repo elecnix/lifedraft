@@ -65,8 +65,6 @@ FEDERAL_ELIGIBLE_GROSS_UP = 0.38      # DEPRECATED: use _get_federal_dtc_rates(y
 FEDERAL_ELIGIBLE_DTC_RATE = 0.150198  # DEPRECATED: use _get_federal_dtc_rates(year)
 FEDERAL_NON_ELIGIBLE_GROSS_UP = 0.15  # DEPRECATED: use _get_federal_dtc_rates(year)
 FEDERAL_NON_ELIGIBLE_DTC_RATE = 0.090301  # DEPRECATED: use _get_federal_dtc_rates(year)
-QC_ELIGIBLE_DTC_RATE = 0.11510   # DEPRECATED: use _get_provincial_dtc_rates(province, year)
-QC_NON_ELIGIBLE_DTC_RATE = 0.05575  # DEPRECATED: use _get_provincial_dtc_rates(province, year)
 
 # Standard employee-stock-option deduction (ITA s.110(1)(d)/(d.1)): 50% of the
 # benefit is deductible, so half is taxed. DP#13 round constant; non-standard
@@ -163,10 +161,11 @@ def _get_provincial_dtc_rates(province: str, year: int) -> Dict[str, float]:
 def _provincial_dtc_fallback(province: str) -> Dict[str, float]:
     """Fallback provincial DTC rates when year-versioned data is unavailable."""
     rates = {
-        'quebec': {'eligible_dtc_rate': 0.11510, 'non_eligible_dtc_rate': 0.05575},
+        'quebec': {'eligible_dtc_rate': 0.1170, 'non_eligible_dtc_rate': 0.0342},
         'ontario': {'eligible_dtc_rate': 0.1008, 'non_eligible_dtc_rate': 0.0455},
-        'alberta': {'eligible_dtc_rate': 0.10, 'non_eligible_dtc_rate': 0.0367},
-        'bc': {'eligible_dtc_rate': 0.12, 'non_eligible_dtc_rate': 0.0606},
+        # Forms 5009-D and 5010-D, 2025.
+        'alberta': {'eligible_dtc_rate': 0.0812, 'non_eligible_dtc_rate': 0.0218},
+        'bc': {'eligible_dtc_rate': 0.12, 'non_eligible_dtc_rate': 0.0196},
     }
     return rates.get(province.lower(), {'eligible_dtc_rate': 0.10, 'non_eligible_dtc_rate': 0.05})
 

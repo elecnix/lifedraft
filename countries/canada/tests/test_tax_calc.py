@@ -164,13 +164,13 @@ class TestEligibleDividendTax(unittest.TestCase):
         self.assertGreater(tax, 0)
 
     def test_effective_rate(self):
-        """Effective rate on eligible dividends at high QC MTR is ~26.5%.
+        """Effective rate on eligible dividends at high QC MTR is ~26.2%.
 
-        With correct formula (DP#27) and accurate QC DTC rate (11.51%):
-        1.38 * (0.4571 - 0.150198 - 0.11510) ≈ 0.2647
+        With correct formula (DP#27) and accurate QC DTC rate (11.70%):
+        1.38 * (0.4571 - 0.150198 - 0.1170) ≈ 0.2621
         """
         eff = effective_dividend_rate(self.MARGINAL_RATE, province='quebec')
-        self.assertAlmostEqual(eff, 0.265, places=1)  # ~26.5% at 45.71% MTR in QC
+        self.assertAlmostEqual(eff, 0.2621, places=3)  # ~26.2% at 45.71% MTR in QC
 
     def test_dividend_ontario(self):
         """Ontario has lower DTC than QC, so effective rate is higher."""

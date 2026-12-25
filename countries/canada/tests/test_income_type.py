@@ -157,41 +157,41 @@ class TestCorrectedDividendFormula(unittest.TestCase):
     def test_eligible_dividend_formula_manual_calc(self):
         """Verify QC eligible dividend rate matches manual calculation.
         
-        Manual: 1.38 * (0.4571 - 0.150198 - 0.11510) = 1.38 * 0.191802 = 0.2647
+        Manual: 1.38 * (0.4571 - 0.150198 - 0.1170) = 1.38 * 0.189902 = 0.2621
         """
         mtr = 0.4571
         rate = effective_tax_rate(IncomeType.ELIGIBLE_DIVIDEND, mtr, 'quebec', year=2026)
-        # 1.38 * (0.4571 - 0.150198 - 0.11510) ≈ 0.2647
-        expected = 1.38 * (mtr - 0.150198 - 0.11510)
+        # 1.38 * (0.4571 - 0.150198 - 0.1170) ≈ 0.2621
+        expected = 1.38 * (mtr - 0.150198 - 0.1170)
         self.assertAlmostEqual(rate, expected, places=3)
 
     def test_non_eligible_dividend_formula_manual_calc(self):
         """Verify QC non-eligible dividend rate matches manual calculation.
         
-        Manual: 1.15 * (0.4571 - 0.090301 - 0.05575) = 1.15 * 0.311049 = 0.3577
+        Manual: 1.15 * (0.4571 - 0.090301 - 0.0342) = 1.15 * 0.332599 = 0.3825
         """
         mtr = 0.4571
         rate = effective_tax_rate(IncomeType.NON_ELIGIBLE_DIVIDEND, mtr, 'quebec', year=2026)
-        expected = 1.15 * (mtr - 0.090301 - 0.05575)
+        expected = 1.15 * (mtr - 0.090301 - 0.0342)
         self.assertAlmostEqual(rate, expected, places=3)
 
     def test_lower_bracket_eligible_dividend_not_zero(self):
         """At moderate MTR where DTC < tax, effective rate should be > 0.
         
         At MTR=0.30 in QC:
-        Correct: 1.38 * (0.30 - 0.150198 - 0.11510) = 1.38 * 0.034702 = 0.0479
-        Old (wrong): 0.30 - 1.38*(0.150198+0.11510) = 0.30 - 0.3661 = 0 → max(0,...) = 0
+        Correct: 1.38 * (0.30 - 0.150198 - 0.1170) = 1.38 * 0.032802 = 0.0453
+        Old (wrong): 0.30 - 1.38*(0.150198+0.1170) = 0.30 - 0.3687 = 0 → max(0,...) = 0
         """
         mtr = 0.30
         rate = effective_tax_rate(IncomeType.ELIGIBLE_DIVIDEND, mtr, 'quebec')
-        # Should NOT be zero — the correct formula gives ~4.8%
+        # Should NOT be zero — the correct formula gives ~4.5%
         self.assertGreater(rate, 0.01, 
             "At 30% MTR, eligible dividends should have positive effective rate")
 
     def test_very_low_mtr_eligible_dividend_is_zero(self):
         """At very low MTR where DTC exceeds MTR, effective rate should be 0.
         
-        At MTR=0.15 in QC: 1.38 * (0.15 - 0.150198 - 0.11510) < 0
+        At MTR=0.15 in QC: 1.38 * (0.15 - 0.150198 - 0.1170) < 0
         """
         mtr = 0.15
         rate = effective_tax_rate(IncomeType.ELIGIBLE_DIVIDEND, mtr, 'quebec')
@@ -204,9 +204,9 @@ class TestCorrectedDividendFormula(unittest.TestCase):
         - Grossed-up amount = $10,000 * 1.38 = $13,800
         - Tax on grossed-up = $13,800 * 0.4571 = $6,308
         - Federal DTC = $13,800 * 0.150198 = $2,073
-        - QC DTC = $13,800 * 0.11510 = $1,588
-        - Net tax = $6,308 - $2,073 - $1,588 = $2,647
-        - Effective rate = $2,647 / $10,000 = 0.2647
+        - QC DTC = $13,800 * 0.1170 = $1,615
+        - Net tax = $6,308 - $2,073 - $1,615 = $2,621
+        - Effective rate = $2,621 / $10,000 = 0.2621
         """
         mtr = 0.4571
         dividend = 10000
@@ -215,7 +215,7 @@ class TestCorrectedDividendFormula(unittest.TestCase):
         grossed_up = dividend * 1.38
         tax_on_grossed_up = grossed_up * mtr
         fed_dtc = grossed_up * 0.150198
-        qc_dtc = grossed_up * 0.11510
+        qc_dtc = grossed_up * 0.1170
         net_tax = tax_on_grossed_up - fed_dtc - qc_dtc
         expected_rate = max(0, net_tax / dividend)
         self.assertAlmostEqual(rate, expected_rate, places=3)
@@ -295,8 +295,8 @@ class TestYearVersionedDTCRates(unittest.TestCase):
     def test_federal_eligible_dtc_2026(self):
         """Federal eligible DTC rate is 15.0198% for 2026."""
         rate = effective_tax_rate(IncomeType.ELIGIBLE_DIVIDEND, 0.4571, 'quebec', year=2026)
-        # Verify the rate uses the 2026 DTC: 1.38*(0.4571 - 0.150198 - 0.11510)
-        expected = 1.38 * (0.4571 - 0.150198 - 0.11510)
+        # Verify the rate uses the 2026 DTC: 1.38*(0.4571 - 0.150198 - 0.1170)
+        expected = 1.38 * (0.4571 - 0.150198 - 0.1170)
         self.assertAlmostEqual(rate, expected, places=3)
 
     def test_federal_eligible_dtc_2023(self):
@@ -304,7 +304,7 @@ class TestYearVersionedDTCRates(unittest.TestCase):
         # 2023 used same federal DTC rates but should be retrieved from year-versioned data
         rate = effective_tax_rate(IncomeType.ELIGIBLE_DIVIDEND, 0.4571, 'quebec', year=2023)
         # Federal DTC for 2023 was also 15.0198%
-        expected = 1.38 * (0.4571 - 0.150198 - 0.11510)
+        expected = 1.38 * (0.4571 - 0.150198 - 0.1170)
         self.assertAlmostEqual(rate, expected, places=3)
 
     def test_effective_tax_rate_accepts_year_parameter(self):
@@ -319,7 +319,7 @@ class TestYearVersionedDTCRates(unittest.TestCase):
     def test_non_eligible_dtc_year_versioned(self):
         """Non-eligible dividend DTC rates are also year-versioned."""
         rate = effective_tax_rate(IncomeType.NON_ELIGIBLE_DIVIDEND, 0.4571, 'quebec', year=2026)
-        expected = 1.15 * (0.4571 - 0.090301 - 0.05575)
+        expected = 1.15 * (0.4571 - 0.090301 - 0.0342)
         self.assertAlmostEqual(rate, expected, places=3)
 
 

@@ -190,11 +190,11 @@ RRSP dollar limits, TFSA limits, YMPE, YAMPE (updated annually by CRA):
 - **Used by**: tax_data.py (basic_personal_amount), countries/canada/provinces/quebec/tax_data.py, countries/canada/provinces/ontario/ontario.py
 
 ## Provincial Dividend Tax Credit Rates
-- **Quebec DTC rates**: https://www.revenuquebec.ca/en/individuals/income-tax-rates/ (see Provincial Income Tax Rates and Deductions)
+- **Quebec DTC rates**: https://www.revenuquebec.ca/documents/fr/formulaires/tp/2025-12/TP-1.G(2025-12).pdf (line 415)
 - **Ontario DTC rates**: https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/eligible-dividends.html (provincial table)
 - **CRA eligible dividends overview**: https://www.canada.ca/en/revenue-agency/services/tax/individuals/topics/eligible-dividends.html
-- **Key data (2026)**: QC eligible DTC 11.51% of grossed-up; QC non-eligible DTC 5.575%; ON varies
-- **Used by**: income_type.py (QC_ELIGIBLE_DTC_RATE, QC_NON_ELIGIBLE_DTC_RATE)
+- **Key data (2023 to 2025 guides; no 2026 guide yet)**: QC eligible DTC 11.70% of grossed-up; QC non-eligible DTC 3.42%; ON varies
+- **Used by**: countries/canada/provinces/quebec/tax_data.py
 
 ## Prescribed Interest Rates (Loans)
 - **CRA prescribed interest rates**: https://www.canada.ca/en/revenue-agency/services/tax/prescribed-interest-rates.html
