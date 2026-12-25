@@ -89,6 +89,7 @@ from contract_decisions import (
     map_superficial_loss,
 )
 from contract_estate import _family_pre_window, _map_estate, map_insurance_premiums
+from contract_debt_shares import debts_on_the_home, keep_the_couples_share
 from contract_liabilities import (
     map_consumer_loans, map_loan_prepayments, map_mortgage_prepayment_privileges,
     resolve_liability_facilities,
@@ -172,6 +173,11 @@ def to_internal_config(doc: Dict) -> Dict:
         projection_years = 100
 
     principal = _find_property(doc, "principal")
+    # Issue #696: from here on, `doc` holds the couple's share of each debt. The
+    # limits on borrowing still look at the whole debt on the home.
+    whole_home_debts = debts_on_the_home(doc, principal)
+    doc, home_debt_of_others, debts_owed_by_others = keep_the_couples_share(
+        doc, principal, couple, extra_adult_ids, projection_years)
     mortgage, heloc, credit_facility = resolve_liability_facilities(doc, principal)
 
     # Issue #969: the family-level PRE designation window (ITA s.40(2)(b)),
@@ -189,7 +195,10 @@ def to_internal_config(doc: Dict) -> Dict:
     family_pre_window = _family_pre_window(doc, couple_list, start_year)
     prop_cfg = map_property_config(principal, mortgage, heloc,
                                    credit_facility, primary_id, spouse_id,
-                                   family_pre_window, start_year)
+                                   family_pre_window, start_year,
+                                   whole_home_debts=whole_home_debts)
+    if home_debt_of_others:
+        prop_cfg["home_debt_of_others"] = home_debt_of_others
     # Issue #113: closed-mortgage prepayment privileges reach the one schedule
     # that can price a dated lump against the year's remaining allowance and
     # know whether a future repayment closes the loan. A multi-tranche facility
@@ -211,6 +220,9 @@ def to_internal_config(doc: Dict) -> Dict:
     assumptions_cfg, resp_account_settings = map_assumptions(doc, start_year)
     if stale_rooms:
         assumptions_cfg["stale_contribution_rooms"] = stale_rooms
+    if debts_owed_by_others:
+        # Read back by model_fidelity, so that every report names them (#696).
+        assumptions_cfg["debts_owed_by_others"] = debts_owed_by_others
     accounts_cfg.update(resp_account_settings)
 
     # Issue #823: per-account expected_return / locked_until overrides,

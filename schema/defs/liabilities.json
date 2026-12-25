@@ -80,7 +80,7 @@
       "required": ["id", "owner", "kind", "balance", "rate", "rate_type", "collateral"],
       "properties": {
         "id": { "$ref": "#/$defs/liability_id" },
-        "owner": { "$ref": "#/$defs/owner_ref", "description": "The borrower(s). Interest deductibility and the reduction of terminal estate are THIS person's — for a joint liability, split per the declared percentages (#601)." },
+        "owner": { "$ref": "#/$defs/owner_ref", "description": "Who really owes the debt, and in what shares, which must add up to 1 (#696). The couple's share decides the balance, the payments and the interest it is charged. A debt the couple doesn't owe is left out. A couple that really pays all of a debt is its only owner, even when someone else signed it." },
         "kind": { "$ref": "#/$defs/liability_kind" },
         "balance": { "$ref": "#/$defs/dated_amount", "description": "The DRAWN amount. Always distinct from `limit` — the whole fix for #577 (undrawn HELOC room booked as debt)." },
         "limit": { "$ref": "#/$defs/money", "description": "Required only for revolving kinds (heloc, line_of_credit); forbidden otherwise (see allOf below)." },

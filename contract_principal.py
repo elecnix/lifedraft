@@ -19,7 +19,7 @@ Two things live here:
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError, ImpossibleDatesError
 from contract_people import _owner_shares
@@ -155,7 +155,8 @@ def map_property_config(principal: Optional[Dict], mortgage: Optional[Dict],
                         heloc: Optional[Dict], credit_facility: Optional[Dict],
                         primary_id: str, spouse_id: Optional[str],
                         family_pre_window: Optional[int],
-                        start_year: int) -> Dict[str, Any]:
+                        start_year: int, *,
+                        whole_home_debts: List[Dict]) -> Dict[str, Any]:
     """The internal ``cfg['property']`` block: the principal residence, the
     charge registered against it, and every facility carved out of that
     charge.
@@ -168,7 +169,11 @@ def map_property_config(principal: Optional[Dict], mortgage: Optional[Dict],
 
     ``family_pre_window`` is the family-level principal-residence-exemption
     denominator (#969), computed once by the caller so the principal's sale and
-    every non-principal sale price their gain against the SAME window."""
+    every non-principal sale price their gain against the SAME window.
+
+    ``mortgage``, ``heloc`` and ``credit_facility`` are the couple's part.
+    ``whole_home_debts`` are the debts on the home as declared, whoever owes them:
+    the limits below are the lender's, so they use those (#696)."""
     prop_cfg: Dict[str, Any] = {
         "house_value": principal["value"]["amount"] if principal else 0,
     }
@@ -287,9 +292,12 @@ def map_property_config(principal: Optional[Dict], mortgage: Optional[Dict],
             OSFI_B20_CHARGE_LTV_MAX, OSFI_B20_REVOLVING_LTV_MAX, _CHARGE_TOLERANCE,
         )
         house_value = principal["value"]["amount"]
-        declared_mortgage = mortgage["balance"]["amount"] if mortgage else 0
-        declared_heloc_limit = heloc["limit"] if heloc else 0
-        declared_cf_limit = credit_facility["limit"] if credit_facility_secured_here else 0
+        def whole(kind: str, amount) -> float:
+            return sum(amount(debt) for debt in whole_home_debts if debt["kind"] == kind)
+
+        declared_mortgage = whole("mortgage", lambda debt: debt["balance"]["amount"])
+        declared_heloc_limit = whole("heloc", lambda debt: debt["limit"])
+        declared_cf_limit = whole("line_of_credit", lambda debt: debt["limit"])
         combined_limit = _charge_limit(house_value, OSFI_B20_CHARGE_LTV_MAX)
         combined_secured = declared_mortgage + declared_heloc_limit + declared_cf_limit
         if combined_secured > combined_limit + _CHARGE_TOLERANCE:
@@ -316,7 +324,7 @@ def map_property_config(principal: Optional[Dict], mortgage: Optional[Dict],
         # refusal below so the household learns about the charge breach (the
         # fact that governs any refinancing) first, never just the
         # bookkeeping error.
-        opening_drawn = heloc["balance"]["amount"] if heloc else 0
+        opening_drawn = whole("heloc", lambda debt: debt["balance"]["amount"])
         if (opening_drawn > 0
                 and declared_mortgage + opening_drawn > combined_limit + _CHARGE_TOLERANCE):
             raise ContractAdaptationError(

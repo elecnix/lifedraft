@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from charge_limits import format_ltv
+from home_debt import mortgage_on_the_home
 from tax_calculator import (
     marginal_rate, tax_on_income,
 )
@@ -76,6 +77,7 @@ class CashOutPlan:
     
     # LTV calculations
     current_mortgage: float = 0.0
+    mortgage_on_the_home: float = 0.0  # also what others owe on it (#696)
     house_value: float = 0.0
     required_ltv: float = 0.0       # Minimum LTV to fund registered accounts
     max_ltv: float = 0.80
@@ -320,6 +322,7 @@ def compute_min_extraction(
     # Extract config values
     house_value = cfg['property']['house_value']
     current_mortgage = cfg['property']['mortgage_balance']
+    on_the_home = mortgage_on_the_home(cfg['property'])
     margin_available = cfg['property'].get('margin_available', 0)
     if max_ltv is None:
         max_ltv = cfg['property'].get('ltv_max', 0.80)
@@ -454,14 +457,14 @@ def compute_min_extraction(
     
     # Minimum cash-out required
     required_cashout = cashout_to_registered
-    required_ltv = (current_mortgage + required_cashout) / house_value if house_value > 0 else 0
+    required_ltv = (on_the_home + required_cashout) / house_value if house_value > 0 else 0
     
     # After refunds arrive, use them to pay down margin/debt
     refund_to_paydown = total_refund
     net_debt = (margin_to_registered + cashout_to_registered) - refund_to_paydown
     
     # At max LTV, how much excess cash would we have?
-    max_cashout = house_value * max_ltv - current_mortgage
+    max_cashout = house_value * max_ltv - on_the_home
     excess_cashout = max(0, max_cashout - required_cashout)
     
     # Spread analysis for non-reg investment vs mortgage paydown.
@@ -495,6 +498,7 @@ def compute_min_extraction(
         cashout_required=required_cashout,
         refund_available=total_refund,
         current_mortgage=current_mortgage,
+        mortgage_on_the_home=on_the_home,
         house_value=house_value,
         required_ltv=required_ltv,
         max_ltv=max_ltv,
@@ -575,7 +579,7 @@ def _compute_ltv_levels(
     registered_fv = plan.total_registered_room * (1 + investment_return) ** years
     
     for ltv in ltv_steps:
-        cashout = max(0, plan.house_value * ltv - plan.current_mortgage)
+        cashout = max(0, plan.house_value * ltv - plan.mortgage_on_the_home)
         
         if cashout <= 0:
             # No refinance — just use margin
@@ -669,7 +673,7 @@ def print_cashout_report(plan: CashOutPlan) -> None:
     if plan.excess_cashout > 0:
         print(f"\n  ⚠️  EXCESS CASH-OUT AT {format_ltv(plan.max_ltv)} LTV")
         print(f"  {'─' * 50}")
-        print(f"  {format_ltv(plan.max_ltv) + ' LTV cash-out:':<26}${plan.house_value * plan.max_ltv - plan.current_mortgage:>12,.0f}")
+        print(f"  {format_ltv(plan.max_ltv) + ' LTV cash-out:':<26}${plan.house_value * plan.max_ltv - plan.mortgage_on_the_home:>12,.0f}")
         print(f"  Actually needed:          ${plan.cashout_required:>12,.0f}")
         print(f"  Excess (circular):       ${plan.excess_cashout:>12,.0f}")
         print(f"  Non-reg spread:           {plan.nonreg_spread:>11.2%}  (risky)")

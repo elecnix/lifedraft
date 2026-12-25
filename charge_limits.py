@@ -137,7 +137,8 @@ class ReadvanceableWithoutPropertyError(ValueError):
 def refuse_refinance_over_charge(*, cash_out: float, house_value: float,
                                  mortgage: float, drawn: float, room: float,
                                  secured_credit_limit: float,
-                                 charge_ltv_limit: float) -> None:
+                                 charge_ltv_limit: float,
+                                 owed_by_others: float) -> None:
     """Refuse a refinance when the charge can't secure everything the household
     could then owe against its home (#657).
 
@@ -151,12 +152,13 @@ def refuse_refinance_over_charge(*, cash_out: float, house_value: float,
         secured_credit_limit: the whole limit of a line of credit the home also
             secures, as when the document is loaded; 0 without one.
         charge_ltv_limit: the charge, as a fraction of ``house_value``.
+        owed_by_others: what people outside the couple owe on the home (#696).
 
     Raises:
         ChargeLimitExceededError: they add up to more than the charge.
     """
     limit = charge_limit(house_value, charge_ltv_limit)
-    secured = mortgage + drawn + room + secured_credit_limit
+    secured = mortgage + drawn + room + secured_credit_limit + owed_by_others
     if secured <= limit + _CHARGE_TOLERANCE:
         return
     against = (f"the ${limit:,.0f} charge limit ({charge_ltv_limit:.0%} of the "
@@ -165,7 +167,9 @@ def refuse_refinance_over_charge(*, cash_out: float, house_value: float,
     raise ChargeLimitExceededError(
         f"A ${cash_out:,.0f} cash-out brings the mortgage to ${mortgage:,.0f}. With "
         f"${drawn:,.0f} drawn on the home-equity line, ${room:,.0f} it can still "
-        f"advance and a ${secured_credit_limit:,.0f} secured line of credit, that "
+        f"advance and a ${secured_credit_limit:,.0f} secured line of credit, "
+        + (f"plus ${owed_by_others:,.0f} that others owe on the home, "
+           if owed_by_others else "") + "that "
         f"is ${secured:,.0f} of secured debt against {against}.")
 
 

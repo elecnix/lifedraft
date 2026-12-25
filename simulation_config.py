@@ -235,6 +235,10 @@ class SimulationConfig:
     # facility is genuinely ADDITIONAL capacity outside that charge, and
     # survives a sale of the property; a secured one does not (#689).
     credit_facility_secured: bool = False
+    # Issue #696: what people outside the couple owe on the home, today and then at
+    # each year end. The couple never pays it. It only counts in the limits on
+    # borrowing. Empty when the couple owes everything.
+    home_debt_of_others: List[float] = field(default_factory=list)
 
     # issue #664: the LTV ceiling of the ONE registered charge against the
     # property -- mortgage balance + drawn/limit revolving HELOC must fit

@@ -330,7 +330,7 @@ def test_costs_in_percent_follow_the_value_since_the_purchase():
 def test_a_partly_owned_property_counts_its_share_of_the_debt():
     """Half of 400,000 and half of the 288,000 left after a year. Someone else owns
     the other half and owes the other half."""
-    half = {'joint': [{'person': 'p1', 'pct': 0.5}, {'person': 'p3', 'pct': 0.5}]}
+    half = {'joint': [{'person': 'p1', 'pct': 0.5}, {'person': 'ca', 'pct': 0.5}]}
     cottage = second_property(bought=False, owner=half)
     clear = run(household(cottage))[START]
     owing = run(household(cottage, loans=[owed_at_the_start(owner=half)]))[START]

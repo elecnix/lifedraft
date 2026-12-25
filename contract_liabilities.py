@@ -725,8 +725,8 @@ def map_loan_prepayments(doc: Dict, heloc: Optional[Dict], mortgage: Optional[Di
         if pre["amount"] > opening and (reducible_only_down
                                         or on.year == as_of.year):
             raise ContractAdaptationError(
-                f"{where} repays {pre['amount']:,.2f} against {target!r}, whose "
-                f"balance is {opening:,.2f}. A repayment above the balance is "
+                f"{where} repays {pre['amount']:,.2f} against {target!r}, of which "
+                f"the couple owes {opening:,.2f}. A repayment above the balance is "
                 f"refused, never clamped (DP#32).")
         out.append({
             "id": pid, "target": target, "target_kind": target_kind,

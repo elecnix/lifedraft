@@ -36,6 +36,7 @@ from itertools import product
 from html import escape
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from home_debt import mortgage_on_the_home
 from scenario_discovery import discover_anchors
 # DP#25 (#998): inject the simulation-layer callables scenario_discovery needs
 # (marginal_rate, strategy types/engine, rate resolvers) so the scenario layer
@@ -295,7 +296,7 @@ def enumerate_overlays(base_cfg: dict, anchors: dict = None) -> List[ScenarioOve
         anchors = discover_anchors(base_cfg)
     
     house_value = base_cfg['property']['house_value']
-    orig_mortgage = base_cfg['property']['mortgage_balance']
+    orig_mortgage = mortgage_on_the_home(base_cfg['property'])
     
     members = base_cfg['family']['members']
     primary = next(m for m in members if m['role'] == 'primary')
@@ -427,7 +428,7 @@ def build_all_overlays(base_cfg: dict, anchors: dict) -> List[Dict]:
         strategy_alloc: dict with allocation percentages
     """
     house_value = base_cfg["property"]["house_value"]
-    orig_mortgage = base_cfg["property"]["mortgage_balance"]
+    orig_mortgage = mortgage_on_the_home(base_cfg["property"])
 
     combinations = []
 
@@ -1242,13 +1243,14 @@ def run_scipy_optimization(base_cfg: dict, anchors: dict,
                         deduct_later=deduct_later,
                         **refinance,
                     ), strategy_alloc=sd, objective=objective)
-                    row['ltv'] = ((config.mortgage_balance + row['cash_out'])
+                    row['ltv'] = ((mortgage_on_the_home(base_cfg['property']) + row['cash_out'])
                                   / config.house_value)
                     return row
 
                 current.append(evaluate_plan("Current mortgage"))
                 ltv = found.optimal_params['ltv']
-                cash_out = ltv * config.house_value - config.mortgage_balance
+                cash_out = (ltv * config.house_value
+                            - mortgage_on_the_home(base_cfg['property']))
                 if cash_out <= 0:
                     # Below the current loan-to-value nothing is refinanced, so
                     # the search ended on the current mortgage itself.
@@ -1489,13 +1491,14 @@ def main():
         + spouse.get("tfsa_room_accumulated", 0)
     )
     min_cashout = max(0, total_registered - orig_margin)
-    min_ltv = (orig_mortgage + min_cashout) / house_value if house_value > 0 else 0
+    on_the_home = mortgage_on_the_home(house)
+    min_ltv = (on_the_home + min_cashout) / house_value if house_value > 0 else 0
 
     print(f"  📋 SITUATION")
     print(f"     Primary:  ${n_income:,.0f} → {n_mtr:.1%} MTR")
     print(f"     Spouse:   ${a_income:,.0f} → {a_mtr:.1%} MTR")
     print(f"     Gap:      {(n_mtr - a_mtr) * 100:.1f}pp")
-    print(f"     House:    ${house_value:,.0f} | Mortgage: ${orig_mortgage:,.0f} | LTV: {orig_mortgage / house_value:.1%}")
+    print(f"     House:    ${house_value:,.0f} | Mortgage: ${orig_mortgage:,.0f} | LTV: {on_the_home / house_value:.1%}")
     if has_heloc:
         heloc_rate = base_cfg["property"]["mortgage_rate"]
         print(f"     Margin:   ${orig_margin:,.0f} | Registered Room: ${total_registered:,.0f}")

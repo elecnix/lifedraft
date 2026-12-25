@@ -1048,20 +1048,13 @@ for _kind in _EXAMPLE_LIABILITY_KINDS:
     # leaf in its own right for kinds whose example owner is a bare person id (a joint-split
     # owner recurses into owner.joint[].pct/.person leaves instead -- see mortgage below).
     _liab_example = next(l for l in json.loads(EXAMPLE_PATH.read_text())["liabilities"] if l["kind"] == _kind)
-    if not isinstance(_liab_example["owner"], dict):
-        DEAD_ALLOWLIST[f"liabilities[kind={_kind}].owner"] = ("#601", "_find_liability matches by "
-            "`kind` (+ `collateral` for mortgage/heloc) only -- owner is parsed but never read "
-            "for filtering or attribution. The engine's mortgage/HELOC/other-debt state is "
-            "household-level, not owner-attributed, in Phase 2b (a real #601 follow-up).")
+    # Issue #696: every kind is counted for the couple's declared share.
+    for _leaf in ([".joint[].pct", ".joint[].person"]
+                  if isinstance(_liab_example["owner"], dict) else [""]):
+        CONSUMED[f"liabilities[kind={_kind}].owner{_leaf}"] = (
+            "contract_debt_shares.py", 'shares = _owner_shares(owner)')
 
 if "mortgage" in _EXAMPLE_LIABILITY_KINDS:
-    # mortgage's `owner` in the example is a joint split -- both leaves exist only for this kind.
-    DEAD_ALLOWLIST["liabilities[kind=mortgage].owner.joint[].pct"] = (
-        "#601", "_find_liability matches by `kind` (+ `collateral`) only -- owner is parsed but "
-        "never read for filtering or attribution (same finding as the bare .owner leaf for "
-        "kinds whose owner is not a joint split).")
-    DEAD_ALLOWLIST["liabilities[kind=mortgage].owner.joint[].person"] = (
-        "#601", "see liabilities[kind=mortgage].owner.joint[].pct above.")
     # `.collateral` IS read for mortgage: _find_liability(doc, "mortgage", principal["id"]) filters
     # by it (falling back to an unfiltered lookup if that returns None).
     CONSUMED["liabilities[kind=mortgage].collateral"] = ("contract_liabilities.py", 'liab.get("collateral") == collateral_id')

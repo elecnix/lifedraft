@@ -32,6 +32,7 @@ from charge_limits import (
     highest_refinance_ltv,
     refuse_refinance_over_charge,
 )
+from home_debt import mortgage_on_the_home, owed_by_others
 from config_access import _dict_to_json, resolve_return_rate, set_return_rate
 from trajectory_invariants import InvariantBreachedError
 
@@ -552,6 +553,7 @@ def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
             house_value=house_value,
             mortgage=orig_mortgage + cash_out,
             room=cfg['property'].get('margin_available', 0.0),
+            owed_by_others=owed_by_others(cfg['property'].get('home_debt_of_others', [])),
             **_other_claims_on_the_charge(cfg['property']),
         )
 
@@ -560,7 +562,7 @@ def apply_overlay(base_cfg: dict, overlay: ScenarioOverlay) -> dict:
     if overlay.ltv is not None:
         cfg['property']['ltv_max'] = overlay.ltv
     elif house_value > 0:
-        cfg['property']['ltv_max'] = (orig_mortgage + cash_out) / house_value
+        cfg['property']['ltv_max'] = mortgage_on_the_home(cfg['property']) / house_value
 
     # RESP cash-out
     if overlay.resp_cash_out > 0:
@@ -736,8 +738,9 @@ def apply_ltv_overlay(config: 'SimulationConfig', ltv: float,
     """
     if ltv <= 0:
         return config
+    others = owed_by_others(config.home_debt_of_others)
     cash_out = cash_out_to_reach(ltv, house_value=config.house_value,
-                                 mortgage=config.mortgage_balance)
+                                 mortgage=config.mortgage_balance + others)
     if cash_out == 0:
         return config
 
@@ -774,6 +777,7 @@ def apply_ltv_overlay(config: 'SimulationConfig', ltv: float,
         mortgage=overlaid.mortgage_balance,
         drawn=overlaid.heloc_opening_balance,
         room=overlaid.margin_available,
+        owed_by_others=others,
         secured_credit_limit=(overlaid.credit_facility_limit
                               if overlaid.credit_facility_secured else 0.0),
         charge_ltv_limit=overlaid.charge_ltv_limit,

@@ -30,6 +30,7 @@ from html import escape
 from typing import Dict, List, Optional, Any, Tuple
 
 import model_fidelity
+from home_debt import owed_by_others
 from report_fields import Fields
 
 
@@ -545,7 +546,9 @@ def _situation_summary(cfg: Dict, *, report: str = 'report') -> Dict:
     house_value = prop.opt_num('house_value', absent=0.0, reason=NO_PROPERTY_REASON)
     mortgage = prop.opt_num('mortgage_balance', absent=0.0, reason=NO_PROPERTY_REASON)
     margin = prop.opt_num('margin_available', absent=0.0, reason=NO_PROPERTY_REASON)
-    max_cashout = max(0, house_value * 0.80 - mortgage)
+    # The loan-to-value counts the whole debt on the home (#696).
+    on_the_home = mortgage + owed_by_others(prop.raw().get('home_debt_of_others', []))
+    max_cashout = max(0, house_value * 0.80 - on_the_home)
 
     primary_rrsp = _declared('rrsp_room_accumulated', 'primary', primary)
     spouse_rrsp = _declared('rrsp_room_accumulated', 'spouse', spouse)
@@ -563,7 +566,7 @@ def _situation_summary(cfg: Dict, *, report: str = 'report') -> Dict:
         'house_value': house_value,
         'mortgage_balance': mortgage,
         'margin_available': margin,
-        'ltv_current': mortgage / house_value if house_value else 0,
+        'ltv_current': on_the_home / house_value if house_value else 0,
         'cash_out_80': max_cashout,
         'total_registered_room': total_registered,
         'rrsp_room': primary_rrsp + spouse_rrsp,
@@ -571,7 +574,7 @@ def _situation_summary(cfg: Dict, *, report: str = 'report') -> Dict:
         'resp_balance': accounts.opt_num('resp_current_balance', absent=0.0,
                                          reason=NOT_DECLARED_REASON),
         'min_cashout': min_cashout,
-        'min_ltv': (mortgage + min_cashout) / house_value if house_value else 0,
+        'min_ltv': (on_the_home + min_cashout) / house_value if house_value else 0,
         # Issue #483: the engine's own default return when the household
         # declared none. Stated here, in words, rather than inferred.
         'investment_return': assumptions.opt_num(

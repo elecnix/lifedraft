@@ -22,7 +22,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from contract_errors import ContractAdaptationError, ImpossibleDatesError
-from contract_people import _owner_shares, share_of
+from contract_people import _owner_shares
 
 
 def _find_property(doc: Dict, kind: str) -> Optional[Dict]:
@@ -133,7 +133,8 @@ def _opening_loan(doc: Dict, prop: Dict, couple: List[str], start_year: int,
                   projection_years: int) -> Optional[Dict[str, Any]]:
     """The mortgage the couple already owes on a rental or a cottage (#661).
 
-    Its share of the loan is the borrowers', not the property's owners'. Several
+    ``doc`` already holds the couple's share of each debt (#696), which can differ
+    from its share of the property. Several
     mortgages on the property are added together, year by year. The payments are the
     declared ones. ``None`` when nothing is owed. ``renewed_from`` is the first year in
     which one of them is renewed while it is still owed.
@@ -161,17 +162,16 @@ def _opening_loan(doc: Dict, prop: Dict, couple: List[str], start_year: int,
                 f"the property's owners in the same shares. Its interest lowers a "
                 f"borrower's tax on the rent, and the model can't tell whose. Give both "
                 f"the same `owner`.")
-        share = share_of(couple, debt["owner"])
         balance, monthly = debt["balance"]["amount"], debt["amortization"]["payment_monthly"]
         if 12 * monthly <= balance * debt["rate"]:
             raise ContractAdaptationError(
                 f"The mortgage {debt['id']!r} is never repaid: its payments of "
                 f"{12 * monthly:,.0f} a year don't cover its interest of "
                 f"{balance * debt['rate']:,.0f}. Correct its balance, rate or payment.")
-        amount += balance * share
+        amount += balance
         schedule = _annual_amortization_schedule(
-            balance * share, debt["rate"], debt["amortization"]["years"],
-            start_year, projection_years, monthly=monthly * share)
+            balance, debt["rate"], debt["amortization"]["years"],
+            start_year, projection_years, monthly=monthly)
         renewal = max(start_year, int(debt["renewal_date"][:4]))
         renewals += [renewal for year in schedule if year["year"] == renewal]
         for year in schedule:
@@ -192,8 +192,7 @@ def _refuse_a_loan_on_someone_elses_property(doc: Dict, prop: Dict,
     """The couple's debt would disappear with a property that isn't theirs (#661)."""
     for debt in doc.get("liabilities", []):
         if (debt["kind"] in ("mortgage", "heloc") and debt["balance"]["amount"] > 0
-                and debt.get("collateral") == prop["id"]
-                and share_of(couple, debt["owner"]) > 0):
+                and debt.get("collateral") == prop["id"]):
             raise ContractAdaptationError(
                 f"{debt['id']!r} is owed by the couple and secured by {prop['id']!r}, "
                 f"which belongs to someone else. If the couple really pays it, declare it "

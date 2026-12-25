@@ -1923,3 +1923,41 @@ register(Approximation(
     issue='#602',
     applies=_couple_with_a_locked_in_account,
 ))
+
+
+# ── Issue #696: the part of a debt that someone outside the couple owes ───
+
+def _debts_owed_by_others(ctx: FidelityContext) -> List[Dict]:
+    """Recorded by contract_debt_shares when the document is read."""
+    return ctx.cfg.get('assumptions', {}).get('debts_owed_by_others', [])
+
+
+def _describe_debts_owed_by_others(ctx: FidelityContext) -> List[str]:
+    lines = []
+    for debt in _debts_owed_by_others(ctx):
+        others = ' and '.join(repr(person) for person in debt['others'])
+        lines.append(
+            f"Counts {100 * debt['counted']:.4g}% of {debt['debt']!r}: your document says that "
+            f"{others} owes the rest." if debt['counted'] > 0 else
+            f"Doesn't count {debt['debt']!r}: your document says that {others} owes all of it.")
+        if debt['on_the_home']:
+            used = 'whole limit' if debt['line'] and not debt['counted'] else 'part'
+            lines.append(f"The {used} of {others} on {debt['debt']!r} still lowers what "
+                         f"you can borrow against the home.")
+        if debt['line'] and debt['counted'] > 0:
+            lines.append(f"What {others} has drawn on {debt['debt']!r} stays the same every "
+                         f"year, because the document doesn't say how it is repaid.")
+    return lines
+
+
+register(Approximation(
+    id='debts_owed_by_others',
+    summary="Each debt counts only for the share your document gives the couple",
+    biased_figure='net worth and estate, if a lender claims more than the share',
+    direction=Direction.OVERSTATES,
+    detail=("contract_debt_shares.py counts only the declared share, while a lender can "
+            "usually claim the whole debt from any one borrower."),
+    issue='#696',
+    applies=lambda ctx: bool(_debts_owed_by_others(ctx)),
+    findings=_describe_debts_owed_by_others,
+))

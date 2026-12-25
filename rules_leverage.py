@@ -26,6 +26,7 @@ from charge_limits import (
     charge_room_for_readvance,
     ReadvanceableWithoutPropertyError,
 )
+from home_debt import owed_by_others
 from tax_data import default_tax_provider
 
 from rule_registry import RuleContext, YearWorkingState, rule
@@ -128,6 +129,12 @@ def apply_borrowing_purpose(ws: YearWorkingState, ctx: RuleContext) -> bool:
     )
     return True
 
+def _others_owe_at_year_end(ctx: RuleContext) -> float:
+    """What others owe on the home uses the same charge as the couple's debts (#696)."""
+    return owed_by_others(ctx.config.home_debt_of_others,
+                          ctx.calendar_year - ctx.config.start_year + 1)
+
+
 @rule('sm_readvance')
 def apply_sm_readvance(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """Readvanceable mortgage (DP#7: the mechanism, not the branded product):
@@ -199,7 +206,7 @@ def apply_sm_readvance(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # Absence-safe: `_principal_value_for_year` returns the static
         # `house_value` when no rate is declared, byte-identical to today.
         house_value=_principal_value_for_year(ctx.config, ctx.calendar_year),
-        mortgage_balance=ws.new_mortgage_balance,
+        mortgage_balance=ws.new_mortgage_balance + _others_owe_at_year_end(ctx),
         drawn_revolving=new_sm_heloc + ws.new_heloc_balance,
         charge_ltv_limit=ctx.config.charge_ltv_limit,
         heloc_ltv_limit=ctx.config.heloc_ltv_limit,
@@ -746,7 +753,7 @@ def apply_margin_heloc_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # (mirrors the SM readvance rule above). Absence-safe: returns the
         # static `house_value` when no rate is declared, byte-identical today.
         house_value=_principal_value_for_year(ctx.config, ctx.calendar_year),
-        mortgage_balance=ws.new_mortgage_balance,
+        mortgage_balance=ws.new_mortgage_balance + _others_owe_at_year_end(ctx),
         drawn_revolving=ws.opening_heloc_balance + ws.opening_readvance_heloc_balance,
         charge_ltv_limit=ctx.config.charge_ltv_limit,
         heloc_ltv_limit=ctx.config.heloc_ltv_limit,

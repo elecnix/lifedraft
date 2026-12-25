@@ -32,6 +32,7 @@ from countries.canada.strategies import STRATEGIES, discover_strategies
 from simulation import FamilySimulation
 from charge_limits import (ChargeLimitExceededError, MissingRefinanceAmortizationError,
                            cash_out_to_reach, format_ltv)
+from home_debt import mortgage_on_the_home
 from config_access import (
     set_return_rate,
     resolve_return_rate,
@@ -572,8 +573,8 @@ def evaluate_strategy_with_simulation(
 def _cashout_for_ltv(cfg: Dict, ltv: float) -> float:
     """Cash-out implied by refinancing the base mortgage up to ``ltv`` (>= 0)."""
     house_value = cfg.get('property', {}).get('house_value', 0)
-    orig_mortgage = cfg.get('property', {}).get('mortgage_balance', 0)
-    return cash_out_to_reach(ltv, house_value=house_value, mortgage=orig_mortgage)
+    return cash_out_to_reach(ltv, house_value=house_value,
+                             mortgage=mortgage_on_the_home(cfg.get('property', {})))
 
 
 def _scenario_overlay(cfg: Dict, ltv: float, label: str) -> ScenarioOverlay:
@@ -1188,12 +1189,11 @@ def structure_refinance_bases(cfg: Dict) -> List[Dict]:
 
     prop = cfg.get('property', {})
     house_value = prop.get('house_value', 0)
-    mortgage_balance = prop.get('mortgage_balance', 0)
     return [{
         'id': 'current_charge',
         'label': 'Current charge (no refinance option declared)',
         'cash_out': 0.0,
-        'ltv': (mortgage_balance / house_value) if house_value > 0 else 0.0,
+        'ltv': (mortgage_on_the_home(prop) / house_value) if house_value > 0 else 0.0,
         'source': 'current',
     }]
 

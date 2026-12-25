@@ -449,7 +449,7 @@ class TestCaveatVocabularyIsCoveredOrAllowlisted(unittest.TestCase):
 # registry entry is removed too.
 _CODE_ANCHORS = {
     'second_mortgage_keeps_its_rate': (
-        'contract_property.py', 'balance * share, debt["rate"], debt["amortization"]["years"]'),
+        'contract_property.py', 'balance, debt["rate"], debt["amortization"]["years"]'),
     'line_on_another_property_is_unused': (
         'contract_liabilities.py', '_find_liability(not_elsewhere, "heloc")'),
     'rental_land_loss_left_out': (
@@ -543,6 +543,8 @@ _CODE_ANCHORS = {
     # site that records the disclosure; delete it and the caveat can never fire.
     'mer_mixed_pot_zero_fee_unmodeled': (
         'contract_accounts.py', 'mer_mixed_pot.append('),
+    # Issue #696: only the couple's share of a debt is counted.
+    'debts_owed_by_others': ('contract_debt_shares.py', 'share = sum(part for person, part'),
     # Issue #137 (finding #4): the multi-option bleed -- the lag is a single
     # scalar from the first declaring option, applied across a continuous
     # cash_out sweep. Anchored to the scalar-carry site; delete it and the

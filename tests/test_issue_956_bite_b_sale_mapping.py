@@ -41,6 +41,7 @@ from simulation_state import _property_equity_for_year
 from test_input_contract import _load_example, _two_generation_subset
 import contract_schema
 import contract_property
+from contract_debt_shares import keep_the_couples_share
 
 
 def _doc_with_cottage(sale=None, appreciation_rate=None, acb=500000):
@@ -174,6 +175,8 @@ class MapperCarriesSharesWhenSaleDeclared(unittest.TestCase):
                       {"person": "p2", "pct": 0.25},
                       {"person": "ca", "pct": 0.5}]}
         doc["liabilities"][0]["owner"] = doc["properties"][0]["owner"]
+        doc.update(people=[{"id": pid} for pid in ("p1", "p2", "ca")], decisions={})
+        doc = keep_the_couples_share(doc, None, {"p1", "p2"}, [], 10).doc  # #696
         entry = contract_property._map_owned_properties(doc, "p1", "p2", start_year=2026)[0]
         self.assertEqual(entry["value_share"], 250000)    # half of 500k
         self.assertEqual(entry["opening_loan"]["mortgage_amount"], 150000)  # half of 300k

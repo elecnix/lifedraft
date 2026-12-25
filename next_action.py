@@ -61,6 +61,7 @@ from typing import Any, Dict, List, Optional, Tuple
 # program). next_action.py owns none of these programs; it only reads
 # their published constants to cost an obligation it discovered from the
 # contract's own dates.
+from contract_people import _find_primary_and_spouse, _owner_shares
 from countries.canada.resp_rules import (
     CESG_ELIGIBILITY_END_AGE,
     RESPCalculator,
@@ -579,6 +580,22 @@ def term_life_renewal_actions(contract: Dict[str, Any], as_of: date,
     return actions
 
 
+def _borrowers_outside_the_couple(contract: Dict[str, Any],
+                                  debt: Dict[str, Any]) -> Optional[List[str]]:
+    """Who owes the debt besides the couple. None when the couple owes none of it (#696).
+
+    A document that doesn't name its people, the person its plan is for or the debt's
+    owner keeps its reminder."""
+    horizon = contract.get("decisions", {}).get("horizon", {})
+    if (not contract.get("people") or horizon.get("person") is None
+            or debt.get("owner") is None):
+        return []
+    couple = _find_primary_and_spouse(contract)
+    borrowers = [person for person, share in _owner_shares(debt["owner"]).items() if share > 0]
+    others = [person for person in borrowers if person not in couple]
+    return None if len(others) == len(borrowers) else others
+
+
 def mortgage_renewal_actions(contract: Dict[str, Any], as_of: date,
                               horizon_end: Optional[date] = None) -> List[Action]:
     """Mortgage renewal: ``liabilities[].renewal_date``, one action per
@@ -600,6 +617,12 @@ def mortgage_renewal_actions(contract: Dict[str, Any], as_of: date,
             "BE DATED — it may be imminent. Read it off the mortgage "
             "contract or the lender's statement."
         )
+        others = _borrowers_outside_the_couple(contract, liability)
+        if others is None:
+            continue
+        if others:
+            rate_note += (f" {' and '.join(map(repr, others))} owes part of it, so the "
+                          f"renewal needs their agreement too.")
         undated = deadline is None
         actions.append(Action(
             what=f"Shop or renew the mortgage ({liability['id']}).",

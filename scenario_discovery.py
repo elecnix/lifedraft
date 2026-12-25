@@ -25,6 +25,7 @@ from typing import Dict, List, Any, Optional, TYPE_CHECKING
 
 from tax_data import TaxDataProvider
 from jurisdiction_providers import get_provider
+from home_debt import mortgage_on_the_home
 from member_config import find_member_by_role, projection_span
 
 # DP#25 (issue #998): the scenario layer must not import from the simulation
@@ -788,7 +789,7 @@ def _convert_refinance_scenarios(refinance_scenarios, cfg) -> List[dict]:
     """
     property_cfg = cfg.get('property', {})
     house_value = property_cfg.get('house_value', 0)
-    mortgage_balance = property_cfg.get('mortgage_balance', 0)
+    mortgage_balance = mortgage_on_the_home(property_cfg)
 
     result = []
     for scenario in refinance_scenarios:
@@ -819,7 +820,7 @@ def _discover_refinance_scenarios(cfg: dict) -> List[dict]:
     """
     property_cfg = cfg.get('property', {})
     house_value = property_cfg.get('house_value', 0)
-    mortgage_balance = property_cfg.get('mortgage_balance', 0)
+    mortgage_balance = mortgage_on_the_home(property_cfg)
     margin_available = property_cfg.get('margin_available', 0)
     ltv_max = property_cfg.get('ltv_max', 0.80)
     
