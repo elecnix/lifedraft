@@ -295,8 +295,10 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
     primary_dies_first = _primary_dies_first(doc, mortality, primary_id, spouse_id)
 
     # ── (2) The rollover election, folded with per-account overrides, weighted
-    # by balance. The FIRST-TO-DIE is the one whose assets can roll.
-    first_id = primary_id if primary_dies_first else spouse_id
+    # by balance. The FIRST-TO-DIE is the one whose assets can roll. Without a
+    # spouse nothing rolls, whatever the document's default says (#878).
+    first_id = (None if spouse_id is None
+                else primary_id if primary_dies_first else spouse_id)
     registered_rolled = _weighted_rolled_fraction(
         doc, first_id, _REGISTERED_KINDS, overrides, default_rollover)
     non_reg_rolled = _weighted_rolled_fraction(
@@ -317,7 +319,8 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
     # accounts[kind=non_reg].owner (joint pct included), replacing the hardcoded
     # 50/50 guess over what is now the estate's single largest tax base (#613).
     non_reg_primary_share = _ownership_share(
-        doc, "non_reg", primary_id, couple, default_share=0.5)
+        doc, "non_reg", primary_id, couple,
+        default_share=1.0 if spouse_id is None else 0.5)
 
     # ── (5) Principal-residence designation + the property split. The exemption
     # (s.40(2)(b)) is claimed per property per year; a residence with NO
@@ -629,8 +632,8 @@ def _primary_dies_first(doc: Dict, mortality: Dict[str, Dict],
 
     Compares the two spouses' assumed death DATES (derived from
     assumed_death_age + birth_date when a date isn't given directly). With no
-    spouse there is only one death, so the primary is trivially "first"; the
-    rollover fraction will be 0 anyway (nobody to roll to)."""
+    spouse there is only one death, so the primary is trivially "first", and
+    ``_map_estate`` rolls nothing (nobody to roll to)."""
     if spouse_id is None:
         return True
     p_date = _assumed_death_date(doc, mortality, primary_id)
