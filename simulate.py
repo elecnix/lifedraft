@@ -36,6 +36,7 @@ from itertools import product
 from html import escape
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from liquidation_waterfall import pay_was_not_counted
 from scenario_discovery import discover_anchors
 # DP#25 (#998): inject the simulation-layer callables scenario_discovery needs
 # (marginal_rate, strategy types/engine, rate resolvers) so the scenario layer
@@ -224,6 +225,8 @@ def _print_top_plan_warning(ranking: Ranking) -> None:
               f"{solvency['first_ruin_year']} of the projection, ${solvency['uncovered_shortfall']:,.0f} in all.")
     if solvency['unchecked_reason'] is not None:
         said = ("Unpaid obligations were not checked" if not solvency['engaged']
+                else "This is not a firm answer" if pay_was_not_counted(
+                    solvency['unchecked_reason'])
                 else "Some costs were left out")
         print(f"  {said}: {solvency['unchecked_reason']}")
 

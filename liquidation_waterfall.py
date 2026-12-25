@@ -261,12 +261,30 @@ def solvency_of(r):
     return solvency if solvency is not None else None
 
 
+_PAY_NOT_COUNTED = "your living costs aren't in the document"
+
+
+def pay_was_not_counted(reason: Optional[str]) -> bool:
+    """Whether this ``unchecked_reason`` is about a sale's bill that the pay might have
+    paid (#645). The other reasons only leave costs out, so they make a ruin a limit."""
+    return reason is not None and reason.startswith(_PAY_NOT_COUNTED)
+
+
+def bill_charged_without_the_pay(r) -> bool:
+    """Whether a sale's bill was charged to this year's savings although its pay might
+    have covered it, because nobody knows what is left of the pay (#645). A larger
+    shortfall means that other costs already used all the pay."""
+    return (r.living_costs_known is False and r.sale_bill > 0
+            and r.solvency_shortfall <= r.sale_bill)
+
+
 def unchecked_reason(results: Sequence) -> Optional[str]:
     """Issue #625: what the checks of a trajectory left out, or None.
 
     A clean verdict needs every year checked with its living costs known. Without
     them, only a bad result means something, because the costs left out could only
-    make it worse. So the reason also travels beside a ruin, and a shortfall found
+    make it worse. The exception is a sale's bill that the pay might have paid (#645):
+    then even a later ruin isn't certain. So the reason also travels beside a ruin, and a shortfall found
     on the way is part of it. Nothing after the first ruin can move it, so the years
     after it are not looked at. An empty projection was not checked either."""
     if not results:
@@ -277,6 +295,18 @@ def unchecked_reason(results: Sequence) -> Optional[str]:
     if ruin is not None:
         results = results[:ruin + 1]
         years = f"the {len(results)} projection years up to the ruin"
+        last = results[-1]
+        charged = [r for r in results if bill_charged_without_the_pay(r)]
+        # When the first such bill is what ruined the household, and is more than all
+        # of that year's pay and savings together, the ruin is certain.
+        certain = charged[:1] == [last] and (
+            last.after_tax_income < last.solvency_shortfall - last.solvency_covered)
+        if charged and not certain:
+            sale = charged[0]
+            return (f"{_PAY_NOT_COUNTED} (`household_budget.annual_living_costs`), so your "
+                    f"pay wasn't counted to pay the ${sale.sale_bill:,.0f} that a property's "
+                    f"sale in projection year {sale.year} didn't cover. Add them to get a "
+                    f"firm answer.")
     ran = [r for r in results if getattr(r, 'solvency_engaged', False)]
     if any(r.living_costs_known is False for r in ran):
         reason = ("living costs are not declared "
@@ -293,9 +323,11 @@ def unchecked_reason(results: Sequence) -> Optional[str]:
         return None
     short = next((r for r in ran if r.solvency_shortfall > 0 and not r.ruined), None)
     if short is not None:
-        reason += (f" In projection year {short.year}, the bills that were checked "
-                   f"exceeded the income by ${short.solvency_shortfall:,.0f}, and savings or "
-                   f"credit covered it.")
+        cause = ("a property was sold for less than its debts and costs, by"
+                 if short.solvency_shortfall <= short.sale_bill
+                 else "the bills that were checked exceeded the income by")
+        reason += (f" In projection year {short.year}, {cause} "
+                   f"${short.solvency_shortfall:,.0f}, and savings or credit covered it.")
     return reason
 
 

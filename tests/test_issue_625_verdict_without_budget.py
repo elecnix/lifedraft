@@ -10,6 +10,7 @@ to the text that is printed.
 """
 import contextlib
 import copy
+import html
 import io
 import json
 import os
@@ -23,6 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import input_contract
 import model_fidelity
+import simulate
 from countries.canada.rate_model import RatePath, RateStep
 from countries.canada.strategies import STRATEGY_BALANCED
 import sweep
@@ -31,6 +33,8 @@ from output_plugins import (
     HtmlReport, MarkdownReport, TextReport, _print_income_scenario_report,
     _print_structure_report)
 from liquidation_waterfall import summarize_solvency
+from objective import OBJECTIVES
+from ranking import rank_results
 from runway import (
     RunwayCurvePoint, RunwayResult, compute_runway, format_curve_point, format_runway,
     worst_runway_summary)
@@ -345,3 +349,56 @@ def test_a_retirement_target_does_not_clear_the_working_years(reports):
     rows, console, _ = reports(policies=[_premium()], until_age=75)
     assert not any(row["solvency"]["engaged"] for row in rows)
     assert UNKNOWN in console
+
+
+PAY = "so your pay wasn't counted to pay the $40,000 that a property's sale"
+
+
+def _sale_40_000_short(doc):
+    """A cottage worth 100,000 owes 140,000, and little is saved."""
+    owner = doc["properties"][0]["owner"]
+    for account in doc["accounts"]:
+        account["balance"]["amount"] = 0
+        if account["kind"] == "non_reg":
+            account["acb"] = 0
+    del doc["assumptions"]["emergency_reserve"]
+    doc["liabilities"] = [d for d in doc["liabilities"] if d["kind"] == "mortgage"]
+    doc["assumptions"].update(savings_rate=0.0, salary_growth=0.0)
+    doc["decisions"]["income"] = [{"id": s, "label": s, "overrides": []} for s in ("one", "two")]
+    doc["properties"].append({
+        "id": "cottage", "owner": owner, "kind": "recreational",
+        "value": {"amount": 100_000, "as_of": doc["as_of"]}, "acb": 100_000,
+        "designated_principal_residence_years": [],
+        "sale": {"date": f"{YEAR}-06-30", "selling_costs": 0}})
+    doc["liabilities"].append({
+        "id": "cottage_mortgage", "owner": owner, "kind": "mortgage",
+        "balance": {"amount": 140_000, "as_of": doc["as_of"]}, "rate": 0.0,
+        "rate_type": "fixed", "amortization": {"years": 25, "payment_monthly": 0},
+        "renewal_date": "2036-01-01", "term_start_date": "2026-01-01",
+        "collateral": "cottage"})
+
+
+def test_a_ruin_says_that_the_pay_was_not_counted(reports, capsys):
+    """Issue #645: the pay is larger than the bill of the sale, but nobody knows what is
+    left of it. So the costs left out don't have to make things worse here."""
+    rows, console, rendered = reports(change=_sale_40_000_short)
+    for row in rows:
+        year = row["year_by_year"][YEAR - START]
+        assert row["ruined"] and year["after_tax_income"] > 100_000
+    simulate._print_top_plan_warning(rank_results(rows, OBJECTIVES["max_net_benefit"]))
+    for name, text in {"console": console, "simulate": " ".join(capsys.readouterr().out.split()),
+                       **rendered}.items():
+        text = html.unescape(text)
+        for said in ("your living costs aren't in the document", PAY,
+                     "Add them to get a firm answer."):
+            assert said in text, name
+        for wrong in (LIMIT, "Some costs were", "the true runway is shorter"):
+            assert wrong not in text, name
+
+
+def test_the_pay_counts_once_living_costs_are_declared(reports, capsys):
+    rows, console, rendered = reports(change=_sale_40_000_short, budget=60_000)
+    assert not any(row["ruined"] for row in rows)
+    simulate._print_top_plan_warning(rank_results(rows, OBJECTIVES["max_net_benefit"]))
+    for text in (console, capsys.readouterr().out, *rendered.values()):
+        assert "your pay wasn't counted" not in html.unescape(text)

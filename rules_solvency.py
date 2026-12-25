@@ -555,12 +555,13 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # zero-as-fallback pattern: nothing is coerced, and an explicitly-zero
     # obligation is indistinguishable from an absent one only because neither
     # leaves anything to charge.
-    if (ctx.living_costs <= 0
-            and seg_charged <= 0.0
-            and purchase_outflow <= 0.0
-            and carrying_cost_outflow <= 0.0
-            and dated_cash_spent <= 0.0
-            and ws.sale_bill <= 0.0):
+    nothing_else_declared = (
+        ctx.living_costs <= 0
+        and seg_charged <= 0.0
+        and purchase_outflow <= 0.0
+        and carrying_cost_outflow <= 0.0
+        and dated_cash_spent <= 0.0)
+    if nothing_else_declared and ws.sale_bill <= 0.0:
         return False
     # Issue #195: the gate just DECIDED the identity runs this year -- stamp
     # that fact here, once, so the reporting fold
@@ -788,6 +789,14 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.solvency_contributions = contributions
 
     shortfall = required - available
+    if not ws.living_costs_known:
+        # Issue #645: without declared living costs, nobody can tell how much of the
+        # pay is left. So the pay can't make the bill of a sale disappear.
+        shortfall = max(shortfall, ws.sale_bill)
+    if nothing_else_declared:
+        # Only the bill made this year be checked. It must not bring in costs that no
+        # other year is charged, such as the mortgage payments.
+        shortfall = min(shortfall, ws.sale_bill)
     if shortfall > 0 and ws.forced_withdrawal_reinvested > 0:
         # Issues #601 and #639: apply_rrif_minimum gave the forced RRIF and LIF
         # cash to the retirement spending target first, which `available` already

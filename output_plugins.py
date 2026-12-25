@@ -202,8 +202,9 @@ def _unchecked_notes(rows: List[Dict], verdict: str, key: str) -> List[str]:
     """One line per scenario whose checks left something out, to print under a
     table that shows at least one ruin."""
     return [f"{label}: "
-            + ("the costs left out would make the money run out sooner" if engaged
-               else "NOT CHECKED")
+            + ("NOT CHECKED" if not engaged
+               else "this is not a firm answer" if pay_was_not_counted(reason)
+               else "the costs left out would make the money run out sooner")
             + f" -- {reason}"
             for label, engaged, reason in _unchecked_by_scenario(rows, verdict, key)]
 
@@ -231,6 +232,7 @@ def _html_code(text: str) -> str:
 # that carries none -- while decumulation owns the shortfall accessors; all
 # three feed the console reports at the foot of this module (#232 slice 3).
 from decumulation import shortfall_of, summarize_drawdown_shortfall  # noqa: E402
+from liquidation_waterfall import pay_was_not_counted  # noqa: E402
 from runway import absent_runway, format_runway as _format_runway_inline  # noqa: E402
 
 
@@ -3480,7 +3482,9 @@ def _print_structure_report_for_basis(results: List[Dict]) -> None:
                 if w['structure_label'] not in labels:
                     labels.append(w['structure_label'])
         for reason, labels in reasons.items():
-            print(f"    Some costs were not checked for {', '.join(labels)} -- {reason}")
+            left_out = ("This is not a firm answer" if pay_was_not_counted(reason)
+                        else "Some costs were not checked")
+            print(f"    {left_out} for {', '.join(labels)} -- {reason}")
 
         winning_structure = rows[0]['structure_id']
         if iid != base_income_id and winning_structure != base_winning_structure:

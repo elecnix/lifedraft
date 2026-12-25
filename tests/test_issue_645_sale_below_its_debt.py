@@ -11,6 +11,9 @@ import pytest
 
 import input_contract
 from countries.canada.adapter import CanadaAdapter
+from liquidation_waterfall import pay_was_not_counted, unchecked_reason
+from objective import MAX_PROBABILITY_SUCCESS
+from runway import compute_runway
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 
@@ -164,6 +167,107 @@ def test_the_bill_counts_without_declared_living_costs():
 
 
 @STEPS
+@pytest.mark.parametrize("savings, line", [(100_000, 0), (0, 900_000)])
+def test_pay_is_not_left_over_when_living_costs_are_unknown(savings, line, step):
+    """Nobody can tell how much of the pay is left, so savings or the line pay the whole
+    bill. The pay is larger than the bill."""
+    sold, even = (run(household(owing, budget=None, savings=savings, line=line, step=step))[SALE]
+                  for owing in (140_000, 100_000))
+    assert sold.after_tax_income > 40_000 and sold.living_costs_known is False
+    assert ((even.non_reg_balance - even.credit_facility_balance)
+            - (sold.non_reg_balance - sold.credit_facility_balance)) == pytest.approx(40_000)
+    assert sold.solvency_shortfall == pytest.approx(40_000) and not sold.ruined
+
+
+def retire(*adults):
+    """These adults stop working just before the sale."""
+    def change(doc):
+        for person in doc["people"]:
+            if person["id"] in adults:
+                person["birth_date"] = "1956-03-14"
+                for income in person["incomes"]:
+                    income["to"] = f"{SALE - 1}-12-31"
+        for choice in doc["decisions"]["retirement_age"]:
+            if choice["person"] in adults:
+                choice["candidate_ages"] = [SALE - 1956]
+    return change
+
+
+def pay(amount):
+    def change(doc):
+        for person in doc["people"]:
+            for income in person["incomes"]:
+                income["amount"] = amount
+    return change
+
+
+def buy(price):
+    """An outright purchase in the year of the sale."""
+    def change(doc):
+        doc["properties"].append({
+            "id": "land", "owner": doc["properties"][0]["owner"], "kind": "recreational",
+            "value": {"amount": price, "as_of": doc["as_of"]}, "acb": price,
+            "designated_principal_residence_years": [],
+            "purchase": {"date": f"{SALE}-03-01",
+                         "closing_costs": 0}})
+    return change
+
+
+@STEPS
+@pytest.mark.parametrize("owing, bill", [(101_000, 1_000), (140_000, 40_000)])
+@pytest.mark.parametrize("change", [
+    retire("p1"), retire("p2"), retire("p1", "p2"), pay(10_000)],
+    ids=["first retired", "second retired", "both retired", "little pay"])
+def test_the_bill_brings_no_other_cost_when_living_costs_are_unknown(
+        change, owing, bill, step):
+    """Without the sale, nothing checks these years: the household declares no costs. So
+    the sale can't cost it more than the bill, such as a year of mortgage payments."""
+    sold, even = (run(household(debt, budget=None, line=900_000, step=step, change=change),
+                      years=4) for debt in (owing, 100_000))
+    assert even[SALE].solvency_shortfall == 0
+    assert 0 < sold[SALE].solvency_shortfall <= bill + 1e-6
+    # A little forced LIF cash, invested without a bill, pays before the line does.
+    assert ((even[SALE].non_reg_balance - even[SALE].credit_facility_balance)
+            - (sold[SALE].non_reg_balance - sold[SALE].credit_facility_balance)
+            == pytest.approx(bill))
+
+
+@STEPS
+def test_the_bill_counts_once_beside_a_purchase_when_living_costs_are_unknown(step):
+    sold, even = (run(household(owing, budget=None, line=900_000, step=step,
+                                change=buy(400_000)), years=4)[SALE]
+                  for owing in (140_000, 100_000))
+    assert even.solvency_shortfall > 200_000
+    assert sold.solvency_shortfall - even.solvency_shortfall == pytest.approx(40_000)
+
+
+@pytest.mark.parametrize("kind, source", [("tfsa", "tfsa"), ("rrsp", "registered")])
+def test_an_account_that_pays_the_bill_falls_by_what_it_paid(kind, source):
+    def only(doc):
+        for account in doc["accounts"]:
+            if account["kind"] == kind:
+                account["balance"]["amount"] = 200_000
+    sold, even = (run(household(owing, budget=None, change=only), years=3)[SALE]
+                  for owing in (140_000, 100_000))
+    paid = {step["source"]: step["gross_drawn"] for step in sold.forced_liquidation_events}
+    assert paid[source] > 30_000 and not sold.ruined
+    for source, balance in (("non_reg", "non_reg_balance"), ("tfsa", "total_tfsa"),
+                            ("registered", "total_rrsp")):
+        fell = getattr(even, balance) - getattr(sold, balance)
+        assert fell == pytest.approx(paid.get(source, 0))
+
+
+@STEPS
+@pytest.mark.parametrize("retired", [("p1", "p2"), ("p2",)])
+def test_the_bill_counts_when_adults_are_retired(retired, step):
+    sold, even = (run(household(owing, line=900_000, step=step, change=retire(*retired)),
+                      years=4)[SALE] for owing in (140_000, 100_000))
+    assert sold.any_retired
+    assert sold.credit_facility_balance - even.credit_facility_balance == pytest.approx(40_000)
+    assert sold.sale_bill == pytest.approx(40_000)
+
+
+@STEPS
 def test_the_income_pays_first_then_the_reserve_then_the_line(step):
     def tfsa(doc):
         doc["assumptions"]["emergency_reserve"]["rate"] = 0.0
@@ -210,3 +314,66 @@ def test_the_plan_that_can_pay_keeps_what_the_bill_leaves():
     assert sum(paid.values()) == pytest.approx(sold[SALE].solvency_shortfall)
     assert never_below_zero(sold)
     assert sold[SALE].sale_bill == pytest.approx(200_000)
+
+
+def spend(year, amount):
+    def change(doc):
+        doc["cash_flows"] = [{"id": "trip", "owner": None, "date": f"{year}-05-01",
+                              "amount": -amount, "tax_treatment": "tax_free",
+                              "description": "a trip"}]
+    return change
+
+
+def ruins(results):
+    return [year for year, r in results.items() if r.ruined]
+
+
+def not_firm(results):
+    """Whether the report says that the pay wasn't counted."""
+    return pay_was_not_counted(unchecked_reason(list(results.values())))
+
+
+def test_a_later_ruin_also_says_that_the_pay_was_not_counted():
+    """The savings pay the bill in 2028, so they can't pay the trip in 2030. With declared
+    living costs, the pay covers the bill and nobody is ruined."""
+    trip = dict(savings=60_000, change=spend(2030, 180_000))
+    unknown = run(household(140_000, budget=None, **trip))
+    assert ruins(unknown) == [2030] and not_firm(unknown)
+    reason = unchecked_reason(list(unknown.values()))
+    assert f"the $40,000 that a property's sale in projection year {unknown[SALE].year}" in reason
+    assert not_firm(unknown) and compute_runway(
+        list(unknown.values())).unengaged_reason == reason
+    assert ruins(run(household(140_000, budget=20_000, **trip))) == []
+
+
+def test_a_ruin_that_all_the_pay_could_not_prevent_is_firm():
+    tiny = run(household(140_000, budget=None, change=pay(1)))
+    assert ruins(tiny)[0] == SALE and not not_firm(tiny)
+    assert not_firm(run(household(140_000, budget=None)))
+
+
+def test_the_pay_is_counted_when_other_costs_use_all_of_it():
+    """The trip costs more than all the money that comes in, so nothing is left for the bill."""
+    earned = run(household(140_000, budget=None))[SALE].after_tax_income
+    both = run(household(140_000, budget=None, change=spend(SALE, earned + 20_000)))
+    assert both[SALE].ruined
+    assert both[SALE].sale_bill < both[SALE].solvency_shortfall < earned
+    assert not not_firm(both)
+
+
+@STEPS
+def test_the_bill_counts_once_beside_a_cost_that_the_pay_covers(step):
+    sold, even = (run(household(owing, budget=None, savings=100_000, step=step,
+                                change=spend(SALE, 5_000)), years=4)[SALE]
+                  for owing in (140_000, 100_000))
+    assert even.solvency_shortfall == 0
+    assert even.non_reg_balance - sold.non_reg_balance == pytest.approx(40_000)
+
+
+@pytest.mark.parametrize("budget, savings, success", [
+    (None, 600_000, 1.0), (30_000, 600_000, 1.0), (None, 0, 0.0)])
+def test_a_bill_that_was_paid_is_not_a_missed_target(budget, savings, success):
+    """Without declared living costs, the pay isn't counted, so savings pay the bill. The
+    household declared no target that this could miss."""
+    results = list(run(household(140_000, budget=budget, savings=savings)).values())
+    assert MAX_PROBABILITY_SUCCESS.evaluate(results, {}) == success

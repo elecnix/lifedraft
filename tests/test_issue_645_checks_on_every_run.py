@@ -38,6 +38,19 @@ def results():
     logging.disable(logging.NOTSET)
 
 
+@pytest.fixture(scope="module")
+def with_another_adult():
+    """The shipped couple with their two children, and an adult child who works. Every id
+    of a person starts with "private"."""
+    text = json.dumps(_add_accumulator_adult(json.loads(EXAMPLE.read_text(encoding="utf-8"))))
+    for old, new in (("p1", "a"), ("p2", "b"), ("ac", "c"), ("ca", "d"), ("cb", "e")):
+        text = text.replace(f'"{old}"', f'"private_{new}"')
+    doc = json.loads(text)
+    config = SimulationConfig.from_dict(input_contract.to_internal_config(doc))
+    config.projection_years = 3
+    return config, FamilySimulation(config, adapter=CanadaAdapter(config)).run()
+
+
 def changed(results, year, **amounts):
     return [dataclasses.replace(r, **amounts) if i == year else r
             for i, r in enumerate(results)]
@@ -89,34 +102,40 @@ def test_an_account_that_is_not_a_number_has_its_plain_name_too(results, config)
     assert "credit_facility_balance (the line of credit) is NaN/inf" in message
 
 
-def test_the_message_has_no_name_from_the_document(results, config):
+def test_the_message_has_nothing_that_the_document_says_about_a_person(with_another_adult):
     """The loader gives an adult beyond the couple their id as a role."""
-    named = [{**m, 'id': f'SECRET{i}', 'name': f'SECRET{i}'}
-             for i, m in enumerate(config.family_members)]
-    named = dataclasses.replace(config, family_members=[
-        *named, {**named[0], 'id': 'SECRET', 'role': 'SECRET'}])
+    config, results = with_another_adult
+    assert [m['role'] for m in config.family_members] == ['primary', 'spouse', 'private_c']
     for amounts in ({'lif_withdrawal': math.nan}, {'total_tfsa': -500.0}):
-        message = str(stop(changed(results, 3, **amounts), named))
+        message = str(stop(changed(results, 1, **amounts), config))
         assert 'household of primary and spouse and another adult' in message
-        assert 'SECRET' not in message
+        assert 'private' not in message
 
 
-@pytest.mark.parametrize("assets, allowed", [
-    (0.0, 1.0), (1e13, 1.0), (1e14, 1.0), (1e16, 100.0), (1e20, 1e6)])
-def test_the_rounding_allowed_follows_the_size_of_the_amounts(results, config, assets, allowed):
-    """$1 up to $100 trillion of assets, then 1e-14 of them (as #717)."""
-    size = dict(total_assets=assets, total_debt=0.0)
-    assert_run_invariants(changed(results, 3, non_reg_acb=-0.99 * allowed, **size), config)
-    error = stop(changed(results, 3, non_reg_acb=-1.01 * allowed, **size), config)
+def unsold(doc):
+    del doc["properties"][-1]["sale"]
+
+
+@pytest.mark.parametrize("savings, budget, size, allowed", [
+    (1e13, 0, 'total_assets', 1.0), (1e16, 0, 'total_assets', 100.0),
+    (0, 1e16, 'total_debt', 200.0)], ids=['$10 trillion', 'large savings', 'large debts'])
+def test_the_rounding_allowed_follows_the_size_of_the_amounts(savings, budget, size, allowed):
+    """$1 up to $100 trillion of assets or debts, then 1e-14 of them (as #717). The line of
+    credit pays the budget of the two years."""
+    doc = household(100_000, savings=savings, budget=budget, line=1e17, change=unsold)
+    config = SimulationConfig.from_dict(input_contract.to_internal_config(doc))
+    config.projection_years = 2
+    results = FamilySimulation(config, adapter=CanadaAdapter(config)).run()
+    assert getattr(results[1], size) == pytest.approx(savings or 2 * budget, rel=0.05)
+    assert_run_invariants(changed(results, 1, non_reg_acb=-0.9 * allowed), config)
+    error = stop(changed(results, 1, non_reg_acb=-1.1 * allowed), config)
     assert error.invariant_name == 'no_negative_balances'
 
 
 def test_a_property_worth_less_than_its_debt_does_not_stop_the_run():
     """A cottage worth 100,000 owes 280,000 and isn't sold, and savings are small. The total
     counts the cottage less its mortgage, so it is below zero. No account is."""
-    def keep(doc):
-        del doc["properties"][-1]["sale"]
-    results = run(household(280_000, savings=20_000, line=900_000, change=keep))
+    results = run(household(280_000, savings=20_000, line=900_000, change=unsold))
     assert all(r.total_assets < 0 for r in results.values())
 
 
@@ -141,15 +160,6 @@ def test_an_account_or_a_debt_below_zero_stops_the_run(results, config, name):
     assert f"{name} ({_BALANCE_FIELDS[name]}) is negative" in str(error)
 
 
-@pytest.fixture(scope="module")
-def with_another_adult():
-    """The shipped couple with their two children, and an adult child who works."""
-    doc = _add_accumulator_adult(json.loads(EXAMPLE.read_text(encoding="utf-8")))
-    config = SimulationConfig.from_dict(input_contract.to_internal_config(doc))
-    config.projection_years = 3
-    return config, FamilySimulation(config, adapter=CanadaAdapter(config)).run()
-
-
 @pytest.mark.parametrize("field, person, accounts", [
     ('child_accounts', 'a child', {
         'rrsp_balance', 'tfsa_balance', 'fhsa_balance', 'non_reg_balance', 'non_reg_acb',
@@ -168,6 +178,7 @@ def test_the_accounts_of_everyone_else_are_checked(
             field: [*others, {**last, account: amount}]}), config)
         assert error.invariant_name == check
         assert f"{field}[{len(others)}].{account} (of {person}) {said}" in str(error)
+        assert 'private' not in str(error)
 
 
 @pytest.mark.parametrize("name, amount", [

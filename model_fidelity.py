@@ -48,6 +48,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Dict, List, Optional
 
+from liquidation_waterfall import pay_was_not_counted
+
 
 class Direction(Enum):
     """Which way a known approximation pushes the figure it biases."""
@@ -1118,7 +1120,14 @@ def _has_engaged_runway(ctx: FidelityContext) -> bool:
 
 def _runway_leaves_costs_out(ctx: FidelityContext) -> bool:
     """Issue #625: a ruin was found, but some costs were unknown or unchecked."""
-    return _has_engaged_runway(ctx) and runway_summary(ctx.cfg).get('unengaged_reason') is not None
+    return (_has_engaged_runway(ctx) and not _runway_leaves_pay_out(ctx)
+            and runway_summary(ctx.cfg).get('unengaged_reason') is not None)
+
+
+def _runway_leaves_pay_out(ctx: FidelityContext) -> bool:
+    """Issue #645: only a sale's bill ruined the household, and its pay wasn't counted."""
+    return _has_engaged_runway(ctx) and pay_was_not_counted(
+        runway_summary(ctx.cfg).get('unengaged_reason'))
 
 
 def _runway_discretionary_split_declared(ctx: FidelityContext) -> bool:
@@ -1155,6 +1164,7 @@ register(Approximation(
             "assumption it is making (DP#32)."),
     issue='#758',
     applies=lambda ctx: (_has_engaged_runway(ctx) and not _runway_leaves_costs_out(ctx)
+                         and not _runway_leaves_pay_out(ctx)
                          and not _runway_discretionary_split_declared(ctx)),
 ))
 
@@ -1177,6 +1187,23 @@ register(Approximation(
             "the runway."),
     issue='#625',
     applies=_runway_leaves_costs_out,
+    findings=lambda ctx: [runway_summary(ctx.cfg)['unengaged_reason']],
+))
+
+
+# Issue #645: here the pay is left out as well as the costs, so the sign is unknown.
+register(Approximation(
+    id='runway_leaves_pay_out',
+    summary=("A property's sale didn't pay its debts, and the household's pay wasn't "
+             "counted to pay the rest, because its living costs aren't declared. The "
+             "money may last longer than the runway says, or less long"),
+    biased_figure='runway (months to insolvency after an income shock)',
+    direction=Direction.UNKNOWN,
+    detail=("simulation_rules.apply_solvency can't tell how much of the pay is left "
+            "without household_budget.annual_living_costs, so the reserve, credit and "
+            "savings pay the whole bill of a sale. Declare it to measure the runway."),
+    issue='#645',
+    applies=_runway_leaves_pay_out,
     findings=lambda ctx: [runway_summary(ctx.cfg)['unengaged_reason']],
 ))
 
