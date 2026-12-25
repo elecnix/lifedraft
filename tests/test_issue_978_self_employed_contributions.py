@@ -34,6 +34,7 @@ from countries.canada.provinces.quebec.quebec_credits import (
 )
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
+from tax_data import default_tax_provider
 
 GROSS = 100_000          # a fabricated round number (DP#4/DP#15)
 YEAR = 2026               # the engine's default start year (year-versioned data)
@@ -217,7 +218,8 @@ class TestSelfEmployedContributionStack(unittest.TestCase):
                         "must contribute $0 (day-blend non-overlap, DP#1).")
         # And the stack on that $0 is $0 (DP#32 absence-safe).
         from simulation import _self_employed_contribution_stack
-        self.assertEqual(_self_employed_contribution_stack(se, 'quebec', YEAR),
+        self.assertEqual(_self_employed_contribution_stack(
+            se, 'quebec', YEAR, default_tax_provider()),
                          0.0)
 
     def test_monthly_path_charges_no_stack_once_self_employed_member_retires(self):

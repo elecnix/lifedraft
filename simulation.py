@@ -662,7 +662,7 @@ def _self_employment_income_for_year(base_amount: float, segments: Optional[List
 
 
 def _self_employed_contribution_stack(
-        self_employment_income: float, province: str, sim_year: int,
+        self_employment_income: float, province: str, sim_year: int, tax_provider,
 ) -> float:
     """Issue #978: the mandatory Quebec self-employed contribution stack on
     net business income, as a single pre-savings cash outflow.
@@ -691,7 +691,8 @@ def _self_employed_contribution_stack(
     from countries.canada.self_employed_contributions import (
         self_employed_contribution_stack,
     )
-    return self_employed_contribution_stack(self_employment_income, province, sim_year)
+    return self_employed_contribution_stack(
+        self_employment_income, province, sim_year, tax_provider)
 
 
 def _income_shock_active_for_year(base_amount: float, segments: Optional[List[Dict]],
@@ -1779,9 +1780,9 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # $0 for a member with no self-employment income (the calculators floor at
     # 0), so an employee or the golden household is byte-for-byte unchanged.
     primary_contrib_stack = _self_employed_contribution_stack(
-        primary_self_emp, cfg.province, sim_year)
+        primary_self_emp, cfg.province, sim_year, ctx.tax_provider)
     spouse_contrib_stack = _self_employed_contribution_stack(
-        spouse_self_emp, cfg.province, sim_year)
+        spouse_self_emp, cfg.province, sim_year, ctx.tax_provider)
     _after_tax_by_role = {
         'primary': primary_income + (_p_rent_op - _p_rent_ded) - primary_tax_before
         - primary_contrib_stack + primary_tax_free,
@@ -3129,9 +3130,9 @@ class FamilySimulation:
             # $0 for a member with no self-employment income, so an employee /
             # the golden household is byte-for-byte unchanged (DP#32).
             primary_contrib_stack = _self_employed_contribution_stack(
-                primary_self_emp, cfg.province, sim_year)
+                primary_self_emp, cfg.province, sim_year, self.tax_provider)
             spouse_contrib_stack = _self_employed_contribution_stack(
-                spouse_self_emp, cfg.province, sim_year)
+                spouse_self_emp, cfg.province, sim_year, self.tax_provider)
             _after_tax_by_role = {
                 'primary': primary_income + (_p_rent_op - _p_rent_ded) - primary_tax_before
                 - primary_contrib_stack + primary_tax_free,

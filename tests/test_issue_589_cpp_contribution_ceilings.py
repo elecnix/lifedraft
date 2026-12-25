@@ -89,7 +89,7 @@ def _qpp_charged_by_engine(gross: float, year: int) -> float:
     An employee and a self-employed earner at the same gross differ by the
     contribution stack and the Canada Employment Amount credit (#978, #530).
     Taking out the credit, QPIP and the health fund leaves the QPP charge.
-    The engine indexes the credit at the household's own inflation.
+    The engine indexes all three at the household's own inflation (#594).
     """
     employee = _config("employment", gross, year)
     gap = (_disposable_income(employee)
@@ -98,8 +98,10 @@ def _qpp_charged_by_engine(gross: float, year: int) -> float:
     income_tax_provider.indexation_rate = employee.inflation
     return (gap
             - canada_employment_credit(gross, year, income_tax_provider)
-            - quebec_qpip_premium(gross, is_self_employed=True, year=year)
-            - quebec_health_services_fund_individual(gross, year=year))
+            - quebec_qpip_premium(gross, is_self_employed=True, year=year,
+                                  provider=income_tax_provider)
+            - quebec_health_services_fund_individual(gross, year=year,
+                                                     provider=income_tax_provider))
 
 
 class TestEngineChargesPublishedContributions:

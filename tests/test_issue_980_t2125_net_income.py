@@ -50,6 +50,7 @@ from simulation import (
     _self_employment_net_amount,
 )
 from simulation_config import SimulationConfig
+from tax_data import default_tax_provider
 
 GROSS = 120_000          # a fabricated round number (DP#4/DP#15)
 EXPENSES = 30_000        # a fabricated round T2125 total (home-office, dues,
@@ -221,8 +222,10 @@ class TestNetFeedsTaxAndContributionsAndRRSPRoom(unittest.TestCase):
         """The #978 stack is a percentage of NET, not gross: the stack on the
         net base is materially lower than on the gross base, by EXACTLY the
         difference the existing calculators produce on (gross vs net)."""
-        stack_gross = _self_employed_contribution_stack(GROSS, 'quebec', YEAR)
-        stack_net = _self_employed_contribution_stack(NET, 'quebec', YEAR)
+        stack_gross = _self_employed_contribution_stack(
+            GROSS, 'quebec', YEAR, default_tax_provider())
+        stack_net = _self_employed_contribution_stack(
+            NET, 'quebec', YEAR, default_tax_provider())
         self.assertGreater(stack_gross, stack_net,
                            "the QPP/QPIP/HSF stack must be lower on the net "
                            "(lower) base than on the gross base (#980).")

@@ -50,7 +50,7 @@ from countries.canada.provinces.quebec.quebec_credits import (
 
 
 def self_employed_contribution_stack(
-        self_employment_income: float, province: str, year: int) -> float:
+        self_employment_income: float, province: str, year: int, provider) -> float:
     """The mandatory self-employed contribution stack on net business income,
     as a single pre-savings cash outflow. See module docstring.
 
@@ -60,6 +60,9 @@ def self_employed_contribution_stack(
     member's province passed through, but QPIP and the individual HSF are
     Quebec-only programs; outside Quebec only the QPP/CPP both-halves piece
     would apply, which is a separate, non-Quebec gap out of scope for #978).
+
+    ``provider`` holds the household's tax tables, whose ceilings follow its own
+    inflation (#594). It is required: a default would bring back the 2% tables.
     """
     if self_employment_income <= 0:
         return 0.0
@@ -67,12 +70,12 @@ def self_employed_contribution_stack(
         return 0.0
 
     qpp = compute_cpp2_contribution(
-        self_employment_income, year=year, province='quebec',
+        self_employment_income, year=year, province='quebec', provider=provider,
     )['total_self_employed']
     qpip = quebec_qpip_premium(
-        self_employment_income, is_self_employed=True, year=year,
+        self_employment_income, is_self_employed=True, year=year, provider=provider,
     )
     hsf = quebec_health_services_fund_individual(
-        self_employment_income, year=year,
+        self_employment_income, year=year, provider=provider,
     )
     return qpp + qpip + hsf
