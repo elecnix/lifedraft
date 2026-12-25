@@ -118,9 +118,7 @@ class RuleContext:
     base_primary_income: float = 0.0
     base_spouse_income: float = 0.0
     # Resolved year-brackets (the prologue already computes these for the
-    # marginal rates) so the rule does not re-resolve them -- and does not
-    # import simulation._year_brackets_for (which would be a circular
-    # simulation_rules -> simulation import, DP#25).
+    # marginal rates) so the rule does not re-resolve them.
     year_brackets: Optional[List[Dict]] = None
     # DP#20: the tax-data indexation rate, used to index an explicit OAS
     # override forward from start_year. Passed as a scalar (not the whole
@@ -210,11 +208,6 @@ class RuleContext:
     # surface the carry-forwards. Defaults preserve the no-tuition / direct-
     # unit-test behaviour exactly: when no tuition is declared the rule is a
     # no-op.
-    # The tax provider the prologue resolved (DP#20: year-versioned credit
-    # rates). Opaque -- this dataclass holds no jurisdiction import (DP#25);
-    # the rule lazy-imports the jurisdiction primitive and passes this
-    # through. None => the rule uses tax_data.default_tax_provider().
-    tax_provider: object = None
     # Each taxed member's pre-credit tax_on_income (the figure the credit is
     # subtracted from, floored at 0). Computed by the prologue's per-adult
     # tax loop and passed as a scalar so the rule does not re-derive it.

@@ -2209,14 +2209,11 @@ class YearInputs:
     # rule. The prologue used to compute the tuition credit inline (own
     # credit + carry-forward + transfers) and pass POST-credit tax onward;
     # now it passes only these INPUTS and the rule produces the credit onto
-    # YearWorkingState. tax_provider is the provider the prologue resolved
-    # (DP#20: year-versioned credit rates); None => the rule uses
-    # tax_data.default_tax_provider(). The two tax_before scalars are each
+    # YearWorkingState. The two tax_before scalars are each
     # taxed member's pre-credit tax_on_income (the prologue's per-adult tax
     # loop already computed them). Defaults preserve the no-tuition /
     # direct-unit-test behaviour exactly: when no tuition is declared the
     # rule is a no-op (0 credit, carry-forwards untouched).
-    tax_provider: object = None
     primary_tax_before: float = 0.0
     spouse_tax_before: float = 0.0
     # Issue #956 bite B (sale-core): each taxed member's taxable income base,

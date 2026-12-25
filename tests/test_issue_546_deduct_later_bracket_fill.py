@@ -105,7 +105,7 @@ def _run_pure_years(lump, incomes, bracket_target):
     Returns the final YearResult (its deduction_advantage_vs_now is cumulative).
     """
     cfg = SimulationConfig(
-        start_year=2026, province="quebec",
+        start_year=2026, province="quebec", frozen_brackets=True,
         deduct_later_bracket_target=bracket_target,
     )
     state = SimState.initial(cfg)

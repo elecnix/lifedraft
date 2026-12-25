@@ -10,7 +10,7 @@ behind #575 (non-reg accounts compounding at 0% forever). Barley's #575 fix
 step closing over `self` at all, rather than taking everything explicitly.
 
 The fix (this PR): `simulate_year` (simulation.py) and the rule functions it
-calls -- `_year_brackets_for`, `_mortgage_data_for`,
+calls -- `_mortgage_data_for`,
 `_non_reg_after_tax_return_for` -- are module-level
 functions, not methods. They take `state`, `year`, and a `SimulationContext`
 (or explicit scalar arguments) and have no `self` in scope at all. (The
@@ -58,7 +58,6 @@ from countries.canada.adapter import CanadaAdapter
 # not close over instance attributes."
 YEAR_STEP_FUNCTIONS = [
     simulation.simulate_year,
-    simulation._year_brackets_for,
     simulation._mortgage_data_for,
     simulation._non_reg_after_tax_return_for,
     simulation_state.simulate_year_pure,

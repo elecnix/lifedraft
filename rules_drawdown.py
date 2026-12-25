@@ -161,14 +161,8 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
             _prior_slice_income = max(
                 0.0, ctx.primary_taxable_income - _current_slice)
             if _prior_slice_income > 0.0:
-                from rules_leverage import _year_split_brackets_for
                 from tax_calculator import deduction_value
-                federal, _ = _year_split_brackets_for(ctx)
-                if federal is None:
-                    raise ValueError(
-                        "No federal split tax brackets for this year; "
-                        "refusing to value a federal non-capital loss at "
-                        "combined federal+provincial rates (DP#32)")
+                federal, _ = ctx.config.tax_schedule.split(ctx.calendar_year)
                 ws.federal_non_capital_loss_nondrawdown_tax_saving = (
                     deduction_value(_prior_slice_income, _prior_remainder,
                                     federal))

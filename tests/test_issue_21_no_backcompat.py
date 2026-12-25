@@ -244,14 +244,6 @@ class TestInitIsSideEffectFree(unittest.TestCase):
         amort = sim.amort
         self.assertIsInstance(amort, list)
 
-    def test_brackets_is_lazy(self):
-        """brackets should be lazy (computed from tax_provider on access)."""
-        from simulation import FamilySimulation
-        config = _make_config()
-        sim = FamilySimulation(config=config, use_readvanceable=False)
-        brackets = sim.brackets
-        self.assertIsInstance(brackets, list)
-
 
 class TestFHSADeterminedFromConfig(unittest.TestCase):
     """FHSA presence should be determined from config (via _state), not a mutable object."""

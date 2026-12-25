@@ -409,9 +409,3 @@ class JurisdictionAdapter(Protocol):
                               purpose: str, description: str = "") -> HelocTracingEntry:
         """Create a HELOC advance record."""
         ...
-    
-    # ── Tax provider ──
-    
-    def get_tax_provider(self) -> Any:
-        """Get the jurisdiction's tax data provider for year-versioned brackets."""
-        ...

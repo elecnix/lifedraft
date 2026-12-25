@@ -164,7 +164,7 @@ def _run_year(retirement, members=(_PRIMARY, _SPOUSE)):
         spouse_income_pre=0.0, primary_retired=True, spouse_retired=True,
         base_primary_income=sim._primary_income,
         base_spouse_income=sim._spouse_income,
-        year_brackets=sim.brackets,
+        year_brackets=sim.config.tax_schedule.brackets(sim.start_year),
         tax_indexation_rate=sim.tax_provider.indexation_rate,
     )
     RULES['retirement_income'](ws, ctx)

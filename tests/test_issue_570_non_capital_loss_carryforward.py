@@ -307,20 +307,15 @@ class TestLaterRulesSeeTheFederalLoss:
         # The current-charge channel is separate and empty here.
         assert ws.sm_interest_nondrawdown_tax_saving == 0.0
 
-    def test_prior_loss_retirement_routing_without_federal_split_is_refused(
-            self, monkeypatch):
+    def test_prior_loss_retirement_routing_without_federal_split_is_refused(self):
         from dataclasses import replace
 
         from test_issue_142_management_fee_deduction import _ctx
 
-        import rules_leverage
         from rule_registry import YearWorkingState
         from rules_drawdown import apply_retirement_drawdown
 
-        monkeypatch.setattr(
-            rules_leverage, '_year_split_brackets_for',
-            lambda _ctx: (None, None))
-        ctx = replace(_ctx(SimulationConfig(), retired=True,
+        ctx = replace(_ctx(SimulationConfig(province='atlantis'), retired=True,
                            taxable_income=50_000), year_brackets=[])
         ws = YearWorkingState()
         ws.federal_non_capital_loss_deducted = 30_000.0
@@ -329,11 +324,10 @@ class TestLaterRulesSeeTheFederalLoss:
         ws.drawdown_bracket_target_explicit = True
         ws.drawdown_net_target = 0.0
 
-        with pytest.raises(ValueError, match='federal split'):
+        with pytest.raises(ValueError, match='No tax data for canada/atlantis'):
             apply_retirement_drawdown(ws, ctx)
 
-    def test_no_split_does_not_raise_when_no_prior_slice_remains(
-            self, monkeypatch):
+    def test_no_split_does_not_raise_when_no_prior_slice_remains(self):
         """A current remainder that consumes all rental income leaves zero
         prior slice to value, so a missing federal split must not abort a year
         where there is nothing federal to price."""
@@ -341,14 +335,10 @@ class TestLaterRulesSeeTheFederalLoss:
 
         from test_issue_142_management_fee_deduction import _ctx
 
-        import rules_leverage
         from rule_registry import YearWorkingState
         from rules_drawdown import apply_retirement_drawdown
 
-        monkeypatch.setattr(
-            rules_leverage, '_year_split_brackets_for',
-            lambda _ctx: (None, None))
-        ctx = replace(_ctx(SimulationConfig(), retired=True,
+        ctx = replace(_ctx(SimulationConfig(province='atlantis'), retired=True,
                            taxable_income=50_000), year_brackets=None)
         ws = YearWorkingState()
         ws.sm_interest_deduction = 50_000.0
@@ -396,7 +386,7 @@ class TestLaterRulesSeeTheFederalLoss:
                               taxable_income=capacity)
         assert settled.created == 0.0
 
-    def test_prior_loss_without_a_federal_split_is_refused(self, monkeypatch):
+    def test_prior_loss_without_a_federal_split_is_refused(self):
         """A federal-only loss cannot be valued on the COMBINED brackets: that
         would credit it at the provincial rate too. With no federal split, the
         rule must refuse loudly rather than book an overstated saving."""
@@ -407,16 +397,13 @@ class TestLaterRulesSeeTheFederalLoss:
         import rules_leverage
         from rule_registry import YearWorkingState
 
-        monkeypatch.setattr(
-            rules_leverage, '_year_split_brackets_for',
-            lambda _ctx: (None, None))
-        ctx = replace(_ctx(SimulationConfig(), taxable_income=10_000),
+        ctx = replace(_ctx(SimulationConfig(province='atlantis'), taxable_income=10_000),
                       year_brackets=None)
         ws = YearWorkingState()
         ws.opening_federal_non_capital_losses = [
             {'year': 2025, 'amount': 1_000.0}]
 
-        with pytest.raises(ValueError, match='federal split'):
+        with pytest.raises(ValueError, match='No tax data for canada/atlantis'):
             rules_leverage.apply_sm_interest(ws, ctx)
 
     def test_retirement_charge_absorbed_by_routed_income_is_not_a_loss(self):

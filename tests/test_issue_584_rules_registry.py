@@ -714,6 +714,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
                     '_lump_sum': 200_000, '_lump_non_reg': 200_000,
                     'non_reg': 200_000,
                 },
+                calendar_year=2026,
                 config=borrowing_config, investment_return=0.06,
                 primary_marginal_rate=0.40,
                 # Issue #1034: this scenario also exercises heloc_interest_servicing
@@ -834,12 +835,10 @@ def test_every_rule_fires_somewhere_in_representative_households():
                 primary_marginal_rate=0.40, spouse_marginal_rate=0.20,
                 calendar_year=2026,
                 # epic #795 bite 3: the prologue passes the pre-credit tax_before
-                # + the tax provider; use the default provider (the rule falls
-                # back to it when tax_provider is None) and round-number tax_before
+                # as round-number tax_before
                 # figures large enough that the credit (fed 14% + QC 8% = 22% of
                 # tuition) is less than tax, so it APPLIES (fired=True) rather than
                 # only carrying forward.
-                tax_provider=None,
                 primary_tax_before=20_000.0, spouse_tax_before=8_000.0,
             ),
         )
@@ -1295,7 +1294,7 @@ def test_retirement_income_rule_defensive_no_birth_year_branch():
         # birth_year. The rule must defend (rrif rate 0) rather than crash.
         primary_retired=True, spouse_retired=False,
         base_primary_income=0.0, base_spouse_income=0.0,
-        year_brackets=sim.brackets, tax_indexation_rate=0.0,
+        year_brackets=sim.config.tax_schedule.brackets(sim.start_year), tax_indexation_rate=0.0,
     )
     RULES['retirement_income'](ws, ctx)
     assert ws.rrif_min_rate_primary == 0.0

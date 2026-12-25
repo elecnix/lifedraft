@@ -60,3 +60,15 @@ def test_a_start_year_after_the_last_published_one_is_projected():
     # still in the first federal bracket in 2028: 14% x 0.835 + 19%.
     first = _simulation('quebec', 2028, pay=60_000).run()[0]
     assert first.primary_marginal == pytest.approx(0.14 * 0.835 + 0.19, abs=1e-4)
+
+
+@pytest.mark.parametrize('province, start_year, pay, rate', [
+    ('ontario', 2026, 110_000, 0.3166),
+    ('quebec', 2025, 58_000, 0.205 * 0.835 + 0.19),
+])
+def test_the_optimizer_freezes_the_same_brackets(province, start_year, pay, rate):
+    from countries.canada.strategies import STRATEGY_BALANCED
+    from optimizer import GridOptimizer
+    config = _simulation(province, start_year, pay=pay).config
+    years, _ = GridOptimizer(config)._run_simulation(config, STRATEGY_BALANCED)
+    assert [y.primary_marginal for y in years] == pytest.approx([rate] * 2, abs=1e-4)

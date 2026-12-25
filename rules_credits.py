@@ -68,7 +68,6 @@ false``) and, defensively, by the mapper for a caller that skips validation.
 from __future__ import annotations
 
 from rule_registry import RuleContext, YearWorkingState, rule
-from tax_data import default_tax_provider
 
 
 def _quebec(province: str) -> bool:
@@ -191,7 +190,7 @@ def apply_credits(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     year = ctx.calendar_year
     province = config.province
-    provider = ctx.tax_provider if ctx.tax_provider is not None else default_tax_provider()
+    provider = config.tax_schedule.provider
 
     primary_entry = _credits_for(primary, year)
     spouse_entry = _credits_for(spouse, year)

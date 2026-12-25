@@ -31,6 +31,7 @@ from config_serde import config_fields_from_dict, config_to_dict
 # callers that used to import these from simulation_config now import them
 # from member_config directly).
 from member_config import find_member_by_role, adult_members
+from tax_schedule import TaxSchedule
 
 @dataclass
 class SimulationConfig:
@@ -813,6 +814,12 @@ class SimulationConfig:
         place instead of ~20 inline role lookups.
         """
         return adult_members(self.family_members)
+
+    @property
+    def tax_schedule(self) -> TaxSchedule:
+        """The run's tax tables (issue #303). The only place that builds them."""
+        return TaxSchedule(province=self.province, start_year=self.start_year,
+                           frozen=self.frozen_brackets, indexation_rate=self.inflation)
 
     @property
     def is_readvanceable(self) -> bool:

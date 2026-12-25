@@ -62,6 +62,7 @@ from loan_prepayment import (
 )
 from owned_accounts import Group, Kind, OwnedAccounts
 from simulation_config import SimulationConfig
+from tax_schedule import TaxSchedule
 from year_result import YearResult
 # Issue #681: the trajectory invariants are LIBRARY code, asserted from the
 # run path itself -- not a test-only harness that a real household can walk
@@ -73,7 +74,7 @@ from trajectory_invariants import assert_run_invariants, InvariantBreachedError
 # DP#26/#583: the annual step is a pure function over explicit state
 # =============================================================================
 #
-# `simulate_year` (and the rule functions it calls: `_year_brackets_for`,
+# `simulate_year` (and the rule functions it calls:
 # `_mortgage_data_for`, `_non_reg_after_tax_return_for`) are module-level
 # functions, not methods. They take `state`, `year`, and a
 # `SimulationContext` as ordinary arguments and read nothing off any
@@ -113,14 +114,12 @@ class SimulationContext:
     # borrowed, so it adds no HELOC debt and no s.20(1)(c) deductibility.
     free_cash: float
     return_model: object
-    tax_provider: object
+    tax_schedule: TaxSchedule  # issue #303: the household's own tax tables
     amort_annual: list
     amort: list
     resp_calc: object
     resp_children: list
     has_fhsa: bool
-    frozen_brackets: bool
-    brackets: list
     start_year: int
     primary_income: float   # base (year-0) primary gross income
     spouse_income: float    # base (year-0) spouse gross income
@@ -164,36 +163,6 @@ class SimulationContext:
     # none declared (golden no-op, DP#32). Installments and account_transfer_in
     # entries flow as dated cash flows, NOT this seam.
     transaction_cost_year0: float = 0.0
-
-
-def _year_brackets_for(sim_year: int, *, frozen_brackets: bool, brackets: list,
-                        tax_provider, province: str, start_year: int) -> list:
-    """Tax brackets for a simulation year, with warning on fallback (DP#20/#26)."""
-    if frozen_brackets:
-        return brackets
-    try:
-        return tax_provider.get_combined_brackets(
-            year=sim_year, province=province)
-    except ValueError:
-        import warnings
-        warnings.warn(
-            f"No tax bracket data for {sim_year}, using {start_year} "
-            f"brackets. Set frozen_brackets=True for intentional isolation.")
-        return brackets
-
-
-def _tax_year_for(sim_year: int, *, frozen_brackets: bool, start_year: int) -> int:
-    """The calendar year whose tax SYSTEM prices ``sim_year`` (DP#20, DP#5).
-
-    ``_year_brackets_for`` above picks the BRACKET table for a projection year
-    and returns the start year's table when the run freezes brackets. The
-    credits, the abatement and the credit phase-outs are the other half of the
-    same year-versioned tax system, so issue #530's tax call must resolve its
-    year the SAME way or a frozen-bracket run would price 2026 credits against
-    a 2050 bracket table. Same rule as ``rules_leverage._year_split_brackets_for``
-    (DP#9: one spelling of the frozen-bracket year).
-    """
-    return start_year if frozen_brackets else sim_year
 
 
 def _mortgage_data_for(year: int, *, amort_annual: list, amort: list) -> Dict:
@@ -1655,9 +1624,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     annual_savings += cash_received - cash_spent
 
     # ── Marginal rates (year-specific brackets per DP#20) ──
-    year_brackets = _year_brackets_for(
-        sim_year, frozen_brackets=ctx.frozen_brackets, brackets=ctx.brackets,
-        tax_provider=ctx.tax_provider, province=cfg.province, start_year=ctx.start_year)
+    schedule = ctx.tax_schedule
+    year_brackets = schedule.brackets(sim_year)
 
     # Issue #813: private loan interest -- the lender accrues taxable
     # interest income (in their bracket) and the borrower's interest is
@@ -1700,9 +1668,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # loan (income added, deduction subtracted -- one spelling, DP#9).
     _extra_specs = _extra_adult_specs(
         cfg, sim_year, salary_growth, year,
-        tax_year=_tax_year_for(sim_year, frozen_brackets=ctx.frozen_brackets,
-                               start_year=ctx.start_year),
-        provider=ctx.tax_provider)
+        tax_year=schedule.tax_year(sim_year), provider=schedule.provider)
     # Issue #694: CCA is an additional NON-CASH deduction against rental income,
     # so it joins the interest deduction in the TAXABLE-income adjustment (income
     # added, deduction + CCA subtracted) but -- unlike the interest -- it is NOT
@@ -1721,9 +1687,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         cfg, _income_by_role, _loan_by_role, year_brackets,
         employment_by_role=_employment_by_role,
         self_employment_by_role=_self_employment_by_role,
-        tax_year=_tax_year_for(sim_year, frozen_brackets=ctx.frozen_brackets,
-                               start_year=ctx.start_year),
-        provider=ctx.tax_provider)
+        tax_year=schedule.tax_year(sim_year), provider=schedule.provider)
     primary_rate = _adult_tax['primary']['rate']
     spouse_rate = _adult_tax['spouse']['rate']
 
@@ -2197,8 +2161,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
 
     # ── Pure simulation step (DP#26: same inputs → same outputs) ──
     # DP#20: year-specific contribution limits
-    rrsp_limit = ctx.tax_provider.get_rrsp_limit(sim_year)
-    tfsa_limit = ctx.tax_provider.get_tfsa_limit(sim_year)
+    rrsp_limit = schedule.provider.get_rrsp_limit(sim_year)
+    tfsa_limit = schedule.provider.get_tfsa_limit(sim_year)
 
     # DP#27: Compute income-type-specific after-tax return for non-reg
     non_reg_atr = _non_reg_after_tax_return_for(
@@ -2238,7 +2202,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             spouse_marginal_rate=spouse_rate,
             resp_data=resp_data if resp_data else None,
             fhsa_contribution=fhsa_contrib,
-            fhsa_annual_limit=ctx.tax_provider.get_fhsa_limit(sim_year) if ctx.has_fhsa else None,
+            fhsa_annual_limit=schedule.provider.get_fhsa_limit(sim_year) if ctx.has_fhsa else None,
             rrsp_annual_limit=rrsp_limit,
             tfsa_annual_limit=tfsa_limit,
             non_reg_after_tax_return=non_reg_atr,
@@ -2261,7 +2225,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             base_primary_income=ctx.primary_income,
             base_spouse_income=ctx.spouse_income,
             year_brackets=year_brackets,
-            tax_indexation_rate=ctx.tax_provider.indexation_rate,
+            tax_indexation_rate=schedule.provider.indexation_rate,
             # Issue #761: compresses the discretionary portion of living_costs
             # under a shock when a split is declared (see apply_solvency).
             income_shock_active=income_shock_active,
@@ -2276,7 +2240,6 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             # apply_solvency adds the reduction to `available` and to
             # YearResult.after_tax_income (POST-credit, byte-identical to the
             # pre-refactor prologue output).
-            tax_provider=ctx.tax_provider,
             primary_tax_before=primary_tax_before,
             spouse_tax_before=spouse_tax_before,
             # Issue #956 bite B (sale-core): the property_disposition rule bands a
@@ -2615,7 +2578,7 @@ class FamilySimulation:
         
         # Issue #21: All mutable state lives in SimState.
         # __init__ is side-effect-free: no mutable account objects, no I/O.
-        # Lazy properties (tax_provider, amort, brackets, resp_calc, resp_children)
+        # Lazy properties (tax_provider, amort, resp_calc, resp_children)
         # are computed from config/adapter on first access.
         #
         # Issue #583: the opening state (including any year-0 margin draw,
@@ -2660,40 +2623,9 @@ class FamilySimulation:
         return self.config.start_year
     
     @property
-    def frozen_brackets(self):
-        return self.config.frozen_brackets
-    
-    @property
     def tax_provider(self):
-        """DP#20: year-versioned tax data — lazily created from adapter."""
-        if not hasattr(self, '_lazy_tax_provider'):
-            from tax_data import TaxDataProvider
-            provider = self.adapter.get_tax_provider()
-            # Issue #295: index future-year bracket thresholds/limits by the
-            # configured inflation assumption instead of freezing at base year.
-            if self.config.inflation is not None:
-                provider.indexation_rate = self.config.inflation
-            self._lazy_tax_provider = provider
-        return self._lazy_tax_provider
-    
-    @property
-    def brackets(self):
-        """The brackets of the household's province in its start year (issue #303).
-
-        A run with frozen brackets uses them every year. The provider refuses
-        a province without data. A year before the first published one is
-        refused here, because the provider answers with that first year (#346).
-        """
-        if not hasattr(self, '_lazy_brackets'):
-            found = self.tax_provider.get_year_data(
-                self.start_year, province=self.config.province).year
-            if found != self.start_year:
-                raise ValueError(
-                    f"No tax data for {self.config.province} in {self.start_year}: "
-                    f"the first year available is {found}.")
-            self._lazy_brackets = self.tax_provider.get_combined_brackets(
-                self.start_year, self.config.province)
-        return self._lazy_brackets
+        """DP#20: year-versioned tax data, indexed at the household's inflation."""
+        return self.config.tax_schedule.provider
     
     @property
     def amort(self):
@@ -2800,17 +2732,6 @@ class FamilySimulation:
         canada = self._state.jurisdiction_state.get('canada', {})
         return adult_fhsa_active(canada)
 
-    def _get_year_brackets(self, sim_year: int):
-        """Get tax brackets for a simulation year, with warning on fallback.
-
-        Thin delegator (DP#26/#583) over the pure ``_year_brackets_for``.
-        """
-        return _year_brackets_for(
-            sim_year, frozen_brackets=self.frozen_brackets, brackets=self.brackets,
-            tax_provider=self.tax_provider, province=self.config.province,
-            start_year=self.start_year,
-        )
-
     def _get_mortgage_data(self, year: int) -> Dict:
         """Extract mortgage data from amortization for a given year.
 
@@ -2862,14 +2783,12 @@ class FamilySimulation:
             transaction_cost_year0=self.transaction_cost_year0,
             free_cash=self.free_cash,
             return_model=self.return_model,
-            tax_provider=self.tax_provider,
+            tax_schedule=self.config.tax_schedule,
             amort_annual=self.amort_annual,
             amort=self.amort,
             resp_calc=self.resp_calc,
             resp_children=self.resp_children,
             has_fhsa=self.has_fhsa,
-            frozen_brackets=self.frozen_brackets,
-            brackets=self.brackets,
             start_year=self.start_year,
             primary_income=self._primary_income,
             spouse_income=self._spouse_income,
@@ -3041,7 +2960,8 @@ class FamilySimulation:
             annual_savings += cash_received - cash_spent
             
             # ── Marginal rates (year-specific brackets per DP#20) ──
-            year_brackets = self._get_year_brackets(sim_year)
+            schedule = cfg.tax_schedule
+            year_brackets = schedule.brackets(sim_year)
 
             # Issue #679: after-tax employment income for the cash-flow
             # solvency identity (see simulate_year's identical computation
@@ -3086,10 +3006,7 @@ class FamilySimulation:
             # after-tax cash below (depreciation lowers tax without consuming cash).
             _extra_specs = _extra_adult_specs(
                 cfg, sim_year, salary_growth, year,
-                tax_year=_tax_year_for(sim_year,
-                                       frozen_brackets=self.frozen_brackets,
-                                       start_year=self.start_year),
-                provider=self.tax_provider)
+                tax_year=schedule.tax_year(sim_year), provider=schedule.provider)
             # Issue #530: the employment/self-employment slices join the
             # income/loan maps (see simulate_year's identical block).
             (_income_by_role, _loan_by_role, _employment_by_role,
@@ -3102,10 +3019,7 @@ class FamilySimulation:
                 cfg, _income_by_role, _loan_by_role, year_brackets,
                 employment_by_role=_employment_by_role,
                 self_employment_by_role=_self_employment_by_role,
-                tax_year=_tax_year_for(sim_year,
-                                       frozen_brackets=self.frozen_brackets,
-                                       start_year=self.start_year),
-                provider=self.tax_provider)
+                tax_year=schedule.tax_year(sim_year), provider=schedule.provider)
             primary_rate = _adult_tax['primary']['rate']
             spouse_rate = _adult_tax['spouse']['rate']
             primary_tax_before = _adult_tax['primary']['tax_before']
@@ -3451,7 +3365,6 @@ class FamilySimulation:
                     # applies the credit inside simulate_year_pure and
                     # apply_solvency restores the POST-credit figure on
                     # YearResult.after_tax_income.
-                    tax_provider=self.tax_provider,
                     primary_tax_before=primary_tax_before,
                     spouse_tax_before=spouse_tax_before,
                     # Issue #956 bite B (sale-core): the taxable income base the

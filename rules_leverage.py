@@ -26,7 +26,6 @@ from charge_limits import (
     charge_room_for_readvance,
     ReadvanceableWithoutPropertyError,
 )
-from tax_data import default_tax_provider
 
 from rule_registry import RuleContext, YearWorkingState, rule
 
@@ -278,30 +277,6 @@ def _sm_schedule_l_income(ctx: RuleContext, pot_balances) -> float:
 _CAPITAL_GAINS_INCLUSION = 0.5  # Schedule L line 5 / ITA s.38 inclusion rate
 
 
-def _year_split_brackets_for(ctx: RuleContext) -> tuple:
-    """``(federal_slice, provincial_slice)`` brackets for this year, or
-    ``(None, None)`` when the provider has no split for it -- the same
-    warn-and-fallback contract ``simulation._year_brackets_for`` applies to
-    the combined list (DP#20). Frozen-bracket runs resolve the split at the
-    frozen start year, matching the combined list's year (DP#5).
-    """
-    if ctx.config is None:
-        return None, None
-    provider = (ctx.tax_provider if ctx.tax_provider is not None
-                else default_tax_provider())
-    cal_year = (ctx.config.start_year if ctx.config.frozen_brackets
-                else ctx.calendar_year)
-    try:
-        return provider.get_split_brackets(cal_year,
-                                           province=ctx.config.province)
-    except ValueError:
-        logger.warning(
-            "No split tax bracket data for %s/%s; valuing the s.20(1)(c) "
-            "deduction on the combined brackets (pre-#1035 behaviour).",
-            cal_year, ctx.config.province)
-        return None, None
-
-
 def _non_capital_loss_income_capacity(ctx: RuleContext,
                                       ws: YearWorkingState) -> float:
     """Taxable-income capacity available to the primary's deductions.
@@ -334,16 +309,7 @@ def _non_capital_loss_tax_saving(ctx: RuleContext, prior_used: float,
         return 0.0
     residual = max(0.0, ctx.primary_taxable_income - current_deduction)
     from tax_calculator import deduction_value
-    federal, _ = _year_split_brackets_for(ctx)
-    if federal is None:
-        # A federal-only loss cannot be valued on the COMBINED list: that would
-        # credit it at the provincial rate too. The live fold resolves a federal
-        # split for every supported year; a caller without one must fail loudly
-        # rather than book an invented credit (DP#32).
-        raise ValueError(
-            "No federal split tax brackets for this year; refusing to value a "
-            "federal non-capital loss at combined federal+provincial rates "
-            "(DP#32)")
+    federal, _ = ctx.config.tax_schedule.split(ctx.calendar_year)
     return deduction_value(residual, prior_used, federal)
 
 
@@ -635,25 +601,14 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # (the live fold always passes ``year_brackets``).
     from tax_calculator import deduction_value
     if ctx.year_brackets is not None:
-        fed_brackets, prov_brackets = _year_split_brackets_for(ctx)
-        if fed_brackets is not None:
-            # Issue #1035: the FEDERAL s.20(1)(c) deduction has no
-            # investment-income limit, so its slice is valued on the UNCAPPED
-            # ``total_deductible``; only the QUEBEC slice is valued on the
-            # capped ``qc_deductible``. One blended combined-rate valuation of
-            # the capped amount (the pre-#1035 conflation) suppressed the
-            # federal deduction whenever the cap bound.
-            tax_savings = (
-                deduction_value(
-                    ctx.primary_taxable_income, total_deductible, fed_brackets)
-                + deduction_value(
-                    ctx.primary_taxable_income, qc_deductible, prov_brackets))
-        else:
-            # Split unavailable for this year (no tax data): value the capped
-            # amount at the combined brackets -- the pre-#1035 spelling --
-            # rather than fabricate a split (DP#32).
-            tax_savings = deduction_value(
-                ctx.primary_taxable_income, qc_deductible, ctx.year_brackets)
+        fed_brackets, prov_brackets = ctx.config.tax_schedule.split(ctx.calendar_year)
+        # Issue #1035: the federal deduction has no investment-income limit, so
+        # it is valued on the uncapped amount. Only Quebec's part is capped.
+        tax_savings = (
+            deduction_value(
+                ctx.primary_taxable_income, total_deductible, fed_brackets)
+            + deduction_value(
+                ctx.primary_taxable_income, qc_deductible, prov_brackets))
     else:
         tax_savings = qc_deductible * ctx.primary_marginal_rate
     if ctx.primary_retired:

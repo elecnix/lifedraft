@@ -73,7 +73,6 @@ class CanadaAdapter:
             config: SimulationConfig (used for tax provider initialization)
         """
         self._config = config
-        self._tax_provider = None
     
     # ── Account factories ──
     
@@ -351,12 +350,3 @@ class CanadaAdapter:
                 f"to guess (a wrong guess here silently invents or "
                 f"destroys a tax deduction, issue #656)."
             ) from None
-    
-    # ── Tax provider ──
-    
-    def get_tax_provider(self):
-        """Get the tax data provider for year-versioned brackets and limits."""
-        if self._tax_provider is None:
-            from tax_data import TaxDataProvider
-            self._tax_provider = TaxDataProvider()
-        return self._tax_provider
