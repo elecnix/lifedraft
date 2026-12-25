@@ -330,6 +330,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         recovered(ctx.qc_imr_credit_opening, 'quebec_room').values())
     # The form stops this at Ontario's own tax. With the credits counted here, that tax is
     # always the higher of the two, so the limit isn't written.
+    # A new Ontario credit makes this limit reachable (#833).
     ws.ontario_amt_credit_recovered = sum(
         adult.ontario_share * federal_back[role] for role, adult in adults.items())
 
