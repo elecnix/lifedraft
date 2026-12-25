@@ -33,6 +33,17 @@ from rule_registry import RuleContext, YearWorkingState, rule
 logger = logging.getLogger(__name__)
 
 
+def _credit_balance_with_interest(ws: YearWorkingState, ctx: RuleContext) -> float:
+    """What is owed on the line of credit once this year's interest is added:
+    all that is known of it when the charge room is computed. ``solvency`` runs
+    later in the year: it books the same amount, then adds what a cash shortfall
+    draws (issue #741).
+    """
+    opening = ws.opening_credit_facility_balance
+    rate = ctx.config.credit_facility_rate
+    return opening if rate is None else opening * (1.0 + rate)
+
+
 def _principal_value_for_year(config: SimulationConfig, cal_year: int) -> float:
     """Issue #963 (epic #956 bite F): the principal residence's GROSS value in
     calendar ``cal_year``, applying the declared ``appreciation_rate`` so the
@@ -44,7 +55,8 @@ def _principal_value_for_year(config: SimulationConfig, cal_year: int) -> float:
     deemed disposition); this helper is the ONE spelling of the appreciated
     value every consumer of the principal's gross value reads (DP#9 -- one
     spelling, not a second per consumer): the annual LTV/charge room (the
-    ``apply_sm_readvance`` / ``apply_margin_heloc_interest`` rules), Bite E's
+    ``apply_sm_readvance`` / ``apply_margin_heloc_interest`` rules), the yearly
+    check of those limits (``trajectory_invariants``, #725), Bite E's
     principal-sale gross (the ``apply_principal_disposition`` rule), and the
     estate's terminal FMV (``objective._estate_call_args``).
 
@@ -153,7 +165,8 @@ def apply_sm_readvance(ws: YearWorkingState, ctx: RuleContext) -> bool:
     binds first:
 
       - the combined charge (OSFI B-20: 80% LTV for an uninsured combined
-        loan plan) -- room = charge_limit - (mortgage + drawn revolving);
+        loan plan) -- room = charge_limit - (mortgage + drawn revolving +
+        any other line of credit secured by the home, issue #741);
       - the revolving-only ceiling (OSFI B-20: 65% LTV for the readvanceable
         segment, independent of the 80% combined cap) -- room =
         heloc_revolving_limit - drawn revolving.
@@ -201,6 +214,8 @@ def apply_sm_readvance(ws: YearWorkingState, ctx: RuleContext) -> bool:
         house_value=_principal_value_for_year(ctx.config, ctx.calendar_year),
         mortgage_balance=ws.new_mortgage_balance,
         drawn_revolving=new_sm_heloc + ws.new_heloc_balance,
+        secured_credit=(_credit_balance_with_interest(ws, ctx)
+                        if ctx.config.credit_facility_secured else 0.0),
         charge_ltv_limit=ctx.config.charge_ltv_limit,
         heloc_ltv_limit=ctx.config.heloc_ltv_limit,
     )
@@ -738,8 +753,9 @@ def apply_margin_heloc_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     margin_heloc_interest = ws.opening_heloc_balance * ctx.heloc_rate
 
     # Room left under the shared charge, priced against the OTHER claims on
-    # it: the amortizing mortgage, plus the already-drawn revolving balances
-    # (this margin, and any SM-readvanced line carried in from last year).
+    # it: the amortizing mortgage, the already-drawn revolving balances (this
+    # margin, and any SM-readvanced line carried in from last year), and any
+    # other line of credit the home secures.
     room = charge_room_for_readvance(
         # Issue #963 (epic #956 bite F): the charge is registered against the
         # principal's APPRECIATED value this year, not the static `house_value`
@@ -748,6 +764,8 @@ def apply_margin_heloc_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
         house_value=_principal_value_for_year(ctx.config, ctx.calendar_year),
         mortgage_balance=ws.new_mortgage_balance,
         drawn_revolving=ws.opening_heloc_balance + ws.opening_readvance_heloc_balance,
+        secured_credit=(_credit_balance_with_interest(ws, ctx)
+                        if ctx.config.credit_facility_secured else 0.0),
         charge_ltv_limit=ctx.config.charge_ltv_limit,
         heloc_ltv_limit=ctx.config.heloc_ltv_limit,
     )

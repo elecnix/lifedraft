@@ -204,9 +204,17 @@ def run_path_ctx(config) -> Dict[str, Any]:
     (``FamilySimulation.run`` and ``Optimizer._run_simulation``) cannot drift
     on what they check (DP#9 -- the #619/#627 failure shape).
     """
+    # Imported here: rules_leverage registers rules when it loads, and this
+    # module is loaded first.
+    from rules_leverage import _principal_value_for_year
     return {
         'start_year': config.start_year,
         'house_value': config.house_value,
+        # Issue #725: what the yearly rules lend against, so the check allows
+        # what they allow. It is house_value unless the home declares a rate.
+        # The key takes a position in the results, so it needs no calendar year.
+        'house_value_at': lambda index: _principal_value_for_year(
+            config, config.start_year + index),
         'charge_ltv_limit': config.charge_ltv_limit,
         'heloc_ltv_limit': config.heloc_ltv_limit,
         # Issue #689: whether the declared credit facility (if any) is
@@ -316,6 +324,39 @@ def check_no_negative_balances(results, ctx):
     return violations
 
 
+def _value_lent_against(ctx, results, index: int, lines) -> float:
+    """The home's value the charge limits apply to in one year (issue #725).
+
+    New lending is measured against that year's value. Without any, a home that
+    lost value doesn't put its old debt in breach, so the limit is the larger of
+    that value and the original one. ``lines`` names the balances whose rise is
+    new lending. A secured line of credit is not one of them: the engine adds its
+    interest to it every year, whether or not anything is borrowed.
+
+    This misses two cases on a home that lost value: a loan repaid and borrowed
+    again on the same line within a year, and a secured line of credit drawn over
+    that year's limit but under the original one (#740).
+
+    A ``ctx`` without ``house_value_at`` describes a home whose value does
+    not move."""
+    value_at = ctx.get('house_value_at')
+    original = ctx['house_value']
+    if value_at is None:
+        return original
+    value = value_at(index)
+    # More than a cent, so that a slow rise can't hide under the $1 tolerance.
+    lent = index > 0 and any(
+        getattr(results[index], line) - getattr(results[index - 1], line) > 0.01
+        for line in lines)
+    return value if lent else max(original, value)
+
+
+def _value_name(ctx, value: float) -> str:
+    """How a message names the value a limit was measured against, so that a
+    reader who declared another one knows where it comes from."""
+    return 'house_value' if value == ctx['house_value'] else "the home's value that year"
+
+
 @invariant('total_secured_debt_within_charge_limit')
 def check_total_secured_debt_within_charge(results, ctx):
     """Issue #664: on a readvanceable/all-in-one mortgage, the amortizing
@@ -323,9 +364,10 @@ def check_total_secured_debt_within_charge(results, ctx):
     charge with ONE combined limit -- NOT independent borrowing sources.
     Every year, ``mortgage_balance + heloc_balance`` (+ ``credit_facility_
     balance`` -- issue #689 -- when ``ctx['credit_facility_secured']`` is
-    True) must fit inside ``charge_ltv_limit x house_value`` (OSFI B-20: 80%
-    LTV is the legal maximum for an uninsured combined loan plan -- see
-    ``charge_limits.OSFI_B20_CHARGE_LTV_MAX``). Requires
+    True) must fit inside ``charge_ltv_limit`` x the home's value
+    (OSFI B-20: 80% LTV is the legal maximum for an uninsured combined loan
+    plan -- see ``charge_limits.OSFI_B20_CHARGE_LTV_MAX``). Which year's
+    value applies is ``_value_lent_against``'s answer (#725). Requires
     ``ctx['house_value']`` (the property is not tracked on ``YearResult``,
     same limitation as the estate invariant above); a no-op without it.
     ``ctx['charge_ltv_limit']`` defaults to 0.80.
@@ -350,9 +392,10 @@ def check_total_secured_debt_within_charge(results, ctx):
     charge_ltv_limit = ctx.get('charge_ltv_limit', 0.80)
     tol = ctx.get('tolerance', 1.0)
     credit_facility_secured = ctx.get('credit_facility_secured', False)
-    limit = house_value * charge_ltv_limit
     violations = []
     for i, r in enumerate(results):
+        value = _value_lent_against(ctx, results, i, ('mortgage_balance', 'heloc_balance'))
+        limit = value * charge_ltv_limit
         secured_cf = r.credit_facility_balance if credit_facility_secured else 0.0
         total_secured = r.mortgage_balance + r.heloc_balance + secured_cf
         if total_secured > limit + tol:
@@ -362,8 +405,8 @@ def check_total_secured_debt_within_charge(results, ctx):
                 f'{r.heloc_balance:,.2f}'
                 + (f' + secured line of credit {secured_cf:,.2f}' if credit_facility_secured else '')
                 + f' = {total_secured:,.2f}) exceeds the charge '
-                f'limit ({limit:,.2f} = {charge_ltv_limit:.0%} x house_value '
-                f'{house_value:,.2f})',
+                f'limit ({limit:,.2f} = {charge_ltv_limit:.0%} x {_value_name(ctx, value)} '
+                f'{value:,.2f})',
                 total_secured))
     return violations
 
@@ -373,7 +416,8 @@ def check_heloc_within_revolving_limit(results, ctx):
     """Issue #664: OSFI B-20 caps the revolving/readvanceable portion of a
     combined loan plan at 65% LTV on its own -- independent of the 80%
     combined cap; lending between 65% and 80% must be amortizing and
-    non-readvanceable. Requires ``ctx['house_value']``; a no-op without it,
+    non-readvanceable. Which year's value applies is ``_value_lent_against``'s
+    answer (#725). Requires ``ctx['house_value']``; a no-op without it,
     and equally a no-op at ``house_value <= 0`` (no property declared => no
     charge to breach; see the companion invariant above on why a 0 here is
     absence, not a $0 ceiling).
@@ -385,15 +429,16 @@ def check_heloc_within_revolving_limit(results, ctx):
     start_year = ctx.get('start_year', 0)
     heloc_ltv_limit = ctx.get('heloc_ltv_limit', 0.65)
     tol = ctx.get('tolerance', 1.0)
-    limit = house_value * heloc_ltv_limit
     violations = []
     for i, r in enumerate(results):
+        value = _value_lent_against(ctx, results, i, ('heloc_balance',))
+        limit = value * heloc_ltv_limit
         if r.heloc_balance > limit + tol:
             violations.append(Violation(
                 start_year + i,
                 f'HELOC balance ({r.heloc_balance:,.2f}) exceeds the revolving-only '
-                f'limit ({limit:,.2f} = {heloc_ltv_limit:.0%} x house_value '
-                f'{house_value:,.2f}) -- OSFI B-20 caps the readvanceable portion at '
+                f'limit ({limit:,.2f} = {heloc_ltv_limit:.0%} x {_value_name(ctx, value)} '
+                f'{value:,.2f}) -- OSFI B-20 caps the readvanceable portion at '
                 f'65% LTV independent of the 80% combined cap',
                 r.heloc_balance))
     return violations
@@ -642,12 +687,18 @@ def check_forced_withdrawals_accounted(results, ctx):
 
     The LIF minimum once left its account and arrived nowhere (#601). The
     reinvested part is read from the non-registered balance, not from the plan.
+
+    More than $1 is a breach, up to $100 trillion of assets. Above that, the limit
+    is 1e-14 of the amounts, because rounding alone passes $1 once they reach
+    quadrillions (#717). The assets count too, not only the withdrawal: the
+    reinvested part is a balance minus an earlier one, so it is rounded at the
+    size of the balance.
     """
     start_year = ctx.get('start_year', 0)
-    tol = ctx.get('tolerance', 1.0)
     violations = []
     for i, r in enumerate(results):
         forced = r.forced_rrif_withdrawal + r.lif_withdrawal
+        tol = ctx.get('tolerance', max(1.0, 1e-14 * max(forced, r.total_assets)))
         arrived = (r.forced_withdrawal_tax + r.forced_withdrawal_to_spending
                    + r.forced_withdrawal_reinvested)
         if abs(forced - arrived) > tol:
