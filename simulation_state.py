@@ -2920,6 +2920,7 @@ def simulate_year_pure(
         # transparency; NOT added to the ordinary income-tax base (computed once).
         sale_proceeds_invested=ws.sale_proceeds_invested,
         sale_disposition_tax=ws.sale_disposition_tax,
+        sale_bill=ws.sale_bill,
         # Issue #956 bite E (principal-residence disposition): the net
         # proceeds invested into non-reg from a declared SALE of the PRINCIPAL
         # residence, the PRE-apportioned disposition tax (already netted out

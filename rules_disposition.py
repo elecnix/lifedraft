@@ -282,6 +282,20 @@ def _property_disposition_for(
     return {'p_gross': p_gross, 'p_net': p_net,
             'disposition_tax': disposition_tax, 'realized_gain': realized_gain}
 
+def _settle_sale(ws: YearWorkingState, p_net: float) -> float:
+    """Invest what a sale brings in, at book value, and return it.
+
+    A sale brings in less than nothing when the debt, the selling costs and the tax come to
+    more than the price. The difference is then a bill of the year, which the cash check
+    pays (#645). Each sale counts alone: what another one brings in stays invested, and pays
+    after the reserve and credit like the rest of the account."""
+    invested = max(0.0, p_net)
+    ws.new_nonreg_bal += invested
+    ws.new_nonreg_acb += invested
+    ws.sale_bill += invested - p_net
+    return invested
+
+
 @rule('property_disposition')
 def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """Issue #956 bite B (sale-core, DP#10/#26): a declared mid-horizon
@@ -381,14 +395,11 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
             prop, cal_year, config.start_year, brackets,
             ctx.primary_taxable_income, ctx.spouse_taxable_income,
             ws.opening_rental_ucc)
-        p_net = figures['p_net']
         # Inject the net proceeds into non-reg POST-GROWTH (this rule runs
         # after non_reg_growth), establishing fresh ACB. The proceeds replace
         # the property's equity in the portfolio; they compound from NEXT
         # year on (the conservation identity holds exactly in the sale year).
-        ws.new_nonreg_bal += p_net
-        ws.new_nonreg_acb += p_net
-        total_p_net += p_net
+        total_p_net += _settle_sale(ws, figures['p_net'])
         total_tax += figures['disposition_tax']
         total_gain += figures['realized_gain']
 
@@ -630,10 +641,7 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # the gain + tax. non_reg_growth already ran (this rule sits after
         # it), so P_net does not compound in the sale year -- the year-N
         # conservation identity holds exactly. Fresh ACB = P_net (DP#19).
-        p_net = figures['p_net']
-        ws.new_nonreg_bal += p_net
-        ws.new_nonreg_acb += p_net
-        ws.principal_sale_proceeds_invested = p_net
+        ws.principal_sale_proceeds_invested = _settle_sale(ws, figures['p_net'])
         ws.principal_sale_disposition_tax = figures['disposition_tax']
         ws.principal_sale_realized_gain = figures['realized_gain']
     # Post-sale years: only the debt-zeroing fires (above) -- no proceeds,

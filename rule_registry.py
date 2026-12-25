@@ -1112,6 +1112,9 @@ class YearWorkingState:
     # YearResult.realized_capital_gains alongside the drawdown / solvency gains
     # so the year-end AMT base (#710) sees a real realized base.
     sale_realized_gain: float = 0.0
+    # Issue #645: what this year's sales, the home's included, cost beyond their price.
+    # A bill that apply_solvency pays with the others.
+    sale_bill: float = 0.0
 
     # ── principal_disposition rule (issue #956 bite E, DP#26) ──
     # A declared mid-horizon SALE of the PRINCIPAL residence settles in its

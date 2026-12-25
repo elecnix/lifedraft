@@ -285,6 +285,10 @@ class YearResult:
     # 0.0 in every year no property is sold (the golden household -- DP#32).
     sale_proceeds_invested: float = 0.0
     sale_disposition_tax: float = 0.0
+    # Issue #645: what this year's property sales, the home's included, cost beyond their
+    # price: debt, selling costs and tax. The cash check pays it like any other bill, so
+    # it is also in ``solvency_shortfall`` when the year's income doesn't cover it.
+    sale_bill: float = 0.0
     # Issue #956 bite E (principal-residence disposition): the net proceeds
     # (P_net) invested into non-reg this year from a declared SALE of the
     # PRINCIPAL residence, the PRE-apportioned capital-gains tax (T, already
