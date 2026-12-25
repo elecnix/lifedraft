@@ -590,6 +590,58 @@ register(Approximation(
 ))
 
 
+def _rollover_exceptions(ctx: FidelityContext, group: str) -> List[str]:
+    """The accounts of this group, as ``contract_estate._exceptions_to_report`` found them."""
+    exceptions = ctx.cfg.get('estate', {}).get('rollover_exceptions')
+    return [] if exceptions is None else exceptions[group]
+
+
+register(Approximation(
+    id='rollover_exception_on_a_labour_fund',
+    summary=("An exception to the spousal rollover is ignored, because the projection leaves "
+             "out a labour-sponsored fund that has its own account"),
+    biased_figure='the after-tax estate, which leaves this account out',
+    direction=Direction.UNDERSTATES,
+    detail=("The balance of this account is in no total, so the exception has nothing to "
+            "apply to (#643)."),
+    issue='#643',
+    applies=lambda ctx: bool(_rollover_exceptions(ctx, 'labour_fund')),
+    findings=lambda ctx: [f"The exception on `{name}` is ignored"
+                          for name in _rollover_exceptions(ctx, 'labour_fund')],
+))
+
+
+register(Approximation(
+    id='rollover_exception_on_the_spouses_locked_in_account',
+    summary=("An exception to the spousal rollover on the spouse's LIRA or LIF has no effect, "
+             "because every LIRA and LIF is taxed on the first adult's return"),
+    biased_figure='the tax on the registered accounts at death',
+    direction=Direction.UNKNOWN,
+    detail=("The projection keeps one balance for the household's LIRA and LIF, and does not "
+            "know whose it is at death."),
+    issue='#779',
+    applies=lambda ctx: bool(_rollover_exceptions(ctx, 'spouse_locked_in')),
+    findings=lambda ctx: [f"The exception on `{name}` has no effect"
+                          for name in _rollover_exceptions(ctx, 'spouse_locked_in')],
+))
+
+
+register(Approximation(
+    id='rollover_exception_shares_a_balance',
+    summary=("An exception to the spousal rollover covers one of several accounts of the same "
+             "kind, so its part of them is taken from the balances at the start"),
+    biased_figure='the after-tax estate',
+    direction=Direction.UNKNOWN,
+    detail=("The projection keeps one balance for all the accounts of the same kind and "
+            "owner, and one for all the non-registered accounts. It cannot tell how much "
+            "each of them holds at death."),
+    issue='#779',
+    applies=lambda ctx: bool(_rollover_exceptions(ctx, 'shared_balance')),
+    findings=lambda ctx: [f"The exception on `{name}` is approximate"
+                          for name in _rollover_exceptions(ctx, 'shared_balance')],
+))
+
+
 def _counts_a_car_rebate(ctx: FidelityContext) -> bool:
     from net_benefit_legs import zev_incentive_total
     return zev_incentive_total(ctx.cfg) > 0

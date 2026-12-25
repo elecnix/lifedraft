@@ -448,6 +448,12 @@ class TestCaveatVocabularyIsCoveredOrAllowlisted(unittest.TestCase):
 # (delete or change the anchored code) and this test goes red until the
 # registry entry is removed too.
 _CODE_ANCHORS = {
+    'rollover_exception_on_a_labour_fund': (
+        'contract_estate.py', '"labour_fund": [acc["id"]'),
+    'rollover_exception_on_the_spouses_locked_in_account': (
+        'contract_estate.py', '"spouse_locked_in": ['),
+    'rollover_exception_shares_a_balance': (
+        'contract_estate.py', '"shared_balance": shared'),
     'past_car_rebate_not_counted': (
         'net_benefit_legs.py', "if _entry['bought_before_start']:"),
     'car_price_not_counted': (

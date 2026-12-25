@@ -221,10 +221,11 @@ class EstateBlockCarriesRate(unittest.TestCase):
         # plan_from_config, so the deemed-disposition plan is self-describing.
         from objective import plan_from_config
         legacy = ic.to_internal_config(_set_principal_rate(_base_doc(), 0.03))
-        plan = plan_from_config(legacy)
+        plan = plan_from_config(legacy, registered_primary={}, registered_spouse={})
         self.assertEqual(plan.principal_residence_appreciation_rate, 0.03)
         # absent => None (the field's default, byte-identical)
-        plan_none = plan_from_config(ic.to_internal_config(_base_doc()))
+        plan_none = plan_from_config(ic.to_internal_config(_base_doc()),
+                                     registered_primary={}, registered_spouse={})
         self.assertIsNone(plan_none.principal_residence_appreciation_rate)
 
 

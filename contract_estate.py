@@ -42,8 +42,13 @@ logger = logging.getLogger(__name__)
 # internal `estate` block that `objective.plan_from_config` turns into a
 # `countries.canada.estate.EstatePlan`.
 
-_REGISTERED_KINDS = frozenset({"rrsp", "spousal_rrsp", "rrif", "lira", "lif",
-                               "dcpp", "dbpp", "lsif"})
+#: The registered balances that the projection keeps apart, and the accounts in each.
+#: A labour-sponsored fund in its own account is in none of them (#643).
+_REGISTERED_POTS = {
+    "rrsp": frozenset({"rrsp"}),
+    "spousal_rrsp": frozenset({"spousal_rrsp"}),
+    "locked_in": frozenset({"lira", "lif"}),
+}
 
 
 def _weighted_rolled_fraction(doc: Dict, person_id: Optional[str],
@@ -87,6 +92,31 @@ def _weighted_rolled_fraction(doc: Dict, person_id: Optional[str],
     if shares > 0:
         return shares_rolled / shares
     return float(default_rollover)
+
+
+def _exceptions_to_report(doc: Dict, first_id: Optional[str], spouse_id: Optional[str],
+                          overrides: Dict[str, bool],
+                          default_rollover: bool) -> Dict[str, List[str]]:
+    """The accounts whose exception does nothing, or is only approximate (#779).
+
+    The report names them. An override that repeats the household's choice isn't an
+    exception."""
+    exceptions = [acc for acc in doc.get("accounts", [])
+                  if overrides.get(acc["id"], default_rollover) != default_rollover]
+    shared: List[str] = []
+    for kinds in (*_REGISTERED_POTS.values(), frozenset({"fhsa"}), frozenset({"non_reg"})):
+        pot = [acc for acc in doc.get("accounts", []) if acc["kind"] in kinds
+               and _owner_shares(acc["owner"]).get(first_id, 0.0) > 0]
+        excepted = [acc["id"] for acc in pot if acc in exceptions]
+        if 0 < len(excepted) < len(pot):
+            shared += excepted
+    return {
+        "labour_fund": [acc["id"] for acc in exceptions if acc["kind"] == "lsif"],
+        "spouse_locked_in": [
+            acc["id"] for acc in exceptions
+            if acc["kind"] in _REGISTERED_POTS["locked_in"] and acc["owner"] == spouse_id],
+        "shared_balance": shared,
+    }
 
 
 def _family_pre_designations(doc: Dict, couple: List[str],
@@ -299,11 +329,14 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
     mortality = {m["person"]: m for m in doc["assumptions"]["mortality"]}
     primary_dies_first = _primary_dies_first(doc, mortality, primary_id, spouse_id)
 
-    # ── (2) The rollover election, folded with per-account overrides, weighted
-    # by balance. The FIRST-TO-DIE is the one whose assets can roll.
+    # ── (2) The rollover election, folded with per-account overrides. The
+    # FIRST-TO-DIE is the one whose assets can roll. Each registered balance keeps
+    # its own fraction, and objective._estate_call_args weights them by what the
+    # balances hold at death (#779).
     first_id = primary_id if primary_dies_first else spouse_id
-    registered_rolled = _weighted_rolled_fraction(
-        doc, first_id, _REGISTERED_KINDS, overrides, default_rollover)
+    registered_rolled = {
+        pot: _weighted_rolled_fraction(doc, first_id, kinds, overrides, default_rollover)
+        for pot, kinds in _REGISTERED_POTS.items()}
     fhsa_rolled = _weighted_rolled_fraction(
         doc, first_id, {"fhsa"}, overrides, default_rollover)
     non_reg_rolled = _weighted_rolled_fraction(
@@ -464,7 +497,9 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
     estate_block: Dict[str, Any] = {
         "spousal_rollover": default_rollover,
         "primary_dies_first": primary_dies_first,
-        "registered_rolled_fraction": registered_rolled,
+        "registered_rolled_fractions": registered_rolled,
+        "rollover_exceptions": _exceptions_to_report(
+            doc, first_id, spouse_id, overrides, default_rollover),
         "fhsa_rolled_fraction": fhsa_rolled,
         "non_reg_rolled_fraction": non_reg_rolled,
         "tfsa_successor_holder": tfsa_successor,

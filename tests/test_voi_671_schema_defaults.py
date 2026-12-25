@@ -297,7 +297,7 @@ _INERT_FOR_THIS_DOCUMENT = {
         "fixture: the only override names a SPOUSE-owned account (spousal_rrsp_p2) "
         "while the primary dies first, and the estate math reads the FIRST-TO-DIE's "
         "rolled fraction. Verified live in general: moving the same override onto a "
-        "primary-owned account swings registered_rolled_fraction 1.0 -> 0.07. So the "
+        "primary-owned account swings that balance's registered_rolled_fractions 1.0 -> 0.0. So the "
         "code does read this key -- it just cannot matter for this household.",
     ),
 }

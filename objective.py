@@ -491,7 +491,8 @@ def _readvance_tax_savings_total(results: List[YearResult], cfg: Dict) -> float:
 _UNDECLARED_ESTATE_DEFAULTS = {
     'spousal_rollover': True,          # what the old docstring CLAIMED it did
     'primary_dies_first': True,
-    'registered_rolled_fraction': 0.0,  # ...but what the old code actually DID:
+    # ...but what the old code actually DID:
+    'registered_rolled_fractions': {'rrsp': 0.0, 'spousal_rrsp': 0.0, 'locked_in': 0.0},
     'fhsa_rolled_fraction': 0.0,
     'non_reg_rolled_fraction': 0.0,     # two separate returns (see estate.py)
     'tfsa_successor_holder': True,
@@ -511,7 +512,18 @@ _UNDECLARED_ESTATE_DEFAULTS = {
 }
 
 
-def plan_from_config(cfg: Dict):
+def _registered_rolled_fraction(estate: Dict, registered: Dict[str, float]) -> float:
+    """The part of the first adult's registered accounts that passes to the spouse,
+    weighted by what each balance holds at death (#779)."""
+    total = sum(registered.values())
+    if total <= 0:
+        return 0.0
+    fractions = estate['registered_rolled_fractions']
+    return sum(amount * fractions[pot] for pot, amount in registered.items()) / total
+
+
+def plan_from_config(cfg: Dict, *, registered_primary: Dict[str, float],
+                     registered_spouse: Dict[str, float]):
     """Build a ``countries.canada.estate.EstatePlan`` from the config's
     ``estate`` block (epic #603 Track C Phase 2c, issue #600).
 
@@ -527,6 +539,9 @@ def plan_from_config(cfg: Dict):
     used -- reproducing the pre-Phase-2c numbers exactly -- and the
     ``estate_elections_not_declared`` approximation fires in the output, so the
     absence is DISCLOSED rather than passed off as a decision (DP#32).
+
+    ``registered_primary`` and ``registered_spouse`` are the balances at death of
+    each adult's registered accounts, by pot.
     """
     # Issue #732 (DP#25): EstatePlan is resolved through the jurisdiction
     # provider seam, not imported from countries.canada.estate here.
@@ -537,7 +552,12 @@ def plan_from_config(cfg: Dict):
     declared = cfg.get('estate')
     declared = {} if declared is None else declared
     fields = {**_UNDECLARED_ESTATE_DEFAULTS, **declared}
-    return _EstatePlan(**fields)
+    fraction = _registered_rolled_fraction(
+        fields, registered_primary if fields['primary_dies_first'] else registered_spouse)
+    # The fractions by pot are now in that one, and the exceptions are for the report.
+    for used in ('registered_rolled_fractions', 'rollover_exceptions'):
+        fields.pop(used, None)
+    return _EstatePlan(registered_rolled_fraction=fraction, **fields)
 
 
 def estate_is_declared(cfg: Dict) -> bool:
@@ -822,7 +842,15 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     # passing total_debt there too would subtract the mortgage a second time.
     other_debt = max(0.0, final.total_debt - mortgage)
 
-    plan = plan_from_config(cfg)
+    held_in, reserve = final.emergency_reserve_held_in, final.emergency_reserve_balance
+    registered_primary = {
+        'rrsp': final.primary_rrsp + (reserve if held_in == 'rrsp' else 0.0),
+        'locked_in': final.lif_balance + final.lira_balance}
+    registered_spouse = {
+        'rrsp': final.spouse_rrsp + (reserve if held_in == 'rrsp_spouse' else 0.0),
+        'spousal_rrsp': final.spousal_rrsp}
+    plan = plan_from_config(cfg, registered_primary=registered_primary,
+                            registered_spouse=registered_spouse)
     # The principal residence's FMV is the gain base when it is NOT designated
     # (ITA s.40(2)(b) applies only to designated years). It comes from the same
     # property block the simulation uses for LTV, so the two cannot disagree --
@@ -863,12 +891,9 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     # spouse's RRSP + spousal RRSP) map, via the couple/plan mapper, onto the
     # death-ordered pair of returns -- byte-identical to the old first/second
     # split (a multi-generation household would assemble a longer list here).
-    held_in, reserve = final.emergency_reserve_held_in, final.emergency_reserve_balance
     members = _couple_terminal_returns(
-        registered_primary=(final.primary_rrsp + final.lif_balance + final.lira_balance
-                            + (reserve if held_in == 'rrsp' else 0.0)),
-        registered_spouse=(final.spouse_rrsp + final.spousal_rrsp
-                           + (reserve if held_in == 'rrsp_spouse' else 0.0)),
+        registered_primary=sum(registered_primary.values()),
+        registered_spouse=sum(registered_spouse.values()),
         plan=plan,
         fhsa_primary=final.primary_fhsa + (reserve if held_in == 'fhsa' else 0.0),
         fhsa_spouse=final.spouse_fhsa + (reserve if held_in == 'fhsa_spouse' else 0.0),

@@ -756,7 +756,7 @@ class EstateFactsReachTheConfigTest(unittest.TestCase):
         estate = legacy["estate"]
         # default_spousal_rollover + rollover_overrides[] -> a balance-weighted
         # rolled FRACTION; life_insurance[] -> the tax-free death benefit.
-        self.assertIn("registered_rolled_fraction", estate)
+        self.assertIn("registered_rolled_fractions", estate)
         self.assertIn("non_reg_rolled_fraction", estate)
         self.assertIn("life_insurance_death_benefit", estate)
 

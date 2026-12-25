@@ -59,6 +59,11 @@ def _with_estate(ocfg, estate):
     return {**ocfg, 'estate': estate}
 
 
+def _all_roll(fraction):
+    return {'registered_rolled_fractions': dict.fromkeys(
+        ('rrsp', 'spousal_rrsp', 'locked_in'), fraction)}
+
+
 def _with_start_year(ocfg, year):
     return {**ocfg, 'tax': {**ocfg['tax'], 'start_year': year}}
 
@@ -108,7 +113,7 @@ def test_rollover_election_moves_net_benefit_by_exactly_the_registered_tax_delta
     exactly the difference the estate path prices (no hand formula)."""
     results, ocfg = golden
     declined = _with_estate(ocfg, {})
-    full = _with_estate(ocfg, {'registered_rolled_fraction': 1.0})
+    full = _with_estate(ocfg, _all_roll(1.0))
     est_declined = objective.compute_after_tax_estate(results, declined)
     est_full = objective.compute_after_tax_estate(results, full)
     assert est_full.registered_tax != est_declined.registered_tax
@@ -140,7 +145,7 @@ def test_even_split_pays_less_than_one_name(golden):
     r_even = results[:-1] + [even]
     r_one = results[:-1] + [one_name]
 
-    declined = _with_estate(ocfg, {'registered_rolled_fraction': 0.0})
+    declined = _with_estate(ocfg, _all_roll(0.0))
     tax_even = objective.terminal_registered_tax(r_even, declined)
     tax_one = objective.terminal_registered_tax(r_one, declined)
     assert tax_even < tax_one
@@ -149,7 +154,7 @@ def test_even_split_pays_less_than_one_name(golden):
             - objective.compute_net_benefit(r_one, declined)
             == pytest.approx(tax_one - tax_even, rel=1e-9))
 
-    full = _with_estate(ocfg, {'registered_rolled_fraction': 1.0})
+    full = _with_estate(ocfg, _all_roll(1.0))
     assert (objective.terminal_registered_tax(r_even, full)
             == pytest.approx(objective.terminal_registered_tax(r_one, full), rel=1e-12))
 

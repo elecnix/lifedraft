@@ -23,7 +23,8 @@ EXAMPLE = json.loads((
 
 
 def fractions(doc):
-    return input_contract.to_internal_config(doc)['estate']
+    estate = input_contract.to_internal_config(doc)['estate']
+    return {**estate, **estate['registered_rolled_fractions']}
 
 
 def with_joint_account(amount, rollover):
@@ -41,9 +42,9 @@ def without_accounts(kind, rollover):
 
 @pytest.mark.parametrize('rollover', [True, False])
 @pytest.mark.parametrize('amount', [0, 1])
-@pytest.mark.parametrize('kind,field', [('rrsp', 'registered_rolled_fraction'),
-                                        ('lira', 'registered_rolled_fraction'),
-                                        ('lif', 'registered_rolled_fraction'),
+@pytest.mark.parametrize('kind,field', [('rrsp', 'rrsp'),
+                                        ('lira', 'locked_in'),
+                                        ('lif', 'locked_in'),
                                         ('fhsa', 'fhsa_rolled_fraction')])
 def test_the_starting_balance_does_not_change_the_choice(kind, field, amount, rollover):
     # The example has no LIF. It has the same fields as a LIRA.
@@ -62,8 +63,8 @@ def test_an_empty_joint_account_follows_the_choice(amount, rollover):
 @pytest.mark.parametrize('rollover', [True, False])
 def test_an_account_opened_later_follows_the_choice(rollover):
     """Nothing registered or non-registered is declared at all."""
-    assert fractions(with_accounts(rollover=rollover))[
-        'registered_rolled_fraction'] == float(rollover)
+    declared = fractions(with_accounts(rollover=rollover))
+    assert declared['rrsp'] == declared['locked_in'] == float(rollover)
     assert fractions(without_accounts('non_reg', rollover))[
         'non_reg_rolled_fraction'] == float(rollover)
 
@@ -73,7 +74,7 @@ def test_an_exception_on_an_empty_account_counts(rollover):
     doc = with_accounts(account('rrsp', 'p1', 0), rollover=rollover)
     doc['estate']['rollover_overrides'] = [
         {'account': 'p1_rrsp', 'spousal_rollover': not rollover}]
-    assert fractions(doc)['registered_rolled_fraction'] == float(not rollover)
+    assert fractions(doc)['rrsp'] == float(not rollover)
 
 
 def test_a_cottage_passes_to_the_spouse_whatever_the_joint_account_holds():
@@ -94,8 +95,6 @@ def test_one_dollar_at_the_start_does_not_move_the_estate():
     def after_fifteen_years(start):
         doc = copy.deepcopy(EXAMPLE)
         doc['estate'].update(default_spousal_rollover=True, rollover_overrides=[])
-        # The labour-sponsored fund would set the weights by its own balance.
-        doc['accounts'] = [a for a in doc['accounts'] if a['kind'] != 'lsif']
         for a in doc['accounts']:
             if a['kind'] == 'rrsp' and a['owner'] == 'p1':
                 a['balance']['amount'] = start
