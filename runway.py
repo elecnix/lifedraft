@@ -532,8 +532,7 @@ def shift_income_scenario_dates(segments: Sequence[Dict],
         seg_to = seg.get('to')
         new_to = None if seg_to is None else date.fromisoformat(seg_to) + _days(delta)
         shifted.append({
-            'kind': seg['kind'],
-            'amount': seg['amount'],
+            **seg,      # with the income it replaces, and its expenses
             'from': new_from.isoformat(),
             'to': new_to.isoformat() if new_to is not None else None,
         })

@@ -1,11 +1,14 @@
 """What one adult is paid in one calendar year, from their dated incomes.
 
-Below the simulation layer (DP#25): the yearly and monthly folds read a person's pay here. Pure functions (DP#3).
+Below the simulation layer (DP#25): the yearly and monthly folds read a person's pay here,
+and so does the pension estimate of each plan. Pure functions (DP#3).
 """
 
+from dataclasses import replace
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
 from member_config import self_employment_net_amount
+from simulation_config import SimulationConfig
 
 
 # ── Issue #674: dated income segments + earned-income-vs-taxable-income ────
@@ -383,3 +386,53 @@ def member_year_income(base_amount: float, member: Dict, calendar_year: int,
             base_starts=starts, base_stops=stops),
         tax_free=_tax_free_income_for_year(segments, calendar_year),
     )
+
+
+def _days_replaced(work: Dict, segments: Optional[List[Dict]]) -> List[Dict]:
+    """The parts of ``work`` that a scenario replaces: its overrides of the same income."""
+    parts = []
+    for seg in segments or []:
+        if seg.get('income_id') == work['id']:
+            ends = [day for day in (work['to'], seg['to']) if day is not None]
+            part = {**work, 'from': max(work['from'], seg['from']),
+                    'to': min(ends) if ends else None}
+            if part['to'] is None or part['from'] < part['to']:
+                parts.append(part)
+    return parts
+
+
+def with_pension_estimates(config: SimulationConfig) -> SimulationConfig:
+    """``config`` with each QPP or CPP pension estimated for this plan (#830, #832).
+
+    Each compared plan has its own retirement age and salary. So the estimate counts what
+    this projection pays the person for work, from the first projected year until the
+    retirement age or 65, after the earnings the document declares (``cpp_estimate_from``).
+    An amount from a statement, and a pension already paid, have no such facts and are left
+    alone. Pure (DP#3): the loaded ``config`` isn't changed.
+    """
+    if not any('cpp_estimate_from' in m for m in config.family_members):
+        return config
+    # DP#25: the plans' rules live in the jurisdiction module, imported lazily.
+    from countries.canada.cpp_estimator import estimate_with_pay
+    from countries.canada.retirement_transition import (
+        is_retired, DEFAULT_RETIREMENT_AGE,
+    )
+    members = []
+    for member in config.family_members:
+        if 'cpp_estimate_from' in member:
+            facts = member['cpp_estimate_from']
+            born, start = member['birth_year'], config.start_year
+            age = member.get('retirement_age', DEFAULT_RETIREMENT_AGE)
+            pay = {
+                year: member_year_income(member['gross_income'], member, year,
+                                          config.salary_growth, year - start).earned
+                for year in range(start, born + 66) if not is_retired(born, age, year)}
+            for work in facts['self_employment']:   # not in the pay yet (#599)
+                replaced = _days_replaced(work, member.get('income_segments'))
+                for year in pay:
+                    growth = (1 + config.salary_growth) ** (year - start) if work['grows'] else 1
+                    pay[year] += growth * (_paid_by_day_count([work], year)
+                                           - _paid_by_day_count(replaced, year))
+            member = {**member, 'cpp_monthly_estimated': estimate_with_pay(facts, pay)}
+        members.append(member)
+    return replace(config, family_members=members)

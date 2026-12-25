@@ -36,6 +36,7 @@ from datetime import date
 from typing import List, Mapping, Optional, Sequence
 
 from countries.canada.retirement import CPP_OAS_BY_YEAR
+from member_config import self_employment_net_amount
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
@@ -232,65 +233,55 @@ def years_without_declared_earnings(earnings: Sequence[EarningsEntry], birth_dat
 PENSIONABLE_KINDS = frozenset({"employment", "self_employment"})
 
 
-def build_earnings_for_estimate(
-    *,
-    earnings_history: Optional[Sequence[Mapping]] = None,
-    incomes: Optional[Sequence[Mapping]] = None,
-    salary_growth: float = 0.0,
-    as_of_year: int,
-    birth_year: int,
-    end_age: int = 65,
-    as_of_date: Optional[str] = None,
-) -> List[EarningsEntry]:
-    """The person's pensionable earnings by calendar year, from their document.
+def declared_earnings(earnings_history: Optional[Sequence[Mapping]],
+                      incomes: Optional[Sequence[Mapping]],
+                      before_year: int) -> List[EarningsEntry]:
+    """The pensionable earnings that no plan changes, by calendar year.
 
     Pure (DP#3). A year counts what the document declares, and nothing else (#621):
 
-    1. ``earnings_history`` wins for every year it names. ``null`` is a year known to
-       have no earnings, so it counts as zero.
-    2. In every other year, each job (employment or self-employment) counts from its
-       start to its end, by day. Jobs held at the same time add up.
-    3. After the ``as_of`` year, a job counts until the person reaches ``end_age``. As in
-       the projection, a job running on ``as_of`` grows with ``salary_growth``, and an
-       employment that starts later keeps its declared amount and replaces the
-       employment running before it (issue #653).
+    1. ``earnings_history`` wins for every year it names, in the past or not. ``null`` is a
+       year known to have no earnings, so it counts as zero.
+    2. In every other year before ``before_year``, each job (employment, or
+       self-employment net of its expenses) counts from its start to its end, by day.
+       Jobs held at the same time add up.
 
-    Someone without a job is not credited with one: no year is added after the last
-    declared earnings.
-
-    ``as_of_date`` (ISO ``YYYY-MM-DD``) defaults to Dec 31 of ``as_of_year``.
-    ``self_employment`` uses gross ``amount`` (T2125 netting out of scope).
+    The projection pays the whole of ``before_year`` and the years after it, so the pay of
+    those years comes from the projection (#830, #832).
     """
-    as_of = date.fromisoformat(as_of_date or f"{as_of_year}-12-31")
-    last_year = max(as_of_year, birth_year + end_age - 1)
-    jobs = [
-        (inc["kind"] == "employment", float(inc["amount"]), date.fromisoformat(inc["from"]),
-         date.fromisoformat(inc["to"]) if inc["to"] else date(last_year + 1, 1, 1))
-        for inc in incomes or () if inc["kind"] in PENSIONABLE_KINDS
-    ]
-    later_jobs = [(start, end) for employed, _, start, end in jobs if employed and start > as_of]
-
     by_year: dict[int, float] = {}
-    for employed, amount, start, end in jobs:
-        for year in range(start.year, min(end.year, last_year) + 1):
+    for inc in incomes or ():
+        if inc["kind"] not in PENSIONABLE_KINDS:
+            continue
+        start = date.fromisoformat(inc["from"])
+        end = min(date.fromisoformat(inc["to"]) if inc["to"] else date.max,
+                  date(before_year, 1, 1))
+        amount = float(self_employment_net_amount(inc))
+        for year in range(start.year, before_year):
             new_year = date(year, 1, 1), date(year + 1, 1, 1)
-            window = max(start, new_year[0]), min(end, new_year[1])
-            days = _days_shared(window, new_year)
-            if start <= as_of:
-                if employed:
-                    days -= sum(_days_shared(window, later) for later in later_jobs)
-                paid = amount * (1.0 + salary_growth) ** max(0, year - as_of_year)
-            else:
-                paid = amount
+            days = _days_shared((start, end), new_year)
             if days > 0:
                 share = days / (new_year[1] - new_year[0]).days
-                by_year[year] = by_year.get(year, 0.0) + paid * share
+                by_year[year] = by_year.get(year, 0.0) + amount * share
 
     for entry in earnings_history or ():
         declared = entry["employment_income"]
         by_year[entry["year"]] = 0.0 if declared is None else float(declared)
 
     return [EarningsEntry(year=y, employment_income=by_year[y]) for y in sorted(by_year)]
+
+
+def estimate_with_pay(facts: Mapping, pay: Mapping[int, float]) -> float:
+    """The pension at 65, a month, of someone whom a plan pays ``pay`` in each year.
+
+    ``facts`` is what the document says: the birth date, the plan (``cpp`` or ``qpp``), the
+    year whose money the amount is in, and the declared ``earnings``. They win over the pay
+    of the same year.
+    """
+    by_year = {**pay, **{e["year"]: e["employment_income"] for e in facts["earnings"]}}
+    return compute_benefit_estimate(
+        [EarningsEntry(year, amount) for year, amount in by_year.items()],
+        facts["birth_date"], facts["plan"], price_year=facts["price_year"]).monthly_at_65
 
 
 def _days_shared(a: tuple, b: tuple) -> int:

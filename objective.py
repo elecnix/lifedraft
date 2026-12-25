@@ -39,6 +39,7 @@ from typing import Callable, Dict, List, Optional
 # simulation_config.py and only re-exported through simulation.py. objective.py
 # lives in the optimization layer and must depend inward (on data/config), so
 # it imports directly from simulation_config rather than the simulation engine.
+from member_income import with_pension_estimates
 from simulation_config import SimulationConfig
 from year_result import YearResult
 # DP#25 (issue #232): the net-benefit arithmetic lives HERE (it is the
@@ -182,7 +183,7 @@ def objective_cfg(config: SimulationConfig) -> Dict:
             'resp_eap_taxable_portion': config.resp_eap_taxable_portion,
             'resp_eap_tax_rate': config.resp_eap_tax_rate,
         },
-        'family': {'members': config.family_members},
+        'family': {'members': with_pension_estimates(config).family_members},
         'property': {'house_value': config.house_value},
         'tax': {'province': config.province, 'start_year': config.start_year},
         'estate': config.estate_data,

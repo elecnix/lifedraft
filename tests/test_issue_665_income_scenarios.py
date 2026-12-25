@@ -150,7 +150,7 @@ class TestConvertIncomeScenariosPreservesUnmentionedEarner(unittest.TestCase):
         self.assertEqual(
             converted[0]["primary_segments"],
             [{"kind": "ei", "amount": 24000, "from": "2026-01-01",
-              "to": None, "expenses_annual": None}],
+              "to": None, "expenses_annual": None, "income_id": None}],
         )
         self.assertIsNone(converted[0]["spouse_income"],
                            "spouse_income must be None (no override), not 0 "

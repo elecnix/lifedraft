@@ -1897,3 +1897,20 @@ register(Approximation(
     applies=lambda ctx: bool(_undeclared_career_years(ctx)),
     findings=_undeclared_career_years,
 ))
+
+
+# ── Issue #599: self-employment declared on a person ────────────────────────
+
+register(Approximation(
+    id='self_employment_not_paid',
+    summary=("A person's self-employment income isn't in the projected pay yet. It counts "
+             "toward their CPP or QPP pension only"),
+    biased_figure='Pay, savings, and every balance that follows from them',
+    direction=Direction.UNDERSTATES,
+    detail=("A self_employment entry in people[].incomes[] is read only for the pension. The "
+            "projection doesn't pay it, tax it or charge its contributions. A "
+            "self_employment override in decisions.income[] is paid."),
+    issue='#599',
+    applies=lambda ctx: any(m.get('self_employment_not_paid')
+                            for m in ctx.cfg.get('family', {}).get('members', [])),
+))

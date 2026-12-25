@@ -18,11 +18,10 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import input_contract as ic
-from countries.canada.cpp_estimator import (
-    build_earnings_for_estimate,
-    compute_benefit_estimate,
-)
+from countries.canada.cpp_estimator import declared_earnings
 from countries.canada.retirement_transition import member_retirement_income
+from member_income import with_pension_estimates
+from simulation_config import SimulationConfig
 from test_input_contract import _load_example, _two_generation_subset
 
 
@@ -37,86 +36,10 @@ def _strip_statement(person: dict) -> None:
 
 
 def _primary(doc):
+    """The first adult as their projection sees them, with their pension estimated."""
     legacy = ic.to_internal_config(doc)
-    return next(m for m in legacy["family"]["members"] if m["role"] == "primary"), legacy
-
-
-class BuildEarningsSeries(unittest.TestCase):
-    """Pure helper: history + incomes + salary_growth overlay."""
-
-    def test_extends_past_last_history_with_growth(self):
-        history = [{"year": y, "employment_income": 80_000} for y in range(2000, 2021)]
-        entries = build_earnings_for_estimate(
-            earnings_history=history,
-            incomes=[{
-                "kind": "employment", "amount": 90_000,
-                "from": "2015-01-01", "to": None,
-            }],
-            salary_growth=0.02,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-        )
-        years = [e.year for e in entries]
-        self.assertEqual(min(years), 2000)
-        # birth 1980 + 65 - 1 = 2044
-        self.assertEqual(max(years), 2044)
-        # History years unchanged.
-        self.assertEqual(
-            next(e.employment_income for e in entries if e.year == 2010),
-            80_000,
-        )
-        # Future year grown from as_of active income (90k @ 2%).
-        y2030 = next(e.employment_income for e in entries if e.year == 2030)
-        self.assertAlmostEqual(y2030, 90_000 * (1.02 ** 4), places=2)
-
-    def test_incomes_only_fills_from_interval_then_grows(self):
-        entries = build_earnings_for_estimate(
-            earnings_history=None,
-            incomes=[{
-                "kind": "employment", "amount": 100_000,
-                "from": "2015-01-01", "to": None,
-            }],
-            salary_growth=0.03,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-        )
-        by_year = {e.year: e.employment_income for e in entries}
-        self.assertEqual(by_year[2015], 100_000)
-        self.assertEqual(by_year[2026], 100_000)
-        self.assertAlmostEqual(by_year[2028], 100_000 * (1.03 ** 2), places=2)
-        self.assertEqual(max(by_year), 2044)
-
-    def test_closed_income_does_not_project_past_to(self):
-        entries = build_earnings_for_estimate(
-            incomes=[{
-                "kind": "employment", "amount": 70_000,
-                "from": "2010-01-01", "to": "2028-01-01",
-            }],
-            salary_growth=0.02,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-        )
-        years = [e.year for e in entries]
-        self.assertEqual(max(years), 2027)  # to year exclusive → 2027
-
-    def test_no_earnings_are_added_without_a_job(self):
-        """Issue #621: #390 repeated the last salary until 65. The projection pays no
-        salary without a job, so the pension can't count one."""
-        history = [{"year": y, "employment_income": 50_000} for y in range(1995, 2016)]
-        entries = build_earnings_for_estimate(
-            earnings_history=history,
-            incomes=[],  # retired from employment
-            salary_growth=0.02,
-            as_of_year=2026,
-            birth_year=1965,
-            end_age=65,
-        )
-        by_year = {e.year: e.employment_income for e in entries}
-        self.assertEqual(by_year[2015], 50_000)
-        self.assertEqual(max(by_year), 2015)
+    config = with_pension_estimates(SimulationConfig.from_dict(legacy))
+    return config.member_by_role("primary"), legacy
 
 
 class AlwaysOnFromIncomes(unittest.TestCase):
@@ -167,100 +90,6 @@ class AlwaysOnFromIncomes(unittest.TestCase):
         self.assertEqual(before.cpp, 0.0)
         self.assertGreater(at_claim.cpp, 0.0)
 
-
-
-class BuildEarningsEdgeCases(unittest.TestCase):
-    def test_a_null_year_counts_as_zero(self):
-        entries = build_earnings_for_estimate(
-            earnings_history=[{"year": 2010, "employment_income": None},
-                              {"year": 2011, "employment_income": 50_000}],
-            as_of_year=2026, birth_year=1965)
-        self.assertEqual([(e.year, e.employment_income) for e in entries],
-                         [(2010, 0.0), (2011, 50_000)])
-
-    def test_to_on_year_end_still_active_mid_year(self):
-        """to=YYYY-12-31 remains active for an as_of earlier that year."""
-        entries = build_earnings_for_estimate(
-            incomes=[{
-                "kind": "employment", "amount": 70_000,
-                "from": "2020-01-01", "to": "2026-12-31",
-            }],
-            salary_growth=0.0,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-            as_of_date="2026-07-12",
-        )
-        by_year = {e.year: e.employment_income for e in entries}
-        self.assertAlmostEqual(by_year[2026], 70_000 * 364 / 365)
-        # Closed at year-end 2026 → no projection into 2027+.
-        self.assertEqual(max(by_year), 2026)
-
-    def test_overlay_includes_year_overlapping_half_open_to(self):
-        entries = build_earnings_for_estimate(
-            incomes=[{
-                "kind": "employment", "amount": 50_000,
-                "from": "2020-01-01", "to": "2026-01-01",
-            }],
-            salary_growth=0.0,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-            as_of_date="2026-07-12",
-        )
-        by_year = {e.year: e.employment_income for e in entries}
-        self.assertEqual(by_year[2025], 50_000)
-        self.assertEqual(max(by_year), 2025)
-
-    def test_a_date_that_is_not_a_date_is_refused(self):
-        """These incomes used to be left out without a word."""
-        for dates in ({"from": "June 2026", "to": None},
-                      {"from": "2015-01-01", "to": "June 2030"}):
-            with self.assertRaisesRegex(ValueError, "June 20"):
-                build_earnings_for_estimate(
-                    incomes=[{"kind": "employment", "amount": 60_000, **dates}],
-                    as_of_year=2026, birth_year=1980)
-
-    def test_future_and_already_ended_incomes_count_on_their_dates(self):
-        entries = build_earnings_for_estimate(
-            incomes=[
-                {"kind": "employment", "amount": 40_000,
-                 "from": "2030-01-01", "to": None},
-                {"kind": "employment", "amount": 30_000,
-                 "from": "2010-01-01", "to": "2020-01-01"},
-                {"kind": "employment", "amount": 55_000,
-                 "from": "2021-01-01", "to": None},
-            ],
-            salary_growth=0.0,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-        )
-        by_year = {e.year: e.employment_income for e in entries}
-        self.assertEqual(by_year[2026], 55_000)
-        # Ended income still overlays its [from, to) years.
-        self.assertEqual(by_year[2015], 30_000)
-        # A later job replaces the running one, as in the projection (#653).
-        self.assertEqual(by_year[2029], 55_000)
-        self.assertEqual(by_year[2030], 40_000)
-
-    def test_history_wins_over_projected_year(self):
-        entries = build_earnings_for_estimate(
-            earnings_history=[
-                {"year": 2028, "employment_income": 12_000},
-                {"year": 2020, "employment_income": 50_000},
-            ],
-            incomes=[{
-                "kind": "employment", "amount": 50_000,
-                "from": "2020-01-01", "to": None,
-            }],
-            salary_growth=0.10,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-        )
-        by_year = {e.year: e.employment_income for e in entries}
-        self.assertEqual(by_year[2028], 12_000)  # explicit history, not grown
 
 
 class StatementStillWins(unittest.TestCase):
@@ -319,76 +148,46 @@ class ConcurrentPensionableIncomes(unittest.TestCase):
         ]
 
     def test_two_incomes_in_the_same_year_are_summed_not_dropped(self):
-        entries = build_earnings_for_estimate(
-            incomes=self._two_incomes(), salary_growth=0.0,
-            as_of_year=2026, birth_year=1980, end_age=65)
-        by_year = {e.year: e.employment_income for e in entries}
+        by_year = {e.year: e.employment_income
+                   for e in declared_earnings(None, self._two_incomes(), 2026)}
         self.assertEqual(by_year[2018], 60_000)
-        # ... and the as_of year, which the projection path fills, is summed too.
-        self.assertEqual(by_year[2026], 60_000)
 
     def test_the_estimate_rises_when_the_second_income_is_counted(self):
         """Relational, not a snapshot: the summed series cannot price the same
         as the dropped one."""
-        both = build_earnings_for_estimate(
-            incomes=self._two_incomes(), salary_growth=0.0,
-            as_of_year=2026, birth_year=1980, end_age=65)
-        one = build_earnings_for_estimate(
-            incomes=self._two_incomes()[:1], salary_growth=0.0,
-            as_of_year=2026, birth_year=1980, end_age=65)
-        est_both = compute_benefit_estimate(both, "1980-12-15", "cpp", 2026)
-        est_one = compute_benefit_estimate(one, "1980-12-15", "cpp", 2026)
-        self.assertGreater(est_both.monthly_at_65, est_one.monthly_at_65)
+        def pension(incomes):
+            doc = _two_generation_subset(_load_example())
+            doc["decisions"]["income"] = []
+            next(p for p in doc["people"] if p["id"] == "p1")["incomes"] = incomes
+            return _primary(doc)[0]["cpp_monthly_estimated"]
+        self.assertGreater(pension(self._two_incomes()), pension(self._two_incomes()[:1]))
 
-    def test_declared_history_still_wins_over_an_income_derived_year(self):
-        """History precedence is unchanged: a declared figure is never inflated
-        by an income landing on the same year."""
-        entries = build_earnings_for_estimate(
-            earnings_history=[{"year": y, "employment_income": 100_000}
-                              for y in range(2018, 2021)],
-            incomes=self._two_incomes()[:1], salary_growth=0.0,
-            as_of_year=2026, birth_year=1980, end_age=65)
+
+class DeclaredEarnings(unittest.TestCase):
+    def test_a_null_year_counts_as_zero(self):
+        entries = declared_earnings(
+            [{"year": 2010, "employment_income": None},
+             {"year": 2011, "employment_income": 50_000}], None, 2026)
+        self.assertEqual([(e.year, e.employment_income) for e in entries],
+                         [(2010, 0.0), (2011, 50_000)])
+
+    def test_a_declared_year_wins_over_a_job(self):
+        """Even a declared year that is still to come."""
+        entries = declared_earnings(
+            [{"year": 2019, "employment_income": 100_000},
+             {"year": 2028, "employment_income": 12_000}], self._job(), 2026)
         by_year = {e.year: e.employment_income for e in entries}
-        self.assertEqual(by_year[2019], 100_000)
+        self.assertEqual([by_year[2018], by_year[2019], by_year[2028]],
+                         [35_000, 100_000, 12_000])
 
+    def test_a_job_counts_only_before_the_projection(self):
+        """The projection pays 2026 and the years after it."""
+        self.assertEqual([e.year for e in declared_earnings(None, self._job(), 2026)],
+                         list(range(2018, 2026)))
 
-class ProjectedEarningsKey(unittest.TestCase):
-    def test_incomes_only_uses_cpp_estimated_earnings_key(self):
-        doc = _two_generation_subset(_load_example())
-        p1 = next(p for p in doc["people"] if p["id"] == "p1")
-        _strip_statement(p1)
-        p1.pop("earnings_history", None)
-        primary, _ = _primary(doc)
-        self.assertNotIn("earnings_history", primary)
-        self.assertIn("cpp_estimated_earnings", primary)
-        self.assertGreater(len(primary["cpp_estimated_earnings"]), 0)
-
-    def test_declared_history_not_replaced_by_projection(self):
-        doc = _two_generation_subset(_load_example())
-        p1 = next(p for p in doc["people"] if p["id"] == "p1")
-        _strip_statement(p1)
-        hist = [{"year": 1990 + i, "employment_income": 100_000} for i in range(35)]
-        p1["earnings_history"] = hist
-        primary, _ = _primary(doc)
-        self.assertEqual(len(primary["earnings_history"]), 35)
-        self.assertNotIn("cpp_estimated_earnings", primary)
-
-
-class ClosedIncomeJan1(unittest.TestCase):
-    def test_to_on_jan_1_last_project_year_is_prior(self):
-        entries = build_earnings_for_estimate(
-            incomes=[{
-                "kind": "employment", "amount": 70_000,
-                "from": "2020-01-01", "to": "2028-01-01",
-            }],
-            salary_growth=0.0,
-            as_of_year=2026,
-            birth_year=1980,
-            end_age=65,
-            as_of_date="2026-07-12",
-        )
-        years = [e.year for e in entries]
-        self.assertEqual(max(years), 2027)  # [..., 2028-01-01) → through 2027
+    @staticmethod
+    def _job():
+        return [{"kind": "employment", "amount": 35_000, "from": "2018-01-01", "to": None}]
 
 
 class MissingResidencyRefuses(unittest.TestCase):

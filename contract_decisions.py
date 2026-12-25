@@ -653,6 +653,7 @@ def map_income_scenarios(doc: Dict, primary_id: str, spouse_id: Optional[str]) -
                 # expenses_annual is OPTIONAL (only a self_employment earner
                 # with deductible expenses declares it).
                 "expenses_annual": ov.get("expenses_annual"),
+                "income_id": ov["income_id"],
             })
         income_scenarios.append({"id": sc["id"], "label": sc["label"], "members": sc_members})
     return income_scenarios

@@ -540,6 +540,9 @@ def _convert_income_scenarios(income_scenarios: List[dict]) -> List[dict]:
                 # the engine taxes the full gross, byte-identical to pre-#980).
                 # Read with .get, NOT _require -- expenses_annual is OPTIONAL.
                 'expenses_annual': member.get('expenses_annual'),
+                # Which declared income this one replaces: the pension estimate must
+                # not count both (#830). Only a document names it.
+                'income_id': member.get('income_id'),
             }
             if member.get('role') == 'primary':
                 primary_segments.append(segment)

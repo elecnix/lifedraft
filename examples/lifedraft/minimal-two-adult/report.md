@@ -64,9 +64,9 @@ Known approximations affecting this run's headline figures:
 | 10 | smith_deduct_later | 80.0% | $11,113,282 | $14,225,789 | $14,972,352 | $746,563 |  |
 | 11 | smith_deduct_later + TFSA-first (spend tax-free, preserve registered) | 80.0% | $11,113,282 | $14,225,789 | $14,972,352 | $746,563 |  |
 | 12 | readvance_priority | 80.0% | $11,111,756 | $14,248,976 | $14,995,539 | $746,563 |  |
-| 13 | readvance_priority + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $10,790,271 | $13,255,254 | $13,979,910 | $724,657 |  |
-| 14 | readvance_priority + Non-registered-first (realize taxable investments first) | 80.0% | $10,712,001 | $13,151,106 | $13,875,762 | $724,657 |  |
-| 15 | readvance_priority + RRSP-meltdown (spend registered first, preserve TFSA) | 80.0% | $10,647,674 | $13,096,111 | $13,820,768 | $724,657 |  |
+| 13 | readvance_priority + Bracket-filling (draw registered up to a target bracket, then TFSA) | 80.0% | $10,761,280 | $13,221,208 | $13,945,865 | $724,657 |  |
+| 14 | readvance_priority + Non-registered-first (realize taxable investments first) | 80.0% | $10,682,174 | $13,115,914 | $13,840,571 | $724,657 |  |
+| 15 | readvance_priority + RRSP-meltdown (spend registered first, preserve TFSA) | 80.0% | $10,616,736 | $13,059,704 | $13,784,361 | $724,657 |  |
 
 ## Year-by-Year Breakdown — #1 Scenario: smith_deduct_later + Bracket-filling (draw registered up to a target bracket, then TFSA)
 

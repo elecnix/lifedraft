@@ -31,6 +31,7 @@ from contract_disability import (
     disability_segments, merge_segments, refuse_past_retirement,
 )
 from contract_errors import ContractAdaptationError, ContractValidationError
+from member_config import self_employment_net_amount
 
 logger = logging.getLogger(__name__)
 
@@ -413,6 +414,13 @@ def refuse_unmodelled_incomes(doc: Dict) -> None:
             )
 
 
+def _unpaid_self_employment(person: Dict, as_of_year: int) -> List[Dict]:
+    """The self-employment that the projection should pay and doesn't yet (#599)."""
+    return [inc for inc in person.get("incomes", [])
+            if inc["kind"] == "self_employment"
+            and (inc["to"] is None or inc["to"] > f"{as_of_year}-01-01")]
+
+
 def _refuse_unreadable_date(person_id: str, income: Dict, field: str) -> None:
     """Issue #621: the schema accepts any text as a date, and a pension estimate used to
     leave out a job whose dates it couldn't read, without a word."""
@@ -763,6 +771,8 @@ def _map_member(doc: Dict, person_id: str, role: str,
     # the as_of year, after January 1, is paid in year 0 only from its start
     # date. Absent (every active income started before the year) => key
     # omitted => no-op.
+    if _unpaid_self_employment(p, int(as_of[:4])):
+        member["self_employment_not_paid"] = True
     income_starts = _employment_income_starts(p, as_of)
     if income_starts:
         member["income_starts"] = income_starts
@@ -905,82 +915,63 @@ def _map_member(doc: Dict, person_id: str, role: str,
                 )
             from countries.canada.cpp_estimator import (
                 PENSIONABLE_KINDS,
-                build_earnings_for_estimate,
-                compute_benefit_estimate,
+                declared_earnings,
                 years_without_declared_earnings,
             )
-            # assumptions.salary_growth is schema-required (DP#32: no .get-or).
-            salary_growth = float(doc["assumptions"]["salary_growth"])
             as_of_year = int(as_of[:4])
-            # Contributory period ends at age 65, or earlier if the modeled
-            # retirement candidacy is before 65 (issue #390).
-            end_age = 65
-            for cand in doc["decisions"]["retirement_age"]:
-                if cand["person"] == person_id and cand.get("candidate_ages"):
-                    end_age = min(65, min(cand["candidate_ages"]))
-                    break
             for inc in p.get("incomes", []):
                 if inc["kind"] in PENSIONABLE_KINDS:
                     _refuse_unreadable_date(person_id, inc, "from")
                     _refuse_unreadable_date(person_id, inc, "to")
-            entries = build_earnings_for_estimate(
-                earnings_history=earnings_history,
-                incomes=p.get("incomes"),
-                salary_growth=salary_growth,
-                as_of_year=as_of_year,
-                birth_year=birth_year,
-                end_age=end_age,
-                as_of_date=as_of,
-            )
-            if entries:
-                # residency.province is schema-required (DP#32). Refuse with
-                # ContractAdaptationError rather than KeyError when a direct
-                # unit-test call omits it (same pattern as birth_year).
-                residency = p.get("residency")
-                if not isinstance(residency, dict) or "province" not in residency:
-                    raise ContractAdaptationError(
-                        f"person {person_id!r} needs a CPP/QPP estimate but "
-                        f"has no residency.province (DP#32). Quebec residency "
-                        f"selects the QPP; refusing rather than guessing a plan."
-                    )
-                plan = "qpp" if residency["province"] == "quebec" else "cpp"
-                # The estimate is at 65 (issue #388). The claim-age adjustment happens
-                # once, in cpp_from_estimate; it is never in the stored amount.
-                cpp_monthly = compute_benefit_estimate(
-                    entries, p["birth_date"], plan, price_year=as_of_year,
-                ).monthly_at_65
-                # Issue #621: every report names these years (model_fidelity).
-                undeclared = years_without_declared_earnings(
-                    entries, p["birth_date"], as_of_year)
-                if undeclared:
-                    member["cpp_years_without_declared_earnings"] = undeclared
-                source = (
-                    "estimated_from_earnings_history"
-                    if earnings_history
-                    else "estimated_from_incomes"
+            entries = declared_earnings(earnings_history, p.get("incomes"), as_of_year)
+            # residency.province is schema-required (DP#32). Refuse with
+            # ContractAdaptationError rather than KeyError when a direct
+            # unit-test call omits it (same pattern as birth_year).
+            residency = p.get("residency")
+            if not isinstance(residency, dict) or "province" not in residency:
+                raise ContractAdaptationError(
+                    f"person {person_id!r} needs a CPP/QPP estimate but "
+                    f"has no residency.province (DP#32). Quebec residency "
+                    f"selects the QPP; refusing rather than guessing a plan."
                 )
-                # Provenance even when the estimate is 0 — distinguishes
-                # 'estimated zero' from 'never estimated' (Cite #390).
-                member["cpp_benefit_source"] = source
-                if cpp_monthly > 0:
-                    member["cpp_monthly_estimated"] = cpp_monthly
-                    member.setdefault("cpp_start_age", 65)
-                # When the estimate was derived purely from incomes
-                # (no declared history leaf), surface the projected
-                # series under a DISTINCT key so it cannot be mistaken
-                # for a user-supplied earnings_history (Cite #390).
-                if not earnings_history:
-                    member["cpp_estimated_earnings"] = [
-                        {"year": e.year,
-                         "employment_income": e.employment_income}
-                        for e in entries
-                    ]
+            # The retirement age and the salary change from one plan to the next, so
+            # each projection makes its own estimate from these facts and from the pay
+            # that it gives this person (#830, #832: member_income.with_pension_estimates).
+            member["cpp_estimate_from"] = {
+                "birth_date": p["birth_date"],
+                "plan": "qpp" if residency["province"] == "quebec" else "cpp",
+                "price_year": as_of_year,
+                "earnings": [{"year": e.year, "employment_income": e.employment_income}
+                             for e in entries],
+                # The projection doesn't pay this income yet (#599), but it counts
+                # toward the pension like a salary.
+                "self_employment": [
+                    {"id": inc["id"], "amount": self_employment_net_amount(inc),
+                     "from": inc["from"], "to": inc["to"], "grows": inc["from"] <= as_of}
+                    for inc in _unpaid_self_employment(p, as_of_year)],
+            }
+            member.setdefault("cpp_start_age", 65)
+            member["cpp_benefit_source"] = (
+                "estimated_from_earnings_history" if earnings_history
+                else "estimated_from_incomes")
+            # Issue #621: every report names these years (model_fidelity).
+            undeclared = years_without_declared_earnings(
+                entries, p["birth_date"], as_of_year)
+            if undeclared:
+                member["cpp_years_without_declared_earnings"] = undeclared
 
     # Issue #389/#390: loud warning when a NEAR-RETIREMENT adult would still
     # project cpp_income=0 — no Statement, no usable history, and no
     # pensionable incomes to estimate from. Younger earners without any
     # CPP source stay silent (intentional omit, DP#32).
-    if "cpp_monthly_paid" not in member and "cpp_monthly_estimated" not in member:
+    first_year = as_of[:4]
+    has_source = member.get("cpp_benefit_source") == "statement" or (
+        "cpp_estimate_from" in member
+        and (any(e["employment_income"] for e in member["cpp_estimate_from"]["earnings"])
+             or any(inc["kind"] in ("employment", "self_employment")
+                    and (inc["to"] is None or inc["to"] > first_year)
+                    for inc in p.get("incomes", []))))
+    if not has_source:
         age = _age_at(p.get("birth_date"), as_of)
         if age is not None and age >= 50:
             logger.warning(

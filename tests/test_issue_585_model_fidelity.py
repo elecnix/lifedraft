@@ -448,6 +448,8 @@ class TestCaveatVocabularyIsCoveredOrAllowlisted(unittest.TestCase):
 # (delete or change the anchored code) and this test goes red until the
 # registry entry is removed too.
 _CODE_ANCHORS = {
+    'self_employment_not_paid': (
+        'contract_people.py', 'def _unpaid_self_employment('),
     'pension_years_without_declared_earnings': (
         'countries/canada/cpp_estimator.py', 'def years_without_declared_earnings('),
     # Issue #534: the caveat says grant room accrues only inside the

@@ -9,8 +9,9 @@ import pytest
 
 import input_contract
 from contract_errors import ContractAdaptationError
+from countries.canada import cpp_estimator
 from countries.canada.adapter import CanadaAdapter
-from countries.canada.cpp_estimator import build_earnings_for_estimate
+from member_income import with_pension_estimates
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 from test_input_contract import _load_example, _two_generation_subset
@@ -42,25 +43,31 @@ def household(jobs):
     pytest.param([job(60_000, '2020-01-01'),
                   job(90_000, '2028-04-01', name='next_job')], id='replaced by another'),
     pytest.param([job(60_000, '2011-01-01', '2015-01-01')], id='ended'),
+    pytest.param([job(60_000, '2020-01-01', '2026-03-01')], id='ended this year'),
+    pytest.param([job(60_000, '2026-03-02')], id='started this year'),
 ])
-def test_the_earnings_counted_are_the_salary_the_projection_pays(jobs):
+def test_the_earnings_counted_are_the_salary_the_projection_pays(jobs, monkeypatch):
+    counted = {}
+    estimate = cpp_estimator.estimate_with_pay
+
+    def recorded(facts, pay):
+        counted.update(pay)
+        return estimate(facts, pay)
+
+    monkeypatch.setattr(cpp_estimator, 'estimate_with_pay', recorded)
     doc = household(jobs)
+    next(p for p in doc['people'] if p['id'] == 'p2')['incomes'] = []
     config = SimulationConfig.from_dict(input_contract.to_internal_config(doc))
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         results = FamilySimulation(config, adapter=CanadaAdapter(config)).run()
-    counted = {e.year: e.employment_income for e in build_earnings_for_estimate(
-        incomes=jobs, salary_growth=0.02, as_of_year=2026, birth_year=1980, end_age=60,
-        as_of_date=doc['as_of'])}
-    first = 2026 + 1        # 2026 has a rule of its own for a job already started (#492)
-    assert [counted.get(first + i, 0) for i in range(20)] == pytest.approx(
-        [r.primary_income for r in results[1:21]])
+    assert [counted.get(2026 + i, 0) for i in range(20)] == pytest.approx(
+        [r.primary_income for r in results[:20]])
 
 
 def test_a_job_counts_by_day_until_its_end():
-    counted = build_earnings_for_estimate(
-        incomes=[job(36_500, '2011-03-02', '2015-01-11')], salary_growth=0.02,
-        as_of_year=2026, birth_year=1980)
+    counted = cpp_estimator.declared_earnings(
+        None, [job(36_500, '2011-03-02', '2015-01-11')], 2026)
     assert [(e.year, round(e.employment_income)) for e in counted] == [
         (2011, 30_500), (2012, 36_500), (2013, 36_500), (2014, 36_500), (2015, 1_000)]
 
@@ -84,6 +91,7 @@ def test_the_date_of_an_income_that_is_not_a_job_does_not_matter():
             'to': '2020-01-01'}
     work = job(60_000, '2020-01-01')
     alone, with_rent = (
-        input_contract.to_internal_config(household(incomes))['family']['members'][0]
+        with_pension_estimates(SimulationConfig.from_dict(
+            input_contract.to_internal_config(household(incomes)))).family_members[0]
         for incomes in ([work], [rent, work]))
     assert with_rent['cpp_monthly_estimated'] == alone['cpp_monthly_estimated'] > 0

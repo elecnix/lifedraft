@@ -60,7 +60,7 @@ from scenario_overlay import ScenarioOverlay, build_overlay_config
 from loan_prepayment import (
     carve_from_savings, check_loan_prepayments_runnable, mortgage_lump_sums,
 )
-from member_income import member_year_income
+from member_income import member_year_income, with_pension_estimates
 from owned_accounts import Group, Kind, OwnedAccounts
 from simulation_config import SimulationConfig
 from year_result import YearResult
@@ -1974,6 +1974,7 @@ class FamilySimulation:
                  free_cash: float = 0.0,
                  return_model=None):
         
+        config = with_pension_estimates(config)
         self.config = config
         
         # DP#8: Use jurisdiction adapter for all jurisdiction-specific objects.

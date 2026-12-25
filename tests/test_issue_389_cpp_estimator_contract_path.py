@@ -27,6 +27,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import input_contract as ic
+from member_income import with_pension_estimates
 from simulation_config import SimulationConfig
 from countries.canada.retirement_transition import member_retirement_income
 from countries.canada.retirement import MemberRetirementData
@@ -55,8 +56,10 @@ def _doc_with_history():
 
 
 def _primary_member(doc):
+    """The first adult as their projection sees them, with their pension estimated."""
     legacy = ic.to_internal_config(doc)
-    return next(m for m in legacy["family"]["members"] if m["role"] == "primary"), legacy
+    config = with_pension_estimates(SimulationConfig.from_dict(legacy))
+    return config.member_by_role("primary"), legacy
 
 
 class EarningsHistorySchemaAccepts(unittest.TestCase):
@@ -87,10 +90,10 @@ class EarningsHistoryReachesEngine(unittest.TestCase):
         self.assertEqual(at_claim.cpp, primary["cpp_monthly_estimated"] * 12)
 
     def test_simulation_config_round_trips_estimate(self):
-        _, legacy = _primary_member(_doc_with_history())
-        cfg = SimulationConfig.from_dict(legacy)
-        primary = next(m for m in cfg.family_members if m["role"] == "primary")
-        self.assertGreater(primary["cpp_monthly_estimated"], 0)
+        primary, legacy = _primary_member(_doc_with_history())
+        cfg = SimulationConfig.from_dict(SimulationConfig.from_dict(legacy).to_dict())
+        again = with_pension_estimates(cfg).member_by_role("primary")
+        self.assertEqual(again["cpp_monthly_estimated"], primary["cpp_monthly_estimated"])
 
 
 class StatementPrecedence(unittest.TestCase):
@@ -197,9 +200,7 @@ class SilentZeroWarned(unittest.TestCase):
             any("person 'p1'" in msg and "cpp_income=0" in msg for msg in msgs),
             msg=f"estimated earner must not warn: {msgs}",
         )
-        primary = next(
-            m for m in ic.to_internal_config(doc)["family"]["members"]
-            if m["role"] == "primary")
+        primary, _ = _primary_member(doc)
         self.assertGreater(primary["cpp_monthly_estimated"], 0)
 
     def test_no_warning_for_person_with_estimate(self):

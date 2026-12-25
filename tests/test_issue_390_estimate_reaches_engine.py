@@ -85,7 +85,8 @@ class EstimateReachesTheEngine(unittest.TestCase):
         cfg = input_contract.to_internal_config(doc)
         primary_cfg = cfg["family"]["members"][0]
         self.assertEqual(primary_cfg["cpp_benefit_source"], "estimated_from_incomes")
-        self.assertGreater(primary_cfg["cpp_monthly_estimated"], 0.0)
+        estimated = _primary(doc)[0]["cpp_monthly_estimated"]
+        self.assertGreater(estimated, 0.0)
 
         results = _run_contract(doc)
         retired = [r for r in results if r.cpp_income > 0]
@@ -97,10 +98,7 @@ class EstimateReachesTheEngine(unittest.TestCase):
         # Relational, not a snapshot: the amount tracks the adapter's monthly
         # figure (the engine pays a whole-year multiple of it), so a mapping
         # that stopped feeding the engine cannot pass this.
-        expected_monthly = primary_cfg["cpp_monthly_estimated"]
-        self.assertAlmostEqual(
-            retired[0].cpp_income, expected_monthly * 12, delta=1.0
-        )
+        self.assertAlmostEqual(retired[0].cpp_income, estimated * 12, delta=1.0)
 
     def test_a_declared_statement_still_wins_over_the_income_estimate(self):
         """Control: with a Statement declared, the fold is paid the STATEMENT
