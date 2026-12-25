@@ -199,6 +199,20 @@ def test_declared_objective_orders_every_export(compare):
     assert run.json["year_by_year"] == rows[0]["year_by_year"]
 
 
+def test_the_html_report_follows_the_declared_objective(compare):
+    run = compare(html=True, **_INCOME_FIRST)
+    rows = run.json["results"]
+    _shows(max(rows, key=lambda r: r["net_benefit"])["net_benefit"] > rows[0]["net_benefit"],
+           "an income winner other than the net-benefit winner")
+
+    table = run.html.split("Scenarios</h2>", 1)[1]
+    basis, first = table.split('<tr class="rank-1">', 1)
+    assert f"${rows[0]['net_benefit']:,.0f}</td>" in first.split("</tr>", 1)[0]
+    years = re.search(r'id="yby-data">(.*?)</script>', run.html, re.DOTALL)[1]
+    assert json.loads(years)[0]["label"] == rows[0]["label"]
+    assert f"Ranked by {_INCOME}: a higher score is better." in basis
+
+
 def test_exports_name_the_objective_and_show_its_score(compare):
     run = compare(**_INCOME_FIRST)
     assert run.json["objective"] == _INCOME

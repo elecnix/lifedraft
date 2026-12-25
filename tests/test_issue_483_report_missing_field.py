@@ -17,6 +17,8 @@ fabricating them tests the renderer rather than the fold (DP#11).
 import unittest
 from dataclasses import asdict
 
+import pytest
+
 from output_plugins import OutputFormat, create_report
 from report_fields import MissingReportField
 from year_result import YearResult
@@ -161,6 +163,15 @@ class TestMissingResultFieldFailsTheReport(unittest.TestCase):
         with self.assertRaises(MissingReportField) as ctx:
             _render(OutputFormat.TEXT, results)
         self.assertIn('net_benefit', str(ctx.exception))
+
+
+@pytest.mark.parametrize("fmt", list(OutputFormat))
+def test_every_report_fails_on_a_missing_score(fmt):
+    """The score orders the plans. Net benefit never stands in for it (#822)."""
+    results = [_result(), _result()]
+    del results[1]['objective_score']
+    with pytest.raises(MissingReportField, match="objective_score"):
+        _render(fmt, results)
 
 
 class TestMissingYearFieldFailsTheReport(unittest.TestCase):
