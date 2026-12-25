@@ -892,7 +892,8 @@ class YearWorkingState:
     # reported separately in ``solvency_realized_loss``.
     solvency_realized_gain: float = 0.0
     # Issue #556: what the emergency sales add to the year's taxable income, from
-    # any account. ``sell_for_cash`` adds to it, and apply_amt counts it.
+    # any account. ``sell_for_cash`` adds to it. apply_amt counts it, and
+    # so does the income that next year's GIS depends on (#816).
     solvency_taxable: float = 0.0
     solvency_liquidations: list = field(default_factory=list)
     solvency_credit_facility_unrepresentable: bool = False

@@ -217,7 +217,8 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # 65+) and it is what breaks the circularity that would otherwise arise
     # (GIS depends on the drawdown amount, and the drawdown shortfall --
     # which this rule sizes -- depends on GIS). The prior year's countable
-    # base is the prior year's retirement income EXCLUDING OAS (OAS is
+    # base is the prior year's retirement income, with the taxable part of an
+    # emergency sale (#816), EXCLUDING OAS (OAS is
     # excluded from the GIS test by statute -- see ``gis_benefit``'s
     # ``net_income`` contract), carried in ``SimState.jurisdiction_state
     # ['canada']`` by the pure step (issue #277: written at the close of the

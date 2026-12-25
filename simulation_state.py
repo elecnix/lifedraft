@@ -2753,11 +2753,13 @@ def simulate_year_pure(
     # CRA's GIS income test is PRIOR-YEAR: next year's GIS is sized on this
     # year's countable income -- everything received EXCEPT OAS and GIS (both
     # excluded by statute; see gis_benefit's ``net_income`` contract), which
-    # includes a still-working year's salary. Written UNCONDITIONALLY on every
+    # includes a still-working year's salary and the taxable part of what the
+    # yearly cash check sold (#816). Written UNCONDITIONALLY on every
     # step: new_canada is a shallow copy of last year's dict, so a skipped
     # write would silently carry a stale value forward rather than none.
     new_canada[GIS_COUNTABLE_INCOME_KEY] = (
-        retirement_income + employment_income - ws.oas_income - ws.gis_income)
+        retirement_income + employment_income - ws.oas_income - ws.gis_income
+        + ws.solvency_taxable)
 
     # ── Build new state ──
     # Issue #679: emergency_reserve_balance and heloc_balance are read from
