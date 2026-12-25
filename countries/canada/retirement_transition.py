@@ -48,6 +48,7 @@ OAS_DEFER_BONUS = 0.006           # 0.6% per month of OAS deferral (max 36% at 7
 
 # Default per-member retirement age when the input omits it.
 DEFAULT_RETIREMENT_AGE = 65
+EARLIEST_CPP_AGE = 60
 
 # OAS 15% recovery-tax (clawback) rate above the annual threshold — the
 # statutory rate mirrored from countries.canada.retirement.OAS_CLAWBACK_RATE so
@@ -119,7 +120,7 @@ def cpp_from_estimate(monthly_estimate: float, start_age: int,
     if monthly_estimate <= 0 or claim_age < start_age:
         return 0.0
     annual_at_65 = monthly_estimate * 12
-    start_age = max(60, min(70, start_age))
+    start_age = max(EARLIEST_CPP_AGE, min(70, start_age))
     if start_age < 65:
         months_early = (65 - start_age) * 12
         return annual_at_65 * (1 - months_early * CPP_EARLY_START_PENALTY)

@@ -227,7 +227,7 @@ def _print_top_plan_warning(ranking: Ranking) -> None:
                 else "Some costs were left out")
         print(f"  {said}: {solvency['unchecked_reason']}")
     for note in (solvency['minimum_tax'], solvency['first_home'],
-                 solvency['assumed_spending']):
+                 solvency['public_pension'], solvency['assumed_spending']):
         if note is not None:
             print(f"  {note}")
 

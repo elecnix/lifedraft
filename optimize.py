@@ -87,6 +87,7 @@ from objective import (
 from liquidation_waterfall import assumed_spending, summarize_solvency
 from rules_amt import minimum_tax_note
 from rules_first_home import first_home_note
+from rules_retirement_income import public_pension_note
 from runway import (
     RunwayCurvePoint, absent_runway, shift_income_scenario_dates,
 )
@@ -502,7 +503,9 @@ def evaluate_strategy_with_simulation(
     solvency = {**summarize_solvency(results),
                 'assumed_spending': assumed_spending(results, config.start_year),
                 'first_home': first_home_note(results, config.start_year),
-                'minimum_tax': minimum_tax_note(results, config.start_year)}
+                'minimum_tax': minimum_tax_note(results, config.start_year),
+                'public_pension': public_pension_note(
+                    config.family_members, config.start_year + final.year - 1)}
     # Issue #707: the decumulation shortfall verdict travels WITH the ranking
     # row, right beside `solvency`/`ruined`, so no caller can read
     # `net_benefit` without `exhausted` being right there beside it. Signalled

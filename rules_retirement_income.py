@@ -10,6 +10,8 @@ Split out of ``simulation_rules.py``; the rule body is unchanged.
 
 from __future__ import annotations
 
+from typing import Dict, Optional, Sequence
+
 from rule_registry import RuleContext, YearWorkingState, rule
 
 
@@ -438,3 +440,42 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.forced_rrif_after_tax = forced_rrif_after_tax
     ws.drawdown_net_target_pre_rrif = net_shortfall_pre_rrif
     return True
+
+
+def public_pension_note(members: Sequence[Dict], last_calendar_year: int) -> Optional[str]:
+    """Which CPP or QPP pensions rest on something the document doesn't say (#772): counted
+    as 0 because nothing was declared, or estimated from pay. Only the primary adult and
+    the spouse can receive one, once they retire."""
+    from countries.canada.retirement_transition import (
+        DEFAULT_RETIREMENT_AGE, EARLIEST_CPP_AGE, is_retired, member_age)
+    names = {'primary': 'the primary adult', 'spouse': 'the spouse'}
+    uncounted, estimated = [], []
+    for member in members:
+        name = names.get(member.get('role'))
+        birth_year = member.get('birth_year', 0)
+        monthly = member.get('cpp_monthly_estimated')
+        source = member.get('cpp_benefit_source')
+        # An undeclared pension could start at the earliest age. An estimated one starts
+        # at the age the document or the loader gave it.
+        starts = EARLIEST_CPP_AGE if monthly is None else member.get('cpp_start_age', 65)
+        if (name is None or member_age(birth_year, last_calendar_year) < starts
+                or not is_retired(birth_year,
+                                  member.get('retirement_age', DEFAULT_RETIREMENT_AGE),
+                                  last_calendar_year)):
+            continue
+        if monthly is None:
+            reason = ("has no earnings to estimate one from" if source is None
+                      else "the estimate from its earnings comes to 0")
+            uncounted.append(f"No CPP or QPP pension is counted for {name}, because the "
+                             f"document declares none and {reason}.")
+        elif source in ('estimated_from_incomes', 'estimated_from_earnings_history'):
+            estimated.append(f"The CPP or QPP pension of {name} is an estimate: "
+                             f"${monthly:,.0f} a month at age 65, from the earnings in the "
+                             "document.")
+    if uncounted:
+        uncounted.append("To count a pension, declare `entitlements.cpp`, or `benefits.cpp` if "
+                         "it is already being paid. If there is none, declare an amount of 0.")
+    if estimated:
+        estimated.append("To use the amount on an official statement, declare "
+                         "`entitlements.cpp`.")
+    return " ".join(uncounted + estimated) or None
