@@ -2994,6 +2994,7 @@ def simulate_year_pure(
         # (retirement_income rule wrote it; or the seeded default).
         any_retired=ws.any_retired,
         total_assets=total_assets,
+        savings_balance=total_assets - property_equity_total,
         mortgage_balance=ws.new_mortgage_balance,
         heloc_balance=total_heloc_all,
         total_debt=total_debt,

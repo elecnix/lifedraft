@@ -488,6 +488,43 @@ def _top_result(results: List[Dict], *, report: str = 'report') -> Optional[Fiel
     return Fields(top, report=report, where='#1 scenario')
 
 
+def _first_calendar_year(base: Fields) -> int:
+    """The calendar year the simulation starts in."""
+    from simulation_config import SimulationConfig
+    return int(base.opt_mapping('assumptions', reason=(
+        'without assumptions the simulation starts in its default year'
+    )).opt_num('start_year', absent=SimulationConfig.start_year, reason=(
+        'the simulation starts in its default year')))
+
+
+def _gis_note(results: List[Dict], base_cfg: Dict, *, report: str) -> List[str]:
+    """What the first ranked plan that receives the GIS counts on (#327), or nothing.
+
+    ``results`` is sorted, best first. The best plan may receive none while the next
+    one does, so the line then names the plan by its rank.
+    """
+    for rank, result in enumerate(results, 1):
+        plan = Fields(result, report=report, where=f'plan {rank}')
+        years = plan.rows('year_by_year') if plan.has('year_by_year') else []
+        paid = [year for year in years if year.num('gis_income') > 0]
+        if not paid:
+            continue
+        first = _first_calendar_year(Fields(base_cfg, report=report, where='config'))
+        started = first + int(paid[0].num('year')) - 1
+        note = [
+            f"{'This plan' if rank == 1 else f'Plan {rank}'} counts on "
+            f"${sum(year.num('gis_income') for year in paid):,.0f} of Guaranteed Income "
+            f"Supplement, starting in {started}, when you hold "
+            f"${paid[0].num('savings_balance'):,.0f} of savings. The supplement depends on "
+            f"income, not on savings, so it can change with the rules or with the order in "
+            f"which you draw your accounts."]
+        if started == first:
+            note.append(f"The income of the year before isn't in the file, so {first} uses "
+                        f"what is known in January.")
+        return note
+    return []
+
+
 def _top_year_by_year(results: List[Dict], *,
                       report: str = 'report') -> List[Fields]:
     """The year_by_year series for the top-ranked scenario, or [] when the
@@ -1115,6 +1152,8 @@ class TextReport(OutputReport):
             else:
                 lines.append(f"  {i+1:<3} {label:<45} {ltv:>5.1%}  ${nb:>11,.0f}  ${lqw:>10,.0f}  ${assets:>9,.0f}  ${debt:>9,.0f}")
 
+        lines += [f"  {line}" for line in _gis_note(results, self.base_cfg, report=report)]
+
         # Year-by-year breakdown for the #1 scenario (issue #248).
         # Always shown when the data is present (DP#8: compose through data).
         yby = _top_year_by_year(results, report=report)
@@ -1455,6 +1494,7 @@ class HtmlReport(OutputReport):
         {self._render_result_rows(results[:15])}
       </tbody>
     </table>
+    {self._render_gis_note(results, report=report)}
   </div>
 
   {self._render_year_by_year_card(results, report=report)}
@@ -1656,13 +1696,9 @@ class HtmlReport(OutputReport):
                           'this member and kind, so the plan shows no room to fill')
         # Issue #820: the plan pays into no RRSP whose owner is past 71.
         from countries.canada.rrsp_age_limit import open_rrsps
-        from simulation_config import SimulationConfig
         no_birth_year = ('a member without a birth year is treated as young enough '
                          'to contribute, as the simulation treats them')
-        first_year = int(base.opt_mapping('assumptions', reason=(
-            'without assumptions the simulation starts in its default year'
-        )).opt_num('start_year', absent=SimulationConfig.start_year, reason=(
-            'the simulation starts in its default year')))
+        first_year = _first_calendar_year(base)
         state = FamilyState(
             **open_rrsps(
                 {'birth_year': int(primary.opt_num('birth_year', absent=0,
@@ -2046,6 +2082,10 @@ class HtmlReport(OutputReport):
 
         return cashflow
 
+
+    def _render_gis_note(self, results: List[Dict], *, report: str) -> str:
+        return "".join(f"<p>{html_text(line)}</p>"
+                       for line in _gis_note(results, self.base_cfg, report=report))
 
     def _render_result_rows(self, results: List[Dict]) -> str:
         report = self.REPORT_NAME
@@ -2529,6 +2569,8 @@ class MarkdownReport(OutputReport):
             scenario_rows,
         ))
         parts.append("")
+        for line in _gis_note(results, self.base_cfg, report=report):
+            parts += [_md_caveat(line), ""]
 
         # Year-by-year breakdown for the #1 scenario (issue #248). Balances
         # group mirrors the HTML server-side fallback; the Taxes & SM group is

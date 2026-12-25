@@ -364,6 +364,8 @@ class YearResult:
     gis_income: float = 0.0           # GIS paid this year (prior-year income test)
     # Issue #327: the income of this year that next year's GIS is based on.
     gis_countable_income: float = 0.0
+    # Issue #327: ``total_assets`` without the equity in properties.
+    savings_balance: float = 0.0
     drawdown_income: float = 0.0      # Registered/non-reg drawdown this year (gross)
     drawdown_taxable: float = 0.0     # Portion of drawdown taxable as ordinary income
     # Issues #363/#579: the requested NET (after-tax) spending target for the
