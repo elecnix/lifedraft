@@ -139,20 +139,21 @@ def test_no_fhsa_room_household_is_unaffected():
 
 
 def test_golden_invariant_byte_exact():
-    """HARD CONSTRAINT (GLM_TASK.md): the golden invariant 11621510.459504452
+    """HARD CONSTRAINT (GLM_TASK.md): the golden invariant 11622221.299623037
     MUST stay byte-exact. The fix adds FHSA to the optimizer SEARCH only; the
     golden fixture runs adapter.get_default_strategy() (fhsa_pct=0), NOT the
     optimizer, so it is structurally immune to the FHSA change. The value was
     moved from 9766299.424395865 to 9709753.139463063 by the sanctioned #1001, then
     to 10830487.451331832 by #306 (the RRSP refund is household cash), and to
     11621510.459504452 by #576 (study-year RESP withdrawals stay in the
-    projection through the #569 room-filling rule; a first-time-buyer-ineligible
+    projection through the #569 room-filling rule), and to 11622221.299623037
+    by #792 (Quebec's dividend tax credit; a first-time-buyer-ineligible
     golden household is unaffected by FHSA, so this is just the new golden
     anchor). Verified
     here by running the fixture directly -- if this moves, STOP and report
     (do not re-pin)."""
     from test_golden_trajectory_581 import _run
-    assert _run(golden_household_config())[-1].total_assets == 11621510.459504452
+    assert _run(golden_household_config())[-1].total_assets == 11622221.299623037
 
 
 def test_variant_skipped_when_non_reg_residual_is_zero():

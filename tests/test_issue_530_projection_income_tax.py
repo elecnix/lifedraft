@@ -56,7 +56,7 @@ YEAR = 2026
 # priced in the 2026 tax system).
 PRIMARY_INCOME = 120_000
 SPOUSE_INCOME = 80_000
-GOLDEN_TERMINAL = 11_621_510.459504452
+GOLDEN_TERMINAL = 11_622_221.299623037
 
 
 def _combined(income: float) -> list:

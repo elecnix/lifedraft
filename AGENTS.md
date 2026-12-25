@@ -120,7 +120,10 @@ count, not just the named lines.)
 
 ### The golden invariant
 
-The 46-year golden household's terminal `total_assets` is **`11621510.459504452`** (moved by #576,
+The 46-year golden household's terminal `total_assets` is **`11622221.299623037`** (moved by #792,
+which corrects Quebec's tax credit on eligible dividends from 11.51% to 11.70% of the taxable
+dividend: up 710.84, earned on the taxable account in the 15 working years and compounded since.
+It previously read `11621510.459504452`, moved by #576,
 which reinvests the EAP/PSE proceeds of each study-year RESP withdrawal through the #569
 declared room-filling rule — TFSA first when it has at least as much room, then RRSP, then
 non-registered — instead of letting those dollars leave the projection; the golden household's

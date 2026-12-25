@@ -595,7 +595,7 @@ class TestGoldenInvariantUnchanged(unittest.TestCase):
         from test_golden_trajectory_581 import golden_household_config, _run
         self.assertEqual(
             repr(_run(golden_household_config())[-1].total_assets),
-            "11621510.459504452")
+            "11622221.299623037")
 
     def test_golden_config_defaults_capitalize_interest_true(self):
         from test_golden_trajectory_581 import golden_household_config
