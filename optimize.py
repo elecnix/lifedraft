@@ -2385,9 +2385,9 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
 
     Returns a dict with the ``strategy``, its ``deduct_now`` / ``deduct_later``
     objective scores, ``now_pays`` / ``later_pays`` (False when that plan runs short
-    or leaves bills unpaid), the ``advantage_later`` (later - now) and the
-    ``objective_name``. Returns ``None`` if the new input format / property data is
-    unavailable.
+    or leaves bills unpaid), the ``advantage_later`` (later - now), whether that is too
+    small to count (``neutral``) and the ``objective_name``. Returns ``None`` if the new
+    input format / property data is unavailable.
     """
     from dataclasses import replace
 
@@ -2512,6 +2512,7 @@ def simulated_deduct_timing(cfg: Dict, input_path: str = "input.json",
         'now_pays': _pays_everything(now),
         'later_pays': _pays_everything(later),
         'advantage_later': later['objective_score'] - now['objective_score'],
+        'neutral': _same_score(now, later, objective),
         'objective_name': objective.name,
     }
 
@@ -2537,7 +2538,9 @@ def _print_deduct_timing(timing: Dict, rrsp_room: float) -> None:
     title = f"\n  🎯 RRSP DEDUCTION TIMING (Room: ${rrsp_room:,.0f}) — simulated"
     if not timing['now_pays'] and not timing['later_pays']:
         print(title)
-        print("     No strategy pays with either timing: each one runs short or leaves bills unpaid.")
+        # The ranking also tries other withdrawal orders, FHSA shares and job choices.
+        print("     No strategy tried here pays with either timing. "
+              "The ranking below can include other plans that pay.")
         return
 
     basis = ranked_by(timing['objective_name'])
@@ -2554,10 +2557,10 @@ def _print_deduct_timing(timing: Dict, rrsp_room: float) -> None:
     print(f"     Deduct later: {amount(timing['deduct_later'], timing['later_pays'])}")
     advantage = timing['advantage_later']
     if not timing['now_pays']:
-        print("     Only the plan that deducts later pays.")
+        print("     With this strategy, deducting now isn't affordable.")
     elif not timing['later_pays']:
-        print("     Only the plan that deducts now pays.")
-    elif advantage == 0 or (basis is not None and amount(advantage) in ('0.00', '-0.00')):
+        print("     With this strategy, deducting later isn't affordable.")
+    elif timing['neutral']:
         print("     Deduct timing is neutral for this strategy.")
     elif advantage > 0:
         print(f"     Advantage of deduct later: {amount(advantage)}")
