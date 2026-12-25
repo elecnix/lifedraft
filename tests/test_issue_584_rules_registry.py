@@ -1033,8 +1033,8 @@ def test_every_rule_fires_somewhere_in_representative_households():
 
     # ── Scenario P: the SAME cottage sale (issue #956 bite B) but with a
     # capital-loss carry-forward pool seeded in jurisdiction_state (issue
-    # #140: the `capital_loss` rule). The sale pays its full tax, so the pool
-    # stays, and the rule reports a pool that isn't empty in
+    # #140: the `capital_loss` rule). The rule gives back the tax that the pool
+    # covers (#828) and reports what is left of it in
     # this scenario and correctly stays a no-op in every OTHER one (no pool
     # and no realized capital gains/losses). Round numbers, role-based
     # names (DP#4/#15).

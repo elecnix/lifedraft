@@ -1,8 +1,9 @@
 """Issue #140: past capital losses are used up only by a sale whose tax they lowered.
 
 The pool of past losses was compared with the year's total gain after every
-sale had paid its tax. A sale that paid full tax still used up the pool. The
-pool counts half of each loss, the part that reduces taxable gains.
+sale had paid its tax. A sale that paid full tax still used up the pool. Now the
+end of the year gives that tax back (#828). The pool counts half of each loss,
+the part that reduces taxable gains.
 """
 
 import dataclasses
@@ -52,15 +53,18 @@ def test_a_forced_sale_uses_the_pool_in_its_price(mode):
     assert gain == pytest.approx(15_000, abs=0.01)
     assert with_pool.forced_liquidation_tax == 0 < without.forced_liquidation_tax
     assert with_pool.capital_loss_carryforward == pytest.approx(50_000 - gain)
+    assert with_pool.capital_loss_refund == 0
 
 
 @MODES
-def test_a_sale_of_the_borrowed_portfolio_that_pays_full_tax_leaves_the_pool(mode):
+def test_a_sale_of_the_borrowed_portfolio_gets_its_tax_back(mode):
     sale = dict(borrowed=(400_000, 200_000), born=1955, spending_target=100_000, house_value=1_000_000.0)
     without, with_pool = run(mode, **sale)[0], run(mode, pool=200_000, **sale)[0]
-    assert with_pool.realized_capital_gains > 50_000
+    gain = with_pool.realized_capital_gains / 2
+    assert gain > 25_000
     assert with_pool.sm_unwind_tax == without.sm_unwind_tax > 0
-    assert with_pool.capital_loss_carryforward == 200_000
+    assert with_pool.capital_loss_refund == pytest.approx(with_pool.sm_unwind_tax)
+    assert with_pool.capital_loss_carryforward == pytest.approx(200_000 - gain)
 
 
 @MODES
@@ -74,12 +78,16 @@ def test_a_held_loss_that_is_denied_leaves_the_pool(mode):
 
 @MODES
 def test_a_withdrawal_that_the_pool_shelters_uses_what_it_sheltered(mode):
-    """A loss of 100,000 joins the pool a year late, and lowers the tax of the withdrawals after that."""
+    """A loss of 100,000 joins the pool a year late. The end of that year gives back the tax of its
+    withdrawal, and the next withdrawals use the rest in their price."""
     rows = run(mode, investments=(300_000, 100_000), held=100_000, born=1955, spending_target=60_000, years=3)
     first, second = rows[0], rows[1]
-    assert first.capital_loss_carryforward == 50_000
+    assert first.capital_loss_refund > 0
+    assert first.capital_loss_carryforward == pytest.approx(50_000 - first.capital_loss_offset_priced, abs=0.01)
+    assert first.capital_loss_carryforward > 1_000
     assert second.capital_loss_offset_priced > 0
-    assert second.capital_loss_carryforward == pytest.approx(50_000 - second.capital_loss_offset_priced, abs=0.01)
+    assert second.capital_loss_carryforward == pytest.approx(
+        first.capital_loss_carryforward - second.capital_loss_offset_priced, abs=0.01)
 
 
 @MODES

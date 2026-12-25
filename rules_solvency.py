@@ -24,7 +24,8 @@ from owned_accounts import (
     Group, Kind, accounts_in_progress, lif_room_left, store_in_progress)
 from rule_registry import RuleContext, YearWorkingState, rule
 from rules_drawdown import income_so_far, rrif_owners
-from rules_retirement_income import record_sale_income, record_sale_loss, tax_of_the_year
+from rules_retirement_income import (
+    record_sale_income, record_sale_loss, record_withdrawal_tax, tax_of_the_year)
 
 if TYPE_CHECKING:
     from countries.canada.retirement_transition import DrawdownResult
@@ -429,6 +430,7 @@ def _book_sale(ws: YearWorkingState, ctx: 'RuleContext', plan: DrawdownResult) -
                          taken['non_reg_balance'], 'non_reg')
     for role, used in plan.cg_loss_offset_used.items():
         ws.cg_loss_offset_used[role] = ws.cg_loss_offset_used.get(role, 0.0) + used
+    record_withdrawal_tax(ws, plan.tax_by_owner)
     for role, income in plan.income_added.items():
         record_sale_income(ws, role, income)
     from_lif = {role: taken[key] for (kind, role), key in _LAST_RESORT_KEYS.items()

@@ -68,8 +68,8 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """
     from superficial_loss import classify_window
 
-    # Each sale's own loss. One sale's gain doesn't cancel another's loss: that gain already
-    # paid its full tax (#140).
+    # Each sale's own loss. One sale's gain doesn't cancel another's loss (#140): the end of
+    # the year settles both (#828).
     losses = ws.sale_losses
     # The two accounts don't have the same cash share, fee or declared return.
     price = {'non_reg': ws.non_reg_price_factor, 'borrowed': ws.taxable_price_factor}
@@ -109,3 +109,22 @@ def apply_superficial_loss(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.new_sm_cost_basis += window.cost_added.get('borrowed', 0.0)
 
     return denied > 0.0 or pended > 0.0 or released > 0.0
+
+
+def deny_held_losses(ws: YearWorkingState, ctx: RuleContext, invested: float) -> None:
+    """Issue #828: compare this year's held losses with ``invested`` dollars more, which the
+    non-registered account bought after the rule ran."""
+    from superficial_loss import classify_window
+    held = ws.new_superficial_loss_pending
+    if not held or invested <= 0:
+        return
+    window = classify_window(losses=held, opening_held=[], bought={'non_reg': invested},
+                             substitutes_declared=False, year=ctx.calendar_year)
+    ws.new_superficial_loss_pending = window.held
+    for owner, denied in window.denied.items():
+        ws.superficial_loss_by_owner[owner]['denied'] += denied
+        ws.superficial_loss_by_owner[owner]['held'] -= denied
+        ws.superficial_loss_denied += denied
+        ws.superficial_loss_acb_added += denied
+        ws.superficial_loss_pended -= denied
+        ws.new_nonreg_acb += denied

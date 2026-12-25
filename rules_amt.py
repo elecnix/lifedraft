@@ -158,6 +158,8 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         + ws.oas_income
         + ws.pension_income
     )
+    # Issue #828: the losses settled at the end of the year, for the gains counted here.
+    taxable_income -= ws.capital_loss_settled
     # The regular-inclusion slice of the realized gain -- already in
     # taxable_income -- that total_tax_with_amt grosses up to the AMT's 100%
     # inclusion (s.127.52(1)(d)). Issue #1082: the inclusion rate is the

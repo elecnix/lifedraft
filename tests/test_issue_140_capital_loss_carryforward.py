@@ -10,6 +10,7 @@ Carryback is deliberately out of scope: this is a forward-only projection.
 import os
 import sys
 import unittest
+from dataclasses import replace
 
 import pytest
 
@@ -44,7 +45,7 @@ class TestSettleYear:
             settle_year(*amounts)
 
     def test_using_more_than_the_pool_held_is_refused(self):
-        with pytest.raises(ValueError, match='used 11000.0 of a pool that held 10000.0'):
+        with pytest.raises(ValueError, match='used 11000.0 of losses of 10000.0'):
             settle_year(opening_pool=10_000.0, used=11_000.0, added=0.0)
 
 
@@ -108,16 +109,32 @@ class TestCapitalLossRule(unittest.TestCase):
         assert ws.capital_loss_allowed == {'primary': 0.0}
 
     def test_pricing_consumed_slice_is_settled_once(self):
-        # The drawdown's lead tax-free slice used $6k of the $10k pool. The
-        # rest of its gain paid its tax, so the other $4k stays.
+        # The withdrawal's price used $6k of the $10k pool, for a taxable gain
+        # of $6k. No gain is left for the other $4k, so it stays.
+        from countries.canada.withdrawal_tax import Income
         ws = YearWorkingState(year=0)
-        ws.drawdown_realized_capital_gain = 20_000.0
+        ws.drawdown_realized_capital_gain = 12_000.0
+        ws.drawdown_income_by_owner = {
+            'primary': Income(taxable_gains=6_000.0, losses_carried_forward=6_000.0)}
         ws.opening_capital_loss_carryforward = {'primary': 10_000.0}
         ws.cg_loss_offset_used = {'primary': 6_000.0}
         fired = RULES['capital_loss'](ws, self._ctx())
         assert ws.new_capital_loss_carryforward == {'primary': pytest.approx(4_000.0)}
         assert ws.capital_loss_added == {'primary': 0.0}
+        assert ws.capital_loss_refund == 0.0
         assert fired is True
+
+    def test_a_sale_that_used_more_than_the_pool_is_refused(self):
+        # A price took $16k off a taxable gain, and the pool holds $10k.
+        from countries.canada.withdrawal_tax import Income
+        ws = YearWorkingState(year=0)
+        ws.sale_income_by_owner = {'primary': Income(taxable_gains=50_000.0, losses_carried_forward=16_000.0)}
+        ws.opening_capital_loss_carryforward = {'primary': 10_000.0}
+        ws.cg_loss_offset_used = {'primary': 16_000.0}
+        ctx = replace(self._ctx(), year_brackets=[{'min': 0, 'max': None, 'rate': 0.30}])
+        with pytest.raises(ValueError, match="primary's sales used past losses that they don't have, "
+                                             "which lowered their tax by 1800.0"):
+            RULES['capital_loss'](ws, ctx)
 
     def test_empty_pool_no_dispositions_is_a_strict_noop(self):
         # The golden path: nothing realized, nothing carried -> 0.0/0.0,
@@ -180,15 +197,18 @@ class TestPersistenceAndSurfacing(unittest.TestCase):
         )
         return result, new_state
 
-    def test_a_property_sale_that_pays_full_tax_leaves_the_pool(self):
-        # The sale's $100k gain pays the same tax with or without the pool, so
-        # the pool carries forward whole, in the result and in the state.
+    def test_a_property_sale_gets_back_the_tax_that_the_pool_covers(self):
+        # Each spouse has half of the $50k taxable gain. The first adult's pool
+        # covers their $25k, and the other $5k carries forward (#828).
         without, _ = self._sale_run(seeded_pool=0.0)
         result, new_state = self._sale_run(seeded_pool=30_000.0)
-        assert result.total_assets == without.total_assets
-        assert result.capital_loss_carryforward == 30_000.0
+        assert result.sale_disposition_tax == without.sale_disposition_tax
+        assert result.capital_loss_refund > 0
+        assert result.total_assets == pytest.approx(
+            without.total_assets + result.capital_loss_refund)
+        assert result.capital_loss_carryforward == 5_000.0
         assert (new_state.jurisdiction_state['canada']
-                ['capital_loss_carryforward']) == {'primary': 30_000.0}
+                ['capital_loss_carryforward']) == {'primary': 5_000.0}
 
     def test_no_pool_no_dispositions_surfaces_zeros(self):
         # The golden path: nothing realized, nothing carried -- every new

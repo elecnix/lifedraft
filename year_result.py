@@ -665,6 +665,10 @@ class YearResult:
     # The same ledger for each adult, with the losses of the year. See
     # ``simulation_state._capital_losses_by_owner``. Empty without any loss.
     capital_losses_by_owner: Dict[str, Dict[str, float]] = field(default_factory=dict)
+    # Issue #828: the income tax and the OAS that losses gave back at the end of the year. The
+    # taxes of each sale stay as they were charged. The refund pays the year's unpaid bills,
+    # and the rest joins the non-registered account.
+    capital_loss_refund: float = 0.0
 
     # Issue #570: federal non-capital losses from deductible charges that
     # exceeded taxable income (ITA s.111(1)(a)). ``federal_non_capital_losses``

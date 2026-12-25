@@ -19,7 +19,8 @@ from typing import TYPE_CHECKING, FrozenSet
 from decumulation import SPENDING_GAP_ROUNDING
 from rule_registry import RuleContext, YearWorkingState, rule
 from rules_retirement_income import (
-    forced_minimum_tax, pension_income, record_sale_loss, tax_of_the_year)
+    forced_minimum_tax, pension_income, record_sale_loss, record_withdrawal_tax,
+    tax_of_the_year)
 
 if TYPE_CHECKING:
     from countries.canada.withdrawal_tax import Income
@@ -309,6 +310,7 @@ def apply_retirement_drawdown(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # Issue #140: fold the draw's sheltered slice into the year's pricing
     # consumption: the `capital_loss` rule lowers the pool by this much.
     ws.cg_loss_offset_used = dict(plan.cg_loss_offset_used)
+    record_withdrawal_tax(ws, plan.tax_by_owner)
 
     # Issue #825: what the draw added to each adult's income, so that the forced RRIF
     # minimum (apply_rrif_minimum, later in the fold) is taxed on top of it.
@@ -597,6 +599,7 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     # Issue #691: an emergency sale later this year starts above all this.
     ws.forced_taxable_by_owner = forced
+    record_withdrawal_tax(ws, {role: tax.income_tax for role, tax in taxes.items()})
     for role, tax in taxes.items():
         _add(ws.oas_taken_back_by_owner, role, tax.oas_given_back)
 

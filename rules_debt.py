@@ -23,7 +23,8 @@ from typing import Any, Dict, List
 from rule_registry import RuleContext, YearWorkingState, rule
 from rules_drawdown import income_before_the_withdrawal
 from rules_retirement_income import (
-    record_oas_paid_by_sale, record_sale_gain, record_sale_loss, tax_of_the_year)
+    record_oas_paid_by_sale, record_sale_gain, record_sale_loss, record_withdrawal_tax,
+    tax_of_the_year)
 
 
 @rule('mortgage')
@@ -281,6 +282,7 @@ def _sell_non_reg_for(ws: YearWorkingState, ctx: RuleContext, pre: Dict[str, Any
     taxable = sale.realized_gain * inclusion
     ws.loan_prepayment_taxable += taxable
     record_sale_gain(ws, 'primary', taxable)
+    record_withdrawal_tax(ws, {'primary': sale.tax})
     record_sale_loss(ws, 'primary', sale.realized_loss, sale.gross_sold, 'non_reg')
     record_oas_paid_by_sale(ws, {'primary': sale.oas_given_back})
 

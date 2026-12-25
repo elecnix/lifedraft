@@ -3166,6 +3166,7 @@ def simulate_year_pure(
         capital_loss_added=sum(ws.capital_loss_added.values()),
         capital_loss_offset_priced=sum(ws.cg_loss_offset_used.values()),
         capital_losses_by_owner=_capital_losses_by_owner(ws),
+        capital_loss_refund=ws.capital_loss_refund,
         # Issue #570: the federal non-capital-loss ledger and this year's
         # creation/use/expiry, surfaced for transparency (DP#32). The
         # golden household's deductions fit inside its income -> all empty/0.0.

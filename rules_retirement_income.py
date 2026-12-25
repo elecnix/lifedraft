@@ -64,6 +64,14 @@ def record_sale_loss(ws: YearWorkingState, role: str, loss: float, sold: float, 
                                            'account': account}]
 
 
+def record_withdrawal_tax(ws: YearWorkingState, by_owner: Dict[str, float]) -> None:
+    """Issue #828: the income tax that each adult was charged on a sale, a withdrawal or a forced
+    minimum. At the end of the year, their losses can give back this much and no more. A gain
+    also raises the tax of what is taxed on top of it, so the limit isn't the gain's own tax."""
+    for role, tax in by_owner.items():
+        ws.withdrawal_tax_by_owner[role] = ws.withdrawal_tax_by_owner.get(role, 0.0) + tax
+
+
 def record_oas_paid_by_sale(ws: YearWorkingState, by_owner: Dict[str, float]) -> None:
     """Book the OAS that a sale took back, and that its own proceeds have paid (#787). The
     household receives less OAS, and the yearly check counts the proceeds in its place."""

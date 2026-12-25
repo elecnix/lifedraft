@@ -32,7 +32,8 @@ from tax_data import default_tax_provider
 from rule_registry import RuleContext, YearWorkingState, rule
 from rules_drawdown import income_before_the_withdrawal, income_so_far
 from rules_retirement_income import (
-    record_oas_paid_by_sale, record_sale_gain, record_sale_loss, tax_of_the_year)
+    record_oas_paid_by_sale, record_sale_gain, record_sale_loss, record_withdrawal_tax,
+    tax_of_the_year)
 
 logger = logging.getLogger(__name__)
 
@@ -832,6 +833,7 @@ def apply_heloc_interest_servicing(ws: YearWorkingState, ctx: RuleContext) -> bo
             inclusion_rate=ctx.config.capital_gains_inclusion)
         record_sale_gain(ws, 'primary',
                          unwind.realized_gain * ctx.config.capital_gains_inclusion)
+        record_withdrawal_tax(ws, {'primary': unwind.tax})
         record_sale_loss(ws, 'primary', unwind.realized_loss, unwind.gross_sold, account)
         ws.heloc_servicing_realized_loss += unwind.realized_loss
         record_oas_paid_by_sale(ws, {'primary': unwind.oas_given_back})
@@ -988,6 +990,7 @@ def apply_sm_unwind(ws: YearWorkingState, ctx: RuleContext) -> bool:
         tax_of_the_year(ws, ctx),
         {role: income_so_far(ws, ctx, role) for role in ('primary', 'spouse')},
         inclusion_rate=ctx.config.capital_gains_inclusion)
+    record_withdrawal_tax(ws, {'primary': unwind.tax})
     record_oas_paid_by_sale(ws, {'primary': unwind.oas_given_back})
     # price_sm_unwind always sells a positive gross when called (sm_fmv > 0
     # and net_need > 0 -- the rule's early returns guarantee both), so

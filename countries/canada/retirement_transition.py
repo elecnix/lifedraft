@@ -358,6 +358,8 @@ class DrawdownResult:
     # Issue #691: the income tax on each balance key's draw. The OAS recovery
     # tax is not in it: ``oas_clawback`` depends on the whole draw.
     tax_by_balance: Dict[str, float] = None
+    # Issue #828: the same income tax, by the adult who owes it.
+    tax_by_owner: Dict[str, float] = None
     # Per-balance-key deltas to apply (negative = reduce balance).
     balance_deltas: Dict[str, float] = None
     # Issue #140: the includable dollars of this draw's non-reg taxable slice
@@ -382,6 +384,8 @@ class DrawdownResult:
             self.balance_deltas = {}
         if self.taxable_by_owner is None:
             self.taxable_by_owner = {}
+        if self.tax_by_owner is None:
+            self.tax_by_owner = {}
         if self.tax_by_balance is None:
             self.tax_by_balance = {}
         if self.oas_clawback_by_owner is None:
@@ -570,6 +574,8 @@ def plan_drawdown_net(net_need: float, drawdown_order: List[str], canada: Dict,
             tax_so_far = tax
         else:
             result.tax_by_balance.setdefault(key, 0.0)
+    result.tax_by_owner = {who: tax.income_tax
+                           for who, tax in added_tax(couple_tax, incomes, after).items()}
     result.oas_clawback_by_owner = {who: amount for who, amount in oas.items()
                                     if incomes[who].oas > 0}
     result.oas_clawback = sum(result.oas_clawback_by_owner.values())

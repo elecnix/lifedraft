@@ -24,7 +24,8 @@ from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 from rule_registry import RuleContext, YearWorkingState, rule
 from rules_drawdown import income_before_the_withdrawal, income_so_far
 from rules_retirement_income import (
-    record_oas_paid_by_sale, record_sale_gain, record_sale_income, tax_of_the_year,
+    record_oas_paid_by_sale, record_sale_gain, record_sale_income, record_withdrawal_tax,
+    tax_of_the_year,
 )
 
 if TYPE_CHECKING:
@@ -97,8 +98,8 @@ def _taxable_gain_by_owner(gain: float, sale: Dict[str, Any],
 # tax). The money-conservation invariant (trajectory_invariants.py) passes.
 def _taxes_on_a_property(couple_tax: 'CoupleTax', incomes: Dict[str, 'Income'],
                          gains: Dict[str, float], depreciation: Dict[str, float],
-                         oas_booked: Dict[str, float]) -> Tuple[float, Dict[str, float]]:
-    """Issue #787: what a sold property adds to the couple's tax, and the OAS that it takes
+                         oas_booked: Dict[str, float]) -> Tuple[Dict[str, float], Dict[str, float]]:
+    """Issue #787: what a sold property adds to each owner's tax, and the OAS that it takes
     back from each owner. ``gains`` are taxable parts and ``depreciation`` is what was
     claimed, or a loss below zero. One return taxes both, so they are priced together.
 
@@ -110,12 +111,12 @@ def _taxes_on_a_property(couple_tax: 'CoupleTax', incomes: Dict[str, 'Income'],
         for role, amount in by_owner.items():
             after[role] = after[role].plus(kind, amount)
     taxes = added_tax(couple_tax, incomes, after)
-    return (sum(tax.income_tax for tax in taxes.values()),
+    return ({role: tax.income_tax for role, tax in taxes.items()},
             {role: max(tax.oas_given_back, -oas_booked.get(role, 0.0))
              for role, tax in taxes.items()})
 
 
-def _with_rent(ctx: RuleContext, role: str, income: 'Income', interest: float) -> 'Income':
+def with_rent(ctx: RuleContext, role: str, income: 'Income', interest: float) -> 'Income':
     """A retired owner's rent and loan interest, which their other sales leave out (#329).
     ``interest`` is what they deduct, and their pensions may have absorbed part of it."""
     retired, taxable = ((ctx.primary_retired, ctx.primary_taxable_income) if role == 'primary'
@@ -164,7 +165,7 @@ def _property_disposition_for(
     if sale is None or sale['year'] != cal_year:
         return {'p_gross': 0.0, 'p_net': 0.0, 'disposition_tax': 0.0,
                 'realized_gain': 0.0, 'gain_by_owner': {}, 'depreciation_by_owner': {},
-                'oas_by_owner': {}}
+                'tax_by_owner': {}, 'oas_by_owner': {}}
     if opening_rental_ucc is None:
         opening_rental_ucc = {}  # a direct unit-test caller (no UCC ledger)
     # P_gross: the appreciated gross value at the sale year, the SAME value
@@ -188,14 +189,15 @@ def _property_disposition_for(
     realized_gain = max(0.0, p_gross - acb_share)
     gains = _taxable_gain_by_owner(realized_gain, sale, cal_year)
     depreciation = _cca_income_by_owner(prop, p_gross, opening_rental_ucc)
-    disposition_tax, oas_by_owner = _taxes_on_a_property(
+    tax_by_owner, oas_by_owner = _taxes_on_a_property(
         couple_tax, incomes, gains, depreciation, oas_booked or {})
+    disposition_tax = sum(tax_by_owner.values())
     p_net = (p_gross - secured_share - selling_costs - disposition_tax
              - sum(oas_by_owner.values()))
     return {'p_gross': p_gross, 'p_net': p_net,
             'disposition_tax': disposition_tax, 'realized_gain': realized_gain,
             'gain_by_owner': gains, 'depreciation_by_owner': depreciation,
-            'oas_by_owner': oas_by_owner}
+            'tax_by_owner': tax_by_owner, 'oas_by_owner': oas_by_owner}
 
 
 @rule('property_disposition')
@@ -287,7 +289,7 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     total_gain = 0.0
     for prop in props_in_sale_year:
         # A second property sold this year is taxed on top of the first one.
-        incomes = {role: _with_rent(ctx, role, income_so_far(ws, ctx, role), interest)
+        incomes = {role: with_rent(ctx, role, income_so_far(ws, ctx, role), interest)
                    for role, interest in deducted.items()}
         figures = _property_disposition_for(
             prop, cal_year, config.start_year, couple_tax, incomes,
@@ -304,9 +306,13 @@ def apply_property_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         total_gain += figures['realized_gain']
         for role, amount in figures['gain_by_owner'].items():
             record_sale_gain(ws, role, amount)
+            ws.property_gains_by_owner = {
+                **ws.property_gains_by_owner, role: ws.property_gains_by_owner.get(role, 0.0) + amount}
         # Ordinary income: the whole of it counts, and it isn't a gain (#787).
         for role, amount in figures['depreciation_by_owner'].items():
             record_sale_income(ws, role, Income(other=amount))
+        # A terminal loss saves tax. It isn't a charge, so it doesn't lower what can be given back.
+        record_withdrawal_tax(ws, {role: max(0.0, tax) for role, tax in figures['tax_by_owner'].items()})
         record_oas_paid_by_sale(ws, figures['oas_by_owner'])
 
     ws.sale_proceeds_invested = total_p_net
@@ -404,14 +410,16 @@ def _principal_disposition_for(
     selling_costs = sale['selling_costs']
     realized_gain = max(0.0, value_share - acb_share)
     gains = _taxable_gain_by_owner(realized_gain, sale, cal_year)
-    disposition_tax, oas_by_owner = _taxes_on_a_property(
+    tax_by_owner, oas_by_owner = _taxes_on_a_property(
         couple_tax, incomes, gains, {}, oas_booked or {})
+    disposition_tax = sum(tax_by_owner.values())
     p_net = (value_share - discharged_debt - selling_costs - disposition_tax
              - sum(oas_by_owner.values()))
     return {'discharged_debt': discharged_debt,
             'disposition_tax': disposition_tax,
             'realized_gain': realized_gain, 'p_net': p_net,
-            'gain_by_owner': gains, 'oas_by_owner': oas_by_owner}
+            'gain_by_owner': gains, 'tax_by_owner': tax_by_owner,
+            'oas_by_owner': oas_by_owner}
 
 
 @rule('principal_disposition')
@@ -512,7 +520,7 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
     if cal_year == sale['year']:
         couple_tax = tax_of_the_year(ws, ctx)
         deducted = {'primary': ws.sm_interest_deduction, 'spouse': 0.0}
-        incomes = {role: _with_rent(
+        incomes = {role: with_rent(
             ctx, role, income_before_the_withdrawal(ws, ctx, role, interest), interest)
             for role, interest in deducted.items()}
 
@@ -549,6 +557,9 @@ def apply_principal_disposition(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ws.principal_sale_realized_gain = figures['realized_gain']
         for role, amount in figures['gain_by_owner'].items():
             record_sale_gain(ws, role, amount)
+            ws.property_gains_by_owner = {
+                **ws.property_gains_by_owner, role: ws.property_gains_by_owner.get(role, 0.0) + amount}
+        record_withdrawal_tax(ws, figures['tax_by_owner'])
         record_oas_paid_by_sale(ws, figures['oas_by_owner'])
     # Post-sale years: only the debt-zeroing fires (above) -- no proceeds,
     # tax, or gain to price (the sale settled once, in its sale year).

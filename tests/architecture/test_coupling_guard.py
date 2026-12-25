@@ -192,8 +192,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #  308: #110 added sm_unwind_realized_loss and heloc_servicing_realized_loss.
     #  310: #141 added non_reg_price_factor and taxable_price_factor, which compare what was
     #      sold and bought at one price.
-    assert total_fields == 310, (
-        f"expected 310 ws fields, got {total_fields} -- the scanner missed "
+    #  314: #828 added withdrawal_tax_by_owner, capital_loss_refund, capital_loss_settled and
+    #       property_gains_by_owner.
+    assert total_fields == 314, (
+        f"expected 314 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -292,8 +294,11 @@ def test_seam_inventory(inventory: _Inventory):
     #  61: #141. `superficial_loss` reads the accounts that `solvency` and `sm_unwind` leave,
     #      and the price from `non_reg_growth`. It also sets whole dictionaries for
     #      `capital_loss`, so the scan sees that seam again.
-    assert len(seam_pairs) == 61, (
-        f"expected 61 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  64: #828. `capital_loss` compares the year's tax with and without the losses, so it reads
+    #      the property sales and the interest deduction, and `amt` reads what it settled. The scan
+    #      names only the last rule that writes a field, so it shows the rentals and not the home.
+    assert len(seam_pairs) == 64, (
+        f"expected 64 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

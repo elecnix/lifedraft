@@ -880,6 +880,9 @@ class YearWorkingState:
     # recovery tax already booked this year.
     forced_taxable_by_owner: Dict[str, float] = field(default_factory=dict)
     sale_income_by_owner: Dict[str, Any] = field(default_factory=dict)
+    # Issue #828: the income tax charged on all of an adult's sales, withdrawals and forced
+    # minimums (record_withdrawal_tax).
+    withdrawal_tax_by_owner: Dict[str, float] = field(default_factory=dict)
     oas_taken_back_by_owner: Dict[str, float] = field(default_factory=dict)
 
     # ── emergency_reserve_growth rule (issue #688) ──
@@ -1070,6 +1073,13 @@ class YearWorkingState:
     # pool and no realized loss (the golden fixture).
     new_capital_loss_carryforward: Dict[str, float] = field(default_factory=dict)
     capital_loss_added: Dict[str, float] = field(default_factory=dict)
+    # Issue #828: the tax and the OAS that losses gave back at the end of the year.
+    capital_loss_refund: float = 0.0
+    # The part of it that covers gains counted by the minimum tax, which leaves out sold
+    # properties (#610).
+    capital_loss_settled: float = 0.0
+    # Each owner's taxable gain on sold properties. It is in `sale_income_by_owner` too.
+    property_gains_by_owner: Dict[str, float] = field(default_factory=dict)
 
     # ── superficial_loss rule (issue #141, DP#26) ──
     # ITA s.53(1)(c)/(f): the annualized-window classification the registered
