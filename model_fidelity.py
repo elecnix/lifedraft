@@ -2032,8 +2032,8 @@ register(Approximation(
     detail=("The shares stay fixed. Money that one adult adds later doesn't change them. "
             "The interest that exceeds the limit waits for a later year. The yearly tax "
             "on the account's own income doesn't follow these shares: all of it is "
-            "taxed at the primary's rate. Gains from a sale during the year don't raise "
-            "the limit."),
+            "taxed at the primary's rate. A sale's gains raise the limit of the adult "
+            "they are taxed to, and the tax saved arrives after that year's sale."),
     issue='#602',
     applies=_quebec_couple_that_borrows_to_invest,
 ))

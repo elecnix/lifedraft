@@ -601,6 +601,9 @@ class YearWorkingState:
     # Issue #834: the interest above Quebec's limit that lowered Quebec's tax all the same,
     # written by quebec_retired_interest.
     qc_interest_above_limit: float = 0.0
+    # Issue #834: Quebec tax saved by the interest that the year's taxable gains let the
+    # adults deduct, written by quebec_gains_limit.
+    qc_gains_limit_tax_saved: float = 0.0
     # Issue #570: the year's federal non-capital-loss settlement. ``created``
     # is the current deduction's excess over available taxable income;
     # ``deducted`` is the OPENING vintage dollars actually used this year (it

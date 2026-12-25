@@ -26,7 +26,10 @@ def _income_before_deductions(ws: YearWorkingState, ctx: RuleContext, role: str)
     loan interest and the losses of other years.
 
     Unlike ``rules_solvency.taxable_income_so_far``, it counts OAS after its repayment,
-    and the rent and loan interest that a retired adult still receives."""
+    and the rent and loan interest that a retired adult still receives.
+
+    The interest on private loans is already off, so it's below 0 for an adult who owes
+    more of it than their income (issue #834)."""
     if role == 'primary':
         start = ctx.primary_taxable_income
         # The drawdown takes the interest off its own copy of this pension, so the whole
@@ -44,10 +47,10 @@ def _income_before_deductions(ws: YearWorkingState, ctx: RuleContext, role: str)
         planned = ws.drawdown_taxable_spouse
     # ``sale_taxable_by_owner`` holds the emergency sales too, so ``solvency_taxable`` isn't
     # added.
-    return max(0.0, start - ws.rrsp_deducted_by_owner.get(role, 0.0) + pension
-               + oas - ws.oas_taken_back_by_owner.get(role, 0.0) + planned
-               + ws.forced_taxable_by_owner.get(role, 0.0)
-               + ws.sale_taxable_by_owner.get(role, 0.0))
+    return (start - ws.rrsp_deducted_by_owner.get(role, 0.0) + pension
+            + oas - ws.oas_taken_back_by_owner.get(role, 0.0) + planned
+            + ws.forced_taxable_by_owner.get(role, 0.0)
+            + ws.sale_taxable_by_owner.get(role, 0.0))
 
 
 @dataclass(frozen=True)
@@ -86,6 +89,38 @@ def _gains(ws: YearWorkingState, ctx: RuleContext, role: str) -> _Gains:
         investments=investments - on_investments,
         property_half=property_half - on_property,
         loss_deducted=ctx.config.capital_gains_inclusion * on_investments + on_property)
+
+
+def taxable_gains(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
+    """The taxed part of this adult's gains of the year, after the year's losses. The exempt
+    part of a home isn't in it."""
+    gains = _gains(ws, ctx, role)
+    return max(0.0, ctx.config.capital_gains_inclusion * gains.investments
+               + gains.property_half)
+
+
+def quebec_income_and_tax(ws: YearWorkingState, ctx: RuleContext, role: str) -> tuple:
+    """``(income, tax)``: this adult's Quebec taxable income of the year with what Quebec
+    allowed so far, and the function that gives the tax on an income, after credits."""
+    from countries.canada.tax_calc import quebec_tax
+
+    schedule = ctx.config.tax_schedule
+    tax_year = schedule.tax_year(ctx.calendar_year)
+    before = {r: _income_before_deductions(ws, ctx, r) - _gains(ws, ctx, r).loss_deducted
+              for r in ADULTS}
+    # The year's interest on private loans is already deducted in full, so what Quebec
+    # refused of it comes back.
+    income = (before[role] + ws.new_qc_loan_carry_forward.get(role, 0.0)
+              - ws.opening_qc_loan_carry_forward.get(role, 0.0))
+    if role == 'primary':
+        income -= ws.qc_deductible + ws.qc_interest_above_limit
+    others, gifts = _quebec_credits(
+        ws, ctx, tax_year, role, {r: max(0.0, before[r]) for r in ADULTS})
+
+    def tax(amount: float) -> float:
+        return max(0.0, quebec_tax(max(0.0, amount), tax_year, schedule.provider)
+                   - others - gifts)
+    return max(0.0, income), tax
 
 
 @dataclass(frozen=True)

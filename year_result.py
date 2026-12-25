@@ -122,6 +122,9 @@ class YearResult:
     # loan. The spouse's come from private loans (issue #796).
     sm_qc_carry_forward: float = 0.0
     spouse_qc_carry_forward: float = 0.0
+    # Quebec tax saved by waiting interest that the year's taxable gains let the adults
+    # deduct. It joins the taxable account at the end of the year (issue #834).
+    qc_gains_limit_tax_saved: float = 0.0
     sm_deductible_proportion: float = 0.0  # From HELOC tracing
 
     # Issue #850: the s.20(1)(c) position of the OTHER two borrowings a year-0

@@ -378,6 +378,7 @@ RULE_ORDER: tuple = (
     # Issue #834: what a retired borrower's interest lowered in Quebec's tax. It needs
     # every withdrawal and sale, and the next rule releases what still waits.
     'quebec_retired_interest',
+    'quebec_gains_limit',
     'amt',
 )
 

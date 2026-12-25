@@ -189,8 +189,9 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      sm_interest and read by tuition_credit, credits and solvency.
     #  313: #834 added interest_taken_off_pension, interest_taken_off_rent,
     #       emergency_taxable_by_owner and qc_interest_above_limit.
-    assert total_fields == 313, (
-        f"expected 313 ws fields, got {total_fields} -- the scanner missed "
+    #  314: #834 added qc_gains_limit_tax_saved, written by quebec_gains_limit.
+    assert total_fields == 314, (
+        f"expected 314 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -199,8 +200,11 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      knows the year's need, so it moves the LIF cash from reinvested to spent.
     #  33: #834 made quebec_retired_interest a second writer of new_qc_carry_forward: the
     #      interest that lowered a retired borrower's tax no longer waits.
-    assert multi_module_writers == 33, (
-        f"expected 33 multi-module-writer fields, got {multi_module_writers}"
+    #  34: #834 made quebec_gains_limit a second writer of qc_deductible. sm_interest
+    #      applies the limit before the sales, which need its result, and this rule adds
+    #      what the sales' gains allow.
+    assert multi_module_writers == 34, (
+        f"expected 34 multi-module-writer fields, got {multi_module_writers}"
     )
 
 
@@ -279,8 +283,10 @@ def test_seam_inventory(inventory: _Inventory):
     # 81: #834 added quebec_retired_interest, which reads what taxed a retired adult's year:
     #      sm_interest, heloc_interest_servicing, loan_prepayment, retirement_drawdown,
     #      rrif_minimum and sm_unwind.
-    assert len(seam_pairs) == 81, (
-        f"expected 81 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    # 91: #834 added quebec_gains_limit. It adds up what each rule that taxes an income
+    #      charged, so that no more is refunded, and amt reads what it allowed.
+    assert len(seam_pairs) == 91, (
+        f"expected 91 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

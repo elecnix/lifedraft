@@ -1,6 +1,7 @@
 """Quebec's limit on investment expenses at the end of the year.
 
 ``quebec_retired_interest`` settles what a retired borrower's interest already lowered.
+``quebec_gains_limit`` lets a sale's gain release waiting interest in the regular tax.
 
 Quebec allows a person's investment expenses only up to their investment income of the
 year, and that income includes the year's taxable capital gains (issue #834):
@@ -102,3 +103,137 @@ def apply_quebec_retired_interest(ws: YearWorkingState, ctx: RuleContext) -> boo
     ws.qc_interest_above_limit = min(home_loans, max(0.0, worth - ws.qc_deductible))
     ws.new_qc_carry_forward -= ws.qc_interest_above_limit
     return ws.qc_interest_above_limit > 0
+
+
+def _quebec_tax_charged(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
+    """Quebec's part of the tax that the year has charged this adult so far.
+
+    Each income was taxed where it arose, on top of what was known then, so the parts don't
+    add up to the tax on the whole income. This follows each of them: the year's pay and
+    rent, Quebec's limit on private loans, RRSP and loan interest, property sales,
+    withdrawals and emergency sales. The pension's own tax isn't charged yet (#329)."""
+    from rules_contributions import _deduction_base
+
+    tax = _quebec_brackets_tax(ctx)
+    emergency = ws.emergency_taxable_by_owner.get(role, 0.0)
+    unwound = (ctx.config.capital_gains_inclusion * ws.sm_unwind_realized_gain
+               if role == 'primary' else 0.0)
+    property_sales = ws.sale_taxable_by_owner.get(role, 0.0) - emergency - unwound
+    rrsp = ws.rrsp_deducted_by_owner.get(role, 0.0)
+    rrsp_saving = 0.0
+    if rrsp:
+        # Its base counts the pension, which was still whole at that time.
+        base = _deduction_base(ws, ctx, role) + (
+            ws.interest_taken_off_pension if role == 'primary' else 0.0)
+        rrsp_saving = tax(base) - tax(base - rrsp)
+    if role == 'primary':
+        start, retired = ctx.primary_taxable_income, ctx.primary_retired
+        total = ws.qc_expense_limit_tax_primary
+        owed, allowed = loan_interest_allowed(ws, ctx, role)
+        whole = start + owed - allowed
+        both = (start + ctx.spouse_taxable_income + ws.drawdown_other_taxable_income
+                + ws.interest_taken_off_pension)
+        total += (_slice(tax, both, ws.heloc_servicing_taxable)
+                  + _slice(tax, start, ws.loan_prepayment_taxable))
+        if retired:
+            total -= tax(start) - tax(start - ws.interest_taken_off_rent)
+            return (total + tax(start) - rrsp_saving
+                    + _slice(tax, start, property_sales)
+                    + sum(_slice(tax, *part) for part in _on_reduced_pension(ws, ctx)))
+        total -= tax(whole) - tax(whole - ws.qc_deductible)
+        interest = ws.sm_interest_deduction
+        planned = (ws.drawdown_taxable_primary + ws.heloc_servicing_taxable
+                   + ws.loan_prepayment_taxable)
+        pension = 0.0
+    else:
+        start, retired = ctx.spouse_taxable_income, ctx.spouse_retired
+        total, interest = ws.qc_expense_limit_tax_spouse, 0.0
+        planned = ws.drawdown_taxable_spouse
+        pension = ws.drawdown_other_taxable_income_spouse
+    forced = ws.forced_taxable_by_owner.get(role, 0.0)
+    base = pension if retired else max(0.0, start - rrsp - interest)
+    return (total + tax(start) - rrsp_saving
+            + _slice(tax, start, property_sales)
+            + _slice(tax, pension, ws.drawdown_taxable_spouse if role == 'spouse' else 0.0)
+            + _slice(tax, base + planned, forced)
+            + _slice(tax, base + planned + forced + property_sales + unwound, emergency))
+
+
+@rule('quebec_gains_limit')
+def apply_quebec_gains_limit(ws: YearWorkingState, ctx: RuleContext) -> bool:
+    """Deduct the interest that waits, up to the year's taxable gains, for each adult.
+
+    ``sm_interest`` applies the limit first, on the income of the accounts. It can't count
+    the gains, because it runs before the sales: the planned withdrawal and the yearly cash
+    check both need its result to know how much to sell. So this rule runs once every sale
+    is known and the year's losses are settled, and before ``amt``, which reads what
+    Quebec allowed.
+
+    When something waits, the investment income that ``sm_interest`` knew is used up, so the
+    gains are all that is left. A retired adult without a loan is the exception: nothing
+    looks at their dividends, so what waits can be released later than the law allows (#329).
+
+    The capital losses of other years come first. They are the couple's in this program, so
+    they are shared like the gains.
+
+    A sale is taxed on its own, often on an income that already has all of the private loan
+    interest taken off. So the tax that the released interest saves is never more than what
+    the year charged above the tax on the final income: nothing is refunded that wasn't
+    charged.
+
+    The tax saved goes to the taxable account at the end of the year, as a recovered
+    minimum tax does. It can't lower the sale that caused it.
+    """
+    from rules_amt import ADULTS, quebec_income_and_tax, taxable_gains
+    from rules_leverage import in_quebec
+
+    if not in_quebec(ctx):
+        return False
+    waiting = {'primary': ws.new_qc_carry_forward,
+               'spouse': ws.new_qc_loan_carry_forward.get('spouse', 0.0)}
+    gains = {role: taxable_gains(ws, ctx, role) for role in ADULTS}
+    total = sum(gains.values())
+    if total <= 0 or not any(waiting.values()):
+        return False
+    left = 1.0 - _past_losses(ws, total) / total
+
+    released = {role: min(waiting[role], gains[role] * left) for role in ADULTS}
+    saved = 0.0
+    for role in ADULTS:
+        if released[role] > 0:
+            income, tax = quebec_income_and_tax(ws, ctx, role)
+            before_credits = _quebec_brackets_tax(ctx)
+            excess = (_quebec_tax_charged(ws, ctx, role)
+                      - before_credits(income - released[role]))
+            saved += max(0.0, min(tax(income) - tax(income - released[role]), excess))
+
+    from_loans = 0.0
+    if released['primary'] > 0:
+        from_loans = (released['primary'] / waiting['primary']
+                      * ws.new_qc_loan_carry_forward.get('primary', 0.0))
+        if from_loans:
+            ws.new_qc_loan_carry_forward['primary'] -= from_loans
+        ws.new_qc_carry_forward -= released['primary']
+        ws.qc_deductible += released['primary'] - from_loans
+    if released['spouse'] > 0:
+        ws.new_qc_loan_carry_forward['spouse'] -= released['spouse']
+
+    ws.qc_gains_limit_tax_saved = saved
+    ws.new_nonreg_bal += saved
+    ws.new_nonreg_acb += saved
+    return released['primary'] > 0 or released['spouse'] > 0
+
+
+def _past_losses(ws: YearWorkingState, gains: float) -> float:
+    """The capital losses of other years used against the couple's taxable gains."""
+    return min(gains, ws.cg_loss_offset_used + ws.capital_loss_offset_applied)
+
+
+def loan_interest_allowed(ws: YearWorkingState, ctx: RuleContext, role: str) -> tuple:
+    """``(owed, allowed)``: this adult's private loan interest of the year, and what the
+    regular Quebec tax allows of it and of what waited."""
+    owed = (ctx.primary_private_loan_deduction if role == 'primary'
+            else ctx.spouse_private_loan_deduction)
+    waited = ws.opening_qc_loan_carry_forward.get(role, 0.0)
+    return owed, owed + waited - ws.new_qc_loan_carry_forward.get(role, 0.0)
+

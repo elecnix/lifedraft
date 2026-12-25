@@ -2896,6 +2896,7 @@ def simulate_year_pure(
         sm_qc_deductible=ws.qc_deductible,
         sm_qc_carry_forward=ws.new_qc_carry_forward,
         spouse_qc_carry_forward=ws.new_qc_loan_carry_forward.get('spouse', 0.0),
+        qc_gains_limit_tax_saved=ws.qc_gains_limit_tax_saved,
         sm_deductible_proportion=ws.deductible_proportion,
         # Issue #850: the two legs of #849's trade-off, priced at last.
         advance_deductible_balance=ws.advance_deductible_balance,

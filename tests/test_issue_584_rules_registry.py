@@ -105,6 +105,7 @@ EXPECTED_RULE_NAMES = frozenset({
     'solvency',                    # issue #679: cash-flow identity + forced-liquidation waterfall
     'superficial_loss',            # issue #141: ITA s.53(1)(c) deny a loss whose household repurchase lands in the annualized window + defer the denial into the repurchased pot's ACB under s.53(1)(f)
     'quebec_retired_interest',     # issue #834: interest that lowered a retired borrower's Quebec tax no longer waits
+    'quebec_gains_limit',          # issue #834: Quebec's limit on investment expenses counts the year's taxable gains, so waiting interest is deducted in a sale year
     'capital_loss',                # issue #140: settle the year's signed net capital position against the capital-loss carry-forward pool (same-year offset + carry-forward; never against ordinary income)
     'amt',                         # issue #710: year-end Alternative Minimum Tax assessment (max(regular, AMT)) over the year's realized capital gains
 })
@@ -255,6 +256,7 @@ EXPECTED_RULE_ORDER = (
     # (whose minimum-amount base must see the NET capital position).
     'capital_loss',
     'quebec_retired_interest',
+    'quebec_gains_limit',
     # issue #710: the AMT assessment runs DEAD LAST -- it is a year-end
     # assessment over ALL of the year's realized income, so it must run after
     # solvency has crystallized every forced-liquidation gain (the AMT base).
@@ -1155,7 +1157,31 @@ def test_every_rule_fires_somewhere_in_representative_households():
         )
     _merge(fired)
 
-    # ── Scenario T: a retired Quebec borrower whose loan interest lowers the brackets of
+    # ── Scenario T: a Quebec adult with interest that waits from earlier years sells a
+    # rental (issue #834). The taxable half of the gain lets Quebec deduct some of it. No
+    # other scenario has both, so the rule stays a no-op everywhere else.
+    rental_config = _make_config(properties=[{
+        'id': 'rental', 'kind': 'rental', 'net_equity': 200_000.0,
+        'value_share': 200_000.0, 'secured_share': 0.0, 'acb_share': 100_000.0,
+        'sale': {'year': 2026, 'selling_costs': 0.0, 'owner_roles': {'primary': 1.0},
+                 'designated_principal_residence_years': []}}])
+    rental_state = _default_canada_state()
+    rental_state['qc_carry_forward'] = 20_000.0
+    with trace_firing() as fired:
+        simulate_year_pure(
+            state=SimState(jurisdiction_state={'canada': rental_state}),
+            year=0,
+            inputs=_build_year_inputs(
+                year_brackets=_default_tax_provider_combined_brackets(),
+                allocations={'_primary_income': 130_000, '_annual_savings': 0},
+                config=rental_config, investment_return=0.0,
+                primary_marginal_rate=0.40, calendar_year=2026,
+                primary_taxable_income=130_000.0,
+            ),
+        )
+    _merge(fired)
+
+    # ── Scenario U: a retired Quebec borrower whose loan interest lowers the brackets of
     # the planned withdrawal (issue #834). It needs a retired adult with a pension and money
     # borrowed on the home, which no other scenario has.
     from test_issue_834_retired_borrower import retired_years

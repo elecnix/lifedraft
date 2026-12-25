@@ -558,9 +558,11 @@ def apply_sm_interest(ws: YearWorkingState, ctx: RuleContext) -> bool:
     loan_interest = ctx.primary_private_loan_deduction if quebec else 0.0
     opening_from_loans = ws.opening_qc_loan_carry_forward.get('primary', 0.0)
     if (not sm_active and traced_deductible <= 0 and ws.management_fee_deductible <= 0
-            and loan_interest + opening_from_loans <= 0):
-        # Nothing traced anywhere: no CURRENT deduction, and the QC
-        # carry-forward simply carries. An opening federal loss may still be
+            and loan_interest + opening_from_loans <= 0
+            and (ws.opening_qc_carry_forward <= 0 or ctx.primary_retired or not quebec)):
+        # Nothing to deduct this year. What waits in Quebec is deducted below, against the
+        # year's investment income, unless the borrower is retired: the side-credit is off
+        # then, and it would be used up for nothing (issue #834). An opening federal loss may still be
         # consumed against this year's income capacity -- that is a real
         # deduction even though no new charge was booked this year. The
         # golden household has neither a charge nor a loss (DP#32).
