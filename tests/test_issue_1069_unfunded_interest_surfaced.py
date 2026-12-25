@@ -121,7 +121,13 @@ class TestUnfundedInterestIsReportedNotEvaporated:
         assert first_dry <= len(results) - 20, (
             f"fixture broken: pots lasted {first_dry} of {len(results)} years; "
             "the unpayable tail is too short to bite")
-        for r in results[first_dry:]:
+        # The year the pot runs dry, what was left pays part of the interest, less the
+        # tax on what the pot earned (under 1 %). Nothing else is missing.
+        left = results[first_dry - 1].non_reg_balance
+        dry = results[first_dry]
+        paid = dry.heloc_interest_serviced - dry.heloc_interest_unfunded
+        assert left * 0.99 <= paid <= left
+        for r in results[first_dry + 1:]:
             assert r.heloc_interest_unfunded == pytest.approx(
                 r.heloc_interest_serviced), (
                 f"year {r.year}: pots are empty but only "

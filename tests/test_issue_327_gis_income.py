@@ -244,3 +244,13 @@ def test_the_taxable_gain_on_savings_sold_to_pay_a_debt_counts(field):
     year = YearWorkingState(year=0)
     setattr(year, field, 1_500.0)
     assert income_by_adult(year, {})["net_income"] == pytest.approx(1_500)
+
+
+def test_the_interest_of_cash_in_a_non_registered_account_counts():
+    """20,000 of stocks that pay 5 %, and 30,000 of cash at 2 %."""
+    cash = {"balance": 30_000, "rate": 0.02}
+    results = _run(savings=50_000, yields={"interest": 0.05}, rate=0.05, account_non_reg_cash=cash)
+    assert results[0].gis_countable_income == pytest.approx(1_000 + 600)
+    assert _counted(results) == pytest.approx(1_600)
+    known_in_january = (gis_benefit(0, year=2024) - results[0].gis_income) * 2
+    assert known_in_january == pytest.approx(1_600)

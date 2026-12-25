@@ -191,16 +191,21 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      forced_withdrawal_reinvested, written by rrif_minimum for the yearly
     #      check on forced cash.
     #  294: #625 added living_costs_known, written by solvency for the reports.
-    assert total_fields == 294, (
-        f"expected 294 ws fields, got {total_fields} -- the scanner missed "
+    #  299: #327 added other_taxable_income, forced_minimums and
+    #      opening_gis_income_by_adult, for the income that the GIS counts, and #824
+    #      gis_estimated and gis_correction, to settle an estimated GIS the next year.
+    assert total_fields == 299, (
+        f"expected 299 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
     #  32: #601 made `solvency` a second writer of rrif_after_tax_to_spending and
     #      forced_withdrawal_reinvested. Before anyone retires, only that rule
     #      knows the year's need, so it moves the LIF cash from reinvested to spent.
-    assert multi_module_writers == 32, (
-        f"expected 32 multi-module-writer fields, got {multi_module_writers}"
+    #  33: #327's other_taxable_income sums what savings pay, a sold property and an
+    #      RESP's earnings, so the rule of each adds its own part.
+    assert multi_module_writers == 33, (
+        f"expected 33 multi-module-writer fields, got {multi_module_writers}"
     )
 
 

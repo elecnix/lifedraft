@@ -129,9 +129,9 @@ class TestRetirementCrossing(unittest.TestCase):
         cfg = SimulationConfig.from_dict(_base_dict(projection_years=20))
         results = FamilySimulation(cfg).run()
         post = results[18]
-        # total_family_income spans employment + CPP + OAS + pension + drawdown.
+        # total_family_income spans employment + CPP + OAS + GIS + pension + drawdown.
         expected = (post.employment_income + post.cpp_income + post.oas_income
-                    + post.pension_income + post.drawdown_income)
+                    + post.gis_income + post.pension_income + post.drawdown_income)
         self.assertAlmostEqual(post.total_family_income, expected, places=2)
 
 
