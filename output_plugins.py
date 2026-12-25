@@ -299,6 +299,18 @@ def _sort_results(results: List[Dict], *, report: str = 'report') -> List[Dict]:
     return [row for _, _, row in scored]
 
 
+def _sort_as_family_optimize(results: List[Dict], *, report: str) -> List[Dict]:
+    """``_sort_results``, with the higher net benefit first when scores are equal, as in the
+    main ranking of ``family-optimize`` (#822).
+
+    ``_sort_results`` doesn't do it itself, because ``compare-scenarios`` also uses it, and
+    its screen keeps equal scores in the order of the plans it gets."""
+    by_net_benefit = sorted(
+        enumerate(results), reverse=True,
+        key=lambda t: Fields(t[1], report=report, where=f'results[{t[0]}]').num('net_benefit'))
+    return _sort_results([row for _, row in by_net_benefit], report=report)
+
+
 # =============================================================================
 # Year-by-year breakdown (issue #248)
 #
@@ -2990,14 +3002,13 @@ def _print_ltv_exploration(results: List[Dict]) -> None:
     print(f"  {'LTV':>5s}  {'Cash-out':>10s}  {'Strategy':<40s}  {'Net Benefit':>12s}  {'Total Debt':>12s}  {'TFSA':>10s}  {'RRSP':>10s}{score_header}")
     print(f"  {'-' * 100}")
     
-    ranked = _sort_results(results, report=report)
     viewed = [Fields(r, report=report, where=f'results[{i}]')
-              for i, r in enumerate(ranked)]
+              for i, r in enumerate(results)]
     ltvs = sorted({f.num('ltv') for f in viewed})
     for ltv in ltvs:
-        ltv_pairs = [(r, f) for r, f in zip(ranked, viewed) if f.num('ltv') == ltv]
-        ltv_rows = [r for r, _f in ltv_pairs]
-        bf = ltv_pairs[0][1]
+        ltv_rows = [r for r, f in zip(results, viewed) if f.num('ltv') == ltv]
+        bf = Fields(_sort_as_family_optimize(ltv_rows, report=report)[0],
+                    report=report, where=f'the best plan at {ltv:.0%}')
         cash = bf.num('cashout')
         strategy_name = bf.text('strategy')
         if bf.flag('deduct_later'):
@@ -3214,7 +3225,7 @@ def winners_by_structure_scenario(results: List[Dict]) -> List[Dict]:
     pairs = list(dict.fromkeys(
         (structure_basis_id(r), r['structure_id'], r['income_scenario_id'])
         for r in results))
-    ranked = _sort_results(results, report='structure ranking')
+    ranked = _sort_as_family_optimize(results, report='structure ranking')
     winners = []
     for bid, sid, iid in pairs:
         rows = [r for r in ranked
@@ -3302,7 +3313,7 @@ def structure_ranking_by_income_scenario(winners: List[Dict]) -> Dict[str, List[
     by_income: Dict[str, List[Dict]] = {}
     for w in winners:
         by_income.setdefault(w['income_scenario_id'], []).append(w)
-    return {iid: _sort_results(rows, report='structure ranking')
+    return {iid: _sort_as_family_optimize(rows, report='structure ranking')
             for iid, rows in by_income.items()}
 
 
@@ -3660,7 +3671,7 @@ def winners_by_property_funding(results: List[Dict]) -> List[Dict]:
     a plan leaves unpaid counts first, and ``decisions.objective`` reorders the
     funding ranking exactly as it reorders the headline (DP#22).
     """
-    ranked = _sort_results(results, report='property-funding ranking')
+    ranked = _sort_as_family_optimize(results, report='property-funding ranking')
     seen = list(dict.fromkeys(r['property_funding_id'] for r in ranked))
     winners = []
     for fid in seen:
@@ -3680,8 +3691,9 @@ def winners_by_property_funding(results: List[Dict]) -> List[Dict]:
 def _print_property_funding_report(results: List[Dict]) -> None:
     """Issue #1011: print the property-purchase FUNDING ranking -- one row per
     declared funding candidate, ranked by the active objective, naming the
-    winning strategy each funding produces. The objective-winner is the top
-    row (DP#22: the optimizer ranks, the user reads the winner)."""
+    winning strategy each funding produces. The top row is the best under the
+    objective, and a plan that runs short or leaves bills unpaid comes after the
+    others (DP#22: the optimizer ranks, the user reads the winner)."""
     winners = winners_by_property_funding(results)
     if not winners:
         return
@@ -3696,7 +3708,8 @@ def _print_property_funding_report(results: List[Dict]) -> None:
         score = f" {format_score(w['objective_score']):>16}" if scored else ''
         print(f"  {i+1:<3} {w['label']:<36} {w['strategy']:<30} "
               f"${w['net_benefit']/1000:>7.0f}k{score}")
-    print(f"\n  The objective-winner is row 1. Each funding method is a real")
+    print(f"\n  Row 1 is the best under the objective. A plan that runs short or leaves bills")
+    print(f"  unpaid comes after the others. Each funding method is a real")
     print(f"  re-optimisation, not a restated input (DP#22).")
 
 
@@ -3717,7 +3730,7 @@ def winners_by_borrow_to_invest(results: List[Dict]) -> List[Dict]:
     a plan leaves unpaid counts first, and ``decisions.objective`` reorders the
     borrow-to-invest ranking exactly as it reorders the headline (DP#22).
     """
-    ranked = _sort_results(results, report='borrow-to-invest ranking')
+    ranked = _sort_as_family_optimize(results, report='borrow-to-invest ranking')
     seen = list(dict.fromkeys(r['borrow_to_invest_id'] for r in ranked))
     winners = []
     for bid in seen:
@@ -3739,7 +3752,8 @@ def _print_borrow_to_invest_report(results: List[Dict]) -> None:
     """Issue #1036: print the borrow-to-invest ranking -- one row per amount
     rung in SCORE order (best first; the no-draw baseline is ranked on its
     merits, not pinned to row 1, DP#33), naming the winning strategy each
-    rung produces. The objective-winner is the top row (DP#22: the optimizer
+    rung produces. The top row is the best under the objective, and a plan that
+    runs short or leaves bills unpaid comes after the others (DP#22: the optimizer
     ranks, the user reads the winner).
 
     D9: the numeric column shown is the RESOLVED objective's score
@@ -3760,7 +3774,8 @@ def _print_borrow_to_invest_report(results: List[Dict]) -> None:
         amt = f"${w['amount']/1000:.0f}k" if w['amount'] else '—'
         print(f"  {i+1:<3} {w['label']:<36} {amt:>10} {w['strategy']:<28} "
               f"{w['objective_score']:>12,.0f}")
-    print(f"\n  The objective-winner is row 1. The no-draw baseline (—) is the")
+    print(f"\n  Row 1 is the best under the objective. A plan that runs short or leaves bills")
+    print(f"  unpaid comes after the others. The no-draw baseline (—) is the")
     print(f"  frame of reference every draw is read against (DP#33); each draw")
     print(f"  amount is a real re-optimisation, not a restated input (DP#22).")
 
