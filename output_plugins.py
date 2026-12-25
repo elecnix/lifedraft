@@ -1785,14 +1785,15 @@ class HtmlReport(OutputReport):
         if any(label in ('Emergency reserve', 'Deposit') for label, _, _ in accounts):
             notes.append("The emergency reserve and a deposit have their own row, so an "
                          "account that contains one is shown without it.")
-        family = [
-            who for who, key, kinds in (
-                ('children', 'child_accounts', ('rrsp', 'tfsa', 'fhsa', 'non_reg')),
-                ('other adults', 'extra_adult_accounts', ('rrsp', 'tfsa')))
+        # A non-registered account that the household declares is in the couple's row,
+        # whoever owns it (#602).
+        for left_out, key, kinds in (
+                ("RRSPs, TFSAs and FHSAs of children, and the other savings they build up "
+                 "during the plan,", 'child_accounts', ('rrsp', 'tfsa', 'fhsa', 'non_reg')),
+                ("RRSPs and TFSAs of other adults", 'extra_adult_accounts', ('rrsp', 'tfsa'))):
             if any(person.num(f'{kind}_balance')
-                   for year in years for person in year.rows(key) for kind in kinds)]
-        if family:
-            notes.append(f"The accounts of {' and of '.join(family)} aren't listed.")
+                   for year in years for person in year.rows(key) for kind in kinds):
+                notes.append(f"The {left_out} aren't listed.")
         return f"<p style=\"color: #666;\">{' '.join(notes)}</p>" if notes else ""
 
     def _render_plan_years(self, years: List[Fields]) -> str:
