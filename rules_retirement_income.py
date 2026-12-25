@@ -210,14 +210,17 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # on a hand-built state) => GIS stays at its seeded 0.0 (DP#32: absence is
     # a loud no-op, never a silent zero-coercion; a unit test that does not
     # pass ``prior_gis_countable_income`` is byte-identical to before).
+    #
+    # Only an adult who receives the OAS gets it (#327). The other's income counts too.
     gis = 0.0
     prior_countable = ctx.prior_gis_countable_income
-    if prior_countable is not None and oas_max > 0:
+    on_oas = ri_p.on_oas + ri_s.on_oas
+    if prior_countable is not None and on_oas:
         from countries.canada.gis import GIS_MAXIMUMS, gis_benefit
-        each = gis_benefit(prior_countable, year=sim_year,
-                           spouse_on_oas=True if spouse else None,
-                           oas_growth=oas_max / full_oas(min(sim_year, max(GIS_MAXIMUMS))))
-        gis = 2 * each if spouse else each
+        gis = on_oas * gis_benefit(prior_countable, year=sim_year,
+                                   spouse_on_oas=on_oas == 2 if spouse else None,
+                                   full_oas=oas_max,
+                                   oas_growth=oas_max / full_oas(min(sim_year, max(GIS_MAXIMUMS))))
     ws.gis_income = gis
 
     year_brackets = ctx.year_brackets if ctx.year_brackets is not None else []

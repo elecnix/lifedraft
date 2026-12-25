@@ -183,6 +183,8 @@ class MemberRetirementIncome:
     oas: float = 0.0
     pension: float = 0.0
     retired: bool = False
+    # The OAS has started. Stays True when the recovery tax takes all of it back.
+    on_oas: bool = False
 
     @property
     def total(self) -> float:
@@ -241,11 +243,13 @@ def member_retirement_income(member: Dict, sim_year: int,
             clawback_threshold=oas_clawback_threshold,
         )
     else:
+        gross = 0.0
         oas_net = 0.0
 
     pension = member.get('pension_income_annual', 0) or 0
 
-    return MemberRetirementIncome(cpp=cpp, oas=oas_net, pension=pension, retired=True)
+    return MemberRetirementIncome(cpp=cpp, oas=oas_net, pension=pension, retired=True,
+                                  on_oas=gross > 0)
 
 
 # ── Drawdown ─────────────────────────────────────────────────────────────────
