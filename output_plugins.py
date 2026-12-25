@@ -3736,6 +3736,46 @@ def _print_deduction_schedule_report(results: List[Dict]) -> None:
             print(line)
 
 
+_MONEY_NAMES = {
+    'emergency_reserve': 'emergency reserve', 'revolving_credit': 'line of credit',
+    'non_reg': 'non-registered investments', 'tfsa': 'TFSA', 'registered': 'RRSP/RRIF',
+    'lif': 'LIF', 'fhsa': 'FHSA',
+}
+
+
+def _plan_label(row: Dict) -> str:
+    return next((row[key] for key in ('label', 'strategy') if row.get(key) is not None), '?')
+
+
+def _paid_otherwise_notes(rows: List[Dict]) -> List[str]:
+    """What paid when planned withdrawals fell short (issue #805): the first plan
+    that needed other money in detail, and how many others did."""
+    needed = [(row, row['drawdown_shortfall']['paid_otherwise']) for row in rows
+              if row['drawdown_shortfall'].get('paid_otherwise')]
+    if not needed:
+        return []
+    row, years = needed[0]
+    first = years[0]
+    used = []
+    for source, amount in first['drawn'].items():
+        text = f"{_MONEY_NAMES[source]} ${amount:,.0f}"
+        if source == 'non_reg' and first['property_sale'] > 0:
+            text += f" (a property sale added ${first['property_sale']:,.0f} to them)"
+        used.append(text)
+    paid = "all" if first['gap'] - first['paid'] <= 0.01 else f"${first['paid']:,.0f}"
+    notes = [f"{_plan_label(row)}, year {first['year']}: planned withdrawals fell short by ${first['gap']:,.0f}, "
+             f"and other money paid {paid} of it."
+             + (f" Money used that year: {', '.join(used)}." if used else
+                " It was already in the year's cash.")]
+    if years[1:]:
+        notes.append(f"The same plan needed other money in {len(years) - 1} later "
+                     f"year{'s' if years[2:] else ''}.")
+    if needed[1:]:
+        notes.append(f"Other money also paid part of the spending in {len(needed) - 1} other "
+                     f"scenario{'s' if needed[2:] else ''}.")
+    return notes
+
+
 def _print_decumulation_shortfall_report(results: List[Dict], cfg: Dict) -> None:
     """Issue #707's console deliverable: a plan that runs out of money before
     the horizon is surfaced as a FIRST-CLASS output, not a confident terminal
@@ -3744,10 +3784,8 @@ def _print_decumulation_shortfall_report(results: List[Dict], cfg: Dict) -> None
     "The money runs out in year N, $G short of the net spending target" --
     that is the answer to "can I retire on this?", and the terminal
     net-benefit figure is not. Mirrors ``_print_solvency_report`` (#679):
-    the two shortfalls are distinct (solvency = the cash-flow identity
-    against declared ``household_budget.annual_living_costs``; this = the
-    retirement drawdown against ``retirement.spending_target``), and a run
-    may hit either, both, or neither.
+    solvency counts every bill left unpaid, and this counts the part that is
+    retirement spending, so a run that hits this one hits both.
 
     The caveat text itself is the single registered ``decumulation_shortfall``
     Approximation in model_fidelity.py -- this function renders THAT
@@ -3774,6 +3812,7 @@ def _print_decumulation_shortfall_report(results: List[Dict], cfg: Dict) -> None
         return
 
     exhausted = [r for r in engaged if r['drawdown_shortfall'].get('exhausted')]
+    paid_otherwise = _paid_otherwise_notes(engaged)
     # Render the registered caveat's own summary + findings (one spelling).
     active = {a.id: a for a in model_fidelity.active_approximations(
         cfg, _objective_name_for_results(results))}
@@ -3783,9 +3822,28 @@ def _print_decumulation_shortfall_report(results: List[Dict], cfg: Dict) -> None
     print(f"  📉  DECUMULATION SHORTFALL (issue #707) -- did the money last?")
     print(f"{'=' * 120}")
     if not exhausted:
-        print(f"  ✅ No shortfall: every scenario that drew down met its net "
-              f"spending target from its own assets through the horizon.")
-        for note in _assumed_spending_notes(engaged):
+        unchecked = len(results) - len(engaged)
+        ruined = [r for r in engaged if r.get('ruined')]
+        paid = len(engaged) - len(ruined)
+        verdict = ("No shortfall: every scenario that drew down" if paid == len(results) else
+                   f"No shortfall in {paid} of {len(results)} scenarios: each")
+        if paid and paid_otherwise:
+            print(f"  ✅ {verdict} paid its retirement spending every year, but not always "
+                  f"from its planned withdrawals.")
+        elif paid:
+            print(f"  ✅ {verdict} met its net spending target from its own assets "
+                  f"through the horizon.")
+        if ruined:
+            first = ruined[0]
+            print(f"  ⛔ {_plan_label(first)} ran out of money for its bills in year "
+                  f"{first['solvency']['first_ruin_year']}, though no retirement spending is "
+                  f"recorded as unpaid."
+                  + (f" So did {len(ruined) - 1} other scenario{'s' if ruined[2:] else ''}."
+                     if ruined[1:] else ""))
+        if unchecked:
+            print(f"     {unchecked} scenario{'s were' if unchecked > 1 else ' was'} not checked, "
+                  f"which is not a finding of safety.")
+        for note in paid_otherwise + _assumed_spending_notes(engaged):
             print(f"     {note}")
         print()
         return
@@ -3815,7 +3873,7 @@ def _print_decumulation_shortfall_report(results: List[Dict], cfg: Dict) -> None
                          where=f'shortfall of {label}')
             print(f"  {label:<40} {yr_txt:>15} ${gap.num('first_shortfall_gap'):>11,.0f} "
                   f"{int(gap.num('shortfall_years')):>15} ${gap.num('total_unmet'):>14,.0f}")
-    for note in _assumed_spending_notes(engaged):
+    for note in paid_otherwise + _assumed_spending_notes(engaged):
         print(f"  {note}")
     print()
 
