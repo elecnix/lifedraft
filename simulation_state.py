@@ -2966,6 +2966,7 @@ def simulate_year_pure(
         # recovery tax, so this is non-negative and 0.0 in every pre-retirement
         # year (no OAS). See ``YearResult.oas_clawback`` for the contract.
         oas_clawback=max(0.0, ws.drawdown_oas_gross - ws.oas_income),
+        oas_paid_by_property_sales=ws.oas_paid_by_sales,
         pension_income=ws.pension_income,
         # Issue #1020 (S04 Step 1): GIS paid this year (0.0 pre-retirement /
         # GIS-ineligible; folded into retirement_income/total_family_income
@@ -2981,6 +2982,7 @@ def simulate_year_pure(
         forced_rrif_withdrawal=ws.forced_rrif_total,
         forced_withdrawal_tax=ws.forced_withdrawal_tax,
         forced_withdrawal_to_spending=ws.rrif_after_tax_to_spending,
+        forced_withdrawal_used_by_check=ws.forced_cash_used_by_check,
         forced_withdrawal_reinvested=ws.forced_withdrawal_reinvested,
         retirement_income=retirement_income,
         employment_income=employment_income,

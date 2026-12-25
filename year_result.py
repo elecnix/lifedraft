@@ -352,6 +352,9 @@ class YearResult:
     # on YearResults" as if reports surface it). 0.0 in every pre-retirement year
     # (no OAS) and for a household below the recovery-tax threshold.
     oas_clawback: float = 0.0
+    # The part of it that a property sale paid out of its proceeds, so nobody has less to
+    # spend (#787). ``forced_liquidation_oas_taken_back`` is the same for emergency sales.
+    oas_paid_by_property_sales: float = 0.0
     pension_income: float = 0.0       # Combined defined-benefit pension this year
     # Issue #1020 (S04 Step 1): GIS (Guaranteed Income Supplement) paid to
     # the family this retirement year. The simulation fold now calls the
@@ -399,6 +402,9 @@ class YearResult:
     forced_rrif_withdrawal: float = 0.0
     forced_withdrawal_tax: float = 0.0
     forced_withdrawal_to_spending: float = 0.0
+    # The part of ``forced_withdrawal_to_spending`` that the yearly cash check took for
+    # what was still unpaid, a debt as well as spending (#715).
+    forced_withdrawal_used_by_check: float = 0.0
     forced_withdrawal_reinvested: float = 0.0
     retirement_income: float = 0.0    # CPP + OAS + pension + drawdown (total)
     employment_income: float = 0.0    # Family employment income (post-retirement stop)

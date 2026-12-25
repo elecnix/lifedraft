@@ -47,7 +47,7 @@ _INCOME = "max_after_tax_income"
 _INCOME_FIRST = {"until_age": 62, "spending": 150_000, "objective": _INCOME}
 # Plans that retire early score the most retirement income and then run short of
 # it; the plans that retire at 65 or later never do.
-_SHORT_WINNER = {"until_age": 88, "spending": 190_000, "objective": _INCOME}
+_SHORT_WINNER = {"until_age": 85, "spending": 170_000, "objective": _INCOME}
 # With a home-equity line and no declared objective, some plans that run short
 # keep a larger net benefit than plans that do not.
 _SHORT_AMONG_FUNDED = {"until_age": 85, "spending": 190_000, "heloc": True}
@@ -164,9 +164,19 @@ def _income_from_exported_years(row):
     score the row should have been ranked by, whatever the row claims.
 
     Added up here, not by the program's own function, so that a mistake there
-    fails these tests (issue #731: debt payments are not income)."""
+    fails these tests (issue #731: debt payments are not income; issue #715: every
+    source counts, and so does spending that the yearly check paid without a loan)."""
+    def paid_by_the_check(year):
+        lent = sum(e["net_proceeds"] for e in year["forced_liquidation_events"]
+                   if e["source"] == "revolving_credit")
+        gap = year["drawdown_net_target"] - year["drawdown_net_delivered"]
+        return max(0.0, gap - (year["solvency_shortfall"] - year["solvency_covered"]) - lent)
+
     return sum(
-        year["after_tax_income"] + year["drawdown_net_delivered"]
+        year["after_tax_income"] + year["drawdown_net_delivered"] + paid_by_the_check(year)
+        + year["cpp_income"] + year["oas_income"] + year["pension_income"] + year["gis_income"]
+        + year["oas_paid_by_property_sales"] + year["forced_liquidation_oas_taken_back"]
+        + year["forced_withdrawal_to_spending"] - year["forced_withdrawal_used_by_check"]
         - year["mortgage_payment"] - year["second_property_mortgage_payment"]
         - year["consumer_loan_payment"] - year["installment_payment"]
         - year["heloc_servicing_funded"]

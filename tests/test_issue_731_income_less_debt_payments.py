@@ -116,10 +116,8 @@ def test_payments_before_retirement_do_not_count():
 
 
 def test_without_debts_the_score_is_the_income():
-    results = _run()
-    assert _score(results) == pytest.approx(sum(
-        r.after_tax_income + r.drawdown_net_delivered for r in results))
-    assert _score(results) > 0
+    """OAS and the savings pay for 30,000 in each of the five years."""
+    assert _score(_run()) == pytest.approx(5 * 30_000, abs=0.01)
 
 
 def test_the_report_says_what_the_score_contains():

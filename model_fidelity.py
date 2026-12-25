@@ -536,8 +536,8 @@ register(Approximation(
 
 register(Approximation(
     id='retirement_income_leaves_out_some_debt_costs',
-    summary=("The retirement income score adds up each retired year's after-tax income "
-             "and the savings withdrawn for spending, then subtracts what was paid on "
+    summary=("The retirement income score adds up each retired year's pay, rent, pensions, "
+             "OAS and the savings withdrawn for spending, then subtracts what was paid on "
              "debts. It leaves out money taken from savings to repay a loan early or to "
              "buy a property, and the interest on a mortgage's re-borrowed part, which "
              "the projection never charges"),

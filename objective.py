@@ -1084,48 +1084,57 @@ def _debt_payments(r: YearResult) -> float:
             + r.heloc_servicing_funded)
 
 
+def _spending_paid_by_the_check(r: YearResult) -> float:
+    """What the yearly cash check paid of the spending that the planned withdrawals left
+    open, without what a credit line lent. When the check had other bills too, both the
+    loan and what stayed unpaid count as spending first: nobody can say which of them the
+    money paid. So the withdrawal order can change the score. Take 40,000 of spending, a bill
+    of 20,000, a TFSA of 10,000, investments of 30,000 and a loan of 20,000. An order that
+    names both accounts scores 40,000, and one that names the TFSA alone scores 20,000.
+
+    The gap isn't read from ``drawdown_shortfall``, which is 0 when savings outside the
+    declared withdrawal order can pay for all of it."""
+    gap = r.drawdown_net_target - r.drawdown_net_delivered
+    unpaid = r.solvency_shortfall - r.solvency_covered
+    lent = sum(event['net_proceeds'] for event in r.forced_liquidation_events
+               if event['source'] == 'revolving_credit')
+    return max(0.0, gap - unpaid - lent)
+
+
 def _after_tax_income(results: List[YearResult], cfg: Dict) -> float:
-    """Total AFTER-TAX retirement income delivered across the projection, less
-    what the household pays on its debts (issue #731).
+    """The after-tax money that the retired years bring in for spending, less what the
+    household pays on its debts (issues #728, #731, #715).
 
-    Issue #728 (DP#22): "rank strategies by after-tax retirement income /
-    drawdown." This consumes the drawdown machinery's outputs read-only -- it
-    sums two fields the retirement_transition / simulation_rules rules surface
-    onto ``YearResult`` every retired year:
+    Every source counts once, because leaving one out rewards the plan that loses it:
 
-      - ``after_tax_income``: employment income net of tax (pre-retirement it
-        is the working salary net of tax; in a retired year it is whatever
-        employment income remains, net of tax).
-      - ``drawdown_net_delivered``: the NET (after-tax) dollars the registered
-        / non-reg / TFSA / LIF drawdown actually delivered toward the year's
-        declared ``drawdown_net_target`` spending need (issues #363/#579).
-        Equal to the target within tolerance unless every drawable account ran
-        out, in which case it is short by ``drawdown_shortfall``.
+      - ``after_tax_income``: pay, rent and credits, after tax;
+      - CPP or QPP, OAS, workplace pensions and the GIS;
+      - the OAS that a sale took back and paid for out of its proceeds, since the
+        household spends as much as before;
+      - the forced RRIF and LIF withdrawals, only for the spending they pay. What is
+        reinvested isn't spent, and what the yearly cash check takes from them for a
+        debt is no more income than a sale would be;
+      - the planned withdrawals, and what the yearly check paid of the spending that
+        they left open, whatever paid it, except borrowed money. When the check paid
+        other bills in the same year, the loan counts as spending first, so an
+        order that leaves out an account can score lower.
 
-    Neither has the debt payments taken off, whoever pays them, so they are
-    subtracted here once: money that repays a loan can't be spent. What a credit
-    line lends to make a payment is not income, and isn't added.
+    None of these has the debt payments taken off, so they are subtracted here once:
+    money that repays a loan can't be spent.
 
-    All of it is summed ONLY over retired years (``any_retired`` is True), so a
-    pre-retirement horizon honestly returns 0.0 -- the plan produced no
-    retirement income because nobody retired, not because the drawdown failed.
-    This is the after-tax retirement income / drawdown the existing machinery
-    produced; this function does NOT re-derive, gross-up, or tax anything
-    (DP#25: it lives in the optimization layer and depends inward on the
-    simulation's outputs).
-
-    Higher = more after-tax retirement income delivered, so the optimizer
-    ranks strategies that leave the household with more spendable retirement
-    income ahead. Distinct from ``max_net_benefit`` (terminal wealth) and
-    ``max_after_tax_estate`` (legacy at death): a strategy can rank well here
-    and poorly on estate if it spends the portfolio down to fund retirement.
+    With a fixed spending target, plans that pay for it get the same score. They differ
+    by their debt payments, by money received above the target, and by spending that
+    nobody paid. Working years don't count, so a projection in which nobody retires
+    scores 0.0. Nothing is taxed again here (DP#25).
     """
-    total = 0.0
-    for r in results:
-        if r.any_retired:
-            total += (r.after_tax_income + r.drawdown_net_delivered
-                      - _debt_payments(r))
-    return total
+    return sum(
+        r.after_tax_income
+        + r.cpp_income + r.oas_income + r.pension_income + r.gis_income
+        + r.oas_paid_by_property_sales + r.forced_liquidation_oas_taken_back
+        + r.forced_withdrawal_to_spending - r.forced_withdrawal_used_by_check
+        + r.drawdown_net_delivered + _spending_paid_by_the_check(r)
+        - _debt_payments(r)
+        for r in results if r.any_retired)
 
 
 # Tolerance for "the plan met its target this year." Shortfall fields are
@@ -1435,9 +1444,8 @@ MAX_AFTER_TAX_INCOME = ObjectiveFunction(
     description=(
         "Maximize total AFTER-TAX retirement income delivered across the "
         "projection, less the payments made on debts (issues #728/#731, DP#22). "
-        "Sums ``after_tax_income + drawdown_net_delivered`` less those payments "
-        "over retired years only (``any_retired``), consuming the retirement drawdown machinery's net (after-tax) outputs "
-        "read-only -- it does NOT re-derive or re-tax the drawdown. A "
+        "Sums pay, rent, credits, pensions, OAS, the GIS and the withdrawals that pay "
+        "for spending, less those payments, over retired years only. A "
         "pre-retirement horizon returns 0.0 (nobody retired, not a drawdown "
         "failure). Distinct from max_net_benefit (terminal wealth) and "
         "max_after_tax_estate (legacy): a strategy that spends the portfolio "

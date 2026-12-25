@@ -831,6 +831,8 @@ class YearWorkingState:
     forced_rrif_total: float = 0.0
     # What the RRIF and LIF minimums pay of the year's spending, after tax (#1001, #601).
     rrif_after_tax_to_spending: float = 0.0
+    # The part of it that the yearly cash check took for what was still unpaid (#715).
+    forced_cash_used_by_check: float = 0.0
     # Issue #601: where the year's forced cash (RRIF and LIF minimums) went,
     # besides the spending slice above. Threaded onto YearResult.
     forced_withdrawal_tax: float = 0.0

@@ -902,6 +902,7 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
         ws.new_nonreg_acb -= paid
         ws.forced_withdrawal_reinvested -= paid
         ws.rrif_after_tax_to_spending += paid
+        ws.forced_cash_used_by_check = paid
         shortfall -= paid
     if shortfall <= 1e-9:
         return False
