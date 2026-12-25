@@ -599,11 +599,11 @@ class ConservationHoldsAcrossBothLegs(unittest.TestCase):
             'owner_roles': {},   # no owners -> couple_share = 0
             'designated_principal_residence_years': [],
         }
-        tax, _ = _taxes_on_a_property(
+        taxes, _ = _taxes_on_a_property(
             BracketTax(2026, []), _incomes(130_000.0, 50_000.0),
             _taxable_gain_by_owner(250_000.0, sale, 2026), {}, {})
         self.assertEqual(
-            tax, 0.0,
+            sum(taxes.values()), 0.0,
             "a sale with no taxable owners (couple_share = 0) must return 0 "
             "tax (no division by zero, no phantom tax)")
 

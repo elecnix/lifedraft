@@ -127,8 +127,10 @@ def _flat_brackets():
 
 def _gain_tax(gain, sale, brackets):
     """What two owners with no other income pay on this gain in 2031."""
-    return _taxes_on_a_property(BracketTax(2031, brackets), {'primary': Income(), 'spouse': Income()},
-                                _taxable_gain_by_owner(gain, sale, 2031), {}, {})[0]
+    taxes, _ = _taxes_on_a_property(BracketTax(2031, brackets), {'primary': Income(), 'spouse': Income()},
+                                    _taxable_gain_by_owner(gain, sale, 2031), {}, {})
+    assert taxes['primary'] == taxes['spouse']  # Same income, same half of the gain.
+    return sum(taxes.values())
 
 
 # ── the tax law, in isolation (the family window is the denominator) ───────
@@ -165,6 +167,8 @@ class FamilyWindowIsTheDenominator(unittest.TestCase):
         self.assertEqual(tax_own, 0.0,
                          "the property's own span fully exempts it (the bug)")
         self.assertGreater(tax_family, tax_own)
+        # Issue #828: the total from before the tax was split by owner.
+        self.assertEqual(tax_family, 17562.499999999996)
 
     def test_absent_family_window_falls_back_to_the_own_span(self):
         """A sale with no ``family_pre_window`` (the common one-property

@@ -473,10 +473,24 @@ class RecaptureHelperBranches(unittest.TestCase):
 
     def _tax(self, prop, proceeds):
         """What the depreciation taken back costs owners paid 80,000 and 60,000."""
-        return _taxes_on_a_property(
+        return sum(_taxes_on_a_property(
             BracketTax(_SALE_YEAR, self._brackets),
             {"primary": Income(pay=80000.0), "spouse": Income(pay=60000.0)},
-            {}, _cca_income_by_owner(prop, proceeds, {}), {})[0]
+            {}, _cca_income_by_owner(prop, proceeds, {}), {})[0].values())
+
+    def test_each_owner_pays_the_tax_of_their_own_half(self):
+        """Issue #828: 40,000 of depreciation taken back on top of 80,000 and of 60,000."""
+        prop = self._cca_prop(owner_roles={"primary": 0.5, "spouse": 0.5})
+        taxes = _taxes_on_a_property(
+            BracketTax(_SALE_YEAR, self._brackets),
+            {"primary": Income(pay=80000.0), "spouse": Income(pay=60000.0)},
+            {}, _cca_income_by_owner(prop, 380000.0, {}), {})[0]
+        for role, pay in (("primary", 80000.0), ("spouse", 60000.0)):
+            expected = sum(
+                max(0.0, min(pay + 40000.0, b["max"] or float("inf")) - max(pay, b["min"])) * b["rate"]
+                for b in self._brackets)
+            self.assertAlmostEqual(taxes[role], expected, places=2)
+        self.assertGreater(taxes["primary"], taxes["spouse"])
 
     def test_empty_owner_roles_returns_zero(self):
         """L3531: a sale whose ``owner_roles`` sum to zero (no couple owner has
@@ -519,6 +533,9 @@ class RecaptureHelperBranches(unittest.TestCase):
         prop_full = self._cca_prop(owner_roles={"primary": 0.5, "spouse": 0.5},
                                    opening_ucc=300000.0)
         tax_full = self._tax(prop_full, 380000.0)
+        # Issue #828: the totals from before the tax was split by owner.
+        self.assertEqual(tax_with_zero_spouse, 32553.738799000002)
+        self.assertEqual(tax_full, 28645.814784000002)
         self.assertGreater(
             tax_with_zero_spouse, 0.0,
             "the primary's share of the 80k recapture is priced (the zero-"
