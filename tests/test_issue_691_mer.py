@@ -44,6 +44,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import unittest
 
 import contract_schema
+from example_people import drop_entries_of_absent_people
 import input_contract as ic
 from simulation_config import SimulationConfig
 import simulation_rules  # noqa: F401 -- populates RULES via rules_* imports
@@ -74,7 +75,7 @@ def _load_example_doc():
         return None
 
     doc["accounts"] = [a for a in doc["accounts"] if _owner_id(a) in keep]
-    return doc
+    return drop_entries_of_absent_people(doc)
 
 
 def _config(**overrides):

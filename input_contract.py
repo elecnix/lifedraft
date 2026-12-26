@@ -102,6 +102,8 @@ from contract_people import (
 from contract_principal import map_property_config
 from contract_property import _find_property, _map_owned_properties
 from contract_disability import validate_disability_event
+from contract_family_ties import refuse_circular_parents, refuse_transfers_not_allowed
+from contract_person_ids import refuse_outsiders_not_counted
 from contract_schema import load_contract_json, validate_contract
 from contract_contributions import map_registered_contributions
 from contract_transfers import (
@@ -130,6 +132,8 @@ def to_internal_config(doc: Dict) -> Dict:
     ContractValidationError here, not a confusing KeyError three functions
     deep)."""
     validate_contract(doc)
+    refuse_circular_parents(doc)
+    refuse_transfers_not_allowed(doc)
     # Issue #600: an income no reader maps is refused, never ignored.
     refuse_unmodelled_incomes(doc)
     stale_rooms = stale_contribution_rooms(doc)
@@ -140,6 +144,7 @@ def to_internal_config(doc: Dict) -> Dict:
     couple = {primary_id, spouse_id} - {None}
     horizon_end = _horizon_end_year(doc, primary_id)
     child_ids, extra_adult_ids = admit_people(doc, people, couple, horizon_end)
+    refuse_outsiders_not_counted(doc, couple | set(extra_adult_ids))
 
     # #647: every rrsp/tfsa/spousal_rrsp/fhsa account's opening balance,
     # attributed to its owner or refused loudly -- computed once, up front,
@@ -261,7 +266,7 @@ def to_internal_config(doc: Dict) -> Dict:
     estate_cfg = _map_estate(doc, primary_id, spouse_id)
     household_budget_out = map_household_budget(doc)
     reserve_out = map_emergency_reserve(doc, spouse_id)
-    legacy_cash_flows = map_cash_flows(doc, mortgage, start_year)
+    legacy_cash_flows = map_cash_flows(doc, mortgage, start_year, couple_list)
 
     # Issue #139: the general one-time transaction-cost/credit mechanism.
     # A refinance_origination LUMP at year 0 -> a signed net year-0 cost
@@ -307,9 +312,7 @@ def to_internal_config(doc: Dict) -> Dict:
                    # tax-free withdrawal + HBP, for a declared child (own
                    # accounts) OR adult (household FHSA / own RRSP). Buyer must be
                    # a declared member (DP#32 loud refusal on a typo).
-                   "first_home_purchases": _map_first_home_purchases(
-                       doc, {c["id"] for c in children},
-                       {m["id"] for m in members})},
+                   "first_home_purchases": _map_first_home_purchases(doc)},
         "accounts": accounts_cfg,
         # A dated zero-emission vehicle acquisition. Household-level, not
         # member-level: the incentive is paid on the vehicle, not to a person.
@@ -451,7 +454,7 @@ def to_internal_config(doc: Dict) -> Dict:
     if registered_contributions:
         legacy["registered_contributions"] = registered_contributions
 
-    installment_plans = map_installments(doc)
+    installment_plans = map_installments(doc, couple_list)
     if installment_plans:
         legacy["installments"] = installment_plans
 

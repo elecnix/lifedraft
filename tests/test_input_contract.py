@@ -647,8 +647,10 @@ class AccountKindCoverageTest(unittest.TestCase):
         doc = copy.deepcopy(self.doc)
         doc["accounts"].append(
             self._account(id="ghost_rrsp", kind="rrsp", owner="nobody_declared"))
-        with self.assertRaises(contract_errors.ContractAdaptationError):
+        with self.assertRaises(contract_errors.ContractValidationError) as cm:
             ic.to_internal_config(doc)
+        self.assertIn("/owner: names 'nobody_declared', but no person with that id is declared "
+                      "in people[].", str(cm.exception))
 
     # ── second-of-a-kind: aggregate correctly, or refuse -- never drop it ──
 

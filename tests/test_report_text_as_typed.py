@@ -151,6 +151,7 @@ def _document():
         "id": "gic_5y", "label": "GIC", "account_kind": "non_reg", "fund_amount": 5_000,
         "funding_source": "non_reg", "tax_character": "interest",
         "rate_schedule": [{"rate": 0.04, "duration_years": 5}, {"rate": 0.015}]}]
+    doc["outside_people"] = [{"id": "friend_a", "relationship": "friend"}]
     doc["installments"] = [{
         "id": "phone", "owner": "p1", "description": "phone plan", "start_date": "2026-08-01",
         "monthly_amount": 50, "number_of_payments": 24, "rate": 0.0, "non_discretionary": True}]
@@ -241,7 +242,8 @@ NEVER_PRINTED = {
     "income-geography", "income-scope", "income_scenario-id",
     "installment_plan-description", "insurance_policy-as_of", "insurance_policy-id",
     "insurance_policy-renewal_end_date", "liability-term_start_date",
-    "mortgage_structure_option-id", "mortgage_structure_option-label", "person-legal_name",
+    "mortgage_structure_option-id", "mortgage_structure_option-label",
+    "outside_person-relationship", "person-legal_name",
     "person-since", "preset-name", "private_loan_lender-relationship", "product-name",
     "provenance-name", "provenance_entry-as_of", "provenance_entry-resolved_by",
     "provenance_entry-source", "refinance_option-id", "relationship-from",

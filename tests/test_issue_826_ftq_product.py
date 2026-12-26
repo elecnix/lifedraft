@@ -34,6 +34,7 @@ from countries.canada import fonds_ftq
 from simulation_config import SimulationConfig
 import contract_errors
 import contract_schema
+from example_people import drop_entries_of_absent_people
 
 
 def _load_example_doc():
@@ -55,7 +56,7 @@ def _load_example_doc():
         return o
 
     doc["accounts"] = [a for a in doc["accounts"] if _owner_id(a) in keep]
-    return doc
+    return drop_entries_of_absent_people(doc)
 
 
 def _p1_rrsp(doc):

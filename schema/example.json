@@ -349,6 +349,18 @@
       }
     }
   ],
+  "outside_people": [
+    {
+      "id": "p2_mother",
+      "relationship": "mother of p2",
+      "relationships": [
+        {
+          "type": "parent_of",
+          "person": "p2"
+        }
+      ]
+    }
+  ],
   "accounts": [
     {
       "id": "p1_rrsp",

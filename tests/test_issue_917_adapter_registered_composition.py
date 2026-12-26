@@ -36,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import input_contract as ic
 from countries.canada.portfolio import PortfolioConfig
 import contract_schema
+from example_people import drop_entries_of_absent_people
 
 
 FOREIGN_PRODUCT = "synthetic_global_equity_index"   # US+intl equity, foreign_income
@@ -68,7 +69,7 @@ def _example_couple() -> dict:
                 g for g in doc[section]
                 if g.get("from") in keep and g.get("to") in keep
             ]
-    return doc
+    return drop_entries_of_absent_people(doc)
 
 
 def _set_holdings(doc: dict, kind: str, product: str) -> None:

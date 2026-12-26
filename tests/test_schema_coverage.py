@@ -539,6 +539,10 @@ CONSUMED = {
 
     # ── people[] ──
     "people[].id": ("contract_people.py", "def _people_by_id(doc: Dict) -> Dict[str, Dict]"),
+    "outside_people[].id": ("contract_person_ids.py", '{person["id"]: f"{person[\'id\']!r}'),
+    "outside_people[].relationships[].type": ("contract_family_ties.py", 'if tie["type"] == "parent_of"'),
+    "outside_people[].relationships[].person": ("contract_family_ties.py", 'parents.setdefault(tie["person"], [])'),
+    "outside_people[].relationship": ("contract_person_ids.py", "({person['relationship']})"),
     "people[].label": ("simulation.py", "ch.get('name', 'Child')"),
     "people[].birth_date": ("rules_retirement_income.py", "m.get('birth_year', 0)"),
     "people[].relationships": ("contract_people.py", "for r in people[primary_id].get(\"relationships\", [])"),
@@ -655,7 +659,7 @@ CONSUMED = {
 
     # ── cash_flows[] ──
     "cash_flows[].id": ("contract_transfers.py", "for cf in doc.get(\"cash_flows\", [])"),
-    "cash_flows[].owner": ("contract_transfers.py", "for cf in doc.get(\"cash_flows\", [])"),
+    "cash_flows[].owner": ("contract_transfers.py", "for p in _owner_shares(entry[\"owner\"])"),
     "cash_flows[].date": ("contract_transfers.py", "\"year\": int(cf[\"date\"][:4])"),
     "cash_flows[].amount": ("contract_transfers.py", "\"amount\": cf[\"amount\"]"),
     "cash_flows[].tax_treatment": ("contract_transfers.py", "\"non-taxable\" if cf[\"tax_treatment\"] == \"tax_free\" else \"post-tax\""),

@@ -166,7 +166,8 @@ def test_loan_principal_is_an_arm_of_the_same_savings_funded_declaration():
 
 @pytest.mark.parametrize('arm, error, match', [
     (_arm('family_resp'), ContractAdaptationError, 'beneficiary'),
-    (_arm('family_resp', beneficiary='nobody'), ContractAdaptationError, 'nobody'),
+    (_arm('family_resp', beneficiary='p1'), ContractAdaptationError,
+     'not a declared beneficiary'),
     (_arm('family_resp', contributor='ca', beneficiary='cb'), ContractAdaptationError, 'subscriber'),
     (_arm('p1_tfsa', beneficiary='cb'), ContractAdaptationError, 'beneficiary'),
     (_arm('joint_nonreg', contributor='ca'), ContractAdaptationError, 'owned by'),
@@ -185,6 +186,13 @@ def test_unbookable_or_ambiguous_arms_are_refused(arm, error, match):
     validate_contract(doc)
     with pytest.raises(error, match=match):
         to_internal_config(doc)
+
+
+def test_a_resp_beneficiary_nobody_declares_is_refused():
+    with pytest.raises(ContractValidationError) as refusal:
+        to_internal_config(_doc(_arm('family_resp', beneficiary='nobody')))
+    assert ("registered_contributions/0/beneficiary: names 'nobody', but no person with that id "
+            "is declared in people[].") in str(refusal.value)
 
 
 def test_resp_amount_above_the_lifetime_limit_is_refused():

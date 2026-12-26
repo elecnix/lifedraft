@@ -97,10 +97,10 @@ class ReturnModel:
         if self.type == "mean_reverting" and self.n_years is None:
             self.n_years = 50
 
-        if self.type == "stressed" and not 0 <= self.crash_pct <= 1:
+        if self.type == "stressed" and not 0 <= self.crash_pct < 1:
             raise ValueError(
-                "crash_pct is the size of the market fall, from 0 to 1 (0.40 "
-                f"means a year at -40%); got {self.crash_pct!r}")
+                "crash_pct is the size of the market fall, from 0 to 1 with 1 "
+                f"excluded (0.40 means a year at -40%); got {self.crash_pct!r}")
 
         if self.type == "stochastic":
             self._generated_rates = _generate_stochastic_rates(

@@ -52,9 +52,35 @@ liabilities, properties, cash_flows, estate, assumptions, decisions, sensitivity
 ```
 
 (`household_budget`, `provenance`, `private_loans`, `gifts`,
-`first_home_purchases`, `installments`, `equity_grants` are **optional** —
+`first_home_purchases`, `installments`, `equity_grants`,
+`outside_people` are **optional** —
 DP#16: a module auto-includes when its trigger data is present; absence
 disables it, and the run is unchanged.)
+
+Every person the document names must be declared. Somebody who isn't part of
+the household, such as a grandparent who owns part of the cottage, goes in
+`outside_people`, and the other blocks use that id:
+
+```jsonc
+"outside_people": [
+  { "id": "grandparent_a", "relationship": "grandparent" }
+]
+```
+
+The run counts the couple's part and doesn't follow the outsider. Only four
+fields accept one: the owner of a property that isn't the home and has no debt
+on it, the beneficiary of a TFSA or of a life insurance policy, and
+`transfer_to` on a child's study period. Any other field refuses it, says what
+the run would get wrong, and says what to enter instead when there is a way.
+
+A tuition credit only goes to the student's spouse, parent or grandparent, or
+to the spouse's parent or grandparent. For somebody in `outside_people`, say
+whose parent they are:
+
+```jsonc
+{ "id": "grandparent_a", "relationship": "grandparent",
+  "relationships": [{ "type": "parent_of", "person": "p1" }] }
+```
 
 Two things are *not* obvious from that list, both learned by running:
 

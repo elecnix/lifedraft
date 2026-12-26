@@ -534,16 +534,13 @@ def test_the_last_projected_year_is_inside_the_horizon_and_the_next_is_not():
         ic.to_internal_config(doc(2031))
 
 
-def test_an_undated_horizon_does_not_let_an_unreachable_prepayment_through():
-    """A horizon naming nobody in the document gives the contract no last year to
-    check against, so the run itself refuses a date its fold never reaches."""
-    def doc(year):
-        d = _doc(_arm(year=year))
-        d["decisions"]["horizon"]["person"] = "nobody"
-        return d
-    with pytest.raises(ValueError, match="pay_line.*2099"):
-        _run(doc(2099))
-    assert _at(_run(doc(PREPAY_YEAR)), PREPAY_YEAR).loan_prepayment == PREPAY
+def test_a_shorter_run_does_not_let_an_unreachable_prepayment_through():
+    """The contract checks the date against the horizon. A run can be shorter, so
+    the run itself also refuses a date its fold never reaches."""
+    with pytest.raises(ValueError, match="pay_line.*2028"):
+        FamilySimulation(_config(_doc(_arm()), projection_years=2)).run()
+    results = FamilySimulation(_config(_doc(_arm()), projection_years=3)).run()
+    assert _at(results, PREPAY_YEAR).loan_prepayment == PREPAY
 
 
 def test_the_optimizer_fold_refuses_an_unreachable_prepayment_too():
