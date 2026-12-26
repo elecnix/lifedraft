@@ -194,12 +194,10 @@ def test_every_amount_of_the_schema_grows_or_stays_for_a_reason():
 
 def test_the_schema_tells_the_reader_that_the_amount_grows():
     found = _of_the_schema()
-    for name in GROWS_WITH_INFLATION | WHEN_INDEXED:
-        assert any("grows with assumptions.inflation" in text
-                   for text in found[name][1]), name
-    for name in FOLLOWS_PAY:
-        assert any("assumptions.salary_growth, not with inflation" in text
-                   for text in found[name][1]), name
+    def saying(words):
+        return {name for name, (_, texts) in found.items() if any(words in text for text in texts)}
+    assert saying("grows with assumptions.inflation") == GROWS_WITH_INFLATION | WHEN_INDEXED
+    assert saying("assumptions.salary_growth, not with inflation") == FOLLOWS_PAY
 
 
 def test_a_new_amount_is_seen():
@@ -361,9 +359,9 @@ def _numbers(node, path=()):
 
 @pytest.mark.parametrize("basis", ["nominal", "real"])
 def test_the_engine_converts_the_amounts_said_to_grow_and_no_other(basis):
-    """A field moved to the wrong list fails here, whatever reason it is given: this
-    compares the lists with what the engine does to a whole household in 40 years, when
-    everybody has long been retired."""
+    """A field moved between the amounts that grow and those that stay fails here: this
+    compares the lists with what the start of a year does to a whole household in 40 years,
+    when everybody has long been retired. It doesn't check why an amount stays."""
     doc, marks = _document_with_every_growing_amount()
     assert set(marks) == GROWS_WITH_INFLATION | WHEN_INDEXED
     _with_the_other_amounts(doc)
@@ -383,7 +381,7 @@ def test_the_engine_converts_the_amounts_said_to_grow_and_no_other(basis):
     if basis == "real":
         assert not moved
         return
-    assert {before[path] for path in moved} == set(marks.values())
+    assert set(moved) == {path for path in before if before[path] in marks.values()}
     pension = marks["benefit_claim.employer_pension.annual_amount"]
     for path, growth in moved.items():
         if before[path] == pension:  # rises from its first payment only

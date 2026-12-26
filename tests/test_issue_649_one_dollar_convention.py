@@ -439,6 +439,10 @@ def test_the_sensitivity_analysis_counts_inflation_once(monkeypatch, basis, proj
     assert seen["return_model"]["rate"] == pytest.approx(projected)
     assert seen["assumptions"]["inflation"] == 0.04
     assert result["net_benefit"] == pytest.approx(162_889, abs=1)
+    # The savings add up dollars of several years, so the saved table can't hold them.
+    assert set(result) == {"investment_return", "heloc_rate", "inflation", "real_return",
+                           "net_benefit", "strategy", "sm_worth"}
+    assert result["sm_worth"] is True
     assert result["real_return"] == pytest.approx(0.05)
 
 
@@ -449,7 +453,8 @@ def _sensitivity(monkeypatch, basis, final, **settings):
     def optimize(cfg, **_):
         seen.clear()
         seen.update(cfg)
-        return [{"net_benefit": final, "strategy": "any"}]
+        return [{"net_benefit": final, "strategy": "any", "sm_10yr_savings": 1_000.0,
+                 "rrsp_total_savings": 2_000.0}]
     monkeypatch.setattr(sensitivity, "run_optimization", optimize)
     return SimulationConfig(projection_years=10, dollar_basis=basis, **settings), seen
 

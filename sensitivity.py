@@ -121,8 +121,7 @@ def run_scenario(config: SimulationConfig, overlay: ScenarioOverlay) -> Dict:
             'real_return': real_return,
             'net_benefit': 0,
             'strategy': 'none',
-            'sm_savings': 0,
-            'rrsp_savings': 0,
+            'sm_worth': False,
         }
 
     best = max(results, key=lambda r: r['net_benefit'])
@@ -134,8 +133,7 @@ def run_scenario(config: SimulationConfig, overlay: ScenarioOverlay) -> Dict:
         'net_benefit': in_dollars_of(
             best['net_benefit'], -config.projection_years, growth),
         'strategy': best['strategy'],
-        'sm_savings': best.get('sm_10yr_savings', 0),
-        'rrsp_savings': best.get('rrsp_total_savings', 0),
+        'sm_worth': best.get('sm_10yr_savings', 0) > 0,
     }
 
 
@@ -590,7 +588,7 @@ def print_sensitivity_report(config: SimulationConfig, cfg_dict: Dict = None):
                 inflation=inflation,
             )
             r = run_scenario(config, overlay)
-            sm_worth = "✓" if r.get('sm_savings', r.get('sm_10yr_savings', 0)) > 0 else "✗"
+            sm_worth = "✓" if r['sm_worth'] else "✗"
             print(f"  {real_ret*100:>11.1f}% {nominal*100:>7.1f}% {inflation:>10.1%} "
                   f"${r['net_benefit']/1000:>12.0f}k {sm_worth:>10s}")
 
