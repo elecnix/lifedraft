@@ -103,12 +103,14 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import disability_runway
 import input_contract
-from model_fidelity import amounts_lines
+from dollars import at_document_date
+from model_fidelity import amounts_lines, comparison_dollars
 import voi
 from decumulation import summarize_drawdown_shortfall, shortfall_of
 from liquidation_waterfall import solvency_of, summarize_solvency
-from objective import ObjectiveFunction
+from objective import EACH_YEARS_DOLLARS, LAST_YEAR_DOLLARS, MAX_NET_BENEFIT, ObjectiveFunction
 from optimize import run_optimization
+from simulation_config import SimulationConfig
 import contract_schema
 
 
@@ -401,26 +403,39 @@ def _row(doc: Dict, axis: str, path_group: List[str], value: Any,
     return {"axis": axis, "value": value, **_facts(doc_v, results, anchor)}
 
 
+def _with_values(doc: Dict, assignments: List[Tuple[str, str, Any]]) -> Dict:
+    """A copy of ``doc`` with ``(axis, path, value)`` assignments applied."""
+    for axis, path, value in assignments:
+        # voi._with_value deep-copies, so the base doc is never mutated and each
+        # path lands on the copy the previous one returned (DP#9: one shared
+        # pointer-set implementation, not a second spelling here).
+        doc = voi._with_value(doc, _to_pointer(path), _axis_value(axis, value))
+    return doc
+
+
 def _run_doc(doc: Dict, assignments: List[Tuple[str, str, Any]],
              objective: Optional[ObjectiveFunction]) -> Tuple[Dict, List[Dict]]:
     """Apply ``(axis, path, value)`` assignments to a COPY of ``doc``, re-map it,
-    and return ``(mapped document, the optimizer's ranking)``.
+    and return ``(mapped document, the optimizer's ranking)``. Its scores and estates
+    are in dollars of the document's date (issue #649): rows that differ in inflation
+    or in length end in years whose dollars buy different amounts.
 
     The ONE place a swept point becomes a run: a sweep row passes one axis and
     one value, a grid row (issue #526) passes every axis of its cell, and both
     land here, so a grid cell is priced by exactly the code path a sweep value
     is -- which is what makes the two outputs comparable rather than merely
     similarly shaped (DP#9)."""
-    doc_v = doc
-    for axis, path, value in assignments:
-        # voi._with_value deep-copies, so the base doc is never mutated and each
-        # path lands on the copy the previous one returned (DP#9: one shared
-        # pointer-set implementation, not a second spelling here).
-        doc_v = voi._with_value(doc_v, _to_pointer(path), _axis_value(axis, value))
+    doc_v = _with_values(doc, assignments)
     internal = input_contract.to_internal_config(doc_v)
     results = run_optimization(internal, objective=objective,
                                include_year_by_year=False)  # score-only caller -- skip year_by_year serialization, #1058
-    return doc_v, results
+    config = SimulationConfig.from_dict(internal)
+    counted = MAX_NET_BENEFIT if objective is None else objective
+    return doc_v, [{**result,
+                    "objective_score": counted.at_document_date(
+                        result.get("objective_score", result.get("net_benefit")), config),
+                    "after_tax_estate": at_document_date(result["after_tax_estate"], config)}
+                   for result in results]
 
 
 def _facts(doc_v: Dict, results: List[Dict], anchor) -> Dict[str, Any]:
@@ -487,7 +502,7 @@ def _candidate_fields(prefix: str, result: Optional[Dict], identity=None) -> Dic
         f"{prefix}_strategy": strategy,
         f"{prefix}_drawdown_order_id": order_id,
         f"{prefix}_draw_fraction": draw_fraction,
-        f"{prefix}_objective_score": (result.get("objective_score", result.get("net_benefit"))
+        f"{prefix}_objective_score": (result["objective_score"]
                                       if result is not None else None),
         f"{prefix}_label": result.get("label") if result is not None else None,
         # Issue #517: the candidate's after-tax estate, so a row answers "what
@@ -727,6 +742,13 @@ def _prepare_grid(doc: Dict, grid: Dict[str, Any], index: int) -> Dict[str, Any]
             "cells": list(product(*values))}
 
 
+def _cell_assignments(grid: Dict[str, Any], cell: Tuple[Any, ...]) -> List[Tuple[str, str, Any]]:
+    """What :func:`_with_values` sets for one cell: every path of every axis."""
+    return [(axis, path, value)
+            for axis, paths, value in zip(grid["axes"], grid["groups"], cell, strict=True)
+            for path in paths]
+
+
 def _grid_row(doc: Dict, grid: Dict[str, Any], cell: Tuple[Any, ...],
               objective: Optional[ObjectiveFunction], anchor) -> Dict[str, Any]:
     """One CELL of a grid: every axis set to that cell's value, one run, and the
@@ -737,11 +759,7 @@ def _grid_row(doc: Dict, grid: Dict[str, Any], cell: Tuple[Any, ...],
     rows is where the plan breaks. It is a ``{axis: value}`` map rather than a
     positional tuple so a row stays self-describing once the axes are gone --
     printed, logged, or pasted into a report."""
-    assignments = [(axis, path, value)
-                   for axis, paths, value in zip(grid["axes"], grid["groups"], cell,
-                                                  strict=True)
-                   for path in paths]
-    doc_v, results = _run_doc(doc, assignments, objective)
+    doc_v, results = _run_doc(doc, _cell_assignments(grid, cell), objective)
     return {"cell": dict(zip(grid["axes"], cell, strict=True)),
             **_facts(doc_v, results, anchor)}
 
@@ -1046,6 +1064,30 @@ def format_all(report: Dict[str, List[Dict[str, Any]]],
     return "\n\n".join(blocks)
 
 
+def _swept_documents(doc: Dict) -> List[Dict]:
+    """The document of every row that a report of ``doc`` prints."""
+    axes = doc["sensitivity"]["sweeps"].items()
+    rows = [[(axis, path, value) for path in _prepare_axis(doc, axis, values)]
+            for axis, values in axes for value in values]
+    for index, declared in enumerate(_declared_grids(doc)):
+        grid = _prepare_grid(doc, declared, index)
+        rows += [_cell_assignments(grid, cell) for cell in grid["cells"]]
+    return [_with_values(doc, assignments) for assignments in rows]
+
+
+def amounts_above_the_rows(doc: Dict, objective: ObjectiveFunction) -> str:
+    """What the amounts of the report mean, in sentences true for every row (#649)."""
+    rows = [input_contract.to_internal_config(swept) for swept in [doc, *_swept_documents(doc)]]
+    by_row = {rate for rate in ("inflation", "salary_growth")
+              if len({row["assumptions"][rate] for row in rows}) > 1}
+    lines = [set(amounts_lines(row, by_row)) for row in rows]
+    said = [line for line in amounts_lines(rows[0], by_row) if all(line in row for row in lines)]
+    subject = {LAST_YEAR_DOLLARS: "Each objective and estate below is in ",
+               EACH_YEARS_DOLLARS: "The objective adds up dollars of different years, and each "
+                                   "estate below is in "}.get(objective.unit, "Each estate below is in ")
+    return " ".join(said + [subject + comparison_dollars(rows[0]) + "."])
+
+
 def _main() -> None:
     import argparse
     # Issue #1017 (DP#22): resolve the objective the SAME way optimize.py does
@@ -1091,7 +1133,7 @@ def _main() -> None:
         return
     report = run_sweeps(doc, objective=objective)
     grids = run_grids(doc, objective=objective)
-    print(" ".join(amounts_lines(internal)) + "\n")
+    print(amounts_above_the_rows(doc, objective) + "\n")
     print(format_all(report, objective_name=objective.name, grids=grids))
 
 

@@ -46,7 +46,7 @@ inward).
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Collection, Dict, List, Optional
 
 
 class Direction(Enum):
@@ -275,25 +275,28 @@ def percent(rate: float) -> str:
     return f"{round(rate * 100, 2):g}%"
 
 
-def amounts_lines(cfg: dict) -> List[str]:
-    """What an amount of this household means in a later year (issue #649)."""
+def amounts_lines(cfg: dict, by_row: Collection[str] = ()) -> List[str]:
+    """What an amount of this household means in a later year (issue #649). ``by_row``
+    names the rates that differ between the rows of a table, which has no single one."""
     assumptions = (cfg or {}).get('assumptions', {})
     units = describe_units(cfg)
     if 'inflation' not in assumptions or 'salary_growth' not in assumptions:
         return []
-    raises = percent(assumptions['salary_growth'])
+    raises, inflation = (
+        "at each row's own rate" if rate in by_row else f"{percent(assumptions[rate])} a year"
+        for rate in ('salary_growth', 'inflation'))
+    raises = raises if 'salary_growth' in by_row else f"by {raises}"
     date = assumptions.get('as_of', units['as_of'])
     if units['dollar_basis'] == 'real':
         year = units['base_year']
         lines = [f"Amounts are in constant dollars of {year}, and nothing grows with inflation."]
-        if assumptions['salary_growth']:
-            lines.append(f"Salaries still grow by {raises} a year.")
+        if assumptions['salary_growth'] or 'salary_growth' in by_row:
+            lines.append(f"Salaries still grow {raises}.")
     else:
         lines = [
             f"Spending, public pensions and other yearly amounts are in dollars of {date}, "
-            f"the document's date, and grow with inflation, "
-            f"{percent(assumptions['inflation'])} a year.",
-            f"Salaries grow by {raises} a year instead.",
+            f"the document's date, and grow with inflation, {inflation}.",
+            f"Salaries grow {raises} instead.",
             "Contract payments, such as a mortgage or insurance premiums, stay the same.",
             "A salary or an employer pension that starts later is in dollars of the day it "
             "starts. A one-time amount with its own date is in dollars of that date, but a "
@@ -306,9 +309,7 @@ def amounts_lines(cfg: dict) -> List[str]:
         subject = ("The amount on the CPP statement and a rental's rent and expenses are"
                    if cpp and rent else "The amount on the CPP statement is" if cpp
                    else "A rental's rent and expenses are")
-        dollars = (f"constant dollars of {units['base_year']}" if units['dollar_basis'] == 'real'
-                   else "dollars of the document's date")
-        lines.append(f"{subject} taken in {dollars}.")
+        lines.append(f"{subject} taken in {comparison_dollars(cfg)}.")
     if units['dollar_basis'] != 'real' and any(
             member.get('pension_income_annual') and not member.get('pension_indexed')
             for member in members):
@@ -319,6 +320,13 @@ def amounts_lines(cfg: dict) -> List[str]:
         lines.append(f"Tax brackets are frozen at their {units['as_of']} level"
                      + (", so tax takes a larger share as income grows." if grows else "."))
     return lines
+
+
+def comparison_dollars(cfg: dict) -> str:
+    """The dollars in which runs of this household are compared (issue #649)."""
+    units = describe_units(cfg)
+    return (f"constant dollars of {units['base_year']}" if units['dollar_basis'] == 'real'
+            else "dollars of the document's date")
 
 
 # ── Rendering helpers shared by output_plugins.py ──────────────────────────

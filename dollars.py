@@ -38,9 +38,19 @@ def in_dollars_of(amount: float, years: int, growth: float) -> float:
     return amount * (1 + growth) ** years
 
 
+def at_document_date(amount: float, config) -> float:
+    """An amount counted at the end of the projection, in dollars of the document's date."""
+    return in_dollars_of(amount, -config.projection_years, price_growth(config))
+
+
 def above_inflation(rate: float, inflation: float) -> float:
     """What a yearly rate leaves once prices have risen by ``inflation``."""
     return in_dollars_of(1 + rate, -1, inflation) - 1
+
+
+def nominal_return(real_return: float, inflation: float) -> float:
+    """The return, before inflation is taken off, that leaves ``real_return`` above it."""
+    return in_dollars_of(1 + real_return, 1, inflation) - 1
 
 
 def _grown(block: Dict, keys, years: int, growth: float) -> Dict:

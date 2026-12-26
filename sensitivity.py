@@ -33,7 +33,7 @@ from scenario_overlay import ScenarioOverlay, apply_overlay
 from optimize import run_optimization
 from return_model import ReturnModel, ReturnEngine, StochasticReturn
 from config_access import declared_mean_return, set_return_rate
-from dollars import above_inflation, in_dollars_of, price_growth
+from dollars import above_inflation, in_dollars_of, nominal_return, price_growth
 from model_fidelity import amounts_lines
 import contract_schema
 
@@ -55,11 +55,6 @@ def _ensure_config(cfg_or_config):
     if isinstance(cfg_or_config, dict):
         return SimulationConfig.from_dict(cfg_or_config)
     raise TypeError(f"Expected SimulationConfig or dict, got {type(cfg_or_config).__name__}")
-
-
-def nominal_return(real_return: float, inflation: float) -> float:
-    """The return, before inflation is taken off, that leaves ``real_return`` above it."""
-    return in_dollars_of(1 + real_return, 1, inflation) - 1
 
 
 def base_return(config: SimulationConfig) -> float:

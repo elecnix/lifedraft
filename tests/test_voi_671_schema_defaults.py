@@ -381,6 +381,9 @@ def test_estate_and_mortality_leaves_are_priced_under_the_default_objective():
     estate levers under the pre-tax ``max_terminal_wealth`` objective where
     they ARE inert."""
     doc = _new_user_contract()
+    # The example's 90,000 a year follows prices (#649) and empties every registered
+    # account, so no return at death is left to choose. 75,000 leaves 1.3 million there.
+    doc["assumptions"]["retirement"]["spending_target"] = 75_000
     report = voi.sweep(doc, jobs=4, cross_objective=True)
 
     ranked = {f.pointer: f for f in report.ranked}

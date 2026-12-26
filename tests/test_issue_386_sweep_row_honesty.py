@@ -176,13 +176,15 @@ def test_the_plan_family_is_read_off_the_anchored_candidate_not_the_winner(monke
     rows = _rows(monkeypatch, [100000, 140000])
 
     assert rows[0]["winner_strategy"] == "anchored + RRSP-meltdown"
-    assert rows[0]["winner_objective_score"] == 900.0
+    # A row's score is in dollars of the document's date (#649), and this plan ends 50
+    # years later, with inflation at 2%.
+    assert rows[0]["winner_objective_score"] == pytest.approx(900.0 / 1.02 ** 50)
     assert rows[0]["winner_first_shortfall_year"] == 25
     assert rows[0]["winner_shortfall_years"] == 0
 
     assert rows[0]["plan_strategy"] == "anchored"
     assert rows[0]["plan_drawdown_order_id"] == "configured"
-    assert rows[0]["plan_objective_score"] == 800.0
+    assert rows[0]["plan_objective_score"] == pytest.approx(800.0 / 1.02 ** 50)
     assert rows[0]["plan_first_shortfall_year"] == 19
     assert rows[0]["plan_shortfall_years"] == 3
     assert rows[0]["plan_exhausted"] is True

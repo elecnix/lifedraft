@@ -186,7 +186,9 @@ def test_first_shortfall_year_is_read_off_the_optimizer_winner(monkeypatch):
     rows = sweep.run_axis_sweep(doc, "assumptions.retirement.spending_target", [90000])
     assert rows[0]["winner_first_shortfall_year"] == 19
     assert rows[0]["winner_exhausted"] is True
-    assert rows[0]["winner_objective_score"] == 123.0
+    # A row's score is in dollars of the document's date (#649), and this plan ends 50
+    # years later, with inflation at 2%.
+    assert rows[0]["winner_objective_score"] == pytest.approx(123.0 / 1.02 ** 50)
     assert rows[0]["winner_present"] is True
     assert rows[0]["plan_present"] is False
 

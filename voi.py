@@ -182,11 +182,15 @@ from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import input_contract
-from objective import OBJECTIVES, ObjectiveFunction
+from model_fidelity import comparison_dollars
+from objective import (
+    EACH_YEARS_DOLLARS, LAST_YEAR_DOLLARS, MAX_NET_BENEFIT, OBJECTIVES, ObjectiveFunction,
+)
 from optimize import run_optimization
 import contract_errors
 import contract_schema
 import process_pool
+from simulation_config import SimulationConfig
 
 
 OAT_LIMITATION = (
@@ -562,9 +566,12 @@ def _strategy_scores(internal_cfg: Dict, objective: Optional[ObjectiveFunction])
     optimizer ranks; VOI reads the WHOLE ranking, not only its top). The argmax
     is ``max(...values())``; the rest of the ranking is what lets VOI tell a
     lever that moves *suboptimal* strategies (but not the winner) apart from one
-    that truly moves nothing (#782)."""
+    that truly moves nothing (#782). In dollars of the document's date, so that runs
+    which differ in inflation or in length can be compared (#649)."""
+    counted = MAX_NET_BENEFIT if objective is None else objective
+    config = SimulationConfig.from_dict(internal_cfg)
     return {
-        r["strategy"]: r.get("objective_score", 0.0)
+        r["strategy"]: counted.at_document_date(r.get("objective_score", 0.0), config)
         for r in run_optimization(internal_cfg, objective=objective,
                                  include_year_by_year=False)
     }
@@ -573,6 +580,12 @@ def _strategy_scores(internal_cfg: Dict, objective: Optional[ObjectiveFunction])
 def _best(scores: Dict[str, float]) -> float:
     """Top of a strategy ranking -- the argmax objective value (DP#22)."""
     return max(scores.values(), default=0.0)
+
+
+def _what_the_scores_count(internal_cfg: Dict, objective: Optional[ObjectiveFunction]) -> Optional[str]:
+    counted = MAX_NET_BENEFIT if objective is None else objective
+    return {LAST_YEAR_DOLLARS: f"Dollar scores are in {comparison_dollars(internal_cfg)}.",
+            EACH_YEARS_DOLLARS: "The scores add up dollars of different years."}.get(counted.unit)
 
 
 def _score(internal_cfg: Dict, objective: Optional[ObjectiveFunction]) -> float:
@@ -677,6 +690,8 @@ class VOIReport:
     dead_key_pass_ran: bool
     cross_objective_checked: bool
     refusal: Optional[str] = None
+    #: What the scores count, in words. None when nothing was computed, or no dollars.
+    dollars: Optional[str] = None
 
 
 def _fmt(value: Any) -> str:
@@ -878,6 +893,7 @@ def _sweep(
         structural_skipped=structural,
         objective_name=objective_name,
         baseline_score=baseline_score,
+        dollars=_what_the_scores_count(_mapped_config(doc), objective),
         dead_key_pass_ran=bool(candidates),
         cross_objective_checked=cross_objective and bool(inert),
     )
@@ -900,6 +916,9 @@ def render_report(report: VOIReport) -> str:
         out.append(f"  ({len(report.unranked_pointers)} leaves were declared uncertain with no range; "
                    f"{report.structural_skipped} were structural.)")
         return "\n".join(out)
+
+    if report.dollars is not None:
+        out += [report.dollars, ""]
 
     # ── THE BIG QUESTIONS, split by resolvability (#673) ────────────────────
     # A belief (long-run return, inflation, longevity, savings rate) dominates
