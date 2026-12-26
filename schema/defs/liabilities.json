@@ -80,7 +80,7 @@
       "required": ["id", "owner", "kind", "balance", "rate", "rate_type", "collateral"],
       "properties": {
         "id": { "$ref": "#/$defs/liability_id" },
-        "owner": { "$ref": "#/$defs/owner_ref", "x-outsider-refused": "The program would count the whole debt as the couple's. Enter only the part that the couple owes, with the couple as its owner (issue #696).", "description": "The borrower(s). Interest deductibility and the reduction of terminal estate are THIS person's — for a joint liability, split per the declared percentages (#601)." },
+        "owner": { "$ref": "#/$defs/owner_ref", "x-outsider-refused": "The program would count the whole debt as the couple's. Enter only the part that the couple owes, with the couple as its owner, or leave the debt out if they owe none of it (issue #696).", "description": "The borrower(s). Interest deductibility and the reduction of terminal estate are THIS person's — for a joint liability, split per the declared percentages (#601)." },
         "kind": { "$ref": "#/$defs/liability_kind" },
         "balance": { "$ref": "#/$defs/dated_amount", "description": "The DRAWN amount. Always distinct from `limit` — the whole fix for #577 (undrawn HELOC room booked as debt)." },
         "limit": { "$ref": "#/$defs/money", "description": "Required only for revolving kinds (heloc, line_of_credit); forbidden otherwise (see allOf below)." },

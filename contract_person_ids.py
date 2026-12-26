@@ -30,6 +30,14 @@ _NOT_FOLLOWED = "The program can't follow a person outside the household here ye
 class DeclaredIds(NamedTuple):
     people: List[str]
     outside_people: List[str]
+    named_outsiders: Dict[str, str]
+
+
+def _named_outsiders(doc: Dict) -> Dict[str, str]:
+    """How a refusal names each person in ``outside_people``, by id."""
+    return {person["id"]: f"{person['id']!r} ({person['relationship']}), who is in "
+                          "outside_people[]"
+            for person in doc.get("outside_people", [])}
 
 
 def declared_ids(document: Any) -> Optional[DeclaredIds]:
@@ -41,14 +49,15 @@ def declared_ids(document: Any) -> Optional[DeclaredIds]:
     if not isinstance(document, dict):
         return None
     lists = []
-    for block in ("people", "outside_people"):
+    for block, labels in (("people", ["id"]), ("outside_people", ["id", "relationship"])):
         entries = document.get(block, [])
         if not isinstance(entries, list) or not all(
-                isinstance(entry, dict) and isinstance(entry.get("id"), str)
+                isinstance(entry, dict) and all(
+                    isinstance(entry.get(label), str) for label in labels)
                 for entry in entries):
             return None
         lists.append([entry["id"] for entry in entries])
-    return DeclaredIds(*lists)
+    return DeclaredIds(*lists, _named_outsiders(document))
 
 
 def person_id_keyword(declared: Optional[DeclaredIds]):
@@ -73,9 +82,9 @@ def person_errors(error, schema: Dict, declared: DeclaredIds) -> Optional[list]:
     that holds the id. Everything else wrong in that branch is printed too.
     """
     if error.validator == REFERS_TO:
-        if error.instance in declared.outside_people:
+        if error.instance in declared.named_outsiders:
             reason = _outsider_reason(schema, error.absolute_schema_path)
-            error.message = f"names {error.instance!r}, who is in outside_people[]. {reason}"
+            error.message = f"names {declared.named_outsiders[error.instance]}. {reason}"
         return [error]
     causes = [(cause, person_errors(cause, schema, declared))
               for cause in error.context]
@@ -106,7 +115,8 @@ def _outsider_reason(schema: Dict, path) -> str:
 def duplicate_ids(declared: DeclaredIds) -> Iterator[Tuple[str, str]]:
     """``(path, message)`` for each id that was already declared."""
     seen: Dict[str, str] = {}
-    for block, ids in declared._asdict().items():
+    for block, ids in (("people", declared.people),
+                       ("outside_people", declared.outside_people)):
         for position, person_id in enumerate(ids):
             path = f"{block}/{position}/id"
             if person_id in seen:
@@ -122,16 +132,16 @@ def refuse_outsiders_not_counted(doc: Dict, adults: Set[str]) -> None:
     Each case depends on more than the field, so the schema can't state it.
     ``adults`` are the people whose own tax the projection follows.
     """
-    outsiders = {person["id"] for person in doc.get("outside_people", [])}
+    outsiders = _named_outsiders(doc)
     if not outsiders:
         return
     home = _find_property(doc, "principal")
     for prop in doc["properties"]:
-        others = sorted(outsiders & set(_owner_shares(prop["owner"])))
+        others = sorted(set(outsiders) & set(_owner_shares(prop["owner"])))
         if not others:
             continue
-        where = (f"Property {prop['id']!r} is partly or wholly owned by {others[0]!r}, who is in "
-                 "outside_people[].")
+        where = (f"Property {prop['id']!r} is partly or wholly owned by "
+                 f"{outsiders[others[0]]}.")
         if home is not None and prop["id"] == home["id"]:
             raise ContractAdaptationError(
                 f"{where} It is the household's home, and the estate would count all of its "
@@ -146,8 +156,8 @@ def refuse_outsiders_not_counted(doc: Dict, adults: Set[str]) -> None:
     for account in doc["accounts"]:
         if account["kind"] != "tfsa" and account.get("beneficiary") in outsiders:
             raise ContractAdaptationError(
-                f"Account {account['id']!r} names {account['beneficiary']!r} as its beneficiary, "
-                "who is in outside_people[]. The program doesn't read that field, so it would "
+                f"Account {account['id']!r} names {outsiders[account['beneficiary']]}, as its "
+                "beneficiary. The program doesn't read that field, so it would "
                 "still transfer the account tax-free to the spouse whenever the estate block "
                 "says so. Leave `beneficiary` null, and set `spousal_rollover` to false for this "
                 "account in estate.rollover_overrides (issue #876).")
@@ -156,6 +166,6 @@ def refuse_outsiders_not_counted(doc: Dict, adults: Set[str]) -> None:
             if person["id"] in adults and period.get("transfer_to") in outsiders:
                 raise ContractAdaptationError(
                     f"people[{person['id']!r}].study_periods transfers the tuition credit to "
-                    f"{period['transfer_to']!r}, who is in outside_people[]. The program would "
+                    f"{outsiders[period['transfer_to']]}. The program would "
                     "keep the credit and take it off this person's own tax later. It can't "
-                    "count that transfer yet (issue #550).")
+                    "count that transfer yet (issue #880).")

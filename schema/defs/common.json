@@ -32,7 +32,7 @@
       "required": ["id", "relationship"],
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "The id that the other blocks use for this person. It must differ from every id in people[]." },
-        "relationship": { "type": "string", "minLength": 1, "description": "How the person relates to the household, such as 'grandparent' or 'friend'. A label for the reader. The engine doesn't use it." }
+        "relationship": { "type": "string", "minLength": 1, "description": "How the person relates to the household, such as 'grandparent' or 'friend'. Refusal messages show it." }
       },
       "description": "Issue #550: somebody outside the household, whom the document names but the projection doesn't follow."
     },

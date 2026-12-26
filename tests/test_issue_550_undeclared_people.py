@@ -266,9 +266,10 @@ def test_a_household_member_is_not_an_outsider_too():
 @pytest.mark.parametrize('field, reason', [
     ('accounts[].owner.joint[].person', "The program would count the whole account as "
      "the couple's. Enter only the couple's part of the balance and of its cost, with "
-     "the couple as its owner (issue #875)."),
+     "the couple as its owner, or leave the account out if they own none of it (issue #875)."),
     ('liabilities[].owner', "The program would count the whole debt as the couple's. Enter only "
-     "the part that the couple owes, with the couple as its owner (issue #696)."),
+     "the part that the couple owes, with the couple as its owner, or leave the debt out if they "
+     "owe none of it (issue #696)."),
     ('liabilities[].owner.joint[].person', '(issue #696).'),
     ('estate.life_insurance[].owner', "enter each year's premium as a dated amount in "
      'cash_flows (issue #874).'),
@@ -284,8 +285,18 @@ def test_an_outsider_is_refused_where_they_would_be_counted_wrongly(field, reaso
     outside(doc)
     FIELDS[field](doc, 'gm')
     text = refusal(doc)
-    assert "names 'gm', who is in outside_people[]. " in text
+    assert "names 'gm' (grandparent), who is in outside_people[]. " in text
     assert reason in text
+
+
+def test_an_account_that_is_all_an_outsiders_can_be_left_out():
+    doc = example()
+    outside(doc)
+    doc['accounts'].append(
+        {**by_id(doc, 'accounts', 'p1_tfsa'), 'id': 'gm_tfsa', 'owner': 'gm'})
+    text = refusal(doc)
+    assert "owner: names 'gm' (grandparent), who is in outside_people[]. " in text
+    assert 'or leave the account out if they own none of it' in text
 
 
 @pytest.mark.parametrize('field', sorted(set(FIELDS) - ACCEPT_OUTSIDERS))
@@ -294,7 +305,7 @@ def test_no_other_field_accepts_an_outsider(field):
     outside(doc)
     FIELDS[field](doc, 'gm')
     text = refusal(doc)
-    assert "names 'gm', who is in outside_people[]. " in text and '(1 error)' in text
+    assert "names 'gm' (grandparent), who is in outside_people[]. " in text and '(1 error)' in text
 
 
 @pytest.mark.parametrize('field', sorted(ACCEPT_OUTSIDERS))
@@ -339,7 +350,8 @@ def test_the_home_cannot_be_shared_with_an_outsider_yet():
     outside(doc)
     doc['properties'][0]['owner'] = joint(('p1', 0.8), ('gm', 0.2))
     text = refusal(doc, ContractAdaptationError)
-    assert text.startswith("Property 'principal_residence' is partly or wholly owned by 'gm'")
+    assert text.startswith("Property 'principal_residence' is partly or wholly owned by 'gm' "
+                           "(grandparent), who is in outside_people[].")
     assert 'issue #768' in text
 
 
@@ -353,6 +365,7 @@ def test_a_shared_property_cannot_have_a_debt_on_it_yet():
 
 
 def test_a_property_without_an_outsider_is_left_alone():
+    """Passing means that the document loads without a refusal."""
     doc = example()
     outside(doc)
     input_contract.to_internal_config(doc)
@@ -363,7 +376,8 @@ def test_an_rrsp_cannot_name_an_outsider_as_its_beneficiary_yet():
     outside(doc)
     by_id(doc, 'accounts', 'p1_rrsp')['beneficiary'] = 'gm'
     text = refusal(doc, ContractAdaptationError)
-    assert text.startswith("Account 'p1_rrsp' names 'gm' as its beneficiary")
+    assert text.startswith("Account 'p1_rrsp' names 'gm' (grandparent), who is in "
+                           "outside_people[], as its beneficiary.")
     assert 'estate.rollover_overrides (issue #876).' in text
 
 
@@ -383,4 +397,6 @@ def test_an_adults_own_tuition_credit_cannot_go_to_an_outsider_yet():
     outside(doc)
     doc['people'][1]['study_periods'] = [{**STUDIES, 'transfer_to': 'gm'}]
     text = refusal(doc, ContractAdaptationError)
-    assert text.startswith("people['p2'].study_periods transfers the tuition credit to 'gm'")
+    assert text.startswith("people['p2'].study_periods transfers the tuition credit to 'gm' "
+                           "(grandparent), who is in outside_people[].")
+    assert 'issue #880' in text
