@@ -13,7 +13,7 @@ the room that bounds it -- and they run adjacent in ``RULE_ORDER`` except for
 
 from __future__ import annotations
 
-from typing import Dict
+from typing import Dict, NamedTuple, Optional
 
 from rrsp_ledger import _is_claimable, current_bracket_floor, lowest_taxed_floor
 from rule_registry import RuleContext, YearWorkingState, rule
@@ -164,27 +164,32 @@ def _deduction_brackets(ctx: RuleContext) -> list:
     return ctx.config.tax_schedule.brackets(ctx.config.start_year + ctx.year)
 
 
-def _has_undeducted(ledger, year: int, roles: tuple) -> bool:
-    """Whether ``roles`` hold an entry claimable in ``year``. Issue #488: an
-    entry whose deduction was deferred past ``year`` does not count."""
-    return any(_is_claimable(e, year, roles) for e in ledger)
-
-
-def _scheduled_total(ledger, year: int, roles: tuple):
-    """Issue #495: what ``roles`` hold in undeducted slices scheduled to be claimed in
-    ``year``, or None when they hold none."""
-    slices = [e['amount'] for e in ledger if not e['deducted'] and e['role'] in roles
-              and e.get('claim_in') == year]
-    return sum(slices) if slices else None
-
-
 #: The ledger roles whose deductions each adult claims.
 _LEDGER_ROLES = {'primary': ('primary', 'spousal'), 'spouse': ('spouse',)}
 
 
-def _anything_to_deduct(ledger, year: int, roles: tuple) -> bool:
-    return (_scheduled_total(ledger, year, roles) is not None
-            or _has_undeducted(ledger, year, roles))
+class _Waiting(NamedTuple):
+    """What an adult has not deducted yet at the start of the year's claims."""
+    total: float
+    #: Issue #495: the slices scheduled to be claimed this year. None when there are none.
+    scheduled: Optional[float]
+    #: What may be claimed freely this year. Issue #488: an entry whose deduction was deferred
+    #: past this year does not count. None when there is none.
+    claimable: Optional[float]
+
+
+def _what_waits(ledger, year: int) -> Dict[str, _Waiting]:
+    """One reading of the ledger, which holds every contribution since the first year."""
+    undeducted = [e for e in ledger if not e['deducted']]
+    waiting = {}
+    for role, roles in _LEDGER_ROLES.items():
+        own = [e for e in undeducted if e['role'] in roles]
+        scheduled = [e['amount'] for e in own if e.get('claim_in') == year]
+        claimable = [e['amount'] for e in own if _is_claimable(e, year, roles)]
+        waiting[role] = _Waiting(sum(e['amount'] for e in own),
+                                 sum(scheduled) if scheduled else None,
+                                 sum(claimable) if claimable else None)
+    return waiting
 
 
 def _filed_year(ws: YearWorkingState, ctx: RuleContext):
@@ -289,8 +294,9 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     deduct_later_total_deducted = ws.opening_deduct_later_total_deducted
 
     ledger = ws.new_ledger
-    bases = {role: _deduction_base(ws, ctx, role) if _anything_to_deduct(ledger, ws.year, roles)
-             else None for role, roles in _LEDGER_ROLES.items()}
+    waiting = _what_waits(ledger, ws.year)
+    bases = {role: None if (own.scheduled, own.claimable) == (None, None)
+             else _deduction_base(ws, ctx, role) for role, own in waiting.items()}
     filed = _filed_year(ws, ctx)
     savings = {'primary': 0.0, 'spouse': 0.0}
     scheduled_claims, chosen_claims = [], {'primary': [], 'spouse': []}
@@ -300,15 +306,13 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
 
     # In Quebec, one adult's deduction can change what the other's is worth, so the second one
     # is priced on what the first claim left.
-    order = _claim_order(filed, bases, {
-        role: sum(e['amount'] for e in ledger if not e['deducted'] and e['role'] in roles)
-        for role, roles in _LEDGER_ROLES.items()})
+    order = _claim_order(filed, bases, {role: own.total for role, own in waiting.items()})
     for role in order:
         roles = _LEDGER_ROLES[role]
         # Issue #495: slices whose amount the household fixed for this year are
         # claimed first, whole, whatever the policy below; the policy's own
         # claims are then valued against the income those slices left.
-        scheduled = _scheduled_total(ledger, ws.year, roles)
+        _, scheduled, claimable = waiting[role]
         if scheduled is not None:
             claim = ledger.claim_scheduled(
                 year=ws.year, income=bases[role], brackets=prices(role, scheduled), roles=roles)
@@ -316,9 +320,8 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
             scheduled_claims += claim['claims']
             deducted[role] += claim['amount']
 
-        if not _has_undeducted(ledger, ws.year, roles):
+        if claimable is None:
             continue
-        waiting = sum(e['amount'] for e in ledger if _is_claimable(e, ws.year, roles))
         left = bases[role] - deducted[role]
         # The spouse's OWN contributions are never staggered (deduct_later is the
         # primary's election): they are claimed now, capped at what still reduces
@@ -326,14 +329,14 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
         if role == 'spouse' or not ctx.deduct_later:
             claim = ledger.claim_useful_deductions(
                 year=ws.year, income=bases[role],
-                brackets=useful_brackets(left, prices(role, waiting)), roles=roles)
+                brackets=useful_brackets(left, prices(role, claimable)), roles=roles)
             carried_forward += claim['carried_forward']
         else:
             # Issue #546: stagger the primary/spousal claim toward the bracket
             # target, valuing each year's slice at its bracket-fill marginal
             # rate. What stays undeducted here is CHOSEN (the stagger), not a
             # cap, so it is not reported as carried forward.
-            brackets, target = prices(role, waiting), ctx.config.deduct_later_bracket_target
+            brackets, target = prices(role, claimable), ctx.config.deduct_later_bracket_target
             if filed is not None and role in filed.incomes:
                 # Without a declared target, the claim stops at the bottom of the legal
                 # bracket that the income is in. Neither goes past the last useful dollar.
