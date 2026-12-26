@@ -55,7 +55,8 @@ def _elected(**overrides):
     """A full spousal rollover: the first-to-die's assets move onto the
     survivor's return, so everything is taxed once, together."""
     return _declined(spousal_rollover=True, registered_rolled_fraction=1.0,
-                     non_reg_rolled_fraction=1.0, **overrides)
+                     non_reg_rolled_fraction=1.0, property_rolled_fraction=1.0,
+                     **overrides)
 
 
 def test_tfsa_and_house_pass_tax_free():

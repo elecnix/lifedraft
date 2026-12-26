@@ -132,6 +132,9 @@ class EstatePlan:
             weighted by balance.
         non_reg_rolled_fraction: the same, for the first-to-die's share of the
             non-registered pot (ITA s.70(6) — capital property rolls at cost).
+        property_rolled_fraction: the same, for the first-to-die's share of the
+            real property (#883). It follows the household election alone: a per-account
+            override says nothing about a cottage.
         tfsa_successor_holder: True = a spouse is named *successor holder* and
             the TFSA stays sheltered in their hands. False = the TFSA passes to
             a *beneficiary* and the shelter ends at death. Both are tax-free at
@@ -175,6 +178,7 @@ class EstatePlan:
     primary_dies_first: bool = False
     registered_rolled_fraction: float = 0.0
     non_reg_rolled_fraction: float = 0.0
+    property_rolled_fraction: float = 0.0
     life_insurance_death_benefit: float = 0.0
     taxable_property_fmv: float = 0.0
     taxable_property_acb: float = 0.0
@@ -228,7 +232,8 @@ class EstatePlan:
 
     def __post_init__(self):
         for name in ('non_reg_primary_share', 'property_primary_share',
-                     'registered_rolled_fraction', 'non_reg_rolled_fraction'):
+                     'registered_rolled_fraction', 'non_reg_rolled_fraction',
+                     'property_rolled_fraction'):
             value = getattr(self, name)
             if not (0.0 <= value <= 1.0):
                 raise EstateInputError(
@@ -840,7 +845,7 @@ def compute_estate(*, members: Sequence[TerminalReturn],
             reg_on_return = reg_carried - reg_rolled
             nr_rolled = nr_share_carried * plan.non_reg_rolled_fraction
             nr_share_on_return = nr_share_carried - nr_rolled
-            prop_rolled = prop_share_carried * plan.non_reg_rolled_fraction
+            prop_rolled = prop_share_carried * plan.property_rolled_fraction
             prop_share_on_return = prop_share_carried - prop_rolled
 
             nxt = members[i + 1]

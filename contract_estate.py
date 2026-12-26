@@ -303,6 +303,8 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
         doc, first_id, _REGISTERED_KINDS, overrides, default_rollover)
     non_reg_rolled = _weighted_rolled_fraction(
         doc, first_id, {"non_reg"}, overrides, default_rollover)
+    # The overrides name accounts, so real property follows the default (#883).
+    property_rolled = 1.0 if spouse_id is not None and default_rollover else 0.0
 
     # ── (3) TFSA successor holder vs beneficiary. Sheltered only if EVERY one
     # of the couple's TFSAs names a successor holder; a single TFSA left to a
@@ -462,6 +464,7 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
         "primary_dies_first": primary_dies_first,
         "registered_rolled_fraction": registered_rolled,
         "non_reg_rolled_fraction": non_reg_rolled,
+        "property_rolled_fraction": property_rolled,
         "tfsa_successor_holder": tfsa_successor,
         "non_reg_primary_share": non_reg_primary_share,
         "property_primary_share": property_primary_share,

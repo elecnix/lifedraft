@@ -475,6 +475,7 @@ _UNDECLARED_ESTATE_DEFAULTS = {
     'primary_dies_first': True,
     'registered_rolled_fraction': 0.0,  # ...but what the old code actually DID:
     'non_reg_rolled_fraction': 0.0,     # two separate returns (see estate.py)
+    'property_rolled_fraction': 0.0,
     'tfsa_successor_holder': True,
     'non_reg_primary_share': 0.5,       # the hardcoded 50/50 guess
     'property_primary_share': 0.5,
