@@ -20,8 +20,9 @@ piecewise-linear function of ``d`` (the first dollar comes off the top
 bracket). It's concave, except for a worker whose age credit shrinks with
 income: two ways to offer those bands are then tried, and the best one is kept.
 Each year therefore offers a stack of bands, one per bracket between the floor
-and ``I``, each worth its bracket's rate per dollar. A contribution can be claimed only from its contribution year on, which bounds the claims
-made up to any year ``t`` by what was contributed up to ``t``. Taking bands in
+and ``I``, each worth its bracket's rate per dollar. A contribution can be
+claimed only from its contribution year on, which bounds the claims made up to
+any year ``t`` by what was contributed up to ``t``. Taking bands in
 descending rate order (earliest year first on a tie), each as large as that
 bound still allows, is optimal for this structure (a separable concave
 objective over release-date constraints).

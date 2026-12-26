@@ -1421,10 +1421,10 @@ def _income_tax_by_adult(config, adult_years: Dict[str, AdultYear], brackets, *,
     """Each spouse's tax on the year's income, before any sale (issues #701, #325 and #329).
 
     The two have one return each, worked out together, because Quebec lets them share a
-    credit. Every other adult files alone, in ``_extra_adult_specs``. In a year when one spouse works and the other is
-    retired, the worker's return doesn't know the pensions yet, so it leaves that shared credit
-    out: up to 558.04 too much tax for a worker of 65 or more in 2026 (#797). A retired adult
-    keeps ``_projected_income_tax``.
+    credit. Every other adult files alone, in ``_extra_adult_specs``. In a year when one spouse
+    works and the other is retired, the worker's return doesn't know the pensions yet, so it
+    leaves that shared credit out: up to 558.04 too much tax for a worker of 65 or more in 2026
+    (#797). A retired adult keeps ``_projected_income_tax``.
 
     ``rate`` stays the rate of the combined brackets. It sizes savings, and taxes what the
     taxable account distributes. ``simulate_year_pure`` takes two spouses, so one that the
