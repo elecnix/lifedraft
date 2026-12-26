@@ -270,12 +270,66 @@ def units_line(cfg: dict) -> str:
     return f"As of {u['as_of']} | {u['currency']} | {basis} dollars"
 
 
+def _percent(rate: float) -> str:
+    """2% rather than 2.00%, and 2.25% in full."""
+    return f"{round(rate * 100, 2):g}%"
+
+
+def amounts_lines(cfg: dict) -> List[str]:
+    """What an amount of this household means in a later year (issue #649)."""
+    assumptions = (cfg or {}).get('assumptions', {})
+    units = describe_units(cfg)
+    if 'inflation' not in assumptions or 'salary_growth' not in assumptions:
+        return []
+    raises = _percent(assumptions['salary_growth'])
+    date = assumptions.get('as_of', units['as_of'])
+    if units['dollar_basis'] == 'real':
+        year = units['base_year']
+        lines = [f"Amounts are in constant dollars of {year}, and nothing grows with inflation."]
+        if assumptions['salary_growth']:
+            lines.append(f"Salaries still grow by {raises} a year.")
+    else:
+        lines = [
+            f"Spending, public pensions and other yearly amounts are in dollars of {date}, "
+            f"the document's date, and grow with inflation, "
+            f"{_percent(assumptions['inflation'])} a year.",
+            f"Salaries grow by {raises} a year instead.",
+            "Contract payments, such as a mortgage or insurance premiums, stay the same.",
+            "A salary or an employer pension that starts later is in dollars of the day it "
+            "starts. A one-time amount with its own date is in dollars of that date, but a "
+            "yearly expense or tuition that starts later is in dollars of the document's date."]
+    members = cfg.get('family', {}).get('members', [])
+    cpp = any(member.get('cpp_statement_as_of', date) != date for member in members)
+    rent = any(prop['rental'].get('as_of', date) != date
+               for prop in cfg.get('properties', []) if 'rental' in prop)
+    if cpp or rent:
+        subject = ("The amount on the CPP statement and a rental's rent and expenses are"
+                   if cpp and rent else "The amount on the CPP statement is" if cpp
+                   else "A rental's rent and expenses are")
+        dollars = (f"constant dollars of {units['base_year']}" if units['dollar_basis'] == 'real'
+                   else "dollars of the document's date")
+        lines.append(f"{subject} taken in {dollars}.")
+    if units['dollar_basis'] != 'real' and any(
+            member.get('pension_income_annual') and not member.get('pension_indexed')
+            for member in members):
+        lines.append("An employer pension that isn't indexed stays the same.")
+    if assumptions.get('frozen_brackets'):
+        grows = assumptions['salary_growth'] > 0 or (
+            units['dollar_basis'] != 'real' and assumptions['inflation'] > 0)
+        lines.append(f"Tax brackets are frozen at their {units['as_of']} level"
+                     + (", so tax takes a larger share as income grows." if grows else "."))
+    return lines
+
+
 # ── Rendering helpers shared by output_plugins.py ──────────────────────────
 
 def render_text(cfg: dict, objective_name: Optional[str] = None) -> List[str]:
     """Lines for the TXT/console 'MODEL FIDELITY' section. Empty caveats list
     still renders the units line — units are stated unconditionally."""
     lines = [units_line(cfg)]
+    amounts = amounts_lines(cfg)
+    if amounts:
+        lines.append(" ".join(amounts))
     ctx = FidelityContext(cfg=cfg or {}, objective_name=objective_name)
     active = active_approximations(cfg, objective_name)
     if active:
@@ -296,6 +350,7 @@ def to_dict(cfg: dict, objective_name: Optional[str] = None) -> Dict:
     ctx = FidelityContext(cfg=cfg or {}, objective_name=objective_name)
     return {
         'units': describe_units(cfg),
+        'amounts': " ".join(amounts_lines(cfg)),
         'objective': objective_name or 'unspecified',
         'approximations': [a.to_dict(ctx)
                            for a in active_approximations(cfg, objective_name)],

@@ -124,6 +124,7 @@ def map_assumptions(doc: Dict, start_year: int) -> tuple:
         # its defaults for every contract-sourced run. Mapped for real here.
         "currency": doc["currency"],
         "dollar_basis": doc["dollars"],
+        "as_of": doc["as_of"],
     }
     if doc["dollars"] == "real":
         assumptions_cfg["base_year"] = doc["real_base_year"]

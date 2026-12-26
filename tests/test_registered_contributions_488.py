@@ -282,31 +282,41 @@ class TestSolver:
     def test_puts_the_deduction_in_the_highest_bracket_years(self):
         # Year 0 sits at 30k (20%), year 2 at 60k (10k of 40% band).
         best = best_deduction_schedule([{'amount': 15000, 'available_from': 0}],
-                                       _path(30000, 30000, 60000), 0)
+                                       _path(30000, 30000, 60000), 0, growth=0.0)
         assert [(c['index'], round(c['amount'])) for c in best['claims']] == \
             [(0, 5000), (2, 10000)]
         assert best['tax_saved'] == pytest.approx(10000 * 0.4 + 5000 * 0.2)
         asap = claim_as_available([{'amount': 15000, 'available_from': 0}],
-                                  _path(30000, 30000, 60000), 0)
+                                  _path(30000, 30000, 60000), 0, growth=0.0)
         assert asap['tax_saved'] == pytest.approx(15000 * 0.2)
 
     def test_never_claims_before_the_contribution_exists(self):
         best = best_deduction_schedule([{'amount': 5000, 'available_from': 1}],
-                                       _path(90000, 30000), 0)
+                                       _path(90000, 30000), 0, growth=0.0)
         assert [c['index'] for c in best['claims']] == [1]
 
     def test_bracket_target_is_a_floor_and_the_rest_stays_carried(self):
         best = best_deduction_schedule([{'amount': 20000, 'available_from': 0}],
-                                       _path(60000), 50000)
+                                       _path(60000), 50000, growth=0.0)
         assert best['claimed'] == pytest.approx(10000)
         assert best['unclaimed'] == pytest.approx(10000)
 
     def test_rejects_an_empty_path_and_an_out_of_range_release(self):
         with pytest.raises(ValueError):
-            best_deduction_schedule([], [], 0)
+            best_deduction_schedule([], [], 0, growth=0.0)
         with pytest.raises(ValueError):
             best_deduction_schedule([{'amount': 1, 'available_from': 3}],
-                                    _path(1), 0)
+                                    _path(1), 0, growth=0.0)
+
+    @pytest.mark.parametrize('schedule', [best_deduction_schedule, claim_as_available])
+    def test_the_floor_rises_every_year_with_prices(self, schedule):
+        """Pay stays at 60,000. The floor is 50,000, then 55,000 at 10%: 10,000 can be
+        deducted, then 5,000, and 5,000 of the 20,000 stays carried."""
+        found = schedule([{'amount': 20000, 'available_from': 0}],
+                         _path(60000, 60000), 50000, growth=0.10)
+        assert [(c['index'], round(c['amount'], 6)) for c in found['claims']] == \
+            [(0, 10000), (1, 5000)]
+        assert found['unclaimed'] == pytest.approx(5000)
 
 
 class TestScheduleReport:
@@ -475,6 +485,8 @@ class TestScheduleFloorFollowsTheRunsStrategy:
         assert s['bracket_target'] == self.TARGET
         first = s['claim_as_available']['claims'][0]
         assert first['year'] == 2027 and first['amount'] < 30000
+        text = '\n'.join(render_deduction_schedule({'primary': s}))
+        assert 'never deduct below $110,000 (deduct_later_bracket_target) in 2026, rising 2% a year' in text
 
     @pytest.mark.parametrize('deduct_later, floor', [
         (False, 'lowest_taxed_income'), (True, 'deduct_later_bracket_target')])

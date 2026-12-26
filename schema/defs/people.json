@@ -55,7 +55,7 @@
         "end_date": { "anyOf": [{ "$ref": "#/$defs/date" }, { "type": "null" }], "description": "null = ongoing/unknown end." },
         "tuition": {
           "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }],
-          "description": "Issue #764: the ELIGIBLE tuition the person PAID for this study period, per calendar year it is in session (the same amount is paid in each year the window covers). null/absent = no tuition declared (the engine applies no tuition credit). The federal 15% non-refundable tuition credit (ITA s.118.5) is modelled on this leaf; the Quebec provincial portion (#783), carry-forward of unused amounts (#784), and transfer to a supporting spouse/parent (#785, federal $5,000 limit) are modelled. See engine issues #764/#783/#784/#785."
+          "description": "Issue #764: the ELIGIBLE tuition the person PAID for this study period, per calendar year it is in session (the same amount is paid in each year the window covers). null/absent = no tuition declared (the engine applies no tuition credit). The federal 15% non-refundable tuition credit (ITA s.118.5) is modelled on this leaf; the Quebec provincial portion (#783), carry-forward of unused amounts (#784), and transfer to a supporting spouse/parent (#785, federal $5,000 limit) are modelled. See engine issues #764/#783/#784/#785. In dollars of the document's as_of date, even for a study period that starts later; it grows with assumptions.inflation (#649)."
         },
         "transfer_to": {
           "anyOf": [{ "$ref": "#/$defs/person_id" }, { "type": "null" }],
@@ -76,7 +76,7 @@
       "properties": {
         "id": { "$ref": "#/$defs/income_id" },
         "kind": { "$ref": "#/$defs/income_kind" },
-        "amount": { "$ref": "#/$defs/money", "description": "Annual gross amount in effect over [from, to).",
+        "amount": { "$ref": "#/$defs/money", "description": "Annual gross amount in effect over [from, to). It grows with assumptions.salary_growth, not with inflation (#649).",
           "x-uncertainty": {
             "resolvability": "document",
             "plausible_range": [40000, 250000],
@@ -122,7 +122,7 @@
       "required": ["waiting_period_days", "monthly_cap", "replacement_rate", "taxable", "premium_payer"],
       "properties": {
         "waiting_period_days": { "type": "integer", "minimum": 0, "description": "Days from the start of the disability before the first benefit is paid (the elimination period). The household lives on its own money over these days." },
-        "monthly_cap": { "$ref": "#/$defs/money", "description": "The plan's maximum monthly benefit, in dollars. The benefit paid is the lower of replacement_rate times the salary at the start of the disability and 12 times this cap, per year." },
+        "monthly_cap": { "$ref": "#/$defs/money", "description": "The plan's maximum monthly benefit, in dollars. The benefit paid is the lower of replacement_rate times the salary at the start of the disability and 12 times this cap, per year. Fixed by contract: it stays the same every year (#649)." },
         "replacement_rate": { "type": "number", "exclusiveMinimum": 0, "maximum": 1, "description": "The share of the salary at the start of the disability that the plan replaces, before the cap." },
         "taxable": { "type": "boolean", "description": "Whether the benefit is taxable income. Under ITA s.6(1)(f) a wage-loss replacement benefit is taxable when the employer pays any part of the premium and tax-free when the employee pays all of it, so this must agree with premium_payer; a contradiction is refused." },
         "premium_payer": { "type": "string", "enum": ["employer", "employee"], "description": "Who pays the plan's premium. employer: the benefit is taxable. employee: the employee pays the whole premium and the benefit is tax-free. A shared premium is not modelled: its benefit is taxable net of the employee's own contributions, which the engine does not track." }
@@ -171,7 +171,7 @@
           "required": ["start_date", "annual_amount", "indexed"],
           "properties": {
             "start_date": { "$ref": "#/$defs/date" },
-            "annual_amount": { "$ref": "#/$defs/money" },
+            "annual_amount": { "$ref": "#/$defs/money", "description": "What the pension pays when it starts. The projection starts it at the person's retirement age: it doesn't read `start_date` yet (#827). From there it grows with assumptions.inflation when `indexed` is true, and stays the same otherwise (#649)." },
             "indexed": { "type": "boolean" }
           }
         }

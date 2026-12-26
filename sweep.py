@@ -103,6 +103,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import disability_runway
 import input_contract
+from model_fidelity import amounts_lines
 import voi
 from decumulation import summarize_drawdown_shortfall, shortfall_of
 from liquidation_waterfall import solvency_of, summarize_solvency
@@ -1090,6 +1091,7 @@ def _main() -> None:
         return
     report = run_sweeps(doc, objective=objective)
     grids = run_grids(doc, objective=objective)
+    print(" ".join(amounts_lines(internal)) + "\n")
     print(format_all(report, objective_name=objective.name, grids=grids))
 
 

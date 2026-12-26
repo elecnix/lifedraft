@@ -248,7 +248,9 @@ def test_objective_cfg_is_the_ranking_cfg():
                                 'appreciation_rate': None, 'principal_sale': None}
     assert ocfg['properties'] == []
     assert ocfg['zev_purchases'] == []
-    assert ocfg['tax'] == {'province': config.province, 'start_year': config.start_year}
+    # The score's brackets follow the household's own inflation (issue #649).
+    assert ocfg['tax'] == {'province': config.province, 'start_year': config.start_year,
+                           'price_growth': 0.02, 'frozen_brackets': True}
     assert ocfg['estate'] is config.estate_data
 
 
@@ -446,7 +448,8 @@ def _assert_every_cfg_is_the_households(seen, config):
     expected = objective.objective_cfg(config)
     for cfg in seen:
         assert cfg == expected
-        assert cfg['tax'] == {'province': 'quebec', 'start_year': 2030}
+        assert cfg['tax'] == {'province': 'quebec', 'start_year': 2030,
+                              'price_growth': 0.025, 'frozen_brackets': False}
 
 
 def test_grid_optimizer_scores_with_objective_cfg():

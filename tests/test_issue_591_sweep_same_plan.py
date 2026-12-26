@@ -229,8 +229,12 @@ def test_break_even_and_every_scenario_keep_their_own_plan(evaluated, run, under
 
 def test_return_sweep_tests_the_returns_it_names():
     household = _household()
+    # A target that both returns can pay. Two plans that run out of money leave the
+    # same estate, whatever the return (issue #649).
+    household["retirement"] = {"spending_target": 60_000}
     swept = simulate.run_sensitivity(
         household, _ranked([_row(household)]), return_range=[0.04, 0.08])
+    assert [r["drawdown_shortfall"]["shortfall_years"] for r in swept] == [0, 0]
     assert [r["label"] for r in swept] == ["r=4% | Chosen plan", "r=8% | Chosen plan"]
     assert [r["sensitivity_return"] for r in swept] == [0.04, 0.08]
     assert [r["candidate"].overlay.investment_return for r in swept] == [0.04, 0.08]

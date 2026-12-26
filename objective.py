@@ -31,7 +31,6 @@ Usage:
 
 import math
 
-from tax_data import default_tax_provider
 from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional
 # DP#25 (issue #332): import from the canonical data/config layer, not the
@@ -53,10 +52,12 @@ from year_result import YearResult
 # jurisdiction programs DIRECTLY -- the static reach-detector follows calls
 # transitively from the entry modules, and a registry lookup would have been
 # invisible to it (the #732 estate rationale).
+from dollars import in_dollars_of, member_amounts, price_growth
 from member_config import find_member_by_role  # data layer (DP#25 #998)
 from tax_calculator import marginal_rate
 from net_benefit_legs import (
     _default_oas_annual,
+    household_tax_provider,
     lsif_credit_total as _lsif_credit_total,
     zev_incentive_total as _zev_incentive_total,
 )
@@ -194,7 +195,9 @@ def objective_cfg(config: SimulationConfig) -> Dict:
                      'principal_sale': config.principal_sale},
         'properties': config.properties,
         'zev_purchases': config.zev_purchases,
-        'tax': {'province': config.province, 'start_year': config.start_year},
+        'tax': {'province': config.province, 'start_year': config.start_year,
+                'price_growth': price_growth(config),
+                'frozen_brackets': config.frozen_brackets},
         'estate': config.estate_data,
     }
 
@@ -328,7 +331,10 @@ def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
         return 0.0
 
     final = results[-1]
-    brackets = default_tax_provider().get_combined_brackets()
+    # Issue #649: the last year's gain is taxed on the last year's brackets, and
+    # stacked on that year's benefits, like the estate below.
+    brackets = _terminal_brackets(results, cfg)
+    last_year = len(results) - 1
 
     # Cumulative tax savings over the projection. Issue #306: the RRSP refund
     # is NOT a term here -- it is household cash (or HELOC paydown) in the year
@@ -357,12 +363,17 @@ def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
     # DP#16/issue #232: Compute retirement income from CPP + OAS + pension + LIF
     # Per issue #232: the placeholder retirement_income=0 understates the marginal
     # rate applied to capital gains. Use actual CPP/OAS/pension data from config.
+    growth = cfg.get('tax', {}).get('price_growth', 0.0)
+    if primary and last_year and growth:
+        primary = member_amounts(primary, last_year, cfg['tax']['start_year'], growth)
     cpp_monthly_for_cg = primary.get('cpp_monthly_estimated', 0)
     cpp_annual_for_cg = cpp_monthly_for_cg * 12 if cpp_monthly_for_cg > 0 else 0
     _assumptions = cfg.get('assumptions', {})
     # dict.get's default is eager; membership defers the fallback (#248)
-    oas_annual_for_cg = (_assumptions['oas_annual'] if 'oas_annual' in _assumptions
-                         else _default_oas_annual(cfg))
+    oas_annual_for_cg = (
+        in_dollars_of(_assumptions['oas_annual'], last_year, growth)
+        if 'oas_annual' in _assumptions
+        else _default_oas_annual(cfg, last_year))
     pension_income_for_cg = primary.get('pension_income_annual', 0)
     lif_withdrawal_for_cg = getattr(final, 'lif_withdrawal', 0)
     retirement_income = cpp_annual_for_cg + oas_annual_for_cg + pension_income_for_cg + lif_withdrawal_for_cg
@@ -629,6 +640,14 @@ def _terminal_calendar_year(results: List[YearResult], cfg: Dict) -> int:
     return 2026
 
 
+def _tax_table_year(results: List[YearResult], cfg: Dict) -> int:
+    """The year whose brackets price the end of the projection (issue #649): its last
+    year, or its first when the household froze its brackets."""
+    if cfg.get('tax', {}).get('frozen_brackets'):
+        return cfg['tax']['start_year']
+    return _terminal_calendar_year(results, cfg)
+
+
 def _qc_provincial_brackets(terminal_cal_year: int, cfg: Dict) -> Optional[list]:
     """The PROVINCIAL slice of the terminal-year brackets (#1035).
 
@@ -641,7 +660,7 @@ def _qc_provincial_brackets(terminal_cal_year: int, cfg: Dict) -> Optional[list]
     tax_cfg = cfg.get('tax', {}) or {}
     province = tax_cfg.get('province', 'quebec')
     try:
-        _, provincial = default_tax_provider().get_split_brackets(
+        _, provincial = household_tax_provider(cfg).get_split_brackets(
             terminal_cal_year, province=province)
         return provincial
     except ValueError:
@@ -661,8 +680,8 @@ def _terminal_brackets(results: List[YearResult], cfg: Dict) -> list:
     """
     tax_cfg = cfg.get('tax', {}) or {}
     province = tax_cfg.get('province', 'quebec')
-    return default_tax_provider().get_combined_brackets(
-        _terminal_calendar_year(results, cfg), province)
+    return household_tax_provider(cfg).get_combined_brackets(
+        _tax_table_year(results, cfg), province)
 
 
 def _cca_recapture_for(final: YearResult, cfg: Dict,
@@ -917,7 +936,7 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
         # anything -> byte-identical estate (DP#32).
         'qc_carry_forward': final.sm_qc_carry_forward,
         'qc_provincial_brackets': _qc_provincial_brackets(
-            terminal_cal_year, cfg),
+            _tax_table_year(results, cfg), cfg),
     }
 
 

@@ -89,7 +89,7 @@
       "required": ["capital_gains_inclusion", "frozen_brackets", "contribution_limit_overrides"],
       "properties": {
         "capital_gains_inclusion": { "anyOf": [{ "$ref": "#/$defs/percent0to1" }, { "type": "null" }], "description": "null = use the current-year legislated rate from the jurisdiction's code table. Non-null overrides it FOR SENSITIVITY TESTING ONLY. Bracket tables themselves are DELETED outright, not represented here at all — the code tables always win (#595H) and were never used for tax math even when present." },
-        "frozen_brackets": { "type": "boolean", "description": "True freezes start_year's brackets across the whole horizon (DP#5 sensitivity isolation)." },
+        "frozen_brackets": { "type": "boolean", "description": "True freezes start_year's brackets across the whole horizon (DP#5 sensitivity isolation). Only the brackets and credits freeze: contribution limits, benefits and spending still grow (#649)." },
         "contribution_limit_overrides": { "$ref": "#/$defs/contribution_limit_overrides" }
       }
     },
@@ -137,8 +137,8 @@
       "additionalProperties": false,
       "required": ["spending_target", "net_replacement_rate", "drawdown_tax_mode", "drawdown_order"],
       "properties": {
-        "spending_target": { "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }] },
-        "net_replacement_rate": { "anyOf": [{ "$ref": "#/$defs/percent0to1" }, { "type": "null" }] },
+        "spending_target": { "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }], "description": "In dollars of the document's as_of date; it grows with assumptions.inflation (#649)." },
+        "net_replacement_rate": { "anyOf": [{ "$ref": "#/$defs/percent0to1" }, { "type": "null" }], "description": "Share of the net pay at the document's as_of date; the target it gives grows with assumptions.inflation (#649)." },
         "drawdown_tax_mode": { "type": "string", "enum": ["net", "gross"], "description": "Default 'net' per #579 — 'gross' exists only for back-testing the deprecated over-drawing path, not as a recommended setting." },
         "drawdown_order": { "type": "array", "items": { "$ref": "#/$defs/account_kind" }, "description": "$defs/account_kind is the Canada overlay's closed enum of registered-account kinds; a jurisdiction-agnostic reader sees an array of strings." },
         "liquidate_to_target": { "type": "boolean", "description": "OPTIONAL (issue #1009): opt-in die-with-(near)-zero drawdown mode. When true the discretionary drawdown liquidates EVERY drawable FINANCIAL account the configured drawdown_order did not already exhaust (a residual sweep appended after the configured tokens — both spouses' TFSA/RRSP, the household non-reg, the slot-0 FHSA/LIF), so first_shortfall_year means 'financial savings genuinely exhausted' rather than 'the usual accounts emptied while a LIF/FHSA sits and compounds'. The LIF statutory maximum is respected on the new path. The principal residence is NOT drawn (it stays on the balance sheet / passes to the estate); the non-primary spouse's slot-1 LIRA/LIF/FHSA are not yet modelled (#901 follow-up). Absent/false = the configured order runs unchanged, byte-identical (DP#32)." }

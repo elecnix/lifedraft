@@ -250,7 +250,8 @@ def test_the_optimizers_receive_every_setting_that_is_read(score, reads):
     cfg = everything()
     results = FamilySimulation(cfg).run()
     whole = cfg.to_dict()
-    whole['tax']['start_year'] = cfg.start_year
+    whole['tax'].update(start_year=cfg.start_year, price_growth=cfg.inflation,
+                        frozen_brackets=cfg.frozen_brackets)
     read, received = {}, {}
     expected = score(results, Reads(whole, read))
     scored = score(results, Reads(objective_cfg(cfg), received))

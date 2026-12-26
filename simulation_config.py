@@ -46,6 +46,12 @@ class SimulationConfig:
     investment_return: float = 0.07  # DP#21 DEPRECATED: Use return_model_data instead. Remove in v2.0.
     salary_growth: float = 0.02
     inflation: float = 0.025  # DP#13: round-number placeholder; read from config
+    # Issue #649: 'nominal' amounts are in dollars of the document's date and grow with
+    # ``inflation``; 'real' ones are in constant dollars and never grow (see dollars.py).
+    dollar_basis: str = 'nominal'
+    # The dates that a report names beside those amounts. None when none was declared.
+    as_of: Optional[str] = None
+    base_year: Optional[int] = None
     tfsa_growth: float = 0.02
     savings_rate: float = 0.0  # DP#13: personal data - set from config (0 = not set)
     capital_gains_inclusion: float = 0.50

@@ -435,15 +435,16 @@ class TestFamilySimulationAutoDetectsShock(unittest.TestCase):
         # Year 0 (2026): pre-shock, no compression.
         self.assertEqual(results[0].solvency_discretionary_compressed, 0.0)
         self.assertAlmostEqual(results[0].solvency_spending_outflow, 54_000)
-        # Year 1 (2027): the EI shock year -- 25% compressed.
+        # Year 1 (2027): the EI shock year -- 25% compressed. The costs rose by
+        # the default inflation of 2.5% (issue #649): 54,000 became 55,350.
         self.assertAlmostEqual(results[1].solvency_discretionary_compressed,
-                               54_000 * 0.25)
+                               55_350 * 0.25)
         self.assertAlmostEqual(results[1].solvency_spending_outflow,
-                               54_000 * 0.75)
+                               55_350 * 0.75)
         # Year 2 (2028): income reverted to base (ei_to=2028-01-01) -- no
         # shock, no compression.
         self.assertEqual(results[2].solvency_discretionary_compressed, 0.0)
-        self.assertAlmostEqual(results[2].solvency_spending_outflow, 54_000)
+        self.assertAlmostEqual(results[2].solvency_spending_outflow, 56_733.75)
 
     def test_no_split_under_shock_is_unchanged_from_today(self):
         # The same job-loss household with NO discretionary split: every
@@ -453,9 +454,10 @@ class TestFamilySimulationAutoDetectsShock(unittest.TestCase):
         cfg = _job_loss_config(discretionary_fraction=None,
                                ei_to='2028-01-01')
         results = FamilySimulation(cfg, adapter=CanadaAdapter(cfg)).run()
-        for r in results:
+        # 54,000, rising by the default inflation of 2.5% a year (issue #649).
+        for r, costs in zip(results, (54_000, 55_350, 56_733.75, 58_152.09375), strict=True):
             self.assertEqual(r.solvency_discretionary_compressed, 0.0)
-            self.assertAlmostEqual(r.solvency_spending_outflow, 54_000)
+            self.assertAlmostEqual(r.solvency_spending_outflow, costs)
 
     def test_stay_scenario_does_not_compress(self):
         # A no-shock scenario (no income_segments) never compresses, even

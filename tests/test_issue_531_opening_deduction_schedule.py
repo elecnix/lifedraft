@@ -404,15 +404,21 @@ class TestTheReportHonoursTheDeclaredSplit:
         """End to end: the same position claimed in 2026 leaves the household
         richer at the horizon than claimed in 2028, because the refund arrives
         two years earlier. The claims land where they were declared, so the
-        election reaches the money, not only the report."""
+        election reaches the money, not only the report.
+
+        The savings have to last: a household that runs out has spent both
+        refunds by the end. The example's 90,000 of retirement spending grows
+        with inflation and empties them, and 70,000 does not (issue #649)."""
         def run(year):
-            cfg = _config(_doc({
+            doc = _doc({
                 'amount': 20_000, 'contributed_on': AUGUST,
                 'deduction_schedule': _schedule((year, 20_000)),
-            }, heloc_balance=50_000), tmp_path)
-            return _run(cfg)
+            }, heloc_balance=50_000)
+            doc['assumptions']['retirement']['spending_target'] = 70_000
+            return _run(_config(doc, tmp_path))
 
         results = {year: run(year) for year in (2026, 2028)}
+        assert all(r.drawdown_shortfall == 0 for rs in results.values() for r in rs)
         net = {year: r[-1].total_assets - r[-1].total_debt
                for year, r in results.items()}
         assert net[2026] > net[2028] + 1.0

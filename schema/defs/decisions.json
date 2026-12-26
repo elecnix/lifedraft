@@ -47,7 +47,7 @@
         "allocation": { "$ref": "#/$defs/contribution_allocation" },
         "use_smith": { "type": "boolean" },
         "deduct_later": { "type": "boolean" },
-        "deduct_later_bracket_target": { "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }], "description": "Income threshold below which a deferrable deduction is withheld. null when deduct_later=false. Single surviving spelling — collapses assumptions.deduct_later_bracket_target and accounts.deduct_later_bracket_target (#595C) into the one decision it actually parametrizes." }
+        "deduct_later_bracket_target": { "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }], "description": "Income threshold below which a deferrable deduction is withheld. null when deduct_later=false. Single surviving spelling — collapses assumptions.deduct_later_bracket_target and accounts.deduct_later_bracket_target (#595C) into the one decision it actually parametrizes. In dollars of the document's as_of date; it grows with assumptions.inflation (#649)." }
       }
     },
 
@@ -58,7 +58,7 @@
       "properties": {
         "income_id": { "$ref": "#/$defs/income_id" },
         "kind": { "$ref": "#/$defs/income_kind", "description": "Issue #674 (Gap 2): no default. A job-loss scenario that hands 'kind' by omission (assumed employment) is exactly the bug this field exists to prevent — an EI-shaped override would silently overstate next year's RRSP room (ITA s.146(1)). Required, so a scenario that doesn't declare it fails to load rather than being guessed." },
-        "amount": { "$ref": "#/$defs/money", "description": "Annual gross amount in effect over [from, to) — same convention as $defs/income.amount." },
+        "amount": { "$ref": "#/$defs/money", "description": "Annual gross amount in effect over [from, to) — same convention as $defs/income.amount. It grows with assumptions.salary_growth, not with inflation (#649)." },
         "expenses_annual": {
           "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }],
           "description": "Issue #980 (T2125): for kind=self_employment, the total annual professional expenses deductible against this override's gross `amount` to derive NET business income over [from, to). Same convention as $defs/income.expenses_annual: the engine taxes / charges the #978 contribution stack / accrues RRSP room on (amount - expenses_annual). Absent/null = no expenses declared (taxed on the full `amount`, DP#32 absence-safe, byte-identical to pre-#980). Read only on a self_employment override."
@@ -200,7 +200,7 @@
         "target": { "$ref": "#/$defs/liability_id",
           "description": "Issue #513: the id of the declared liabilities[] entry whose principal this dollar repays. Refused loudly at load if no such liability is declared, or if it is one the engine cannot reduce: an unsecured line_of_credit (its opening drawn balance is not carried into the fold), a mortgage that is not the principal residence's single mortgage, and a HELOC that is not the engine's facility. Accepted: the principal residence's mortgage (the amortization schedule is computed WITH the lump sum: the payment is kept and the amortization shortens), the facility HELOC (kind=heloc) and the closed-end car_loan / student_loan / personal_loan kinds. A mortgage's penalty is priced by its declared liabilities[kind=mortgage].prepayment_privileges (issue #113): the annual allowance is shared across the year's prepayments, principal above it pays the declared three-months-interest or IRD penalty, and a full repayment gets no privilege. An open term pays no penalty. A closed fixed-rate mortgage with neither privileges nor a declared IRD comparison rate is refused because its break cost cannot be priced." },
         "amount": { "$ref": "#/$defs/money",
-          "description": "Issue #513: the dollars repaid against the target's principal on `on`. A declared 0 is a real value -- the explicit 'do not prepay' arm of a sensitivity.sweeps comparison -- and is distinct from the entry being absent. Refused at load when it exceeds a closed-end loan's opening balance, and at run time when it exceeds the target's balance in its year or the household's savings that year: never clamped (DP#32)." },
+          "description": "Issue #513: the dollars repaid against the target's principal on `on`. A declared 0 is a real value -- the explicit 'do not prepay' arm of a sensitivity.sweeps comparison -- and is distinct from the entry being absent. Refused at load when it exceeds a closed-end loan's opening balance, and at run time when it exceeds the target's balance in its year or the household's savings that year: never clamped (DP#32). In dollars of its own date, as written: inflation is not added (#649)." },
         "on": { "$ref": "#/$defs/date",
           "description": "Issue #513: the day the prepayment is made. The fold applies it in this date's calendar year, after that year's interest; it must not precede the document's as_of and must fall inside the projection horizon, or it would silently never run." },
         "source": { "type": "string", "enum": ["savings", "non_reg", "tfsa", "rrsp"],

@@ -2152,10 +2152,8 @@ class YearInputs:
     spouse_income_pre: float = 0.0
     primary_retired: bool = False
     spouse_retired: bool = False
-    base_primary_income: float = 0.0
-    base_spouse_income: float = 0.0
+    net_income_before_retirement: float = 0.0
     year_brackets: Optional[List[Dict]] = None
-    tax_indexation_rate: float = 0.0
     # Epic #841 bite 2 / issue #812: the strategy's child-allocation targets
     # ({'tfsa','fhsa','rrsp','non_reg': pct}). When provided, each child's OWN
     # income funds contributions into the child's OWN accounts, which grow this

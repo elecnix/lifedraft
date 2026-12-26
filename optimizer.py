@@ -33,6 +33,7 @@ from charge_limits import (
     MissingRefinanceAmortizationError,
     ReadvanceableWithoutPropertyError,
 )
+from dollars import price_growth
 from scenario_overlay import apply_ltv_overlay
 from loan_prepayment import check_loan_prepayments_runnable, mortgage_lump_sums
 from simulation_config import SimulationConfig
@@ -286,7 +287,7 @@ class Optimizer:
         # optimizer path always used TaxDataProvider's default indexation
         # regardless of config.inflation.
         if base_config.inflation is not None:
-            self._tax_provider.indexation_rate = base_config.inflation
+            self._tax_provider.indexation_rate = price_growth(base_config)
         # Pre-compute amortization schedule for the base config's mortgage
         self._precompute_amortization(base_config)
 

@@ -31,7 +31,8 @@ from countries.canada.rate_model import build_rate_path
 from objective import OBJECTIVES, objective_cfg
 from return_model import ReturnModel
 from scenario_discovery import discover_anchors
-from scenario_overlay import apply_ltv_overlay
+from scenario_overlay import (ScenarioOverlay, apply_ltv_overlay,
+                              refinance_amortization_fallback)
 from scipy_optimizer import ScipyOptimizer
 from simulation_config import SimulationConfig
 from strategy import AllocationStrategy
@@ -47,10 +48,10 @@ _INCOME = "max_after_tax_income"
 _INCOME_FIRST = {"until_age": 62, "spending": 150_000, "objective": _INCOME}
 # Plans that retire early score the most retirement income and then run short of
 # it; the plans that retire at 65 or later never do.
-_SHORT_WINNER = {"until_age": 88, "spending": 190_000, "objective": _INCOME}
+_SHORT_WINNER = {"until_age": 88, "spending": 120_000, "objective": _INCOME}
 # With a home-equity line and no declared objective, some plans that run short
 # keep a larger net benefit than plans that do not.
-_SHORT_AMONG_FUNDED = {"until_age": 85, "spending": 190_000, "heloc": True}
+_SHORT_AMONG_FUNDED = {"until_age": 85, "spending": 130_000, "heloc": True}
 # No plan funds this: every one leaves obligations unpaid, and only some also
 # run short of retirement spending.
 _ALL_RUINED = {"until_age": 88, "spending": 240_000}
@@ -530,13 +531,30 @@ def test_search_never_assumes_a_return_nobody_declared():
         simulate.run_scipy_optimization(household, anchors, OBJECTIVES["max_net_benefit"])
 
 
+def _score_at(household, row, ltv):
+    """What the engine gives the plan of ``row``, a result of the command, at another loan."""
+    strategy, smith, later, _ = row["label"].split(" | ")
+    declared, = [s for s in discover_anchors(household)["strategy"] if s["label"] == strategy]
+    config = SimulationConfig.from_dict(household)
+    return simulate.evaluate_overlay(household, ScenarioOverlay(
+        label=f"{ltv:.1%}", mortgage_rate=config.mortgage_rate,
+        use_readvanceable=smith == "SM=on", deduct_later=later == "DL=on",
+        cash_out=ltv * config.house_value - config.mortgage_balance, ltv=ltv,
+        refinance_amortization_years=refinance_amortization_fallback(household),
+    ), strategy_alloc=declared, objective=OBJECTIVES["max_net_benefit"])["objective_score"]
+
+
 def test_the_optimize_command_ranks_a_refinance(tmp_path):
     """The command as a person runs it, in its own process, on a document that
-    declares a crash: whatever the search imports or parses has to work. A
-    search whose every evaluation fails stays at its 30% start, so the
-    refinance has to be another one."""
+    declares a crash: whatever the search imports or parses has to work.
+
+    The best loan is below the 80% limit here. Past it, the payments of the crash
+    years take money from the emergency reserve, and the score falls (#649). So the
+    search has to stop between two loans that are both worse, and do at least as
+    well as each loan tried by hand."""
     source, report = tmp_path / "input.json", tmp_path / "r.json"
-    source.write_text(json.dumps(_doc(mortgage=130_000, until_age=56, returns=_CRASH)))
+    document = _doc(mortgage=130_000, until_age=56, returns=_CRASH)
+    source.write_text(json.dumps(document))
     done = subprocess.run(
         [sys.executable, simulate.__file__, "--input", str(source), "--optimize",
          "--json", str(report)],
@@ -546,9 +564,16 @@ def test_the_optimize_command_ranks_a_refinance(tmp_path):
     results = json.loads(report.read_text())["results"]
     rank, refinance = next((n, r) for n, r in enumerate(results, 1)
                            if "| Refinance to " in r["label"])
-    assert refinance["ltv"] == pytest.approx(0.80)
     line = rf"^ +{rank} +{re.escape(refinance['label'][:50])}"
     assert re.search(line, done.stdout, re.M), "the refinance is not in the printed table"
+
+    household = input_contract.to_internal_config(document)
+    by_hand = {ltv: _score_at(household, refinance, ltv) for ltv in (0.75, 0.768, 0.80)}
+    _shows(by_hand[0.768] > max(by_hand[0.75], by_hand[0.80]), f"a best loan inside: {by_hand}")
+    assert refinance["objective_score"] == pytest.approx(
+        _score_at(household, refinance, refinance["ltv"]), rel=1e-9)
+    assert refinance["objective_score"] >= max(by_hand.values()), (
+        f"the search stopped at {refinance['ltv']:.2%}: {by_hand}")
 
 
 def test_search_optimizes_the_declared_objective(compare, searches):

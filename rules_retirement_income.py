@@ -120,7 +120,6 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     spouse = next((m for m in members if m.get('role') == 'spouse'), {})
 
     sim_year = ctx.calendar_year
-    start_year = ctx.calendar_year - ctx.year
 
     p_retired = ctx.primary_retired
     s_retired = ctx.spouse_retired
@@ -137,28 +136,21 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # code table. Use `is None`: absent/None -> year-versioned table;
     # any configured number (including 0) -> that number.
     #
-    # A non-zero override is a scalar, and the fold runs one sim_year per
-    # call -- a bare override would freeze OAS at one number across the
-    # whole horizon, defeating the year-versioning CPP_OAS_BY_YEAR exists
-    # to provide. Per DP#20, treat the override as the amount *as of
-    # start_year* and index it forward at the same inflation assumption the
-    # tax-data year-projection uses, so an override participates in
-    # indexation instead of silently disabling it.
+    # Issue #649: a declared amount is already in this year's dollars here (the
+    # start of the year converts it), and the table is the household's own.
     ret = config.retirement_data or {}
-    years_ahead = sim_year - start_year
-    indexation_factor = (1 + ctx.tax_indexation_rate) ** years_ahead
 
     oas_max_override = ret.get('oas_annual_max')
     if oas_max_override is None:
-        oas_max = get_oas_annual_max(sim_year)
+        oas_max = get_oas_annual_max(sim_year, ctx.tax_provider)
     else:
-        oas_max = oas_max_override * indexation_factor
+        oas_max = oas_max_override
 
     oas_threshold_override = ret.get('oas_clawback_threshold')
     if oas_threshold_override is None:
-        oas_threshold = get_oas_clawback_threshold(sim_year)
+        oas_threshold = get_oas_clawback_threshold(sim_year, ctx.tax_provider)
     else:
-        oas_threshold = oas_threshold_override * indexation_factor
+        oas_threshold = oas_threshold_override
 
     drawdown_order = ret.get('drawdown_order')
     if drawdown_order is None:
@@ -251,7 +243,7 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # employment-income exemption + the 50% reduction on the rest.
         is_coupled = bool(spouse)
         gis = gis_benefit(prior_countable, is_coupled=is_coupled,
-                         year=sim_year)['gis_amount']
+                         year=sim_year, provider=ctx.tax_provider)['gis_amount']
     ws.gis_income = gis
 
     year_brackets = ctx.year_brackets if ctx.year_brackets is not None else []
@@ -267,13 +259,8 @@ def apply_retirement_income(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # working-phase `living_costs` -- and does not double-count spending the
     # household is already funding via the drawdown.
     eff_retirement_spending_target = 0.0
-    pre_gross = ctx.base_primary_income + ctx.base_spouse_income
-    pre_net = pre_gross - (
-        tax_on_income(ctx.base_primary_income, year_brackets)
-        + tax_on_income(ctx.base_spouse_income, year_brackets)
-    )
     target_net = retirement_spending_target(
-        pre_net, net_replacement_rate, spending_target)
+        ctx.net_income_before_retirement, net_replacement_rate, spending_target)
     eff_retirement_spending_target = target_net
     # Net income already covered by government benefits + any remaining
     # employment pay (CPP/OAS/pension are received net of further tax here;

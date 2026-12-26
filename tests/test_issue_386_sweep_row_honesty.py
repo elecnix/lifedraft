@@ -303,8 +303,11 @@ def test_the_frozen_plans_exhaustion_is_monotone_in_the_retirement_target():
     Read on the ``plan_*`` family only. This is the property that makes a sweep
     table a frontier ("which spend level is still fundable"); the ``winner_*``
     family is an argmax and is not required to have it."""
+    # Every target is more than the income-tested benefits pay, so each one is short.
+    # The 10,384 of 2026 now grows as the target does, and covers 10,000 (issue #649).
+    # This couple gets that supplement from 60, without OAS, which is wrong (issue #327).
     doc = _tightened_doc()
-    spends = [10000, 20000, 40000]
+    spends = [20000, 30000, 40000]
     rows = sweep.run_axis_sweep(doc, _SPEND, spends)
 
     # The anchor survives every value here; if it stops doing so the assertions

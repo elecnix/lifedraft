@@ -812,6 +812,7 @@ def _map_member(doc: Dict, person_id: str, role: str,
     if cpp:
         member["cpp_start_age"] = _age_at(p.get("birth_date"), cpp["start_date"])
         member["cpp_monthly_estimated"] = cpp["monthly_amount"]
+        member["cpp_statement_as_of"] = cpp["as_of"]
     oas = benefits.get("oas")
     if oas:
         member["oas_start_age"] = _age_at(p.get("birth_date"), oas["start_date"])
@@ -819,6 +820,7 @@ def _map_member(doc: Dict, person_id: str, role: str,
     pension = benefits.get("employer_pension")
     if pension:
         member["pension_income_annual"] = pension["annual_amount"]
+        member["pension_indexed"] = pension["indexed"]
 
     # Issue #650: a FUTURE, pre-claim CPP/OAS entitlement -- the number off a
     # Service Canada statement for a person who has NOT started drawing yet.
@@ -839,6 +841,7 @@ def _map_member(doc: Dict, person_id: str, role: str,
                 f"the in-pay benefit if CPP is flowing, else the entitlement."
             )
         member["cpp_monthly_estimated"] = ent_cpp["estimated_monthly_at_65"]
+        member["cpp_statement_as_of"] = ent_cpp["as_of"]
         member["cpp_start_age"] = ent_cpp["claim_age"]
     ent_oas = entitlements.get("oas")
     if ent_oas:

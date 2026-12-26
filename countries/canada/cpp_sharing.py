@@ -52,6 +52,7 @@ Usage:
     print(f"Monthly tax savings: ${result.monthly_tax_savings:.0f}")
 """
 
+from dollars import in_dollars_of
 from tax_data import default_tax_provider
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
@@ -1359,8 +1360,8 @@ def project_cpp_sharing(
         })
 
         # CPP benefits increase with inflation
-        primary_cpp *= (1 + inflation)
-        spouse_cpp *= (1 + inflation)
+        primary_cpp = in_dollars_of(primary_cpp, 1, inflation)
+        spouse_cpp = in_dollars_of(spouse_cpp, 1, inflation)
 
     return results
 

@@ -66,6 +66,9 @@ def _doc(claim_year, *, heloc_balance=0.0):
                 'amount': 20_000, 'contributed_on': AUGUST,
                 'deduction_schedule': [{'year': claim_year, 'amount': 20_000}],
             }
+    # The example's 90,000 grows with inflation and empties this household's savings,
+    # so both refunds are spent by the end. At 70,000 the savings last (issue #649).
+    doc['assumptions']['retirement']['spending_target'] = 70_000
     contract_schema.validate_contract(doc)
     return doc
 
@@ -92,6 +95,7 @@ class TestTimingOfTheRefundIsWorthSomething:
         net worth differs. Before the fix the two tied to the cent."""
         early = _terminal(2026, tmp_path)
         late = _terminal(2028, tmp_path)
+        assert all(r.drawdown_shortfall == 0 for r in early + late)
         nw = lambda rs: rs[-1].total_assets - rs[-1].total_debt  # noqa: E731
         refund_early = sum(r.rrsp_tax_savings for r in early)
         refund_late = sum(r.rrsp_tax_savings for r in late)

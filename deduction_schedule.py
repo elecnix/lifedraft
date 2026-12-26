@@ -68,6 +68,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional
 
+from dollars import in_dollars_of, price_growth
 from rrsp_ledger import DEDUCTED_BY, lowest_taxed_floor
 from tax_calculator import deduction_value
 
@@ -77,14 +78,15 @@ _EPS = 1e-6
 _SLOTS = {'primary': ('primary_rrsp', 'spousal_rrsp'), 'spouse': ('spouse_rrsp',)}
 
 
-def _floor(year: Dict, bracket_target: float) -> float:
-    """The income below which a deduction isn't claimed in ``year``. The strategy's target stops
-    applying in the last year of pay. In retirement it's the income that the engine doesn't tax
-    (#869)."""
+def _floor(bracket_target: float, growth: float, index: int, year: Dict) -> float:
+    """The income below which year ``index`` of the path deducts nothing. The strategy's target is
+    in dollars of the first year, rises with prices (#649) and stops applying in the last year of
+    pay. In retirement it's the income that the engine doesn't tax (#869)."""
     lowest = lowest_taxed_floor(year['brackets'])
     if 'not_taxed' in year:
         return max(lowest, year['not_taxed'])
-    return bracket_target if bracket_target > 0 and not year.get('delay_is_over') else lowest
+    return (in_dollars_of(bracket_target, index, growth)
+            if bracket_target > 0 and not year.get('delay_is_over') else lowest)
 
 
 def _bands(income: float, floor: float, brackets: List[Dict]) -> List[tuple]:
@@ -100,7 +102,7 @@ def _bands(income: float, floor: float, brackets: List[Dict]) -> List[tuple]:
 
 
 def best_deduction_schedule(pool: List[Dict], path: List[Dict],
-                            bracket_target: float) -> Dict:
+                            bracket_target: float, growth: float) -> Dict:
     """The claim schedule that maximises the nominal tax saved.
 
     Args:
@@ -111,6 +113,7 @@ def best_deduction_schedule(pool: List[Dict], path: List[Dict],
             ``'not_taxed'``, the part of the income that the engine doesn't tax.
         bracket_target: income floor below which nothing is deducted; ``<= 0``
             means the lowest taxed income of each year's brackets.
+        growth: how much ``bracket_target`` rises each year.
 
     Returns ``{'claims': [{'index', 'amount', 'tax_saved'}...], 'tax_saved',
     'claimed', 'unclaimed'}`` -- ``unclaimed`` is what no year of the path can
@@ -132,7 +135,7 @@ def best_deduction_schedule(pool: List[Dict], path: List[Dict],
         acc += r
         cum_released.append(acc)
 
-    floors = [_floor(y, bracket_target) for y in path]
+    floors = [_floor(bracket_target, growth, i, y) for i, y in enumerate(path)]
     bands = []
     for i, y in enumerate(path):
         for rate, width in _bands(y['income'], floors[i], y['brackets']):
@@ -154,7 +157,7 @@ def best_deduction_schedule(pool: List[Dict], path: List[Dict],
 
 
 def claim_as_available(pool: List[Dict], path: List[Dict],
-                       bracket_target: float) -> Dict:
+                       bracket_target: float, growth: float) -> Dict:
     """The reference schedule: claim everything as soon as it is available,
     each year down to the same floor -- what a contributor who never defers
     would get. Same return shape as :func:`best_deduction_schedule`."""
@@ -166,7 +169,8 @@ def claim_as_available(pool: List[Dict], path: List[Dict],
     pending = 0.0
     for i, y in enumerate(path):
         pending += released[i]
-        x = min(pending, max(0.0, y['income'] - _floor(y, bracket_target)))
+        floor = _floor(bracket_target, growth, i, y)
+        x = min(pending, max(0.0, y['income'] - floor))
         claimed[i] = x
         pending -= x
     return _priced(claimed, path, sum(released))
@@ -225,6 +229,7 @@ def summarize_deduction_schedule(config, results,
                    if role in r.rrsp_deduction_base['not_taxed'] else {})}
                for r in results]
         for role in DEDUCTED_BY}
+    growth = price_growth(config)
     out: Dict[str, Dict] = {}
     for role, ledger_roles in DEDUCTED_BY.items():
         # Only the first adult's claims wait, as in the engine.
@@ -280,9 +285,9 @@ def summarize_deduction_schedule(config, results,
         # schedule reads as a loss the household cannot avoid. Say instead that
         # nothing is free to move.
         free = bool(pool)
-        best = best_deduction_schedule(pool, path, target) if free else None
-        asap = claim_as_available(pool, path, target) if free else None
-        as_declared = _as_declared(declared_pool, fixed, path, target)
+        best = best_deduction_schedule(pool, path, target, growth) if free else None
+        asap = claim_as_available(pool, path, target, growth) if free else None
+        as_declared = _as_declared(declared_pool, fixed, path, target, growth)
         as_declared['unclaimed'] += beyond
         declared_total = sum(c['amount'] for c in mine)
         savings_flow = sum(r.contributions[slot]
@@ -312,6 +317,8 @@ def summarize_deduction_schedule(config, results,
             'floor': ('deduct_later_bracket_target' if target > 0
                       else 'lowest_taxed_income'),
             'bracket_target': target,
+            'bracket_target_growth': growth if target > 0 else 0.0,
+            'start_year': start,
             'best': _with_years(best, start) if free else None,
             'claim_as_available': _with_years(asap, start) if free else None,
             'as_declared': _with_years(as_declared, start),
@@ -386,14 +393,14 @@ def _opening_position(role: str, amount: float, contributed_on: Optional[str],
 
 
 def _as_declared(pool: List[Dict], fixed: List[float], path: List[Dict],
-                 bracket_target: float) -> Dict:
+                 bracket_target: float, growth: float) -> Dict:
     """The schedule as the household declared it (issue #495): the fixed
     per-year claims of scheduled contributions, valued first against each
     year's income, plus every other pooled amount claimed as soon as
     available on the income left. Same return shape as
     :func:`best_deduction_schedule`."""
     left = [dict(y, income=y['income'] - f) for y, f in zip(path, fixed)]
-    rest = claim_as_available(pool, left, bracket_target)
+    rest = claim_as_available(pool, left, bracket_target, growth)
     rest_by_index = {c['index']: c for c in rest['claims']}
     claims = []
     for i, f in enumerate(fixed):
@@ -461,10 +468,14 @@ def render_deduction_schedule(summary: Optional[Dict]) -> List[str]:
                                 for c in s['opening_declared_claims'])
                     + " (claimed exactly there; the best schedule below "
                       "covers the remaining declared contributions)")
-        floor = (f"${s['bracket_target']:,.0f} (deduct_later_bracket_target) "
-                 f"before the last year of pay"
+        floor = (f"${s['bracket_target']:,.0f} (deduct_later_bracket_target)"
                  if s['floor'] == 'deduct_later_bracket_target'
                  else "the lowest taxed income")
+        if s.get('bracket_target_growth'):
+            floor += (f" in {s['start_year']}, rising "
+                      f"{round(s['bracket_target_growth'] * 100, 2):g}% a year")
+        if s['floor'] == 'deduct_later_bracket_target':
+            floor += " before the last year of pay"
         lines.append(f"    floor: never deduct below {floor}")
         best = s['best']
         if best is None:

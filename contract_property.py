@@ -533,6 +533,7 @@ def _map_owned_properties(doc: Dict, primary_id: str,
                 "expenses_annual": rental["expenses_annual"],
                 "mortgage_interest_annual": mortgage_interest,
                 "owner_roles": owner_roles,
+                "as_of": rental["as_of"],
             }
             # Issue #967: a financed rental's mortgage interest is DEDUCTIBLE
             # under s.20(1)(c), but the mortgage ORIGINATES at the purchase

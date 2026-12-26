@@ -10,9 +10,9 @@ ranking cannot:
   4. How tax-efficient is that legacy? (deemed-disposition tax at death, and how
      the drawdown strategy changes it)
 
-Everything is in REAL (today's) dollars — the input uses a real return, 0% real
-salary growth, and frozen brackets — so balances, spending, and the estate tax
-are directly comparable and interpretable.
+Spending is in the document's dollars (issue #649). Balances and estates are in
+dollars of the year they are counted in, which are the same in a real document:
+the report says which kind of document it read.
 
 Usage:
     uv run python retirement_analysis.py --input <path-to-input-retirement.json>
@@ -22,6 +22,7 @@ import copy
 import json
 
 from countries.canada.adapter import CanadaAdapter
+from model_fidelity import amounts_lines
 from objective import compute_after_tax_estate, objective_cfg
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
@@ -153,7 +154,11 @@ def main():
         )
 
     print("=" * 100)
-    print("  RETIREMENT · LONGEVITY · AFTER-TAX LEGACY   (all figures in today's real dollars)")
+    print("  RETIREMENT · LONGEVITY · AFTER-TAX LEGACY")
+    for line in amounts_lines(base):
+        print(f"  {line}")
+    if base['assumptions'].get('dollar_basis') != 'real':
+        print("  Balances and estates are in dollars of the year they are counted in.")
     print(f"  Input: {args.input}")
     # DP#21/#591: resolve the representative return through return_model
     # (the single source of truth) rather than assuming the deprecated
@@ -162,14 +167,14 @@ def main():
     # 2b: this script now reads a contract document, not the legacy shape,
     # which had investment_return as a commonly-set alternate spelling).
     from config_access import resolve_return_rate
-    real_return = resolve_return_rate(base, year=0)
-    print(f"  Real return: {real_return:.0%} | "
+    yearly_return = resolve_return_rate(base, year=0)
+    print(f"  Return: {yearly_return:.0%} | "
           f"Base spending: {money(base_spend)}/yr net | Horizon: age ~95 | Province: {prov.upper()}")
     print("=" * 100)
 
     # ── 1 & 2: Longevity / adequacy across spending levels (default drawdown) ──
     print("\n  [1] WILL THE MONEY LAST?  (retire@60, TFSA-first drawdown)")
-    print("  Net spend/yr →  outcome (real $ left at 95, or age money runs out)")
+    print("  Net spend/yr →  outcome ($ left at 95, or age money runs out)")
     print("  " + "-" * 90)
     for spend in [90000, 100000, 110000, 125000, 140000, 160000]:
         res, cfg = run_sim(base, retire_age=60,

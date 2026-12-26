@@ -437,9 +437,13 @@ class TestSelfFundedRunway(unittest.TestCase):
         # the brackets alone) lowered every year's tax by the non-refundable
         # credits, so the household's own money lasts longer: at 150,000 it no
         # longer runs out inside the 114-month window (measured: own = None).
-        # 160,000 is the neighbouring point that restores the property (own =
-        # 88.2 months, coverage = None).
-        own, covered = self._runways(160_000)
+        #
+        # Issue #649 made the budget grow with inflation, while the plan's
+        # monthly maximum is a contract amount and stays. The case now exists
+        # from 135,000 (own = 101.5 months) to 155,000 (own = 56.6 months). At
+        # 160,000 the coverage runs out too, in month 113 of 114. 145,000 is the
+        # middle of that range (own = 75.7 months, coverage = None).
+        own, covered = self._runways(145_000)
         self.assertIsNone(covered)
         self.assertIsNotNone(own)
 

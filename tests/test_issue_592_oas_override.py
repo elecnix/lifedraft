@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import unittest
 
+from dollars import amounts_of_the_year
 from simulation import FamilySimulation, SimulationConfig
 import simulation_rules  # noqa: F401 -- populates RULES via rules_* imports
 from countries.canada.retirement import CPP_OAS_BY_YEAR
@@ -102,7 +103,8 @@ def _oas_for_year(cfg_dict, sim_year):
         year=sim_year - start_year,
         calendar_year=sim_year,
         allocations={},
-        config=cfg,
+        # Issue #649: the start of the year converts the amounts, not the rule.
+        config=amounts_of_the_year(cfg, sim_year - start_year),
         investment_return=0.0,
         mortgage_rate=0.0,
         heloc_rate=0.0,
@@ -130,10 +132,8 @@ def _oas_for_year(cfg_dict, sim_year):
         spouse_income_pre=0.0,
         primary_retired=True,
         spouse_retired=False,
-        base_primary_income=sim._primary_income,
-        base_spouse_income=sim._spouse_income,
+        net_income_before_retirement=0.0,
         year_brackets=sim.brackets,
-        tax_indexation_rate=sim.tax_provider.indexation_rate,
     )
     RULES['retirement_income'](ws, ctx)
     return ws.oas_income

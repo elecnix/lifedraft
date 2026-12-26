@@ -99,6 +99,10 @@ def _estate_live_contract() -> dict:
     doc["estate"]["life_insurance"] = [i for i in doc["estate"]["life_insurance"] if i["owner"] in keep]
     doc["assumptions"]["mortality"] = [m for m in doc["assumptions"]["mortality"] if m["person"] in keep]
     doc.pop("provenance", None)
+    # The rollover choice is only worth something while an RRSP is left. The example's
+    # 90,000 grows with inflation, and the smallest estate then spends the RRSPs first.
+    # At 70,000 the choice moves all four estate objectives (issue #649).
+    doc["assumptions"]["retirement"]["spending_target"] = 70_000
     contract_schema.validate_contract(doc)
     return doc
 
