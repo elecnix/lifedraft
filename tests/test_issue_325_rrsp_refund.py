@@ -181,6 +181,8 @@ def test_swapping_two_adults_who_differ_only_by_what_waits_changes_nothing():
 
 def test_a_tax_that_jumps_is_refused_and_the_search_has_an_end():
     class Jump:
+        adults = {'primary': Adult(40)}
+
         def share_a_credit(self, incomes):
             return False
 
@@ -243,6 +245,8 @@ def test_the_bands_follow_the_return_when_the_law_changes():
 
 def test_a_deduction_that_would_raise_the_tax_is_refused():
     class Upside:
+        adults = {'primary': Adult(40)}
+
         def share_a_credit(self, incomes):
             return False
 

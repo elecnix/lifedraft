@@ -276,12 +276,13 @@ class TaxReturn:
 
     def _own_part(self, role: str, income: Income) -> _OwnPart:
         if (role, income) not in self._own_parts:
+            _refuse_negative(role, self.adults[role], income)
             self._own_parts[role, income] = self._work_out_own_part(role, income)
         return self._own_parts[role, income]
 
     def _work_out_own_part(self, role: str, income: Income) -> _OwnPart:
+        """The caller has refused negative amounts."""
         adult, federal, regional = self.adults[role], self._federal, self._regional
-        _refuse_negative(role, adult, income)
         totals = _federal_totals(income, self.oas_threshold)
         lowest = federal.federal_brackets[0].rate
         federal_credits = (_credits(adult, income, totals, federal, lowest)
@@ -351,7 +352,9 @@ class TaxReturn:
                   for role, adult in self.adults.items()], self._regional) > 0
 
     def tax_of_one(self, role: str, income: Income) -> float:
-        """One adult's tax, when ``share_a_credit`` is false. It isn't remembered."""
+        """One adult's tax, when ``share_a_credit`` is false. It isn't remembered, and negative
+        amounts aren't refused here: ``FiledYear.scale`` asks for hundreds of deductions of one
+        income, and checks it once."""
         part = self._work_out_own_part(role, income)
         credits = part.provincial_credits
         federal_tax, _, prov_tax = self._taxes_of(
@@ -477,7 +480,11 @@ class FiledYear:
                     {**fixed, role: self._with_deduction(role, already + top - left)})
                 return sum(line.total_tax for line in lines.values())
         else:
-            # The other adult's tax doesn't move, so only this one is asked for.
+            # The other adult's tax doesn't move, so only this one is asked for. No deduction
+            # below is smaller than the one already made.
+            _refuse_negative(role, self.tax_return.adults[role],
+                             self._with_deduction(role, already))
+
             def tax(left):
                 return self.tax_return.tax_of_one(
                     role, self._with_deduction(role, already + top - left))
