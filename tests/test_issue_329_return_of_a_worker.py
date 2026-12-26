@@ -336,6 +336,20 @@ def test_a_return_remembers_nothing_from_another_one():
     assert other.lines({'a': Income(pay=50_000.0)}) != one.lines({'a': Income(pay=50_000.0)})
 
 
+def test_the_total_that_prices_a_sale_is_the_total_of_the_lines():
+    """Random couples: each question goes to a new return, so neither answer is a memory."""
+    rng = random.Random(329)
+    for _ in range(500):
+        province = rng.choice(['quebec', 'ontario'])
+        adults = {role: Adult(rng.randint(20, 90)) for role in ('primary', 'spouse')}
+        incomes = {role: Income(**{kind: rng.choice([0.0, rng.uniform(0, 90_000)]) for kind in (
+            'pay', 'rent', 'qpp_cpp', 'oas', 'rrsp', 'rrif_or_lif', 'taxable_gains',
+            'other_deductions')}) for role in adults}
+        total = TaxReturn(2026, province, adults)(incomes)
+        lines = TaxReturn(2026, province, adults).lines(incomes)
+        assert total == {role: (line.total_tax, line.oas_repaid) for role, line in lines.items()}
+
+
 def test_the_incomes_must_be_those_of_the_adults():
     with pytest.raises(ValueError, match='primary'):
         TaxReturn(2026, 'quebec', {'primary': Adult(50)}).lines({'spouse': Income(pay=1)})

@@ -235,6 +235,8 @@ class TaxReturn:
     # sale or one search, and don't keep it for a whole projection, or it only grows.
     _answers: Dict[Tuple[Income, ...], Dict[str, ReturnLines]] = field(
         default_factory=dict, init=False, repr=False, compare=False)
+    _taxes: Dict[Tuple[Income, ...], Dict[str, Tax]] = field(
+        default_factory=dict, init=False, repr=False, compare=False)
     _own_parts: Dict[Tuple[str, Income], _OwnPart] = field(
         default_factory=dict, init=False, repr=False, compare=False)
 
@@ -261,18 +263,30 @@ class TaxReturn:
         return MAX_CASH_PER_DOLLAR if self.province == 'quebec' else 1.0
 
     def __call__(self, incomes: Dict[str, Income]) -> Dict[str, Tax]:
-        """What each adult owes, in the form that prices a sale."""
-        return {role: Tax(r.total_tax, r.oas_repaid) for role, r in self.lines(incomes).items()}
+        """What each adult owes, in the form that prices a sale: the total of ``lines``, by the
+        same calculation, without writing the lines down."""
+        key = self._key(incomes)
+        if key not in self._taxes:
+            taxes = {}
+            for role, part, prov_credits in self._parts_and_credits(key):
+                federal_tax, _, prov_tax = self._taxes_of(part, prov_credits)
+                taxes[role] = Tax(federal_tax + prov_tax, part.federal.oas_repaid)
+            self._taxes[key] = taxes
+        return dict(self._taxes[key])
 
     def lines(self, incomes: Dict[str, Income]) -> Dict[str, ReturnLines]:
         """Every line of each adult's return."""
+        key = self._key(incomes)
+        if key not in self._answers:
+            self._answers[key] = {role: self._lines_of(part, prov_credits)
+                                  for role, part, prov_credits in self._parts_and_credits(key)}
+        return dict(self._answers[key])
+
+    def _key(self, incomes: Dict[str, Income]) -> Tuple[Income, ...]:
         if incomes.keys() != self.adults.keys():
             raise ValueError(f"incomes of {sorted(incomes)} for a return of "
                              f"{sorted(self.adults)}")
-        key = tuple([incomes[role] for role in self.adults])
-        if key not in self._answers:
-            self._answers[key] = self._work_out(key)
-        return dict(self._answers[key])
+        return tuple([incomes[role] for role in self.adults])
 
     def _own_part(self, role: str, income: Income) -> _OwnPart:
         if (role, income) not in self._own_parts:
@@ -299,7 +313,8 @@ class TaxReturn:
                         _tax_on_brackets(provincial.taxable, regional.provincial_brackets),
                         provincial_credits)
 
-    def _work_out(self, incomes: Tuple[Income, ...]) -> Dict[str, ReturnLines]:
+    def _parts_and_credits(self, incomes: Tuple[Income, ...]):
+        """For each adult: the role, what they owe on their own, and their provincial credits."""
         regional = self._regional
         quebec = self.province == 'quebec'
         parts = [self._own_part(role, income) for role, income in zip(self.adults, incomes)]
@@ -312,9 +327,7 @@ class TaxReturn:
             credits = [basic + share for share in shares]
         else:
             credits = [part.provincial_credits for part in parts]
-
-        return {role: self._lines_of(part, prov_credits)
-                for role, part, prov_credits in zip(self.adults, parts, credits)}
+        return zip(self.adults, parts, credits)
 
     def _taxes_of(self, part: _OwnPart, prov_credits: float) -> Tuple[float, float, float]:
         """The federal tax, the abatement it leaves out, and the provincial tax."""
@@ -476,9 +489,9 @@ class FiledYear:
                      for other in self.incomes}
 
             def tax(left):
-                lines = self.tax_return.lines(
+                taxes = self.tax_return(
                     {**fixed, role: self._with_deduction(role, already + top - left)})
-                return sum(line.total_tax for line in lines.values())
+                return sum(tax.income_tax for tax in taxes.values())
         else:
             # The other adult's tax doesn't move, so only this one is asked for. No deduction
             # below is smaller than the one already made.
