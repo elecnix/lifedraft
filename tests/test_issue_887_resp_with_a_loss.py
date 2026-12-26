@@ -5,6 +5,7 @@ gave the household tens of thousands of dollars.
 """
 
 import copy
+import html
 import json
 import os
 import re
@@ -16,10 +17,14 @@ import input_contract
 import model_fidelity
 import optimize
 import output_paths
+import simulate
 from countries.canada.adapter import CanadaAdapter
 from countries.canada.resp_rules import RESPCalculator
+from objective import MAX_NET_BENEFIT
 from output_plugins import _resp_cashout_comparison
+from ranking import rank_results
 from rules_registered_plans import summarize_resp_loss, worst_resp_loss
+from scenario_overlay import ScenarioOverlay
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
 
@@ -170,6 +175,17 @@ def test_the_report_names_the_loss(tmp_path, monkeypatch):
     # The older child's declared studies end in 2026. The younger one is 18 in 2031.
     assert [year for year, _ in lines] == ['2026', '2034']
     assert all(amount != '0' for _, amount in lines)
+
+
+@pytest.mark.parametrize('opening, years', [(5_000, ['2029']), (60_000, [])])
+def test_the_html_report_of_simulate_names_the_loss_of_the_first_plan(tmp_path, opening, years):
+    internal = household(opening)
+    row = simulate.evaluate_overlay(internal, ScenarioOverlay(label='Keep', ltv=0.80))
+    page = tmp_path / 'report.html'
+    simulate.export_html(rank_results([row], MAX_NET_BENEFIT), internal, str(page))
+    assert re.findall(r"(\d{4}): \$32,000 of the RESP's contributions and \$4,600 of its grants "
+                      "were lost by its investments",
+                      html.unescape(page.read_text(encoding='utf-8'))) == years
 
 
 def test_a_plan_without_a_loss_adds_no_line():

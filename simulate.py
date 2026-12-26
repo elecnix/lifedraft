@@ -1151,6 +1151,10 @@ def export_html(ranking: Ranking, base_cfg: dict, path: str,
     """Export results to standalone HTML report."""
     from output_plugins import HtmlReport
 
+    if ranking.rows:
+        # Issue #887: an RESP's loss, for the plan ranked first, as on the console.
+        base_cfg = {**base_cfg, 'assumptions': {**base_cfg['assumptions'],
+                                                'resp_loss': ranking.rows[0].result['resp_loss']}}
     report = HtmlReport([row.result for row in ranking.rows], base_cfg, title="🏠 Refinance Scenario Analysis")
     page = report.render()
     if refused:
