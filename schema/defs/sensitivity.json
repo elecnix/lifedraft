@@ -11,9 +11,9 @@
       "additionalProperties": false,
       "required": ["investment_return", "salary_growth", "inflation", "label"],
       "properties": {
-        "investment_return": { "$ref": "#/$defs/rate" },
-        "salary_growth": { "$ref": "#/$defs/rate" },
-        "inflation": { "$ref": "#/$defs/rate" },
+        "investment_return": { "$ref": "#/$defs/rate", "description": "A yearly rate in the document's own unit, like return_model's: before inflation is taken off when `dollars` is nominal, after when it is real (issue #649). The program's built-in presets are stated before inflation, and a real document takes their inflation off." },
+        "salary_growth": { "$ref": "#/$defs/rate", "description": "Yearly raises, in the same unit as investment_return." },
+        "inflation": { "$ref": "#/$defs/rate", "description": "Replaces assumptions.inflation for the run: a nominal document's yearly amounts and tax tables grow with it. It changes nothing in a real document, whose rates are already above inflation." },
         "label": { "type": "string" }
       }
     },

@@ -33,7 +33,7 @@ from scenario_overlay import ScenarioOverlay, apply_overlay
 from optimize import run_optimization
 from return_model import ReturnModel, ReturnEngine, StochasticReturn
 from config_access import declared_mean_return, set_return_rate
-from dollars import in_dollars_of, price_growth
+from dollars import above_inflation, in_dollars_of, price_growth
 from model_fidelity import amounts_lines
 import contract_schema
 
@@ -104,7 +104,7 @@ def run_scenario(config: SimulationConfig, overlay: ScenarioOverlay) -> Dict:
     inflation = overlay.inflation if overlay.inflation is not None else config.inflation
     growth = price_growth(replace(config, inflation=inflation))
     investment_return = overlay.investment_return if overlay.investment_return is not None else base_return(config)
-    real_return = in_dollars_of(1 + investment_return, -1, inflation) - 1
+    real_return = above_inflation(investment_return, inflation)
     if config.dollar_basis == 'real' and not (
             overlay.investment_return is None and overlay.inflation is None):
         set_return_rate(derived_dict, real_return)

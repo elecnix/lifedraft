@@ -38,6 +38,11 @@ def in_dollars_of(amount: float, years: int, growth: float) -> float:
     return amount * (1 + growth) ** years
 
 
+def above_inflation(rate: float, inflation: float) -> float:
+    """What a yearly rate leaves once prices have risen by ``inflation``."""
+    return in_dollars_of(1 + rate, -1, inflation) - 1
+
+
 def _grown(block: Dict, keys, years: int, growth: float) -> Dict:
     """A copy of ``block`` with these amounts converted. A key that is absent or null
     stays so: only the engine's own reader may say what a missing amount means."""

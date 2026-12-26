@@ -857,17 +857,17 @@ CONSUMED = {
     "decisions.resp_action[].id": ("scenario_discovery.py", "{'id': item['id']} for item in resp_action_scenarios"),
 
     # ── sensitivity.presets (universal) ──
-    "sensitivity.presets.conservative.investment_return": ("optimize.py", "if 'investment_return' in overlay"),
-    "sensitivity.presets.conservative.salary_growth": ("optimize.py", "'salary_growth' in overlay"),
-    "sensitivity.presets.conservative.inflation": ("optimize.py", "cfg.setdefault('assumptions', {})['inflation'] = overlay['inflation']"),
+    "sensitivity.presets.conservative.investment_return": ("optimize.py", "if 'investment_return' in beliefs"),
+    "sensitivity.presets.conservative.salary_growth": ("optimize.py", "'salary_growth' in beliefs"),
+    "sensitivity.presets.conservative.inflation": ("optimize.py", "cfg.setdefault('assumptions', {})['inflation'] = preset['inflation']"),
     "sensitivity.presets.conservative.label": ("optimize.py", "overlay_info.get('label'"),
-    "sensitivity.presets.moderate.investment_return": ("optimize.py", "if 'investment_return' in overlay"),
-    "sensitivity.presets.moderate.salary_growth": ("optimize.py", "'salary_growth' in overlay"),
-    "sensitivity.presets.moderate.inflation": ("optimize.py", "cfg.setdefault('assumptions', {})['inflation'] = overlay['inflation']"),
+    "sensitivity.presets.moderate.investment_return": ("optimize.py", "if 'investment_return' in beliefs"),
+    "sensitivity.presets.moderate.salary_growth": ("optimize.py", "'salary_growth' in beliefs"),
+    "sensitivity.presets.moderate.inflation": ("optimize.py", "cfg.setdefault('assumptions', {})['inflation'] = preset['inflation']"),
     "sensitivity.presets.moderate.label": ("optimize.py", "overlay_info.get('label'"),
-    "sensitivity.presets.aggressive.investment_return": ("optimize.py", "if 'investment_return' in overlay"),
-    "sensitivity.presets.aggressive.salary_growth": ("optimize.py", "'salary_growth' in overlay"),
-    "sensitivity.presets.aggressive.inflation": ("optimize.py", "cfg.setdefault('assumptions', {})['inflation'] = overlay['inflation']"),
+    "sensitivity.presets.aggressive.investment_return": ("optimize.py", "if 'investment_return' in beliefs"),
+    "sensitivity.presets.aggressive.salary_growth": ("optimize.py", "'salary_growth' in beliefs"),
+    "sensitivity.presets.aggressive.inflation": ("optimize.py", "cfg.setdefault('assumptions', {})['inflation'] = preset['inflation']"),
     "sensitivity.presets.aggressive.label": ("optimize.py", "overlay_info.get('label'"),
 
     # ── sensitivity.sweeps (issue #771) -- WIRED. Previously #593-dead (the

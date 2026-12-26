@@ -270,7 +270,7 @@ def units_line(cfg: dict) -> str:
     return f"As of {u['as_of']} | {u['currency']} | {basis} dollars"
 
 
-def _percent(rate: float) -> str:
+def percent(rate: float) -> str:
     """2% rather than 2.00%, and 2.25% in full."""
     return f"{round(rate * 100, 2):g}%"
 
@@ -281,7 +281,7 @@ def amounts_lines(cfg: dict) -> List[str]:
     units = describe_units(cfg)
     if 'inflation' not in assumptions or 'salary_growth' not in assumptions:
         return []
-    raises = _percent(assumptions['salary_growth'])
+    raises = percent(assumptions['salary_growth'])
     date = assumptions.get('as_of', units['as_of'])
     if units['dollar_basis'] == 'real':
         year = units['base_year']
@@ -292,7 +292,7 @@ def amounts_lines(cfg: dict) -> List[str]:
         lines = [
             f"Spending, public pensions and other yearly amounts are in dollars of {date}, "
             f"the document's date, and grow with inflation, "
-            f"{_percent(assumptions['inflation'])} a year.",
+            f"{percent(assumptions['inflation'])} a year.",
             f"Salaries grow by {raises} a year instead.",
             "Contract payments, such as a mortgage or insurance premiums, stay the same.",
             "A salary or an employer pension that starts later is in dollars of the day it "

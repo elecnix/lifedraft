@@ -91,6 +91,8 @@ from decumulation import (
     summarize_drawdown_shortfall, worst_drawdown_shortfall, ranking_key,
 )
 import model_fidelity
+from dollars import above_inflation
+from model_fidelity import percent
 from datetime import date as _date
 
 import os
@@ -2678,18 +2680,43 @@ def apply_preset(cfg: Dict, preset_name: str) -> Dict:
     if not preset:
         return cfg
 
+    cfg = _with_beliefs(cfg, preset, built_in=True)
+    if 'mortgage_rate' in preset and 'property' in cfg:
+        cfg['property']['mortgage_rate'] = preset['mortgage_rate']
+    return cfg
+
+
+def _with_beliefs(cfg: Dict, preset: Dict, built_in: bool) -> Dict:
+    """A copy of ``cfg`` with the preset's return, raises and inflation (issue #649).
+
+    The program's own presets are stated before inflation is taken off. A real document
+    projects above inflation, so there they lose the preset's own inflation. A preset
+    that the document declares is already in the document's unit."""
     cfg = deepcopy(cfg)
-    if 'investment_return' in preset:
+    beliefs = {key: preset[key] for key in ('investment_return', 'salary_growth') if key in preset}
+    if built_in and cfg.get('assumptions', {}).get('dollar_basis') == 'real':
+        beliefs = {key: above_inflation(rate, preset['inflation']) for key, rate in beliefs.items()}
+    if 'investment_return' in beliefs:
         # DP#21/#591: route through the one helper that targets return_model,
         # the engine's single source of truth. Writing assumptions.investment_return
         # directly is a silent no-op whenever a return_model block is present.
-        set_return_rate(cfg, preset['investment_return'])
-    if 'mortgage_rate' in preset and 'property' in cfg:
-        cfg['property']['mortgage_rate'] = preset['mortgage_rate']
-    if 'salary_growth' in preset and 'assumptions' in cfg:
-        cfg['assumptions']['salary_growth'] = preset['salary_growth']
-
+        set_return_rate(cfg, beliefs['investment_return'])
+    if 'salary_growth' in beliefs and 'assumptions' in cfg:
+        cfg['assumptions']['salary_growth'] = beliefs['salary_growth']
+    if 'inflation' in preset:
+        # issue #591: sensitivity_overlay_presets.*.inflation is declared in
+        # the schema and was never applied.
+        cfg.setdefault('assumptions', {})['inflation'] = preset['inflation']
     return cfg
+
+
+def _beliefs_line(cfg: Dict, rate: float) -> str:
+    """What a run with a preset really uses, whatever the preset's label says."""
+    raises, inflation = (percent(cfg['assumptions'][key]) for key in ('salary_growth', 'inflation'))
+    if cfg['assumptions'].get('dollar_basis') == 'real':
+        return f"This run uses a return of {percent(rate)} and raises of {raises} a year, both above inflation."
+    return (f"This run uses a return of {percent(rate)}, raises of {raises} and "
+            f"inflation of {inflation} a year.")
 
 
 def apply_anchor_preset(cfg: Dict, anchor_name: str, discovered_anchors: Dict = None) -> Dict:
@@ -2764,20 +2791,8 @@ def apply_sensitivity_overlay(cfg: Dict, overlay_name: str,
     if not overlay:
         return cfg
 
-    cfg = deepcopy(cfg)
-    if 'investment_return' in overlay:
-        # DP#21/#591: route through the one helper that targets return_model,
-        # the engine's single source of truth. Writing assumptions.investment_return
-        # directly is a silent no-op whenever a return_model block is present.
-        set_return_rate(cfg, overlay['investment_return'])
-    if 'salary_growth' in overlay and 'assumptions' in cfg:
-        cfg['assumptions']['salary_growth'] = overlay['salary_growth']
-    if 'inflation' in overlay:
-        # issue #591: sensitivity_overlay_presets.*.inflation is declared in
-        # the schema and was never applied.
-        cfg.setdefault('assumptions', {})['inflation'] = overlay['inflation']
-
-    return cfg
+    return _with_beliefs(cfg, overlay,
+                         built_in=overlay is DEFAULT_SENSITIVITY_OVERLAYS.get(overlay_name))
 
 
 def compose_preset(cfg: Dict, anchor_name: str = None, overlay_name: str = None,
@@ -3233,6 +3248,8 @@ def main():
     if args.overlay:
         overlay_info = sensitivity_overlays.get(args.overlay, {})
         print(f"     🌦️ Overlay: {args.overlay} — {overlay_info.get('label', 'unknown')}")
+    if args.preset or args.overlay:
+        print(f"     {_beliefs_line(cfg, ret)}")
     print(f"     Income: ${income:,.0f} → Marginal rate: {rate*100:.2f}%")
     if spouse_income:
         print(f"     Spouse income: ${spouse_income:,.0f}")
