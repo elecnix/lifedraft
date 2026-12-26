@@ -126,6 +126,11 @@ def duplicate_ids(declared: DeclaredIds) -> Iterator[Tuple[str, str]]:
                 seen[person_id] = path
 
 
+#: Kinds whose ``beneficiary`` reaches no calculation. A TFSA isn't one: its value at death is
+#: tax-free, whoever receives it.
+_HEIR_NOT_READ = frozenset({"fhsa", "resp"})
+
+
 def refuse_outsiders_not_counted(doc: Dict, adults: Set[str]) -> None:
     """Refuse an outsider where the field allows one but this entry can't.
 
@@ -154,13 +159,11 @@ def refuse_outsiders_not_counted(doc: Dict, adults: Set[str]) -> None:
                 f"{where} The debt {debts[0]!r} is secured by it, and the program would count "
                 "only a part of that debt, even if the couple owes all of it (issue #696).")
     for account in doc["accounts"]:
-        if account["kind"] != "tfsa" and account.get("beneficiary") in outsiders:
+        if account["kind"] in _HEIR_NOT_READ and account.get("beneficiary") in outsiders:
             raise ContractAdaptationError(
                 f"Account {account['id']!r} names {outsiders[account['beneficiary']]}, as its "
-                "beneficiary. The program doesn't read that field, so it would "
-                "still transfer the account tax-free to the spouse whenever the estate block "
-                "says so. Leave `beneficiary` null, and set `spousal_rollover` to false for this "
-                "account in estate.rollover_overrides (issue #876).")
+                "beneficiary. The program doesn't read the beneficiary of this kind of account "
+                "yet. Leave `beneficiary` null (issue #876).")
     for person in doc["people"]:
         for period in person.get("study_periods", []):
             if person["id"] in adults and period.get("transfer_to") in outsiders:

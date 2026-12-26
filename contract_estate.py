@@ -46,9 +46,39 @@ _REGISTERED_KINDS = frozenset({"rrsp", "spousal_rrsp", "rrif", "lira", "lif",
                                "dcpp", "dbpp", "lsif"})
 
 
+#: The kinds whose transfer to the spouse this mapping decides.
+_TRANSFERABLE_KINDS = _REGISTERED_KINDS | {"non_reg"}
+
+
+def _left_to_somebody_else(acc: Dict, couple: List[str]) -> bool:
+    """Whether the account names an heir who is neither adult of the couple (#876).
+
+    Income Tax Act: only the spouse's part escapes the last return of the person who died, for an
+    RRSP (146(1) "refund of premiums", 146(8.9)), a RRIF (146.3(6.2)) and capital property (70(6)).
+    The Act also helps a child who depended on that person, which isn't modelled. A joint account
+    may name one of its two owners. Null leaves the answer to the will, so to the estate block.
+    """
+    heir = acc["beneficiary"]
+    return heir is not None and heir not in couple
+
+
+def _refuse_contradicted_transfers(doc: Dict, overrides: Dict[str, bool],
+                                   couple: List[str]) -> None:
+    """Refuse a transfer to the spouse of an account that is left to somebody else (#876)."""
+    for acc in doc["accounts"]:
+        if (acc["kind"] in _TRANSFERABLE_KINDS and overrides.get(acc["id"])
+                and set(_owner_shares(acc["owner"])) & set(couple)
+                and _left_to_somebody_else(acc, couple)):
+            raise ContractAdaptationError(
+                f"Account {acc['id']!r} names {acc['beneficiary']!r} as its beneficiary, but "
+                "estate.rollover_overrides asks to transfer it to the spouse. Only a spouse can "
+                "receive that transfer. Set spousal_rollover to false, or change the "
+                "beneficiary (issue #876).")
+
+
 def _weighted_rolled_fraction(doc: Dict, person_id: Optional[str],
                               kinds, overrides: Dict[str, bool],
-                              default_rollover: bool) -> float:
+                              default_rollover: bool, couple: List[str]) -> float:
     """The balance-weighted fraction of ``person_id``'s accounts of ``kinds``
     that actually roll to the surviving spouse.
 
@@ -77,7 +107,7 @@ def _weighted_rolled_fraction(doc: Dict, person_id: Optional[str],
         # DP#32: `in` (explicit presence), never `or`/truthiness -- an override
         # declaring `false` must not read as "no override".
         rolls = overrides[acc["id"]] if acc["id"] in overrides else default_rollover
-        if rolls:
+        if rolls and not _left_to_somebody_else(acc, couple):
             rolled += amount
     if total <= 0:
         return 0.0
@@ -299,10 +329,12 @@ def _map_estate(doc: Dict, primary_id: str, spouse_id: Optional[str]) -> Dict[st
     # spouse nothing rolls, whatever the document's default says (#878).
     first_id = (None if spouse_id is None
                 else primary_id if primary_dies_first else spouse_id)
+    if spouse_id is not None:
+        _refuse_contradicted_transfers(doc, overrides, couple)
     registered_rolled = _weighted_rolled_fraction(
-        doc, first_id, _REGISTERED_KINDS, overrides, default_rollover)
+        doc, first_id, _REGISTERED_KINDS, overrides, default_rollover, couple)
     non_reg_rolled = _weighted_rolled_fraction(
-        doc, first_id, {"non_reg"}, overrides, default_rollover)
+        doc, first_id, {"non_reg"}, overrides, default_rollover, couple)
     # The overrides name accounts, so real property follows the default (#883).
     property_rolled = 1.0 if spouse_id is not None and default_rollover else 0.0
 

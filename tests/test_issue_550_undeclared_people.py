@@ -376,25 +376,15 @@ def test_a_property_without_an_outsider_is_left_alone():
     input_contract.to_internal_config(doc)
 
 
-def test_an_rrsp_cannot_name_an_outsider_as_its_beneficiary_yet():
+@pytest.mark.parametrize('account', ['p2_fhsa', 'family_resp'])
+def test_some_accounts_cannot_name_an_outsider_as_their_beneficiary_yet(account):
     doc = example()
     outside(doc)
-    by_id(doc, 'accounts', 'p1_rrsp')['beneficiary'] = 'gm'
+    by_id(doc, 'accounts', account)['beneficiary'] = 'gm'
     text = refusal(doc, ContractAdaptationError)
-    assert text.startswith("Account 'p1_rrsp' names 'gm' (grandparent), who is in "
+    assert text.startswith(f"Account '{account}' names 'gm' (grandparent), who is in "
                            "outside_people[], as its beneficiary.")
-    assert 'estate.rollover_overrides (issue #876).' in text
-
-
-def test_what_the_rrsp_message_says_to_enter_works():
-    doc = example()
-    by_id(doc, 'accounts', 'p1_rrsp')['beneficiary'] = None
-    before = input_contract.to_internal_config(doc)['estate']['registered_rolled_fraction']
-    doc['estate']['rollover_overrides'].append({'account': 'p1_rrsp', 'spousal_rollover': False})
-    after = input_contract.to_internal_config(doc)['estate']['registered_rolled_fraction']
-    # What still goes to the spouse is this adult's other account, 15,000 of 225,000.
-    assert before == 1.0
-    assert after == pytest.approx(15_000 / 225_000)
+    assert 'issue #876' in text
 
 
 def test_an_adults_own_tuition_credit_cannot_go_to_an_outsider_yet():

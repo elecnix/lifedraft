@@ -69,9 +69,10 @@ the household, such as a grandparent who owns part of the cottage, goes in
 
 The run counts the couple's part and doesn't follow the outsider. Only four
 fields accept one: the owner of a property that isn't the home and has no debt
-on it, the beneficiary of a TFSA or of a life insurance policy, and
-`transfer_to` on a child's study period. Any other field refuses it, says what
-the run would get wrong, and says what to enter instead when there is a way.
+on it, the beneficiary of a life insurance policy or of an account other than
+an FHSA or a RESP, and `transfer_to` on a child's study period. Any other field
+refuses it, says what the run would get wrong, and says what to enter instead
+when there is a way.
 
 A tuition credit only goes to the student's spouse, parent or grandparent, or
 to the spouse's parent or grandparent. For somebody in `outside_people`, say

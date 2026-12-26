@@ -963,12 +963,13 @@ for _kind in _EXAMPLE_ACCOUNT_KINDS:
     DEAD_ALLOWLIST[f"accounts[kind={_kind}].balance.as_of"] = ("#597", "the per-account statement "
         "date is parsed (dated_amount) but only .amount is read -- the engine has one global as_of "
         "(the document root), not per-balance dating.")
-    DEAD_ALLOWLIST[f"accounts[kind={_kind}].beneficiary"] = ("#600", "CONSUMED for TFSAs? No -- "
-        "honestly, no. Phase 2c reads `successor_holder` (which decides whether the shelter "
-        "survives) but NOT `beneficiary`: under the ITA the death-date VALUE of every account "
-        "reaches the named beneficiary regardless of who they are, and this engine's estate is a "
-        "single household pot, not a per-heir distribution. Routing dollars to individual heirs is "
-        "a real feature (it is what would make `beneficiary` load-bearing) and is not built yet.")
+    if _kind in _ROLLOVER_ID_KINDS:
+        CONSUMED[f"accounts[kind={_kind}].beneficiary"] = ("contract_estate.py", 'heir = acc["beneficiary"]')
+    else:
+        DEAD_ALLOWLIST[f"accounts[kind={_kind}].beneficiary"] = ("#600", "a TFSA's value at death "
+            "is tax-free whoever receives it, the estate doesn't count an FHSA yet (#774), and a "
+            "RESP doesn't pass to a spouse in this model. The estate is a single household pot, "
+            "not a per-heir distribution.")
 
     if _kind in _BALANCE_AMOUNT_CITATION:
         CONSUMED[f"accounts[kind={_kind}].balance.amount"] = _BALANCE_AMOUNT_CITATION[_kind]
