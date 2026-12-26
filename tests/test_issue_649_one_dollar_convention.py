@@ -454,6 +454,17 @@ def _sensitivity(monkeypatch, basis, final, **settings):
     return SimulationConfig(projection_years=10, dollar_basis=basis, **settings), seen
 
 
+@pytest.mark.parametrize("basis, before_inflation", [("nominal", 0.06), ("real", 1.06 * 1.02 - 1)])
+def test_the_sensitivity_analysis_starts_from_the_declared_return(basis, before_inflation):
+    """The shipped example declares 6%, with inflation at 2%. The analysis started from 7%, a
+    default of the program, because a document's return never lands in `investment_return`."""
+    doc = minimal_example()
+    if basis == "real":
+        doc.update(dollars="real", real_base_year=int(doc["as_of"][:4]))
+    config = SimulationConfig.from_dict(input_contract.to_internal_config(doc))
+    assert sensitivity.base_return(config) == pytest.approx(before_inflation)
+
+
 @pytest.mark.parametrize("basis, own, at_five_percent", [
     # The return stays at 8.15% when inflation goes from 3% to 5%: 1.0815 / 1.05 - 1.
     ("real", 0.05, 0.03), ("nominal", 0.0815, 0.0815)])
@@ -462,7 +473,7 @@ def test_a_real_document_loses_buying_power_when_inflation_rises(
     """A real document states 5% above inflation of 3%. Its own case must project at 5%,
     and a return drawn by the module, such as 7%, must lose the inflation drawn with it."""
     config, seen = _sensitivity(monkeypatch, basis, 1.0, inflation=0.03,
-                                investment_return=own)
+                                return_model_data={"type": "fixed", "rate": own})
     before = sensitivity.base_return(config)
     assert before == pytest.approx(0.0815)
 

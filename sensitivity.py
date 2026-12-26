@@ -32,7 +32,7 @@ from simulation import SimulationConfig
 from scenario_overlay import ScenarioOverlay, apply_overlay
 from optimize import run_optimization
 from return_model import ReturnModel, ReturnEngine, StochasticReturn
-from config_access import set_return_rate
+from config_access import declared_mean_return, set_return_rate
 from dollars import in_dollars_of, price_growth
 from model_fidelity import amounts_lines
 import contract_schema
@@ -63,11 +63,12 @@ def nominal_return(real_return: float, inflation: float) -> float:
 
 
 def base_return(config: SimulationConfig) -> float:
-    """The household's own return, before inflation is taken off. A real document states
-    it above inflation (issue #649)."""
+    """The return that the household declares, before inflation is taken off. A real
+    document states it above inflation (issue #649)."""
+    declared = declared_mean_return(config.to_dict(), config.projection_years)
     if config.dollar_basis == 'real':
-        return nominal_return(config.investment_return, config.inflation)
-    return config.investment_return
+        return nominal_return(declared, config.inflation)
+    return declared
 
 
 def run_scenario(config: SimulationConfig, overlay: ScenarioOverlay) -> Dict:
