@@ -68,6 +68,7 @@ false``) and, defensively, by the mapper for a caller that skips validation.
 from __future__ import annotations
 
 from rule_registry import RuleContext, YearWorkingState, rule
+from rules_tuition_credit import tax_after_rrsp
 
 
 def _quebec(province: str) -> bool:
@@ -149,6 +150,7 @@ def _reduction_for(tax_before: float, tuition_applied: float, entry: dict,
                    provider) -> float:
     """The tax reduction one member's declared credits produce this year.
 
+    ``tax_before`` is the tax left by the year's RRSP deduction (#325).
     Non-refundable portions are floored at the tax the tuition rule left
     (``tax_before - tuition_applied``); the refundable portion is not floored
     because a refundable credit is payable even with no tax owing.
@@ -198,10 +200,10 @@ def apply_credits(ws: YearWorkingState, ctx: RuleContext) -> bool:
         return False
 
     primary_reduction = _reduction_for(
-        ctx.primary_tax_before, ws.tuition_credit_applied_primary,
+        tax_after_rrsp(ws, ctx, 'primary'), ws.tuition_credit_applied_primary,
         primary_entry, ctx.primary_taxable_income, year, province, provider)
     spouse_reduction = _reduction_for(
-        ctx.spouse_tax_before, ws.tuition_credit_applied_spouse,
+        tax_after_rrsp(ws, ctx, 'spouse'), ws.tuition_credit_applied_spouse,
         spouse_entry, ctx.spouse_taxable_income, year, province, provider)
 
     ws.credits_applied_primary = primary_reduction

@@ -375,6 +375,8 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.spouse_deduction_savings = spouse_deduction_savings
     ws.deduction_claims = deduction_claims
     ws.rrsp_deducted_by_owner = deducted
+    ws.tax_lowered_by_deduction = savings if filed is None or not any(deducted.values()) else {
+        **savings, **filed.lowered_by(deducted)}
     ws.rrsp_deduction_carried_forward = carried_forward
     ws.deduct_later_staggered_total = deduct_later_staggered_total
     ws.deduct_later_first_claim_income = deduct_later_first_claim_income

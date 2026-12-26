@@ -488,6 +488,10 @@ class YearWorkingState:
     deduction_advantage_vs_now: float = 0.0
     # Issue #691: the RRSP deductions claimed this year, for each adult.
     rrsp_deducted_by_owner: Dict[str, float] = field(default_factory=dict)
+    # How much less tax each adult owes because of those deductions (#325). A non-refundable
+    # credit is limited to what is left.
+    tax_lowered_by_deduction: Dict[str, float] = field(
+        default_factory=lambda: {'primary': 0.0, 'spouse': 0.0})
     # Issue #488: see YearResult.rrsp_deduction_base (None = not recorded).
     rrsp_deduction_base: object = None
 

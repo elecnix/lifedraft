@@ -188,8 +188,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      written by retirement_income and read by retirement_drawdown.
     #  305: #325 keeps what a deduction saved in the first year of a deduct-later run
     #      (deduct_later_first_claim_brackets, and the opening_ field that carries it).
-    assert total_fields == 305, (
-        f"expected 305 ws fields, got {total_fields} -- the scanner missed "
+    #  306: #325 adds tax_lowered_by_deduction, written by rrsp_deduction and read by the
+    #      two rules of non-refundable credits.
+    assert total_fields == 306, (
+        f"expected 306 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -273,8 +275,10 @@ def test_seam_inventory(inventory: _Inventory):
     #      their order. heloc_interest_servicing also stops reading two bases (retirement_income
     #      -> heloc_interest_servicing goes away), and sm_interest gains the three sales that
     #      deduct the interest: principal_disposition, loan_prepayment, property_disposition.
-    assert len(seam_pairs) == 66, (
-        f"expected 66 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  67: #325 limits the credits to the tax that the RRSP deduction left. Only
+    #      rrsp_deduction -> tuition_credit is seen: the credits rule reads it through a helper.
+    assert len(seam_pairs) == 67, (
+        f"expected 67 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

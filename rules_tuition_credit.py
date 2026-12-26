@@ -24,6 +24,18 @@ from rule_registry import RuleContext, YearWorkingState, rule
 # carry-forward, and the tax before the credit. Kept as a standalone helper so
 # the carry-forward semantics remain directly unit-testable (#784's own tests
 # import it).
+def tax_after_rrsp(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
+    """The tax that a non-refundable credit can still lower: the year's tax, less what the RRSP
+    deduction gave back (#325).
+
+    A credit can't make the tax negative, so what is left stops at zero. For a worker it never
+    gets there by itself. For a retired adult it does: they deduct from their pension too, and
+    the year's tax doesn't include that pension until #329 taxes retired years with a return.
+    Their refund stays as it is here, and only the credits see the zero."""
+    before = {'primary': ctx.primary_tax_before, 'spouse': ctx.spouse_tax_before}[role]
+    return max(0.0, before - ws.tax_lowered_by_deduction[role])
+
+
 def _apply_tuition_credit_with_carryforward(
         this_year: float, carryforward: float, tax_before: float
 ) -> tuple:
@@ -123,8 +135,9 @@ def apply_tuition_credit(ws: YearWorkingState, ctx: RuleContext) -> bool:
         province=province) if spouse_tuition else 0.0
 
     # ── Apply own credit with carry-forward (issue #784) ──
-    primary_tax_before = ctx.primary_tax_before
-    spouse_tax_before = ctx.spouse_tax_before
+    # What the year's RRSP deduction left to pay: the refund already gave back the rest (#325).
+    primary_tax_before = tax_after_rrsp(ws, ctx, 'primary')
+    spouse_tax_before = tax_after_rrsp(ws, ctx, 'spouse')
     primary_applied, primary_new_cf = _apply_tuition_credit_with_carryforward(
         primary_tuition_credit, ws.opening_primary_tuition_carryforward,
         primary_tax_before)

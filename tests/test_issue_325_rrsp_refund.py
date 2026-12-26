@@ -18,6 +18,7 @@ from countries.canada.adapter import CanadaAdapter  # noqa: E402
 from countries.canada.tax_return import Adult, FiledYear, TaxReturn  # noqa: E402
 from countries.canada.withdrawal_tax import Income  # noqa: E402
 from rrsp_ledger import RRSPListLedger, lowest_taxed_floor  # noqa: E402
+from rule_registry import RULES  # noqa: E402
 from simulation import FamilySimulation  # noqa: E402
 from simulation_config import SimulationConfig  # noqa: E402
 from tax_calculator import deduction_value, useful_brackets  # noqa: E402
@@ -107,6 +108,79 @@ def _two_claims(filed, waiting, first, second):
         claim = ledger.claim_useful_deductions(0, pay, useful_brackets(pay, scale), (role,))
         deducted[role], saved[role] = claim['amount'], claim['savings']
     return deducted, saved
+
+
+def _tax_left(monkeypatch, *adults, **options):
+    """For each year, what each adult still owes once the deduction and the credits are taken
+    off, from the amounts that the yearly cash check adds up."""
+    left, solvency = [], RULES['solvency']
+
+    def spy(ws, ctx):
+        refund = ws.rrsp_deduction_savings + ws.spouse_deduction_savings
+        left.append(ctx.primary_tax_before + ctx.spouse_tax_before - refund
+                    - ws.tuition_credit_applied_primary - ws.tuition_credit_applied_spouse
+                    - ws.credits_applied_primary - ws.credits_applied_spouse)
+        return solvency(ws, ctx)
+    monkeypatch.setitem(RULES, 'solvency', spy)
+    return left, _run(*adults, **options)
+
+
+TUITION = {'tuition_by_year': {2026: 10_000.0}}
+MEDICAL = {'credits_by_year': {2026: {'medical_expenses': 20_000.0}}}
+
+
+@pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
+def test_tuition_waits_when_the_deduction_leaves_no_tax(monkeypatch, time_step):
+    """30,000 of pay owes 2,955.01. A deduction of 20,000 takes it all, so the credit of 2,200
+    (10,000 x 14%, and 10,000 x 8% in Quebec) is kept. The next year, 7,953 deducted at 25.69%
+    leave 911.88, which the credit pays, and 1,288.12 waits."""
+    left, (first, second) = _tax_left(
+        monkeypatch, (30_000, 20_000, TUITION), years=2, time_step=time_step)
+    assert left == pytest.approx([0.0, 0.0], abs=0.011)
+    assert first.primary_tuition_carryforward == pytest.approx(2_200, abs=0.011)
+    assert second.primary_tuition_carryforward == pytest.approx(1_288.12, abs=0.011)
+
+
+def test_tuition_pays_only_what_the_deduction_leaves(monkeypatch):
+    """5,000 deducted at 25.69% save 1,284.50 of the 2,955.01. The credit pays 1,670.51 of it,
+    and 529.49 waits."""
+    left, (year,) = _tax_left(monkeypatch, (30_000, 5_000, TUITION))
+    assert left == pytest.approx([0.0], abs=0.011)
+    assert year.primary_tuition_carryforward == pytest.approx(529.49, abs=0.011)
+
+
+def test_a_medical_credit_never_gives_back_what_the_deduction_already_did(monkeypatch):
+    """The part of this credit that nothing uses is lost: it doesn't come back in 2027."""
+    left, (first, second) = _tax_left(monkeypatch, (30_000, 20_000, MEDICAL), years=2)
+    assert left == pytest.approx([0.0, 911.88], abs=0.011)
+
+
+def test_a_retired_deduction_never_books_a_credit_below_zero(monkeypatch):
+    """This adult's only income is a pension, which the year's tax doesn't include yet. The
+    deduction is worth something, and there is no credit to book, not even a negative one."""
+    booked, solvency = [], RULES['solvency']
+
+    def spy(ws, ctx):
+        booked.append((ws.rrsp_deduction_savings, ws.tuition_credit_applied_primary))
+        return solvency(ws, ctx)
+    monkeypatch.setitem(RULES, 'solvency', spy)
+    _run((0, 5_000, {'birth_year': 1956, 'retirement_age': 65, 'cpp_monthly_estimated': 1_300.0}))
+    (saved, credit), = booked
+    assert saved > 0 and credit == 0
+
+
+def test_no_random_couple_of_workers_gets_back_more_than_it_owes(monkeypatch):
+    """Workers only: a retired adult's tax of the year doesn't hold their pension yet (#329)."""
+    rng = random.Random(3253)
+    for household in range(150):
+        adults = [(rng.uniform(0, 90_000), rng.uniform(1, 60_000), {
+            'birth_year': rng.randint(1946, 2001), 'retirement_age': 95,
+            'tuition_by_year': {2026: rng.uniform(0, 30_000)},
+            'credits_by_year': {2026: {'medical_expenses': rng.uniform(0, 30_000)}}})
+                  for _ in 'ab']
+        with monkeypatch.context() as patch:
+            left, _ = _tax_left(patch, *adults, years=2)
+        assert min(left) >= -0.02, household
 
 
 def test_random_couples_save_what_their_two_returns_say():
@@ -213,7 +287,8 @@ def test_who_claims_first_changes_what_is_used_up():
     _, lower_first = _two_claims(filed, waiting, 'spouse', 'primary')
     claimed, higher_first = _two_claims(filed, waiting, 'primary', 'spouse')
     assert claimed['spouse'] == pytest.approx(6_000, abs=0.01)
-    assert sum(higher_first.values()) - sum(lower_first.values()) == pytest.approx(157.50, abs=0.011)
+    used_up_for = sum(higher_first.values()) - sum(lower_first.values())
+    assert used_up_for == pytest.approx(157.50, abs=0.011)
 
 
 def test_a_claim_that_ends_exactly_where_both_taxes_reach_zero():

@@ -458,6 +458,14 @@ class FiledYear:
         return {role: line.total_tax for role, line in
                 self.tax_return.lines(dict(self.incomes)).items()}
 
+    def lowered_by(self, deducted: Mapping[str, float]) -> Dict[str, float]:
+        """How much less each of them owes once these deductions are made. One adult's
+        deduction can lower the other one's tax, through the credit that they share."""
+        before = self.tax_return(dict(self.incomes))
+        after = self.tax_return({role: self._with_deduction(role, deducted.get(role, 0.0))
+                                 for role in self.incomes})
+        return {role: before[role].income_tax - after[role].income_tax for role in before}
+
     def with_lif(self, minimums: Mapping[str, float]) -> 'FiledYear':
         """The same year with the LIF minimum that a rule adds to a worker's income."""
         if not any(minimums.get(role) for role in self.incomes):
