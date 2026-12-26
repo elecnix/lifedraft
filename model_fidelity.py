@@ -1557,18 +1557,19 @@ register(Approximation(
     id='rrsp_refund_excludes_credits',
     summary=("The RRSP refund is the bracket tax the deduction removes from "
              "the contributor's taxable income, before non-refundable credits "
-             "(basic personal amount, etc.): at low income, where credits "
-             "already bring the tax to zero, the modelled refund is too high"),
-    biased_figure="rrsp_tax_savings (the RRSP refund) for a low-income contributor",
+             "(basic personal amount, etc.), when the contributor is retired: "
+             "at low income, where credits already bring the tax to zero, the "
+             "modelled refund is too high. In a working year, it's the "
+             "difference between two whole returns"),
+    biased_figure="rrsp_tax_savings (the RRSP refund) for a retired contributor",
     direction=Direction.OVERSTATES,
     detail=("rrsp_ledger.claim_useful_deductions caps the claim at the lowest "
-            "taxed income from the loaded brackets (lowest_taxed_floor) and "
-            "values it bracket-fill, so the refund never exceeds the pre-"
-            "credit tax on the contributor's taxable income. The brackets "
-            "carry no zero-rate band for the basic personal amount and the "
-            "refund ignores other credits and OAS recovery, so it is an upper "
-            "bound. Routing the deduction through the full tax computation is "
-            "the #105 follow-up."),
+            "taxed income. For a worker, FiledYear.scale takes each dollar's "
+            "saving from the return (#325). For a retired contributor, the "
+            "loaded brackets carry no zero-rate band for the basic personal "
+            "amount and the refund ignores other credits and OAS recovery, so "
+            "it is an upper bound until their return holds their pension "
+            "(#329)."),
     issue='#286',
     applies=_rrsp_room_declared,
 ))

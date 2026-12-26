@@ -18,7 +18,7 @@ from simulation_config import SimulationConfig  # noqa: E402
 
 
 def _simulate(*pays, province='quebec', time_step='yearly', children=(), savings_rate=0.0,
-              properties=(), spouse=None, **first_adult):
+              properties=(), private_loans=(), spouse=None, **first_adult):
     members = [{'role': role, 'id': role, 'birth_year': 1985, 'gross_income': pay,
                 'rrsp_room_accumulated': 0, 'tfsa_room_accumulated': 0}
                for role, pay in zip(('primary', 'spouse'), pays)]
@@ -29,7 +29,7 @@ def _simulate(*pays, province='quebec', time_step='yearly', children=(), savings
         amortization_years=25, margin_available=0, savings_rate=savings_rate, living_costs=0.0,
         start_year=2026, province=province, investment_return=0.0, salary_growth=0.0,
         time_step=time_step, family_members=members, children=list(children),
-        properties=list(properties))
+        properties=list(properties), private_loans=list(private_loans))
     simulation = FamilySimulation(cfg, adapter=CanadaAdapter(cfg))
     return simulation, simulation.run()[0]
 
@@ -157,3 +157,22 @@ def test_random_working_couples_owe_what_their_two_returns_say():
         cash = (benefits or pays[0]) + pays[1] + rent
         assert cash - year.after_tax_income == pytest.approx(
             sum(line.total_tax for line in lines.values()), abs=0.005), household
+
+
+@pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
+def test_the_interest_of_a_loan_between_two_workers_is_on_both_returns(time_step):
+    """Both are paid 60,000, and the spouse pays the first adult 5,000 on a loan used to
+    invest. By hand, the lender owes 12,830.81 on 65,000 and the borrower 9,410.26 on 55,000."""
+    loan = {'id': 'loan', 'lender': 'primary', 'borrower': 'spouse', 'principal': 100_000,
+            'rate': 0.05, 'use': 'investment', 'repayment': 'amortizing', 'interest': 'paid'}
+    _, year = _simulate(60_000, 60_000, time_step=time_step, private_loans=[loan])
+    assert 120_000 - year.after_tax_income == pytest.approx(12_830.81 + 9_410.26, abs=0.011)
+
+
+def test_an_income_smaller_than_the_pay_it_holds_is_refused():
+    from countries.canada.tax_return import tax_alone
+    from simulation import AdultYear
+    from tax_schedule import TaxSchedule
+    year = AdultYear({}, income=50_000, employment=60_000)
+    with pytest.raises(ValueError, match='other of alone must be zero or more, got -10000'):
+        tax_alone(TaxSchedule('quebec', 2026, True, 0.02), 2026, {}, year.on_the_return())

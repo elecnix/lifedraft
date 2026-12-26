@@ -1404,23 +1404,24 @@ class AdultYear(NamedTuple):
 
     def on_the_return(self):
         """The same income, by the kinds of the return. A business or a rental that loses
-        money lowers the other income (#980)."""
+        money lowers the other income (#980). The return refuses an ``other`` below zero: it
+        would mean that ``income`` doesn't hold all the pay."""
         from countries.canada.withdrawal_tax import Income
         rent = self.rent - self.rent_deductions
         other = self.income - self.employment - self.self_employment
         return Income(
             pay=self.employment, self_employment=max(0.0, self.self_employment),
-            other=max(0.0, other), interest=self.loan_interest, rent=max(0.0, rent),
+            other=other, interest=self.loan_interest, rent=max(0.0, rent),
             interest_paid=self.loan_interest_paid,
             other_deductions=max(0.0, -rent) + max(0.0, -self.self_employment))
 
 
 def _income_tax_by_adult(config, adult_years: Dict[str, AdultYear], brackets, *,
                          calendar_year: int, schedule):
-    """Each adult's tax on the year's income, before any sale (issues #701, #325 and #329).
+    """Each spouse's tax on the year's income, before any sale (issues #701, #325 and #329).
 
-    The two spouses have one return each, worked out together, because Quebec lets them share
-    a credit. Every other adult files alone. In a year when one spouse works and the other is
+    The two have one return each, worked out together, because Quebec lets them share a
+    credit. Every other adult files alone, in ``_extra_adult_specs``. In a year when one spouse works and the other is
     retired, the worker's return doesn't know the pensions yet, so it leaves that shared credit
     out: up to 558.04 too much tax for a worker of 65 or more in 2026 (#797). A retired adult
     keeps ``_projected_income_tax``.
@@ -1429,24 +1430,27 @@ def _income_tax_by_adult(config, adult_years: Dict[str, AdultYear], brackets, *,
     taxable account distributes. ``simulate_year_pure`` takes two spouses, so one that the
     household doesn't declare gets a slot without income.
 
-    Returns ``{role: {'rate', 'taxable_income', 'tax_before'}}``.
+    Returns ``{role: {'rate', 'taxable_income', 'tax_before'}}`` and the workers' return, which
+    prices their RRSP deductions later in the year. It's None when nobody works.
     """
-    from countries.canada.tax_return import taxes_of_a_year_of_work
+    from countries.canada.tax_return import file_a_year_of_work
     declared = [adult['role'] for adult in config.adults()]
     # A slot that has income is taxed even when the household declares no such adult.
     couple = [role for role in ('primary', 'spouse')
               if role in declared or adult_years[role].taxable_income]
     working = [role for role in couple if not adult_years[role].retired]
-    returns = [working] if working else []
-    returns += [[role] for role in declared if role not in couple]
 
     taxes = {role: 0.0 for role in ('primary', 'spouse')}
-    for roles in returns:
-        taxes.update(taxes_of_a_year_of_work(
+    filed = None
+    if working:
+        # Quebec allows interest up to the year's investment income only. This gives the whole
+        # interest of a private loan, as the brackets did before. #796 applies the limit.
+        filed = file_a_year_of_work(
             schedule, calendar_year,
             {role: (adult_years[role].member, adult_years[role].on_the_return(),
-                    adult_years[role].loan_interest_paid) for role in roles},
-            whole_household=roles != working or working == couple))
+                    adult_years[role].loan_interest_paid) for role in working},
+            whole_household=working == couple)
+        taxes.update(filed.taxes())
     for role in couple:
         year = adult_years[role]
         if year.retired:
@@ -1457,7 +1461,7 @@ def _income_tax_by_adult(config, adult_years: Dict[str, AdultYear], brackets, *,
     return {role: {'rate': marginal_rate(adult_years[role].income, brackets),
                    'taxable_income': adult_years[role].taxable_income,
                    'tax_before': tax}
-            for role, tax in taxes.items()}
+            for role, tax in taxes.items()}, filed
 
 
 def _extra_adult_specs(cfg, sim_year: int, salary_growth: float, year: int, *,
@@ -1479,14 +1483,13 @@ def _extra_adult_specs(cfg, sim_year: int, salary_growth: float, year: int, *,
     for adult in cfg.adults()[2:]:
         adult_year = _member_year_income(
             adult.get('gross_income', 0.0), adult, sim_year, salary_growth, year)
-        on_return = _adult_year(adult, adult_year)
-        tax = tax_alone(schedule, sim_year, adult, on_return.on_the_return())
+        tax = tax_alone(schedule, sim_year, adult,
+                        _adult_year(adult, adult_year).on_the_return())
         specs.append({
             'id': adult.get('id', adult.get('role')),
             'role': adult.get('role'),
             'income': adult_year.income,
             'earned_income': adult_year.earned,
-            'year': on_return,
             'tax': tax,
             'savings': (adult_year.income - tax) * cfg.savings_rate,
         })
@@ -1658,7 +1661,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
     # added, deduction + CCA subtracted) but -- unlike the interest -- it is NOT
     # subtracted from after-tax cash below (see _after_tax_by_role): depreciation
     # lowers the tax bill without consuming cash.
-    _adult_tax = _income_tax_by_adult(
+    _adult_tax, _filed_year = _income_tax_by_adult(
         cfg, {
             'primary': _adult_year(
                 primary_member, p_year, p_retired, loan_interest=_p_loan_inc,
@@ -1667,8 +1670,7 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
             'spouse': _adult_year(
                 spouse_member, s_year, s_retired, loan_interest=_s_loan_inc,
                 loan_interest_paid=_s_loan_ded, rent=_s_rent_op,
-                rent_deductions=_s_rent_ded + _s_rent_cca),
-            **{spec['role']: spec['year'] for spec in _extra_specs}},
+                rent_deductions=_s_rent_ded + _s_rent_cca)},
         year_brackets, calendar_year=sim_year, schedule=schedule)
     primary_rate = _adult_tax['primary']['rate']
     spouse_rate = _adult_tax['spouse']['rate']
@@ -2068,6 +2070,8 @@ def simulate_year(state, year: int, ctx: SimulationContext) -> Tuple[YearResult,
         # never exceed the tax it reduces.
         '_primary_taxable_income': primary_taxable_income,
         '_spouse_taxable_income': spouse_taxable_income,
+        # The workers' return of the year, which prices their RRSP deductions (#325).
+        '_filed_year': _filed_year,
         # Issue #674: RRSP room accrual (simulation_rules.apply_contribution_
         # room) reads THESE, not the taxable totals above -- an EI-kind
         # segment is taxable income but $0 of it is "earned income" under
@@ -2982,7 +2986,7 @@ class FamilySimulation:
             # after-tax cash below (depreciation lowers tax without consuming cash).
             _extra_specs = _extra_adult_specs(
                 cfg, sim_year, salary_growth, year, schedule=schedule)
-            _adult_tax = _income_tax_by_adult(
+            _adult_tax, _filed_year = _income_tax_by_adult(
                 cfg, {
                     'primary': _adult_year(
                         primary_member, p_year, p_retired, loan_interest=_p_loan_inc,
@@ -2991,8 +2995,7 @@ class FamilySimulation:
                     'spouse': _adult_year(
                         spouse_member, s_year, s_retired, loan_interest=_s_loan_inc,
                         loan_interest_paid=_s_loan_ded, rent=_s_rent_op,
-                        rent_deductions=_s_rent_ded + _s_rent_cca),
-                    **{spec['role']: spec['year'] for spec in _extra_specs}},
+                        rent_deductions=_s_rent_ded + _s_rent_cca)},
                 year_brackets, calendar_year=sim_year, schedule=schedule)
             primary_rate = _adult_tax['primary']['rate']
             spouse_rate = _adult_tax['spouse']['rate']
@@ -3218,6 +3221,8 @@ class FamilySimulation:
                 # simulate_year's identical key).
                 '_primary_taxable_income': primary_taxable_income,
                 '_spouse_taxable_income': spouse_taxable_income,
+                # The workers' return of the year, which prices their RRSP deductions (#325).
+                '_filed_year': _filed_year,
                 '_primary_earned_income': primary_earned_income,
                 '_spouse_earned_income': spouse_earned_income,
                 '_annual_savings': annual_savings,

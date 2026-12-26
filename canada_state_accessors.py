@@ -246,6 +246,8 @@ def _default_canada_state() -> dict:
         # bracket-fill value of deducting that total all in the first year.
         'deduct_later_staggered_total': 0.0,
         'deduct_later_first_claim_income': 0.0,
+        # What each dollar deducted in that first year saves (#325).
+        'deduct_later_first_claim_brackets': [],
         'deduct_later_total_deducted': 0.0,
 
         # Cumulative RRSP refund applied to HELOC paydown

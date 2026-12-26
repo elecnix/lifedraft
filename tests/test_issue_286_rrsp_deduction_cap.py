@@ -383,17 +383,17 @@ def test_horizon_end_carry_is_named():
 # taxable base is below gross income (an s.20(1)(c) loan deduction) ─────────
 
 def test_refund_capped_at_taxable_income_with_interest_deduction():
-    """Primary earns $20k and deducts $5k of investment-loan interest: the
-    TAXABLE income is $15k. A $30k contribution can only remove tax on that
-    $15k -- valued against the $20k gross it would exceed the pre-credit tax
-    actually payable. Driven through FamilySimulation.run (the real
+    """Primary earns $40k and deducts $5k of investment-loan interest: the
+    TAXABLE income is $35k. A $30k contribution can only remove the tax on that
+    $35k, 4,239.51 by hand with the basic amounts (#325) -- valued against the
+    $40k gross it would exceed the tax actually payable. Driven through FamilySimulation.run (the real
     prologue computes the taxable base)."""
     from countries.canada.adapter import CanadaAdapter
     from simulation import FamilySimulation
     from strategy import AllocationResult
 
     members = [
-        {'role': 'primary', 'birth_year': 1980, 'gross_income': 20_000,
+        {'role': 'primary', 'birth_year': 1980, 'gross_income': 40_000,
          'id': 'p1', 'rrsp_room_accumulated': 30_000, 'tfsa_room_accumulated': 0},
         {'role': 'spouse', 'birth_year': 1982, 'gross_income': 40_000,
          'id': 'p2', 'rrsp_room_accumulated': 0, 'tfsa_room_accumulated': 0}]
@@ -409,10 +409,11 @@ def test_refund_capped_at_taxable_income_with_interest_deduction():
     with mock.patch('strategy.StrategyEngine.allocate',
                     return_value=AllocationResult(primary_rrsp=30_000.0)):
         r0 = FamilySimulation(cfg, adapter=CanadaAdapter(cfg)).run()[0]
-    taxable = 20_000 - 0.05 * 100_000
-    assert abs(r0.rrsp_tax_savings - tax_on_income(taxable, B)) < 1e-3
-    assert r0.rrsp_tax_savings < tax_on_income(20_000, B)
-    assert abs(r0.rrsp_deduction_carried_forward - (30_000 - taxable)) < 1e-3
+    # The last useful dollar is at 17,953 (16,452 + 1,501), where the federal tax ends.
+    taxable = 40_000 - 0.05 * 100_000
+    assert abs(r0.rrsp_tax_savings - 4_239.51) < 0.011
+    assert r0.rrsp_tax_savings < 5_524.01  # the tax on 40,000
+    assert abs(r0.rrsp_deduction_carried_forward - (30_000 - (taxable - 17_953))) < 0.01
 
 
 # ── Validator finding 2: no sub-cent phantom carry-forward ──────────────────
@@ -483,8 +484,8 @@ def test_partial_claim_does_not_leave_a_float_stub():
 @pytest.mark.parametrize('role', ['primary', 'spouse'])
 def test_carry_open_at_retirement_is_claimed_against_retirement_income(role):
     """Engine-driven through FamilySimulation.run: the contributor earns
-    $50,000, contributes $100,000 in year 0 (the useful deduction is $50,000,
-    so $50,000 is carried), then retires in year 1 on a $60,000 pension. The
+    $50,000, contributes $82,047 in year 0 (the useful deduction is $32,047,
+    down to the last taxed dollar at $17,953, so $50,000 is carried), then retires in year 1 on a $60,000 pension. The
     prologue zeroes a retiree's employment income; the carried $50,000 must
     still be claimed -- against the pension -- in year 1, not sit undeducted
     for the rest of the horizon."""
@@ -508,8 +509,8 @@ def test_carry_open_at_retirement_is_claimed_against_retirement_income(role):
         savings_rate=0.0, living_costs=0, start_year=2026,
         province='quebec', investment_return=0.0, salary_growth=0.0,
         family_members=members, children=[])
-    lump = (AllocationResult(primary_rrsp=100_000.0) if role == 'primary'
-            else AllocationResult(spouse_rrsp=100_000.0))
+    lump = (AllocationResult(primary_rrsp=82_047.0) if role == 'primary'
+            else AllocationResult(spouse_rrsp=82_047.0))
     calls = []
 
     def allocate(*args, **kwargs):

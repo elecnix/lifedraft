@@ -2573,6 +2573,7 @@ def simulate_year_pure(
         'rrsp_deduction_carry_forward': ws.new_ledger.undeducted_total(),
         'deduct_later_staggered_total': ws.deduct_later_staggered_total,
         'deduct_later_first_claim_income': ws.deduct_later_first_claim_income,
+        'deduct_later_first_claim_brackets': ws.deduct_later_first_claim_brackets,
         'deduct_later_total_deducted': ws.deduct_later_total_deducted,
         'heloc_rrsp_paydown': ws.new_heloc_rrsp_paydown,
         # epic #795 bite 3: write the tuition_credit rule's new carry-forwards

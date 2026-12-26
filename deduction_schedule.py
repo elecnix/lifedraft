@@ -8,17 +8,19 @@ which year(s), and how much in each, so that the tax saved is greatest?".
 
 :func:`best_deduction_schedule` answers it as a pure function (DP#3) over the
 contributor's projected income path -- the per-year taxable income the engine
-values that contributor's RRSP deduction against, and that year's brackets --
+values that contributor's RRSP deduction against, and what each dollar deducted
+that year saves, as brackets: from the return in a working year (#325) --
 recorded by the run itself on ``YearResult.rrsp_deduction_base``. Nothing here
 recomputes income or tax rules; it only allocates the pool across the path.
 
 The allocation
 --------------
-Deducting ``d`` from income ``I`` saves ``tax(I) - tax(I - d)``, a concave
+Deducting ``d`` from income ``I`` saves ``tax(I) - tax(I - d)``, a
 piecewise-linear function of ``d`` (the first dollar comes off the top
-bracket). Each year therefore offers a stack of bands, one per bracket between
-the floor and ``I``, each worth its bracket's rate per dollar. A contribution
-can be claimed only from its contribution year on, which bounds the claims
+bracket). It's concave, except for a worker whose age credit shrinks with
+income: two ways to offer those bands are then tried, and the best one is kept.
+Each year therefore offers a stack of bands, one per bracket between the floor
+and ``I``, each worth its bracket's rate per dollar. A contribution can be claimed only from its contribution year on, which bounds the claims
 made up to any year ``t`` by what was contributed up to ``t``. Taking bands in
 descending rate order (earliest year first on a tie), each as large as that
 bound still allows, is optimal for this structure (a separable concave
@@ -65,7 +67,7 @@ from __future__ import annotations
 from typing import Dict, List, Optional
 
 from rrsp_ledger import lowest_taxed_floor
-from tax_calculator import deduction_value
+from tax_calculator import deduction_value, useful_brackets
 
 #: Below this a residual is float noise, not money (matches rrsp_ledger).
 _EPS = 1e-6
@@ -76,7 +78,12 @@ _SLOTS = {'primary': ('primary_rrsp', 'spousal_rrsp'), 'spouse': ('spouse_rrsp',
 
 
 def _bands(income: float, floor: float, brackets: List[Dict]) -> List[tuple]:
-    """``(rate, width)`` for each positive-rate bracket slice of (floor, income]."""
+    """``(rate, width)`` for each positive-rate bracket slice of (floor, income].
+
+    The first dollar deducted comes off the top. When a lower band saves more than the one
+    above it, the two are offered as one, at their average rate: the lower one can't be
+    claimed alone. It happens to a worker whose age credit shrinks with income.
+    """
     out = []
     for b in brackets:
         upper = b['max'] if b['max'] else float('inf')
@@ -84,7 +91,26 @@ def _bands(income: float, floor: float, brackets: List[Dict]) -> List[tuple]:
         hi = min(income, upper)
         if hi > lo and b['rate'] > 0:
             out.append((b['rate'], hi - lo))
-    return out
+    merged = []
+    for rate, width in reversed(out):
+        while merged and merged[-1][0] < rate:
+            above, above_width = merged.pop()
+            rate = (rate * width + above * above_width) / (width + above_width)
+            width += above_width
+        merged.append((rate, width))
+    return merged[::-1]
+
+
+def _capped_bands(income: float, floor: float, brackets: List[Dict]) -> List[tuple]:
+    """The same bands, each one at the lowest rate found from the top down to it."""
+    out, lowest = [], float('inf')
+    for b in reversed(brackets):
+        lo = max(floor, b['min'])
+        hi = min(income, b['max'] or float('inf'))
+        if hi > lo and b['rate'] > 0:
+            lowest = min(lowest, b['rate'])
+            out.append((lowest, hi - lo))
+    return out[::-1]
 
 
 def best_deduction_schedule(pool: List[Dict], path: List[Dict],
@@ -120,24 +146,31 @@ def best_deduction_schedule(pool: List[Dict], path: List[Dict],
 
     floors = [bracket_target if bracket_target > 0
               else lowest_taxed_floor(y['brackets']) for y in path]
-    bands = []
-    for i, y in enumerate(path):
-        for rate, width in _bands(y['income'], floors[i], y['brackets']):
-            bands.append((-rate, i, width))
-    bands.sort()
 
-    claimed = [0.0] * n
-    cum_claimed = [0.0] * n
-    for _neg_rate, i, width in bands:
-        headroom = min(cum_released[t] - cum_claimed[t] for t in range(i, n))
-        x = min(width, headroom)
-        if x <= _EPS:
-            continue
-        claimed[i] += x
-        for t in range(i, n):
-            cum_claimed[t] += x
+    def allocate(offered):
+        bands = []
+        for i, y in enumerate(path):
+            for rate, width in offered(y['income'], floors[i], y['brackets']):
+                # Rounded, so that two years taxed alike tie and the earliest comes first.
+                bands.append((-round(rate, 6), i, width))
+        bands.sort()
+        claimed = [0.0] * n
+        cum_claimed = [0.0] * n
+        for _neg_rate, i, width in bands:
+            headroom = min(cum_released[t] - cum_claimed[t] for t in range(i, n))
+            x = min(width, headroom)
+            if x <= _EPS:
+                continue
+            claimed[i] += x
+            for t in range(i, n):
+                cum_claimed[t] += x
+        return _priced(claimed, path, acc)
 
-    return _priced(claimed, path, acc)
+    # Where a lower band saves more than the one above it, the merged band promises too much to
+    # a claim that takes only a part of it, and the capped one too little. The best of the two
+    # is kept. In every other year, they are the same.
+    merged, capped = allocate(_bands), allocate(_capped_bands)
+    return capped if capped['tax_saved'] > merged['tax_saved'] + _EPS else merged
 
 
 def claim_as_available(pool: List[Dict], path: List[Dict],
@@ -207,7 +240,7 @@ def summarize_deduction_schedule(config, results,
         return None
     path_by_role = {
         role: [{'income': r.rrsp_deduction_base[role],
-                'brackets': r.rrsp_deduction_base['brackets']} for r in results]
+                'brackets': r.rrsp_deduction_base['brackets'][role]} for r in results]
         for role in _ROLES}
     target = config.deduct_later_bracket_target if deduct_later else 0.0
     out: Dict[str, Dict] = {}
@@ -256,7 +289,10 @@ def summarize_deduction_schedule(config, results,
         # and report it as unclaimed there.
         beyond = sum(p['amount'] for p in declared_pool if p['available_from'] >= n)
         declared_pool = [p for p in declared_pool if p['available_from'] < n]
-        path = path_by_role[role]
+        # A claim that the household fixed is priced whole. Every other one stops where a
+        # deduction saves nothing, as the engine's does.
+        whole = path_by_role[role]
+        path = [{**y, 'brackets': useful_brackets(y['income'], y['brackets'])} for y in whole]
         # Issue #531: with every claim fixed by the household, there is nothing
         # for the solver to schedule, and a "best" of $0 beside a fixed
         # schedule reads as a loss the household cannot avoid. Say instead that
@@ -264,7 +300,7 @@ def summarize_deduction_schedule(config, results,
         free = bool(pool)
         best = best_deduction_schedule(pool, path, target) if free else None
         asap = claim_as_available(pool, path, target) if free else None
-        as_declared = _as_declared(declared_pool, fixed, path, target)
+        as_declared = _as_declared(declared_pool, fixed, whole, path, target)
         as_declared['unclaimed'] += beyond
         declared_total = sum(c['amount'] for c in mine)
         savings_flow = sum(r.contributions[slot]
@@ -367,13 +403,13 @@ def _opening_position(role: str, amount: float, contributed_on: Optional[str],
             'contributed_on': contributed_on, 'date_assumed': False}
 
 
-def _as_declared(pool: List[Dict], fixed: List[float], path: List[Dict],
+def _as_declared(pool: List[Dict], fixed: List[float], whole: List[Dict], path: List[Dict],
                  bracket_target: float) -> Dict:
     """The schedule as the household declared it (issue #495): the fixed
     per-year claims of scheduled contributions, valued first against each
     year's income, plus every other pooled amount claimed as soon as
-    available on the income left. Same return shape as
-    :func:`best_deduction_schedule`."""
+    available on the income left. ``whole`` prices the first, ``path`` the rest.
+    Same return shape as :func:`best_deduction_schedule`."""
     left = [dict(y, income=y['income'] - f) for y, f in zip(path, fixed)]
     rest = claim_as_available(pool, left, bracket_target)
     rest_by_index = {c['index']: c for c in rest['claims']}
@@ -383,7 +419,7 @@ def _as_declared(pool: List[Dict], fixed: List[float], path: List[Dict],
         amount = f + (r['amount'] if r else 0.0)
         if amount <= _EPS:
             continue
-        saved = (deduction_value(path[i]['income'], f, path[i]['brackets'])
+        saved = (deduction_value(whole[i]['income'], f, whole[i]['brackets'])
                  + (r['tax_saved'] if r else 0.0))
         claims.append({'index': i, 'amount': amount, 'tax_saved': saved})
     return {'claims': claims, 'tax_saved': sum(c['tax_saved'] for c in claims),

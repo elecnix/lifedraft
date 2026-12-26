@@ -194,6 +194,20 @@ def deduction_value(income: float, amount: float,
     return tax_on_income(income, brackets) - tax_on_income(lower, brackets)
 
 
+def useful_brackets(income: float, brackets: List[Dict]) -> List[Dict]:
+    """The brackets, with a rate of 0 from the first dollar whose deduction saves nothing.
+
+    A deduction starts at ``income`` and goes down. Two returns together can have a band that
+    saves nothing above one that saves a little. A deduction that isn't needed this year is
+    worth more later than the dollars it would lose in that band, so it stops there.
+    """
+    useless = [min(income, b['max'] or income) for b in brackets
+               if b['rate'] <= 0 and b['min'] < income]
+    if not useless:
+        return brackets
+    return [b if b['min'] >= max(useless) else {**b, 'rate': 0.0} for b in brackets]
+
+
 def effective_tax_rate(income: float, brackets: List[Dict] = None) -> float:
     """Calculate effective (average) tax rate.
 

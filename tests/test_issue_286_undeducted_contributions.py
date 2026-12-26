@@ -37,10 +37,7 @@ from contract_errors import ContractAdaptationError, ContractValidationError
 from model_fidelity import FidelityContext, active_approximations
 from simulation_config import SimulationConfig
 from simulation_state import SimState
-from tax_calculator import deduction_value
-from tax_data import default_tax_provider
 
-B = default_tax_provider().get_combined_brackets(2026, province="quebec")
 CAVEAT = 'rrsp_undeducted_contributions_undeclared'
 
 
@@ -98,9 +95,10 @@ def test_declared_undeducted_reaches_engine(tmp_path):
     assert r0.rrsp_tax_savings > 0
     # The seeded $30k is claimed against the primary's own year-0 income
     # (no rental/loan left in the trimmed example, so taxable == employment
-    # income), bracket-fill.
-    assert abs(r0.rrsp_tax_savings
-               - deduction_value(r0.primary_income, 30_000, B)) < 1e-6
+    # income). By hand, from 118,000 to 88,000: 955 x 26% and 29,045 x 20.5%, less
+    # 16.5%, on the federal return, and 9,320 x 24% + 20,680 x 19% in Quebec.
+    assert r0.primary_income == 118_000
+    assert abs(r0.rrsp_tax_savings - 11_345.11) < 0.011
     assert r0.rrsp_deduction_carried_forward == 0.0
 
 
@@ -140,8 +138,9 @@ def test_spouse_seed_is_the_spouses_own_deduction(tmp_path):
     assert [(e['role'], e['amount'], e['year'], e['deducted'])
             for e in ledger] == [('spouse', 10_000, -1, False)]
     r0 = _year0_without_new_contributions(cfg)
-    assert abs(r0.rrsp_tax_savings
-               - deduction_value(r0.spouse_income, 10_000, B)) < 1e-6
+    # 10,000 x (20.5% x 83.5% + 19%).
+    assert r0.spouse_income == 96_000
+    assert abs(r0.rrsp_tax_savings - 3_611.75) < 0.011
 
 
 def test_tfsa_room_rejects_leaf():

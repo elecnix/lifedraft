@@ -54,7 +54,7 @@ def _tax(cfg, incomes, loans):
     years = {role: AdultYear({'birth_year': 1985}, income=pay, employment=pay,
                              loan_interest=loans[role][0], loan_interest_paid=loans[role][1])
              for role, pay in incomes.items()}
-    return _income_tax_by_adult(cfg, years, BRACKETS, calendar_year=2026, schedule=SCHEDULE)
+    return _income_tax_by_adult(cfg, years, BRACKETS, calendar_year=2026, schedule=SCHEDULE)[0]
 
 
 def test_each_adult_taxed_in_their_own_bracket():
@@ -87,18 +87,6 @@ def test_private_loan_interest_adjusts_only_that_adults_taxable_income():
     # Under 58,523, the federal rate is 14%.
     assert result['spouse']['tax_before'] == pytest.approx(
         OWED[60_000] - 1_477 * NEXT_DOLLAR - 3_523 * 0.14 * 0.835 - 3_523 * 0.19, abs=0.011)
-
-
-def test_loop_generalizes_to_more_than_two_adults():
-    """The loop taxes every adult config.adults() yields, not just two."""
-    cfg = _StubConfig(['primary', 'spouse', 'grandparent'])
-    incomes = {'primary': 120_000, 'spouse': 40_000, 'grandparent': 30_000}
-    loans = {r: (0.0, 0.0) for r in incomes}
-
-    result = _tax(cfg, incomes, loans)
-
-    assert set(result) == {'primary', 'spouse', 'grandparent'}
-    assert result['grandparent']['tax_before'] == pytest.approx(OWED[30_000], abs=0.011)
 
 
 def test_absent_spouse_is_backfilled_for_the_two_slot_signature():

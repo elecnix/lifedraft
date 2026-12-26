@@ -130,19 +130,12 @@ class AccumulatorAdultAdmittedTest(unittest.TestCase):
                                delta=0.01)
 
     def test_third_adult_is_taxed_in_their_own_bracket(self):
-        from simulation import AdultYear, _income_tax_by_adult
+        from simulation import _extra_adult_specs
         cfg = SimulationConfig.from_dict(ic.to_internal_config(self.doc))
-        schedule = cfg.tax_schedule
-        incomes = {"primary": 118000, "spouse": 90000, "ac": 60000}
-        tax = _income_tax_by_adult(
-            cfg, {role: AdultYear({"birth_year": 1996}, income=pay, employment=pay)
-                  for role, pay in incomes.items()},
-            schedule.brackets(cfg.start_year),
-            calendar_year=cfg.start_year, schedule=schedule)
-        # ac is taxed on their OWN $60k (no joint filing), at a lower marginal
-        # rate than the $118k primary -- a real, separate return.
-        self.assertAlmostEqual(tax["ac"]["tax_before"], 11_024.93, delta=0.01)
-        self.assertLess(tax["ac"]["rate"], tax["primary"]["rate"])
+        specs = _extra_adult_specs(cfg, cfg.start_year, 0.0, 0, schedule=cfg.tax_schedule)
+        # ac is taxed on their OWN $60k (no joint filing): a real, separate return.
+        self.assertEqual([spec["id"] for spec in specs], ["ac"])
+        self.assertAlmostEqual(specs[0]["tax"], 11_024.93, delta=0.01)
 
     def test_family_networth_values_the_extra_adult(self):
         from objective import _extra_adults_after_tax_networth

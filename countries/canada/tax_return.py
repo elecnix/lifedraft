@@ -5,7 +5,8 @@ withdrawals and the rest. The basic, age and pension amounts apply once to that 
 The cost of a withdrawal is the couple's tax with it, less the couple's tax without it.
 
 ``TaxReturn`` is a ``CoupleTax`` (``withdrawal_tax.py``), so a sale can be priced with it.
-No rule uses it yet. ``tax_of_the_year`` still answers with ``BracketTax``.
+A year of work is taxed with it (#325). ``tax_of_the_year``, which prices the sales, still
+answers with ``BracketTax``.
 
 Left out, and not guessed:
 - dividends. ``Income`` has no field for them, because the taxable account pays the tax on
@@ -302,7 +303,7 @@ class TaxReturn:
         quebec = self.province == 'quebec'
         parts = [self._own_part(role, income) for role, income in zip(self.adults, incomes)]
         if quebec:
-            basic = regional.basic_personal_amount * regional.qc_non_refundable_credit_rate
+            basic = self._quebec_basic
             needs = [max(0.0, part.provincial_gross - basic) for part in parts]
             shares = _quebec_shares(
                 list(self.adults.values()), incomes, [part.provincial for part in parts],
@@ -311,31 +312,190 @@ class TaxReturn:
         else:
             credits = [part.provincial_credits for part in parts]
 
-        returns = {}
-        for role, part, prov_credits in zip(self.adults, parts, credits):
-            fed, prov = part.federal, part.provincial
-            basic_tax = max(0.0, part.federal_gross - part.federal_credits)
-            abatement = regional.provincial_abatement * basic_tax
-            prov_tax = max(0.0, part.provincial_gross - prov_credits)
-            if not quebec:
-                prov_tax += ontario_surtax(prov_tax, self.year, self.provider)
-            returns[role] = ReturnLines(
-                net_income=fed.net, oas_repaid=fed.oas_repaid, taxable_income=fed.taxable,
-                quebec_net_income=prov.net if quebec else None,
-                quebec_taxable_income=prov.taxable if quebec else None,
-                federal_tax_before_credits=part.federal_gross,
-                federal_credits=part.federal_credits,
-                abatement=abatement, federal_tax=basic_tax - abatement,
-                provincial_tax_before_credits=part.provincial_gross,
-                provincial_credits=prov_credits, provincial_tax=prov_tax,
-                unused_federal_credits=max(0.0, part.federal_credits - part.federal_gross),
-                unused_provincial_credits=max(0.0, prov_credits - part.provincial_gross))
-        return returns
+        return {role: self._lines_of(part, prov_credits)
+                for role, part, prov_credits in zip(self.adults, parts, credits)}
+
+    def _taxes_of(self, part: _OwnPart, prov_credits: float) -> Tuple[float, float, float]:
+        """The federal tax, the abatement it leaves out, and the provincial tax."""
+        basic_tax = max(0.0, part.federal_gross - part.federal_credits)
+        abatement = self._regional.provincial_abatement * basic_tax
+        prov_tax = max(0.0, part.provincial_gross - prov_credits)
+        if self.province != 'quebec':
+            prov_tax += ontario_surtax(prov_tax, self.year, self.provider)
+        return basic_tax - abatement, abatement, prov_tax
+
+    def _lines_of(self, part: _OwnPart, prov_credits: float) -> ReturnLines:
+        quebec = self.province == 'quebec'
+        fed, prov = part.federal, part.provincial
+        federal_tax, abatement, prov_tax = self._taxes_of(part, prov_credits)
+        return ReturnLines(
+            net_income=fed.net, oas_repaid=fed.oas_repaid, taxable_income=fed.taxable,
+            quebec_net_income=prov.net if quebec else None,
+            quebec_taxable_income=prov.taxable if quebec else None,
+            federal_tax_before_credits=part.federal_gross,
+            federal_credits=part.federal_credits,
+            abatement=abatement, federal_tax=federal_tax,
+            provincial_tax_before_credits=part.provincial_gross,
+            provincial_credits=prov_credits, provincial_tax=prov_tax,
+            unused_federal_credits=max(0.0, part.federal_credits - part.federal_gross),
+            unused_provincial_credits=max(0.0, prov_credits - part.provincial_gross))
+
+    def share_a_credit(self, incomes: Mapping[str, Income]) -> bool:
+        """Whether an adult's tax can depend on the income of the other one. Only Quebec's age
+        and retirement credit does that, and this household may have no right to it."""
+        if self.province != 'quebec' or not self.whole_household:
+            return False
+        return family_age_credit(
+            0.0, [(adult.age, adult.lives_alone is True,
+                   incomes[role].employer_pension + incomes[role].rrif_or_lif)
+                  for role, adult in self.adults.items()], self._regional) > 0
+
+    def tax_of_one(self, role: str, income: Income) -> float:
+        """One adult's tax, when ``share_a_credit`` is false. It isn't remembered."""
+        part = self._work_out_own_part(role, income)
+        credits = part.provincial_credits
+        federal_tax, _, prov_tax = self._taxes_of(
+            part, self._quebec_basic if credits is None else credits)
+        return federal_tax + prov_tax
+
+    @property
+    def _quebec_basic(self) -> float:
+        return (self._regional.basic_personal_amount
+                * self._regional.qc_non_refundable_credit_rate)
 
 
-def taxes_of_a_year_of_work(schedule, calendar_year: int, people: Dict[str, tuple],
-                            whole_household: bool = True) -> Dict[str, float]:
-    """The tax each worker of one household owes on the year's income, before what their own
+# To find the rate on each side of an income, the tax is asked this many dollars away.
+_STEP = 0.05
+# Two rates closer than this are the same rate.
+_SAME_RATE = 1e-7
+# A search that divides an income in two 60 times is lost: 20 times bring any income under
+# ``_STEP``.
+_MOST_DIVISIONS = 60
+
+
+def _bands(tax, low: float, high: float) -> List[Tuple[float, float, float]]:
+    """The bands of income between ``low`` and ``high`` on which ``tax`` rises at one rate: where
+    each one starts, where it ends, and its rate.
+
+    Every line of a return is a straight line between two incomes, so the tax is one too. The
+    rate just above ``low`` and the rate just below ``high`` give two lines. If they are the
+    same line, it's one band. If not, a band can end where they cross. It does when the tax
+    there rises at the first rate on one side and at the second on the other. If it doesn't,
+    there are more bands, and each side is searched the same way. No threshold of the law is
+    written here.
+    """
+    asked = {}
+
+    def at(income):
+        if income not in asked:
+            asked[income] = tax(income)
+        return asked[income]
+
+    def above(income):
+        end = min(high, income + _STEP)
+        return (at(end) - at(income)) / (end - income)
+
+    def below(income):
+        start = max(low, income - _STEP)
+        return (at(income) - at(start)) / (income - start)
+
+    def search(a, b, rate_a, rate_b, divisions=0):
+        if divisions > _MOST_DIVISIONS:
+            raise ValueError(f"no end of a tax band found between {a!r} and {b!r}")
+        width, gap = b - a, abs(rate_a - rate_b)
+        if width <= 4 * _STEP or (
+                gap <= _SAME_RATE and abs(at(a) + rate_a * width - at(b)) <= 1e-4):
+            return [a]
+        c = a + width / 2
+        if gap > _SAME_RATE:
+            crossing = a + (at(b) - at(a) - rate_b * width) / (rate_a - rate_b)
+            if a + _STEP / 2 < crossing < b - _STEP / 2:
+                c = crossing
+                if (abs(at(a) + rate_a * (c - a) - at(c)) <= 1e-4
+                        and abs(below(c) - rate_a) < gap / 4 and abs(above(c) - rate_b) < gap / 4):
+                    return [a, c]
+        return (search(a, c, rate_a, below(c), divisions + 1)
+                + search(c, b, above(c), rate_b, divisions + 1))
+
+    if high <= low:
+        return []
+    starts = [low] if high - low <= 4 * _STEP else search(low, high, above(low), below(high))
+    bands = []
+    for a, b in zip(starts, starts[1:] + [high]):
+        rate = (at(b) - at(a)) / (b - a)
+        # A search that divided a band in two gives its two halves the same rate.
+        if bands and abs(bands[-1][2] - rate) <= 1e-6:
+            a = bands.pop()[0]
+            rate = (at(b) - at(a)) / (b - a)
+        bands.append((a, b, rate))
+    return bands
+
+
+@dataclass(frozen=True)
+class FiledYear:
+    """The return of the year's workers of one household, before any RRSP deduction."""
+    tax_return: TaxReturn
+    incomes: Mapping[str, Income]
+
+    def taxes(self) -> Dict[str, float]:
+        """What each of them owes."""
+        return {role: line.total_tax for role, line in
+                self.tax_return.lines(dict(self.incomes)).items()}
+
+    def with_lif(self, minimums: Mapping[str, float]) -> 'FiledYear':
+        """The same year with the LIF minimum that a rule adds to a worker's income."""
+        if not any(minimums.get(role) for role in self.incomes):
+            return self
+        return FiledYear(self.tax_return, {
+            role: income._replace(rrif_or_lif=income.rrif_or_lif + minimums.get(role, 0.0))
+            for role, income in self.incomes.items()})
+
+    def _with_deduction(self, role: str, deducted: float) -> Income:
+        income = self.incomes[role]
+        return income._replace(other_deductions=income.other_deductions + deducted)
+
+    def scale(self, role: str, income: float, deducted: Mapping[str, float],
+              most: float) -> List[Dict]:
+        """What each dollar that ``role`` deducts saves the household, as tax brackets.
+
+        ``income`` is what they are taxed on before any deduction, ``deducted`` what each
+        adult has already deducted this year, and ``most`` the largest deduction to price. The
+        brackets cover the income between the two, plus a dollar. A band where a deduction
+        saves nothing has a rate of 0. No rule of either return makes a deduction raise the
+        tax, or makes the tax jump at an income, so a rate below 0 or above 1 is refused.
+        """
+        already = deducted.get(role, 0.0)
+        top = max(0.0, income - already)
+        low = max(0.0, top - most - 1.0)
+
+        if self.tax_return.share_a_credit(self.incomes):
+            fixed = {other: self._with_deduction(other, deducted.get(other, 0.0))
+                     for other in self.incomes}
+
+            def tax(left):
+                lines = self.tax_return.lines(
+                    {**fixed, role: self._with_deduction(role, already + top - left)})
+                return sum(line.total_tax for line in lines.values())
+        else:
+            # The other adult's tax doesn't move, so only this one is asked for.
+            def tax(left):
+                return self.tax_return.tax_of_one(
+                    role, self._with_deduction(role, already + top - left))
+
+        brackets = []
+        for a, b, rate in _bands(tax, low, top):
+            if not -_SAME_RATE <= rate <= 1.0:
+                raise ValueError(f"an RRSP deduction of {role} between {a:,.2f} and {b:,.2f} "
+                                 f"of income saves {rate:.4%} of it, which no tax rule does")
+            brackets.append({'min': a, 'max': b, 'rate': rate if rate > _SAME_RATE else 0.0})
+        # A deduction starts at the income, so no dollar is ever priced above it. The band
+        # is there because the ledger looks for the lowest band that is taxed.
+        return brackets + [{'min': top, 'max': None, 'rate': 1.0}]
+
+
+def file_a_year_of_work(schedule, calendar_year: int, people: Dict[str, tuple],
+                        whole_household: bool = True) -> FiledYear:
+    """The return of the workers of one household for the year's income, before what their own
     rules take off: the minimum tax, tuition, medical expenses and gifts.
 
     ``people`` gives, by role, the member's own record, their ``Income``, and the interest
@@ -347,13 +507,13 @@ def taxes_of_a_year_of_work(schedule, calendar_year: int, people: Dict[str, tupl
         born = member.get('birth_year')
         adults[role] = Adult(calendar_year - born if born else 0,
                              quebec_interest_allowed=interest_allowed)
-    lines = TaxReturn(schedule.tax_year(calendar_year), schedule.province, adults,
-                      schedule.provider, whole_household=whole_household).lines(
+    return FiledYear(
+        TaxReturn(schedule.tax_year(calendar_year), schedule.province, adults,
+                  schedule.provider, whole_household=whole_household),
         {role: income for role, (_member, income, _allowed) in people.items()})
-    return {role: line.total_tax for role, line in lines.items()}
 
 
 def tax_alone(schedule, calendar_year: int, member: dict, income: Income) -> float:
-    """``taxes_of_a_year_of_work`` for someone who files without a spouse, such as a child."""
-    return taxes_of_a_year_of_work(
-        schedule, calendar_year, {'alone': (member, income, 0.0)})['alone']
+    """The year's tax of someone who files without a spouse, such as a child."""
+    return file_a_year_of_work(
+        schedule, calendar_year, {'alone': (member, income, 0.0)}).taxes()['alone']

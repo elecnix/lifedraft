@@ -15,8 +15,10 @@ from __future__ import annotations
 
 from typing import Dict
 
+from rrsp_ledger import _is_claimable, current_bracket_floor, lowest_taxed_floor
 from rule_registry import RuleContext, YearWorkingState, rule
 from rules_growth import _blended_pot_rate, _record_foreign_withholding_tax
+from tax_calculator import deduction_value, useful_brackets
 
 # Issue #587: a gap below half a cent is rounding, not a refusal. The allocator
 # and the clamp below subtract the same room in a different order, and a year can
@@ -165,15 +167,57 @@ def _deduction_brackets(ctx: RuleContext) -> list:
 def _has_undeducted(ledger, year: int, roles: tuple) -> bool:
     """Whether ``roles`` hold an entry claimable in ``year``. Issue #488: an
     entry whose deduction was deferred past ``year`` does not count."""
-    from rrsp_ledger import _is_claimable
     return any(_is_claimable(e, year, roles) for e in ledger)
 
 
-def _has_scheduled(ledger, year: int, roles: tuple) -> bool:
-    """Issue #495: whether ``roles`` hold an undeducted slice scheduled to be
-    claimed in ``year``."""
-    return any(not e['deducted'] and e['role'] in roles
-               and e.get('claim_in') == year for e in ledger)
+def _scheduled_total(ledger, year: int, roles: tuple):
+    """Issue #495: what ``roles`` hold in undeducted slices scheduled to be claimed in
+    ``year``, or None when they hold none."""
+    slices = [e['amount'] for e in ledger if not e['deducted'] and e['role'] in roles
+              and e.get('claim_in') == year]
+    return sum(slices) if slices else None
+
+
+#: The ledger roles whose deductions each adult claims.
+_LEDGER_ROLES = {'primary': ('primary', 'spousal'), 'spouse': ('spouse',)}
+
+
+def _anything_to_deduct(ledger, year: int, roles: tuple) -> bool:
+    return (_scheduled_total(ledger, year, roles) is not None
+            or _has_undeducted(ledger, year, roles))
+
+
+def _filed_year(ws: YearWorkingState, ctx: RuleContext):
+    """The return of the year's workers, on the income of ``_deduction_base``. None when nobody
+    works, and for a direct ``simulate_year_pure`` caller, who gives taxable incomes only."""
+    filed = ctx.allocations.get('_filed_year')
+    if filed is None:
+        return None
+    from rules_registered_plans import lif_minimum_of, planned_lif_minimums
+    minimums = planned_lif_minimums(ws, ctx)
+    return filed.with_lif({role: lif_minimum_of(minimums, role) for role in filed.incomes})
+
+
+def _claim_order(filed, bases: Dict, waiting: Dict) -> tuple:
+    """Who claims first: of two workers, the one with the lower income, which is the net income
+    of their return before any RRSP deduction. When they are equal, it's the younger one, then
+    the one with less to deduct. It depends on the people and not on their place in the
+    document. The order changes the claims only when the two share Quebec's age and
+    retirement credit."""
+    if filed is None or len(filed.incomes) < 2 or None in bases.values():
+        return 'spouse', 'primary'
+    return tuple(sorted(bases, key=lambda role: (
+        bases[role], filed.tax_return.adults[role].age, waiting[role])))
+
+
+def _deduction_prices(ctx: RuleContext, filed, role: str, base: float, deducted: Dict,
+                      most: float) -> list:
+    """What each dollar deducted from ``base`` saves, as brackets. A worker's come from their
+    return, so the basic amounts count (#325). A retired adult keeps the year's brackets until
+    their return holds their pension (#329)."""
+    if filed is None or role not in filed.incomes:
+        return _deduction_brackets(ctx)
+    return filed.scale(role, base, deducted, most)
 
 
 def _deduction_base(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
@@ -218,6 +262,9 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ``*_rrsp_actual`` amount -- the ledger is the only source of what is
     deductible.
 
+    Issue #325: a worker's deduction is priced with their own return, and a
+    dollar is useful while it lowers the tax of the two adults together.
+
     Issue #286: the deduction is valued with the bracket-fill valuer against
     each contributor's OWN taxable income before the deduction -- primary and
     spousal-RRSP contributions against the primary's
@@ -234,83 +281,89 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     something to deduct: a caller that omits it gets a ``KeyError``, never a
     deduction silently valued at $0 (DP#32).
     """
-    rrsp_deduction_savings = 0.0
-    spouse_deduction_savings = 0.0
-    deduction_claims = []
     deducted = {'primary': 0.0, 'spouse': 0.0}
     carried_forward = 0.0
     deduct_later_staggered_total = ws.opening_deduct_later_staggered_total
     deduct_later_first_claim_income = ws.opening_deduct_later_first_claim_income
+    deduct_later_first_claim_brackets = ws.opening_deduct_later_first_claim_brackets
     deduct_later_total_deducted = ws.opening_deduct_later_total_deducted
 
-    brackets = _deduction_brackets(ctx)
-    primary_roles = ('primary', 'spousal')
-    spouse_roles = ('spouse',)
+    ledger = ws.new_ledger
+    bases = {role: _deduction_base(ws, ctx, role) if _anything_to_deduct(ledger, ws.year, roles)
+             else None for role, roles in _LEDGER_ROLES.items()}
+    filed = _filed_year(ws, ctx)
+    savings = {'primary': 0.0, 'spouse': 0.0}
+    scheduled_claims, chosen_claims = [], {'primary': [], 'spouse': []}
 
-    # Issue #495: slices whose amount the household fixed for this year are
-    # claimed first, whole, whatever the policy below; the policy's own
-    # claims are then valued against the income those slices left.
-    for roles, role in ((spouse_roles, 'spouse'), (primary_roles, 'primary')):
-        if not _has_scheduled(ws.new_ledger, ws.year, roles):
+    def prices(role, most):
+        return _deduction_prices(ctx, filed, role, bases[role], deducted, most)
+
+    # In Quebec, one adult's deduction can change what the other's is worth, so the second one
+    # is priced on what the first claim left.
+    order = _claim_order(filed, bases, {
+        role: sum(e['amount'] for e in ledger if not e['deducted'] and e['role'] in roles)
+        for role, roles in _LEDGER_ROLES.items()})
+    for role in order:
+        roles = _LEDGER_ROLES[role]
+        # Issue #495: slices whose amount the household fixed for this year are
+        # claimed first, whole, whatever the policy below; the policy's own
+        # claims are then valued against the income those slices left.
+        scheduled = _scheduled_total(ledger, ws.year, roles)
+        if scheduled is not None:
+            claim = ledger.claim_scheduled(
+                year=ws.year, income=bases[role], brackets=prices(role, scheduled), roles=roles)
+            savings[role] += claim['savings']
+            scheduled_claims += claim['claims']
+            deducted[role] += claim['amount']
+
+        if not _has_undeducted(ledger, ws.year, roles):
             continue
-        sched = ws.new_ledger.claim_scheduled(
-            year=ws.year, income=_deduction_base(ws, ctx, role),
-            brackets=brackets, roles=roles)
-        if role == 'spouse':
-            spouse_deduction_savings += sched['savings']
-        else:
-            rrsp_deduction_savings += sched['savings']
-        deduction_claims += sched['claims']
-        deducted[role] += sched['amount']
-
-    # The spouse's OWN contributions are never staggered (deduct_later is the
-    # primary's election): they are claimed now, capped at what still reduces
-    # the spouse's tax, on both paths.
-    if _has_undeducted(ws.new_ledger, ws.year, spouse_roles):
-        s = ws.new_ledger.claim_useful_deductions(
-            year=ws.year, income=_deduction_base(ws, ctx, 'spouse'),
-            brackets=brackets, roles=spouse_roles)
-        spouse_deduction_savings += s['savings']
-        deduction_claims += s['claims']
-        deducted['spouse'] += s['amount']
-        carried_forward += s['carried_forward']
-
-    if _has_undeducted(ws.new_ledger, ws.year, primary_roles):
-        primary_income_this_year = _deduction_base(ws, ctx, 'primary')
-        if not ctx.deduct_later:
-            p = ws.new_ledger.claim_useful_deductions(
-                year=ws.year, income=primary_income_this_year,
-                brackets=brackets, roles=primary_roles)
-            rrsp_deduction_savings += p['savings']
-            deduction_claims = p['claims'] + deduction_claims
-            deducted['primary'] += p['amount']
-            carried_forward += p['carried_forward']
+        waiting = sum(e['amount'] for e in ledger if _is_claimable(e, ws.year, roles))
+        left = bases[role] - deducted[role]
+        # The spouse's OWN contributions are never staggered (deduct_later is the
+        # primary's election): they are claimed now, capped at what still reduces
+        # the tax, on both paths.
+        if role == 'spouse' or not ctx.deduct_later:
+            claim = ledger.claim_useful_deductions(
+                year=ws.year, income=bases[role],
+                brackets=useful_brackets(left, prices(role, waiting)), roles=roles)
+            carried_forward += claim['carried_forward']
         else:
             # Issue #546: stagger the primary/spousal claim toward the bracket
             # target, valuing each year's slice at its bracket-fill marginal
             # rate. What stays undeducted here is CHOSEN (the stagger), not a
             # cap, so it is not reported as carried forward.
-            claim = ws.new_ledger.claim_deferred_deduction(
-                year=ws.year,
-                income=primary_income_this_year,
-                brackets=brackets,
-                bracket_target=ctx.config.deduct_later_bracket_target,
-            )
-            rrsp_deduction_savings += claim['savings']
-            deduction_claims = claim['claims'] + deduction_claims
-            deducted['primary'] += claim['amount']
+            brackets, target = prices(role, waiting), ctx.config.deduct_later_bracket_target
+            if filed is not None and role in filed.incomes:
+                # Without a declared target, the claim stops at the bottom of the legal
+                # bracket that the income is in. Neither goes past the last useful dollar.
+                target = max(
+                    target if target > 0
+                    else current_bracket_floor(bases[role], _deduction_brackets(ctx)),
+                    lowest_taxed_floor(useful_brackets(left, brackets)))
+            if deduct_later_total_deducted == 0:
+                first_claim_brackets = prices(role, max(0.0, left))
+            claim = ledger.claim_deferred_deduction(
+                year=ws.year, income=bases[role], brackets=brackets, bracket_target=target)
             if claim['amount'] > 0:
                 deduct_later_staggered_total += claim['savings']
                 if deduct_later_total_deducted == 0:
-                    deduct_later_first_claim_income = primary_income_this_year
+                    deduct_later_first_claim_income = left
+                    deduct_later_first_claim_brackets = first_claim_brackets
                 deduct_later_total_deducted += claim['amount']
+        savings[role] += claim['savings']
+        chosen_claims[role] = claim['claims']
+        deducted[role] += claim['amount']
+
+    rrsp_deduction_savings, spouse_deduction_savings = savings['primary'], savings['spouse']
+    deduction_claims = chosen_claims['primary'] + scheduled_claims + chosen_claims['spouse']
 
     # Issue #546: staggered bracket-fill total minus the bracket-fill value
     # of deducting the same total all in the first claim year.
     if deduct_later_total_deducted > 0:
-        from tax_calculator import deduction_value
         lump_now_total = deduction_value(
-            deduct_later_first_claim_income, deduct_later_total_deducted, brackets)
+            deduct_later_first_claim_income, deduct_later_total_deducted,
+            deduct_later_first_claim_brackets)
         deduction_advantage_vs_now = deduct_later_staggered_total - lump_now_total
     else:
         deduction_advantage_vs_now = 0.0
@@ -322,6 +375,7 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.rrsp_deduction_carried_forward = carried_forward
     ws.deduct_later_staggered_total = deduct_later_staggered_total
     ws.deduct_later_first_claim_income = deduct_later_first_claim_income
+    ws.deduct_later_first_claim_brackets = deduct_later_first_claim_brackets
     ws.deduct_later_total_deducted = deduct_later_total_deducted
     ws.deduction_advantage_vs_now = deduction_advantage_vs_now
 
@@ -332,10 +386,14 @@ def apply_rrsp_deduction(ws: YearWorkingState, ctx: RuleContext) -> bool:
     # the same path, because that schedule is reported (and compared) too.
     if ctx.config.registered_contributions or _declares_opening_schedule(
             ctx.config):
+        # As above, the first to claim is priced without what the other one deducts.
+        base = {role: _deduction_base(ws, ctx, role) for role in _LEDGER_ROLES}
+        before = {order[0]: {}, order[1]: {order[0]: deducted[order[0]]}}
         ws.rrsp_deduction_base = {
-            'primary': _deduction_base(ws, ctx, 'primary'),
-            'spouse': _deduction_base(ws, ctx, 'spouse'),
-            'brackets': brackets,
+            **base,
+            'brackets': {
+                role: _deduction_prices(ctx, filed, role, base[role], before[role], base[role])
+                for role in _LEDGER_ROLES},
         }
 
     return (rrsp_deduction_savings + spouse_deduction_savings) > 0

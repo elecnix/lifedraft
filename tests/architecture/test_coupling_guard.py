@@ -186,8 +186,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      interest_in_pension_base replace the two retiree_marginal_rate_* fields.
     #  303: #787 added oas_paid_by_sales, read by solvency, and expected_minimum_by_owner,
     #      written by retirement_income and read by retirement_drawdown.
-    assert total_fields == 303, (
-        f"expected 303 ws fields, got {total_fields} -- the scanner missed "
+    #  305: #325 keeps what a deduction saved in the first year of a deduct-later run
+    #      (deduct_later_first_claim_brackets, and the opening_ field that carries it).
+    assert total_fields == 305, (
+        f"expected 305 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )

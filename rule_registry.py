@@ -328,6 +328,7 @@ class YearWorkingState:
     opening_rrsp_ledger: list = field(default_factory=list)
     opening_deduct_later_staggered_total: float = 0.0
     opening_deduct_later_first_claim_income: float = 0.0
+    opening_deduct_later_first_claim_brackets: list = field(default_factory=list)
     opening_deduct_later_total_deducted: float = 0.0
     opening_heloc_rrsp_paydown: float = 0.0
     opening_fhsa_balance: float = 0.0
@@ -482,6 +483,7 @@ class YearWorkingState:
     rrsp_deduction_carried_forward: float = 0.0
     deduct_later_staggered_total: float = 0.0
     deduct_later_first_claim_income: float = 0.0
+    deduct_later_first_claim_brackets: list = field(default_factory=list)
     deduct_later_total_deducted: float = 0.0
     deduction_advantage_vs_now: float = 0.0
     # Issue #691: the RRSP deductions claimed this year, for each adult.
@@ -1204,6 +1206,8 @@ class YearWorkingState:
         ws.opening_rrsp_ledger = canada.get('rrsp_ledger', [])
         ws.opening_deduct_later_staggered_total = canada.get('deduct_later_staggered_total', 0)
         ws.opening_deduct_later_first_claim_income = canada.get('deduct_later_first_claim_income', 0)
+        ws.opening_deduct_later_first_claim_brackets = canada.get(
+            'deduct_later_first_claim_brackets', [])
         ws.opening_deduct_later_total_deducted = canada.get('deduct_later_total_deducted', 0)
         ws.opening_heloc_rrsp_paydown = canada.get('heloc_rrsp_paydown', 0)
         # Issue #700/#643/#704: the single-slot compute reads the first
