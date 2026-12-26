@@ -50,7 +50,12 @@ Every value is fabricated (round figures, role-based ids `p1`, `p2`, `ca`,
 - `schema_version`: the contract version the document is written against.
 - `as_of`: the balance-sheet date every balance and rate is dated from.
 - `currency`: CAD.
-- `dollars`: nominal dollars.
+- `dollars`: nominal dollars. The same household written in constant dollars
+  would not give the same debt: a loan there keeps its bank rate, and inflation
+  never makes its balance lighter
+  ([#892](https://github.com/elecnix/lifedraft/issues/892)). On a made-up 200,000
+  mortgage at 5%, with 2% inflation, that counts 26,561 too much debt after ten
+  years.
 - `jurisdiction`: Canada, Quebec.
 - `people`: two adults (`p1`, `p2`) and two children (`ca`, `cb`), with birth
   dates, incomes and contribution room.

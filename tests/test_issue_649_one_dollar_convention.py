@@ -505,7 +505,9 @@ def test_each_report_says_what_its_amounts_mean(tmp_path, monkeypatch, capsys, b
     path = tmp_path / "input.json"
     path.write_text(json.dumps(doc))
     meaning = {"nominal": "grow with inflation, 2% a year.",
-               "real": "constant dollars of 2026, and nothing grows with inflation."}[basis]
+               "real": "constant dollars of 2026, and nothing grows with inflation. A loan keeps "
+                       "its bank rate, balance and payments: inflation makes none of them lighter "
+                       "here (issue #892)."}[basis]
     monkeypatch.setattr("sys.argv", ["sweep.py", "--input", str(path)])
     sweep._main()
     assert meaning in capsys.readouterr().out
@@ -515,7 +517,7 @@ def test_each_report_says_what_its_amounts_mean(tmp_path, monkeypatch, capsys, b
     monkeypatch.setattr(retirement_analysis, "run_sim", lambda *_, **__: (one_year, config))
     monkeypatch.setattr("sys.argv", ["retirement_analysis.py", "--input", str(path)])
     retirement_analysis.main()
-    said = capsys.readouterr().out
+    said = " ".join(capsys.readouterr().out.split())
     assert meaning in said
     assert ("Balances and estates are in dollars of the year they are counted in."
             in said) == (basis == "nominal")

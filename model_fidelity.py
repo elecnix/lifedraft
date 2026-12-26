@@ -289,7 +289,9 @@ def amounts_lines(cfg: dict, by_row: Collection[str] = ()) -> List[str]:
     date = assumptions.get('as_of', units['as_of'])
     if units['dollar_basis'] == 'real':
         year = units['base_year']
-        lines = [f"Amounts are in constant dollars of {year}, and nothing grows with inflation."]
+        lines = [f"Amounts are in constant dollars of {year}, and nothing grows with inflation.",
+                 "A loan keeps its bank rate, balance and payments: inflation makes none of them "
+                 "lighter here (issue #892)."]
         if assumptions['salary_growth'] or 'salary_growth' in by_row:
             lines.append(f"Salaries still grow {raises}.")
     else:

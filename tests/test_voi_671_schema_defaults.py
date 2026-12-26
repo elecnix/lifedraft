@@ -407,6 +407,20 @@ def test_estate_and_mortality_leaves_are_priced_under_the_default_objective():
     assert "no built-in objective prices its optimum" in text
 
 
+@pytest.mark.parametrize("spending, order_matters", [(90_000, False), (75_000, True)])
+def test_the_order_of_deaths_is_worth_nothing_once_the_registered_accounts_are_empty(
+        spending, order_matters):
+    """Why the test above lowers the example's spending. 90,000 a year that follows prices
+    (#649) leaves the best plan nothing registered to tax at death. 75,000 leaves 1.3 million."""
+    doc = _new_user_contract()
+    doc["assumptions"]["retirement"]["spending_target"] = spending
+    best = [voi._score(voi._mapped_config(voi._with_value(
+        doc, "/assumptions/mortality/0/assumed_death_age", age)), None) for age in (80, 100)]
+    assert (abs(best[1] - best[0]) > 1_000) == order_matters
+    if not order_matters:
+        assert best[1] == pytest.approx(best[0], abs=0.01)
+
+
 def test_the_rollover_election_is_actually_priced_under_the_estate_objective():
     """The positive control for the test above: swept under max_after_tax_estate,
     the same leaf carries a real, six-figure-ish price."""
