@@ -228,13 +228,14 @@ class TestGiftEndpointsAreValidatedLoudly(unittest.TestCase):
     gift. Exercised through the real contract adapter (input_contract)."""
 
     def test_undeclared_donor_is_refused(self):
-        from contract_errors import ContractAdaptationError
+        from contract_errors import ContractValidationError
         from input_contract import to_internal_config
         doc = _two_generation_doc(
             {"id": "g1", "from": "nobody", "to": "ca", "amount": 20000})
-        with self.assertRaises(ContractAdaptationError) as cm:
+        with self.assertRaises(ContractValidationError) as cm:
             to_internal_config(doc)
-        self.assertIn("nobody", str(cm.exception))
+        self.assertIn("gifts/0/from: names 'nobody', but no person with that id is declared in "
+                      "people[].", str(cm.exception))
 
     def test_recipient_that_is_not_a_child_is_refused(self):
         # p1 is an adult member, not a child -- a gift cannot fund an adult's

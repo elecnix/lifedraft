@@ -504,6 +504,10 @@ DEAD_ALLOWLIST["private_loans[].lender.relationship"] = (
     "human context the engine is structurally blind to (like provenance.* / "
     "sensitivity.sweeps.*).")
 
+DEAD_ALLOWLIST["outside_people[].relationship"] = (
+    "#550", "a label that tells the reader who the outsider is. The engine doesn't follow a "
+    "person outside the household, so there is no decision for it to change.")
+
 
 # ── Guard 1b: verified consumption citations ─────────────────────────────
 
@@ -539,6 +543,7 @@ CONSUMED = {
 
     # ── people[] ──
     "people[].id": ("contract_people.py", "def _people_by_id(doc: Dict) -> Dict[str, Dict]"),
+    "outside_people[].id": ("contract_person_ids.py", 'person["id"] for person in doc.get("outside_people", [])'),
     "people[].label": ("simulation.py", "ch.get('name', 'Child')"),
     "people[].birth_date": ("rules_retirement_income.py", "m.get('birth_year', 0)"),
     "people[].relationships": ("contract_people.py", "for r in people[primary_id].get(\"relationships\", [])"),

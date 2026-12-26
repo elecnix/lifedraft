@@ -222,14 +222,15 @@ class TestFirstHomePurchaseReachesConfigViaContract(unittest.TestCase):
                          [{"buyer": "p1", "year": 2035}])
 
     def test_a_buyer_that_matches_no_member_is_refused(self):
-        # An id that is neither a declared child nor a declared adult is a typo:
-        # refused loudly (DP#32), not silently dropped.
-        from contract_errors import ContractAdaptationError
+        # An id that nobody declares is a typo: refused loudly (DP#32), not
+        # silently dropped.
+        from contract_errors import ContractValidationError
         from input_contract import to_internal_config
-        with self.assertRaises(ContractAdaptationError) as cm:
+        with self.assertRaises(ContractValidationError) as cm:
             to_internal_config(
                 _two_generation_doc([{"buyer": "nobody", "year": 2035}]))
-        self.assertIn("nobody", str(cm.exception))
+        self.assertIn("first_home_purchases/0/buyer: names 'nobody', but no person with that id "
+                      "is declared in people[].", str(cm.exception))
 
     def test_absent_block_is_an_empty_list(self):
         from input_contract import to_internal_config

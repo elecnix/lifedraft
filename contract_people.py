@@ -98,21 +98,10 @@ def stale_contribution_rooms(doc: Dict) -> List[Dict]:
 
 def _find_primary_and_spouse(doc: Dict) -> (str, Optional[str]):
     """Pick ONE couple to drive the legacy engine (documented Phase 1
-    limitation -- see module docstring). Preference order: the person named
-    by ``decisions.horizon.person`` (and their spouse, if any); else the
-    first ``spouse_of`` pair found; else the first person alone."""
+    limitation -- see module docstring): the person named by
+    ``decisions.horizon.person``, and their spouse if any."""
     people = _people_by_id(doc)
-    horizon_person = doc["decisions"]["horizon"]["person"]  # schema-required; caller has already validated
-    if horizon_person and horizon_person in people:
-        primary_id = horizon_person
-    else:
-        primary_id = None
-        for pid, p in people.items():
-            if any(r["type"] == "spouse_of" for r in p.get("relationships", [])):
-                primary_id = pid
-                break
-        if primary_id is None:
-            primary_id = next(iter(people))
+    primary_id = doc["decisions"]["horizon"]["person"]  # declared: contract_schema checked it
 
     spouse_id = None
     for r in people[primary_id].get("relationships", []):
@@ -592,20 +581,8 @@ def _map_registered_balances(doc: Dict, primary_id: str, spouse_id: Optional[str
             # A child-owned rrsp/tfsa opening balance lands on that child's
             # own per-member dict (via _map_child, which already carried the
             # `balances.get(person_id)` wiring for this day) exactly as an
-            # adult's does -- no longer refused. An owner that resolves to NO
-            # declared person is still refused loudly below (DP#32): the
-            # child-saver promotion is not a licence to silently absorb a
-            # balance owned by nobody the document declares.
-            if (owner not in (primary_id, spouse_id) and owner not in child_ids
-                    and owner not in extra_adult_ids):
-                raise ContractAdaptationError(
-                    f"Account {acc['id']!r} (kind={kind}) is owned by "
-                    f"{owner!r}, which is not a declared person in this "
-                    f"document (not the primary, the spouse, any child, or an "
-                    f"admitted additional accumulating adult). "
-                    f"Mapping it anywhere would silently drop ${amount:,.2f} "
-                    f"(DP#32)."
-                )
+            # adult's does. contract_schema already refused an owner that
+            # people[] doesn't declare (issue #550).
             field = f"{kind}_balance"
             balances[owner][field] = balances[owner].get(field, 0) + amount
 

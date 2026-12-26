@@ -262,8 +262,10 @@ class TestContractParsing(unittest.TestCase):
         doc["private_loans"] = [{
             "id": "bad", "lender": "nobody", "borrower": "p1",
             "rate": 0.05, "principal": 1000, "use": "investment"}]
-        with self.assertRaises(contract_errors.ContractAdaptationError):
+        with self.assertRaises(contract_errors.ContractValidationError) as cm:
             ic.to_internal_config(doc)
+        self.assertIn("private_loans/0/lender: names 'nobody', but no person with that id is "
+                      "declared in people[].", str(cm.exception))
 
     def test_valid_loan_is_parsed_onto_config(self):
         import copy
@@ -556,8 +558,10 @@ class TestExternalLenderContractParsing(unittest.TestCase):
         doc["private_loans"] = [{
             "id": "bad", "lender": "stranger", "borrower": "p1",
             "rate": 0.05, "principal": 1000, "use": "investment"}]
-        with self.assertRaises(contract_errors.ContractAdaptationError):
+        with self.assertRaises(contract_errors.ContractValidationError) as cm:
             ic.to_internal_config(doc)
+        self.assertIn("private_loans/0/lender: names 'stranger', but no person with that id is "
+                      "declared in people[].", str(cm.exception))
 
     def test_borrower_not_in_people_is_refused(self):
         # The borrower is always a declared household member (DP#32).
@@ -567,8 +571,10 @@ class TestExternalLenderContractParsing(unittest.TestCase):
             "id": "bad_borrower", "lender": {"id": "ext_a"},
             "borrower": "nobody", "rate": 0.05, "principal": 1000,
             "use": "investment"}]
-        with self.assertRaises(contract_errors.ContractAdaptationError):
+        with self.assertRaises(contract_errors.ContractValidationError) as cm:
             ic.to_internal_config(doc)
+        self.assertIn("private_loans/0/borrower: names 'nobody', but no person with that id is "
+                      "declared in people[].", str(cm.exception))
 
     def test_inline_lender_without_id_is_refused(self):
         # An inline lender object must carry an id (DP#32). The schema's oneOf

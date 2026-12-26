@@ -178,6 +178,7 @@ follows:
   "jurisdiction": { "country": "canada", "province": "quebec" },
 
   "people":      [ /* birth_date, residency, relationships, incomes, contribution room */ ],
+  "outside_people": [ /* id, relationship: named elsewhere, not simulated */ ],
   "accounts":    [ /* OWNED: kind, owner, balance{amount,as_of}, acb, beneficiary, successor_holder */ ],
   "liabilities": [ /* mortgage | heloc: collateral, rate, rate_type, limit, deductibility */ ],
   "properties":  [ /* value, acb, designated_principal_residence_years */ ],

@@ -43,12 +43,10 @@ def _map_private_loans(doc: Dict) -> List[Dict[str, Any]]:
     paid/payable this year (interest=paid, or repayment=amortizing which
     implies paid).
 
-    The borrower person_id is validated against the declared ``people[]`` here
-    -- a loan naming an undeclared borrower is refused loudly rather than
-    silently dropped (DP#32): it is a typo, not a zero loan. A STRING lender
-    is likewise validated (it must resolve to a declared person); an OBJECT
-    lender is an external individual and is NOT resolved (the engine does not
-    tax an external individual). Age-keyed attribution (minor lender ->
+    ``contract_schema`` already refused a borrower or a string lender that
+    ``people[]`` doesn't declare (issue #550). An OBJECT lender is an external
+    individual and is NOT resolved (the engine does not tax an external
+    individual). Age-keyed attribution (minor lender ->
     interest attributed to the borrower, ITA s.74.2) is applied in the
     simulation fold, not here, because it depends on the lender's age AT each
     simulation year (DP#1), and use-gated deductibility + interest-payability
@@ -57,21 +55,10 @@ def _map_private_loans(doc: Dict) -> List[Dict[str, Any]]:
     Returns a list of ``{id, lender, lender_is_external, borrower, rate,
     principal, use, repayment, interest}`` dicts (empty when no private loans
     are declared -- the golden household)."""
-    people = {p["id"] for p in doc.get("people", [])}
     out: List[Dict[str, Any]] = []
     for loan in doc.get("private_loans", []):
         lender = loan["lender"]
         borrower = loan["borrower"]
-        # The borrower is always a declared household member (DP#32: an
-        # unresolvable borrower reference is a typo, refused loudly).
-        if borrower not in people:
-            raise ContractAdaptationError(
-                f"private_loan {loan['id']!r} declares borrower={borrower!r}, but no "
-                f"person with that id is declared in people[]. The borrower must be a "
-                f"household member (issue #832) -- a name that matches nobody is a "
-                f"typo, not a zero loan, and is refused rather than silently dropped "
-                f"(DP#32). Declared people: {sorted(people)}."
-            )
         # The lender is either a declared household member (a person_id string)
         # or an external individual (an inline {id, relationship?} object).
         if isinstance(lender, dict):
@@ -87,18 +74,6 @@ def _map_private_loans(doc: Dict) -> List[Dict[str, Any]]:
             if lender.get("relationship"):
                 lender_internal["relationship"] = lender["relationship"]
         else:
-            # A string lender must resolve to a declared person (DP#32).
-            if lender not in people:
-                raise ContractAdaptationError(
-                    f"private_loan {loan['id']!r} declares lender={lender!r}, but no "
-                    f"person with that id is declared in people[]. A lender that is a "
-                    f"person_id must name an actual household member (issue #832) -- "
-                    f"a name that matches nobody is a typo, not a zero loan, and is "
-                    f"refused rather than silently dropped (DP#32). To lend from an "
-                    f"individual outside the household, declare the lender as an "
-                    f"inline {{id, relationship?}} object. Declared people: "
-                    f"{sorted(people)}."
-                )
             lender_is_external = False
             lender_internal = lender
         out.append({
@@ -254,8 +229,7 @@ def _map_zev_purchases(doc: Dict) -> List[Dict[str, Any]]:
     return out
 
 
-def _map_first_home_purchases(doc: Dict, child_ids: set,
-                              adult_ids: set) -> List[Dict[str, Any]]:
+def _map_first_home_purchases(doc: Dict) -> List[Dict[str, Any]]:
     """Issues #704/#931: parse the ``first_home_purchases[]`` block into the
     internal config shape. Each entry declares a member becoming a FIRST-TIME HOME
     BUYER in a given year; the fold fires that member's own FHSA tax-free
@@ -264,26 +238,14 @@ def _map_first_home_purchases(doc: Dict, child_ids: set,
     (``apply_child_first_home_purchases``) or the ADULT's household FHSA / own
     RRSP pots (``apply_adult_first_home_purchases``, issue #931).
 
-    The ``buyer`` must resolve to a declared CHILD or ADULT member (DP#32: an
-    unresolvable reference is a typo, refused loudly, not a silently-dropped
-    no-op).
+    ``contract_schema`` already refused a ``buyer`` that ``people[]`` doesn't
+    declare (issue #550), and everybody it declares is a child or an adult here.
 
     Returns a list of ``{buyer, year}`` dicts (empty when none are declared -- the
     golden household)."""
-    valid = child_ids | adult_ids
     out: List[Dict[str, Any]] = []
     for purchase in doc.get("first_home_purchases", []):
-        buyer = purchase["buyer"]
-        if buyer not in valid:
-            raise ContractAdaptationError(
-                f"first_home_purchases declares buyer={buyer!r}, but no member with "
-                f"that id is declared. A first-time home buyer funds the purchase "
-                f"from their OWN FHSA/RRSP and must be a declared child or adult "
-                f"(issues #704/#931); a buyer that matches no member is a typo, "
-                f"refused rather than silently dropped (DP#32). "
-                f"Declared members: {sorted(valid)}."
-            )
-        out.append({"buyer": buyer, "year": int(purchase["year"])})
+        out.append({"buyer": purchase["buyer"], "year": int(purchase["year"])})
     return out
 
 
@@ -489,18 +451,7 @@ def map_equity_grants(doc: Dict) -> List[Dict[str, Any]]:
     # household with no grants, matching every other optional block (DP#24/
     # DP#32).
     equity_grants: List[Dict[str, Any]] = []
-    people_ids = {p["id"] for p in doc.get("people", [])}
     for g in doc.get("equity_grants", []):
-        # DP#32: an owner that names no declared person is a typo, not a
-        # silently-dropped grant -- refuse loudly.
-        if g["owner"] not in people_ids:
-            raise ContractAdaptationError(
-                f"equity grant {g['id']!r} declares owner={g['owner']!r}, "
-                f"but no person with that id is declared. The grant is a "
-                f"record on a person -- an owner that names nobody is a typo, "
-                f"not a grant with no holder (DP#32). Declared people: "
-                f"{sorted(people_ids)}."
-            )
         equity_grants.append({
             "id": g["id"],
             "owner": g["owner"],

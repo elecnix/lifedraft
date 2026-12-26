@@ -1,7 +1,7 @@
 """Issue #651: a bill or an inflow of someone outside the couple isn't the couple's.
 
-The projection follows the money of two adults. An amount that the document gives to a child, to
-another adult or to nobody it knows would be taken from, or added to, that couple's savings.
+The projection follows the money of two adults. An amount that the document gives to a child or to
+another adult would be taken from, or added to, that couple's savings.
 """
 
 import json
@@ -44,7 +44,7 @@ def load(block, entry, *, third_adult=False):
     return input_contract.to_internal_config(doc)
 
 
-@pytest.mark.parametrize('owner', ['ca', 'ac', 'nobody_here'])
+@pytest.mark.parametrize('owner', ['ca', 'ac'])
 @pytest.mark.parametrize('block, entry_id, make', [
     ('cash_flows', 'dated_a', cash_flow),
     ('cash_flows', 'dated_a', lambda owner: cash_flow(owner, amount=7_000)),

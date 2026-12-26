@@ -27,6 +27,8 @@ from typing import Dict, Optional
 import jsonschema
 
 from contract_errors import ContractValidationError
+from contract_person_ids import (
+    REFERS_TO, declared_ids, duplicate_ids, person_errors, person_id_keyword)
 
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -148,17 +150,27 @@ def compose_schema(universal: Optional[Dict] = None, overlay: Optional[Dict] = N
 
 
 _COMPOSED_SCHEMA: Optional[Dict] = None
-_VALIDATOR: Optional["jsonschema.protocols.Validator"] = None
 
 
-def get_validator():
-    """Lazily build (and cache) the composed-schema Draft202012Validator."""
-    global _COMPOSED_SCHEMA, _VALIDATOR
-    if _VALIDATOR is None:
-        _COMPOSED_SCHEMA = compose_schema()
-        jsonschema.Draft202012Validator.check_schema(_COMPOSED_SCHEMA)
-        _VALIDATOR = jsonschema.Draft202012Validator(_COMPOSED_SCHEMA)
-    return _VALIDATOR
+def _composed_schema() -> Dict:
+    """Lazily build, check and cache the composed schema."""
+    global _COMPOSED_SCHEMA
+    if _COMPOSED_SCHEMA is None:
+        schema = compose_schema()
+        jsonschema.Draft202012Validator.check_schema(schema)
+        _COMPOSED_SCHEMA = schema
+    return _COMPOSED_SCHEMA
+
+
+def get_validator(declared=None):
+    """The composed-schema Draft202012Validator.
+
+    ``declared`` holds the ids of one document (``declared_ids``). With it, the
+    validator also refuses a person that the document doesn't declare (#550).
+    """
+    with_people = jsonschema.validators.extend(
+        jsonschema.Draft202012Validator, {REFERS_TO: person_id_keyword(declared)})
+    return with_people(_composed_schema())
 
 
 def _reasons(error):
@@ -189,14 +201,23 @@ def validate_contract(document: Dict) -> None:
     Raises ``ContractValidationError`` listing every violation (not just the
     first) when invalid. Returns None (no exception) when valid.
     """
-    validator = get_validator()
-    errors = sorted((reason for error in validator.iter_errors(document)
-                     for reason in _reasons(error)),
-                    key=lambda e: list(e.absolute_path))
+    declared = declared_ids(document)
+    validator = get_validator(declared)
+    errors = []
+    for error in validator.iter_errors(document):
+        named = (None if declared is None
+                 else person_errors(error, validator.schema, declared))
+        errors.extend(
+            (list(reason.absolute_path), reason.message)
+            for reason in (_reasons(error) if named is None else named))
+    if declared is not None:
+        errors.extend((path.split("/"), message)
+                      for path, message in duplicate_ids(declared))
     if errors:
+        errors.sort(key=lambda found: [str(part) for part in found[0]])
         formatted = "\n".join(
-            f"  - {'/'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.message}"
-            for e in errors
+            f"  - {'/'.join(str(part) for part in path) or '<root>'}: {message}"
+            for path, message in errors
         )
         raise ContractValidationError(
             f"Input contract failed validation ({len(errors)} error"

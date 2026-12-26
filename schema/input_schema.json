@@ -44,6 +44,12 @@
       "description": "One entity per person, any generation. Generation, household membership and 'who is the study asking about' are all DERIVED from relationships + as_of, never declared by array position (#598)."
     },
 
+    "outside_people": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/outside_person" },
+      "description": "Issue #550: people outside the household whom another block names, such as a grandparent who co-owns a cottage. Only these fields accept one: the owner of a property that isn't the home and has no debt on it, the beneficiary of a TFSA or of a life insurance policy, and transfer_to on a child's study period. Absent = nobody."
+    },
+
     "accounts": {
       "type": "array",
       "items": { "$ref": "#/$defs/account" },

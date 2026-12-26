@@ -12,9 +12,9 @@
       "required": ["id", "owner", "insured", "beneficiary", "kind", "face_amount", "premium_annual", "as_of", "term_end_date"],
       "properties": {
         "id": { "type": "string" },
-        "owner": { "$ref": "#/$defs/person_id" },
-        "insured": { "$ref": "#/$defs/person_id" },
-        "beneficiary": { "$ref": "#/$defs/person_id" },
+        "owner": { "$ref": "#/$defs/person_id", "x-outsider-refused": "The program would take the premiums from the couple's savings, whoever pays them. If the couple does pay for this policy, leave it out and enter each year's premium as a dated amount in cash_flows (issue #874)." },
+        "insured": { "$ref": "#/$defs/person_id", "x-outsider-refused": "The program would take the premiums from the couple's savings, whoever pays them. If the couple does pay for this policy, leave it out and enter each year's premium as a dated amount in cash_flows (issue #874)." },
+        "beneficiary": { "$ref": "#/$defs/person_or_outsider_id" },
         "kind": { "type": "string", "enum": ["term", "permanent"] },
         "face_amount": { "$ref": "#/$defs/money" },
         "premium_annual": { "$ref": "#/$defs/money" },

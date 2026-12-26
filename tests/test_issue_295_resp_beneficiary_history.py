@@ -8,7 +8,7 @@ import copy
 
 import pytest
 
-from contract_errors import ContractAdaptationError
+from contract_errors import ContractAdaptationError, ContractValidationError
 from test_issue_549_lump_sum_destinations import _arm, _doc, _run
 
 
@@ -179,7 +179,7 @@ def test_every_account_beneficiary_needs_a_history_entry():
         _run(doc)
 
 
-def test_history_beneficiary_must_be_a_dated_person():
+def test_history_beneficiary_must_be_a_declared_person():
     doc = _equal_history_doc()
     doc['registered_contributions'] = []
     account = _resp_account(doc)
@@ -187,8 +187,19 @@ def test_history_beneficiary_must_be_a_dated_person():
     next(row for row in account['resp']['beneficiary_history']
          if row['beneficiary'] == 'cb')['beneficiary'] = 'nobody'
 
+    with pytest.raises(ContractValidationError) as refusal:
+        _run(doc)
+    for field in ('beneficiaries/1', 'beneficiary_history/1/beneficiary'):
+        assert (f"resp/{field}: names 'nobody', but no person with that id is declared in "
+                "people[].") in str(refusal.value)
+
+
+def test_history_beneficiary_must_have_a_birth_date():
+    doc = _equal_history_doc()
+    next(person for person in doc['people'] if person['id'] == 'ca')['birth_date'] = None
+
     with pytest.raises(ContractAdaptationError,
-                       match='not a declared person with a birth_date'):
+                       match="names 'ca', who is not a declared person with a birth_date"):
         _run(doc)
 
 

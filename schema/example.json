@@ -349,6 +349,12 @@
       }
     }
   ],
+  "outside_people": [
+    {
+      "id": "family_friend",
+      "relationship": "friend"
+    }
+  ],
   "accounts": [
     {
       "id": "p1_rrsp",

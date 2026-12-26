@@ -100,11 +100,10 @@ class TestEquityGrantContractLoads(unittest.TestCase):
         from test_input_contract import _load_example, _two_generation_subset
         doc = _two_generation_subset(_load_example())
         doc['equity_grants'] = [_grant(owner='nobody')]
-        with self.assertRaises(contract_errors.ContractAdaptationError) as cm:
+        with self.assertRaises(contract_errors.ContractValidationError) as cm:
             ic.to_internal_config(doc)
-        msg = str(cm.exception).lower()
-        self.assertIn('equity grant', msg)
-        self.assertIn('nobody', msg)
+        self.assertIn("equity_grants/0/owner: names 'nobody', but no person with that id is "
+                      "declared in people[].", str(cm.exception))
 
 
 def _load_example_for_schema():

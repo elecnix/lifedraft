@@ -237,7 +237,7 @@
           "additionalProperties": false,
           "required": ["subscribers", "beneficiaries", "contributions_total", "cesg_received", "qesi_received", "clb_received"],
           "properties": {
-            "subscribers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/person_id" } },
+            "subscribers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/person_id" }, "x-outsider-refused": "The program would count the whole plan as the couple's. It can't follow a plan that somebody else opened yet (issue #877)." },
             "beneficiaries": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/person_id" } },
             "contributions_total": { "$ref": "#/$defs/money" },
             "cesg_received": { "$ref": "#/$defs/money" },
@@ -289,7 +289,7 @@
       "allOf": [
         { "if": { "properties": { "kind": { "const": "tfsa" } } }, "then": {}, "else": { "properties": { "successor_holder": { "const": null } } } },
         { "if": { "properties": { "kind": { "enum": ["rrsp", "spousal_rrsp", "tfsa", "fhsa", "rrif", "lif", "lira", "dcpp", "dbpp", "lsif"] } } },
-          "then": { "properties": { "owner": { "$ref": "#/$defs/person_id" } } },
+          "then": { "properties": { "owner": { "type": "string" } } },
           "description": "Registered/individual account kinds must have a single owner, never joint." },
         { "if": { "properties": { "kind": { "const": "fhsa" } } },
           "then": { "required": ["fhsa"] },
