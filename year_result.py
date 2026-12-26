@@ -60,6 +60,10 @@ class YearResult:
     # Issue #568: the slice of an unused plan's AIP moved to an RRSP instead
     # of being taxed immediately. It remains taxable when withdrawn.
     resp_aip_rrsp_transfer: float = 0.0
+    # Issue #887: what the investments had lost of the contributions and grants, in the
+    # year the plan pays out its last dollar.
+    resp_contributions_lost: float = 0.0
+    resp_grants_lost: float = 0.0
 
     # Debt
     mortgage_balance: float = 0.0

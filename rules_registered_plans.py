@@ -11,6 +11,8 @@ Split out of ``simulation_rules.py``; the rule bodies are unchanged.
 
 from __future__ import annotations
 
+from typing import Dict, List
+
 from rule_registry import RuleContext, YearWorkingState, rule
 from rules_growth import _blended_pot_rate, _record_foreign_withholding_tax
 
@@ -286,6 +288,11 @@ def _reinvest_study_withdrawals(ws: YearWorkingState, ctx: RuleContext,
     }
 
 
+def _more_than_a_cent(amount: float) -> float:
+    """``amount``, or 0.0 when it is only what rounding left behind."""
+    return amount if amount >= 0.01 else 0.0
+
+
 @rule('resp')
 def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     """RESP: contribute, grow, then wind down as EAP/PSE across the study
@@ -297,7 +304,7 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     from countries.canada.resp_rules import (
         RESPCalculator,
         resp_study_window_for_child,
-        resp_annual_withdrawal, resp_collapse_aip,
+        resp_annual_withdrawal, resp_collapse_aip, resp_parts_held,
         eap_payment_limit, eap_limited_years,
         assert_eap_within_limit,
     )
@@ -316,6 +323,8 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     resp_study_proceeds = 0.0
     resp_aip_tax = 0.0
     resp_aip_rrsp_transfer = 0.0
+    contributions_lost = 0.0
+    grants_lost = 0.0
     fired = False
 
     for i in range(n_resp_children):
@@ -342,7 +351,11 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
         contrib_i += ch_contrib
         cesg_i += ch_cesg
         qesi_i += ch_qesi
-        earnings_i = max(0.0, bal - contrib_i - cesg_i - qesi_i)
+        # Issue #887: contrib_i, cesg_i and qesi_i record what was paid in. A plan that
+        # lost money pays only what it holds. The record stays, so a plan that recovers
+        # still gives its contributions back tax-free.
+        held = resp_parts_held(bal, contrib_i, cesg_i, qesi_i)
+        wound_down = False
 
         birth_year = ctx.config.children[i].get('birth_year', 0) if i < len(ctx.config.children) else 0
         if not birth_year and i < len(ctx.config.children):
@@ -381,20 +394,19 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 # draw crashes the run instead of being paid.
                 duration = ctx.config.resp_study_duration_years
                 limit = eap_payment_limit(ctx.calendar_year, 'qualifying') if ctx.calendar_year in eap_limited_years(child_cfg, first_year, duration) else None
-                draw = resp_annual_withdrawal(contrib_i, cesg_i, qesi_i, earnings_i, years_left,
-                                              eap_limit=limit)
+                draw = resp_annual_withdrawal(*held, years_left, eap_limit=limit)
                 assert_eap_within_limit(draw['eap'], limit, child_index=i,
                                         calendar_year=ctx.calendar_year)
                 contrib_i -= draw['contributions_withdrawn']
                 cesg_i -= draw['cesg_withdrawn']
                 qesi_i -= draw['qesi_withdrawn']
-                earnings_i -= draw['earnings_withdrawn']
                 bal -= (draw['pse'] + draw['eap'])
+                wound_down = years_left == 1
                 resp_pse_paid += draw['pse']
                 resp_eap_paid += draw['eap']
                 resp_study_proceeds += draw['pse'] + draw['eap']
                 fired = True
-            elif bal > 1e-6 and (
+            elif (contrib_i + cesg_i + qesi_i + bal) > 1e-6 and (
                     has_aged_out
                     or (not ctx.config.resp_used_for_education and ctx.calendar_year >= first_year)):
                 lifetime_remaining = max(
@@ -406,7 +418,7 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
                     - resp_aip_rrsp_transfer,
                 )
                 collapse = resp_collapse_aip(
-                    cesg_i, qesi_i, earnings_i, ctx.primary_marginal_rate,
+                    held.cesg, held.qesi, held.earnings, ctx.primary_marginal_rate,
                     rrsp_room=ws.new_rrsp_room + ws.new_spouse_rrsp_room,
                     lifetime_transfer_remaining=lifetime_remaining,
                 )
@@ -419,23 +431,32 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 ws.new_spouse_rrsp_room = max(
                     0.0, ws.new_spouse_rrsp_room - spouse_transfer)
                 resp_aip_rrsp_transfer += transfer
-                resp_pse_paid += contrib_i
+                resp_pse_paid += held.contributions
                 resp_aip_tax += collapse['aip_tax']
                 # Issue #568: the collapse's cash leg must reach the balance
                 # sheet, or the comparison against a transfer has no basis.
                 # Returned contributions are tax-free; the untransferred AIP
                 # arrives net of its ordinary tax and 20% additional tax.
                 # The transferred slice went to the RRSP above instead.
-                cash_proceeds = contrib_i + collapse['net_aip']
+                cash_proceeds = held.contributions + collapse['net_aip']
                 ws.new_nonreg_bal += cash_proceeds
                 ws.new_nonreg_acb += cash_proceeds
                 bal = 0.0
-                contrib_i = 0.0
-                cesg_i = 0.0
-                qesi_i = 0.0
-                earnings_i = 0.0
+                contrib_i -= held.contributions
+                cesg_i -= held.cesg
+                qesi_i -= held.qesi
+                wound_down = True
                 fired = True
 
+        if bal < -1e-6:
+            raise ValueError(
+                f"The RESP of child {i} paid out {-bal:,.2f} more than it held in "
+                f"{ctx.calendar_year} (issue #887).")
+        if wound_down and bal <= 1e-6:
+            # What is still recorded was lost by the investments and can't come back.
+            contributions_lost += contrib_i
+            grants_lost += cesg_i + qesi_i
+            contrib_i = cesg_i = qesi_i = 0.0
         new_resp_balances.append(max(0.0, bal))
         new_resp_contributions.append(max(0.0, contrib_i))
         new_resp_cesg.append(max(0.0, cesg_i))
@@ -449,8 +470,29 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.resp_pse_paid = resp_pse_paid
     ws.resp_aip_tax = resp_aip_tax
     ws.resp_aip_rrsp_transfer = resp_aip_rrsp_transfer
+    ws.resp_contributions_lost = _more_than_a_cent(contributions_lost)
+    ws.resp_grants_lost = _more_than_a_cent(grants_lost)
     ws.new_resp_aip_rrsp_transferred = (
         ws.opening_resp_aip_rrsp_transferred + resp_aip_rrsp_transfer)
     if resp_study_proceeds > 0:
         _reinvest_study_withdrawals(ws, ctx, resp_study_proceeds)
     return fired
+
+
+def summarize_resp_loss(results, start_year: int) -> List[Dict]:
+    """Each year an RESP paid out its last dollar with a loss: the calendar year, and the
+    contributions and grants that the investments had lost (issue #887).
+
+    ``results`` holds ``YearResult`` objects, or the dicts a ranking row keeps of them.
+    """
+    rows = [row if isinstance(row, dict) else vars(row) for row in results]
+    return [{'year': start_year + row['year'] - 1,
+             'contributions': row['resp_contributions_lost'],
+             'grants': row['resp_grants_lost']}
+            for row in rows if row['resp_contributions_lost'] + row['resp_grants_lost'] > 0.0]
+
+
+def worst_resp_loss(summaries) -> List[Dict]:
+    """The summary of the plan whose RESPs lost the most, or an empty list."""
+    return max(summaries, default=[],
+               key=lambda found: sum(loss['contributions'] + loss['grants'] for loss in found))

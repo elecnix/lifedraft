@@ -102,7 +102,8 @@ def _ranked(results):
         [{**r, "objective_name": MAX_NET_BENEFIT.name,
           "objective_score": r["net_benefit"], "exhausted": False,
           "ruined": False, "solvency": {"engaged": True, "unchecked_reason": None,
-                                        "assumed_spending": None}} for r in results],
+                                        "assumed_spending": None},
+          "resp_loss": []} for r in results],
         MAX_NET_BENEFIT)
 
 
@@ -133,11 +134,14 @@ def test_search_report_warns_of_both_failures_of_its_winner(capsys):
         **top.result, "ruined": True,
         "solvency": {"engaged": True, "unchecked_reason": None, "first_ruin_year": 32,
                      "uncovered_shortfall": 9000.0,
-                     "assumed_spending": "Retirement spending is an assumption."}})
+                     "assumed_spending": "Retirement spending is an assumption."},
+        "resp_loss": [{"year": 2031, "contributions": 9600.0, "grants": 0.0}]})
     print_scipy_report(replace(ranking, rows=(failing,)))
     printed = capsys.readouterr().out
     assert ("runs short of retirement spending from year 30 of the projection, "
             "by $6,000 in all.") in printed
+    assert ("  2031: $9,600 of the RESP's contributions and $0 of its grants were lost by its "
+            "investments") in printed
     assert ("leaves obligations unpaid from year 32 of the projection, "
             "$9,000 in all.") in printed
     assert "Retirement spending is an assumption." in printed

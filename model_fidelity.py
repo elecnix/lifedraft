@@ -1667,6 +1667,37 @@ register(Approximation(
 ))
 
 
+def resp_loss_found(cfg: dict) -> List[Dict]:
+    """The RESP losses that ``optimize.main`` recorded for the run (issue #887)."""
+    found = ({} if cfg is None else cfg).get('assumptions', {}).get('resp_loss')
+    return [] if found is None else found
+
+
+def resp_loss_lines(found: List[Dict]) -> List[str]:
+    """One line for each year an RESP ended with a loss."""
+    return [f"{loss['year']}: ${loss['contributions']:,.0f} of the RESP's contributions and "
+            f"${loss['grants']:,.0f} of its grants were lost by its investments"
+            for loss in found]
+
+
+register(Approximation(
+    id='resp_paid_out_with_a_loss',
+    summary=("An RESP held less than the contributions and grants paid into it when it "
+             "paid out its last dollar. Its investments had lost the rest, so the "
+             "household got less back than it put in"),
+    biased_figure='what the RESP pays the household or the student',
+    direction=Direction.UNKNOWN,
+    detail=("resp_rules.resp_parts_held(): a loss takes the growth first, then the "
+            "contributions, and the grants last. Canada Education Savings Regulations, "
+            "SOR/2005-151, s. 8(1)(g) and 11(4). Quebec's grant is assumed to be "
+            "protected like the federal one: Quebec's own rule was not read. If nobody "
+            "studies, that changes the result by at most the Quebec grant in the plan."),
+    issue='#887',
+    applies=lambda ctx: bool(resp_loss_found(ctx.cfg)),
+    findings=lambda ctx: resp_loss_lines(resp_loss_found(ctx.cfg)),
+))
+
+
 # ── Issue #136: mixed-pot MER limitation ───────────────────────────────────
 #
 # When a household declares `mer` on accounts of a growth-pot kind where OTHER

@@ -287,6 +287,8 @@ _ALL_NUMERIC_FIELDS = _BALANCE_FIELDS + [
     # issue #170: the refused-contribution disclosures are flows too -- a NaN
     # there would poison any consumer that sums them.
     'rrsp_contribution_refused_own', 'rrsp_contribution_refused_spousal',
+    # issue #887
+    'resp_contributions_lost', 'resp_grants_lost',
 ]
 
 

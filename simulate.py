@@ -50,6 +50,7 @@ from year_result import YearResult
 from objective import MAX_NET_BENEFIT, ObjectiveFunction
 from optimize import evaluate_strategy_with_simulation, resolve_objective
 from ranking import RankedRow, Ranking, rank_results
+import model_fidelity
 from countries.canada.resp_rules import RESPCalculator
 from tax_calculator import marginal_rate
 
@@ -228,6 +229,8 @@ def _print_top_plan_warning(ranking: Ranking) -> None:
         print(f"  {said}: {solvency['unchecked_reason']}")
     if solvency['assumed_spending'] is not None:
         print(f"  {solvency['assumed_spending']}")
+    for line in model_fidelity.resp_loss_lines(top.result['resp_loss']):
+        print(f"  {line}")
 
 
 def _top_baseline_rows(ranking: Ranking) -> List[RankedRow]:

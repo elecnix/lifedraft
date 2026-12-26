@@ -26,7 +26,7 @@ import logging
 
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Dict, FrozenSet, List, Optional, Tuple
+from typing import Dict, FrozenSet, List, NamedTuple, Optional, Tuple
 
 
 # ── Year-versioned CESG income thresholds (DP#20, DP#12) ─────────────────
@@ -1062,9 +1062,9 @@ def _resp_balance_and_composition(base_cfg: Dict) -> tuple:
     """
     accounts = base_cfg.get('accounts', {})
     resp_balance = accounts.get('resp_current_balance', 0)
-    contributions, cesg, qesi, earnings = _resolve_resp_composition(
+    contributions, cesg, qesi, _ = _resolve_resp_composition(
         accounts.get('resp_composition', {}), resp_balance)
-    return resp_balance, contributions, cesg, qesi, earnings
+    return (resp_balance, *resp_parts_held(resp_balance, contributions, cesg, qesi))
 
 
 # ── EAP payment limit (issue #276, ITA s.146.1(2)(g.1)) ──────────────────
@@ -1206,6 +1206,37 @@ def assert_eap_within_limit(eap: float, eap_limit: Optional[float], *,
             f"(ITA s.146.1(2)(g.1)(ii)). A greater amount is payable only with "
             f"the written approval of the Minister designated under the Canada "
             f"Education Savings Act (ESDC), which this engine does not model.")
+
+
+class RespParts(NamedTuple):
+    """What a plan holds, by part. The four parts add up to its value."""
+    contributions: float
+    cesg: float
+    qesi: float
+    earnings: float
+
+
+def resp_parts_held(balance: float, contributions: float, cesg: float, qesi: float) -> RespParts:
+    """The parts a plan really holds, from the amounts recorded as paid in (issue #887).
+
+    A plan that lost money holds less than was paid into it. A loss takes the growth
+    first, then the contributions, and the grants last. Canada Education Savings
+    Regulations, SOR/2005-151: contributions can only be paid back while the plan's
+    value stays at or above its grant account (s. 8(1)(g)), and a plan that ends repays
+    its grants up to its value, in proportion between the federal and provincial grants
+    (s. 11(4)). https://laws-lois.justice.gc.ca/eng/regulations/SOR-2005-151/
+
+    Section 8(1)(g) covers the federal grant. Protecting Quebec's grant in the same way
+    before a plan ends is an assumption: Quebec's own rule was not read.
+    """
+    earnings = balance - contributions - cesg - qesi
+    if earnings >= 0.0:
+        return RespParts(contributions, cesg, qesi, earnings)
+    held = max(0.0, balance)
+    grants = cesg + qesi
+    if held < grants:
+        return RespParts(0.0, held * cesg / grants, held * qesi / grants, 0.0)
+    return RespParts(held - grants, cesg, qesi, 0.0)
 
 
 def resp_annual_withdrawal(contributions: float, cesg: float, qesi: float,

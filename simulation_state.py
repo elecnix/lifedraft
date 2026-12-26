@@ -2894,6 +2894,8 @@ def simulate_year_pure(
         resp_pse_paid=ws.resp_pse_paid,
         resp_aip_tax=ws.resp_aip_tax,
         resp_aip_rrsp_transfer=ws.resp_aip_rrsp_transfer,
+        resp_contributions_lost=ws.resp_contributions_lost,
+        resp_grants_lost=ws.resp_grants_lost,
         non_reg_balance=ws.new_nonreg_bal,
         non_reg_acb=ws.new_nonreg_acb,
         non_reg_unrealized_gains=ws.new_nonreg_bal - ws.new_nonreg_acb,

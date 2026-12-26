@@ -558,6 +558,8 @@ class YearWorkingState:
     # room first, then the spouse's) and the cumulative lifetime total written
     # back to jurisdiction_state for the next year's collapse.
     resp_aip_rrsp_transfer: float = 0.0
+    resp_contributions_lost: float = 0.0
+    resp_grants_lost: float = 0.0
     new_resp_aip_rrsp_transferred: float = 0.0
 
     # ── mortgage rule ──

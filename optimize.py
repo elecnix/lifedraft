@@ -533,9 +533,11 @@ def evaluate_strategy_with_simulation(
     deduction_schedule = summarize_deduction_schedule(config, results,
                                                       sim.deduct_later)
 
+    from rules_registered_plans import summarize_resp_loss
     row = {
         'strategy': name,
         'year_by_year': year_by_year,
+        'resp_loss': summarize_resp_loss(results, config.start_year),
         'solvency': solvency,
         'ruined': solvency['ruined'],
         'drawdown_shortfall': drawdown_shortfall,
@@ -3355,6 +3357,10 @@ def main():
         worst_superficial_loss([
             summarize_superficial_loss(r.get('year_by_year', []))
             for r in results if isinstance(r, dict)])
+    # Issue #887: record what an RESP that lost money couldn't pay back. Same bridge.
+    from rules_registered_plans import worst_resp_loss
+    cfg.setdefault('assumptions', {})['resp_loss'] = worst_resp_loss(
+        [r['resp_loss'] for r in results if isinstance(r, dict) and 'resp_loss' in r])
     # Issue #758: record the worst-case (shortest-runway) scenario's verdict
     # onto cfg BEFORE any surface renders, so the model_fidelity runway caveats
     # (which read assumptions.runway) fire identically in TXT/JSON/HTML and the

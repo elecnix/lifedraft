@@ -190,8 +190,10 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      expect it any more. The three rrif_slice_* fields, the two spend_draw_* ones,
     #      forced_rrif_after_tax, drawdown_net_target_pre_rrif and expected_minimum_by_owner
     #      are gone. pension_left_over, read by rrif_minimum, is new.
-    assert total_fields == 296, (
-        f"expected 296 ws fields, got {total_fields} -- the scanner missed "
+    #  298: #887 added resp_contributions_lost and resp_grants_lost, written by resp for
+    #      the reports.
+    assert total_fields == 298, (
+        f"expected 298 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )

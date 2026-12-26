@@ -991,9 +991,10 @@ def _resp_cashout_comparison(results: List[Dict], cfg: Dict, *,
     qesi = composition.opt_num('total_qesi_received',
                                absent=resp_balance * 0.05,
                                reason=RESP_COMPOSITION_DERIVED_REASON)
-    earnings = composition.opt_num('investment_earnings',
-                                   absent=resp_balance * 0.35,
-                                   reason=RESP_COMPOSITION_DERIVED_REASON)
+    # Issue #887: a plan that lost money holds less than was paid into it.
+    from countries.canada.resp_rules import resp_parts_held
+    contributions, cesg, qesi, earnings = resp_parts_held(
+        resp_balance, contributions, cesg, qesi)
 
     grant_clawback = cesg + qesi
 
