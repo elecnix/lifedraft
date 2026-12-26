@@ -650,7 +650,7 @@ class AccountKindCoverageTest(unittest.TestCase):
         with self.assertRaises(contract_errors.ContractValidationError) as cm:
             ic.to_internal_config(doc)
         self.assertIn("/owner: names 'nobody_declared', but no person with that id is declared "
-                      "in people[].", str(cm.exception))
+                      "in people[] or outside_people[].", str(cm.exception))
 
     # ── second-of-a-kind: aggregate correctly, or refuse -- never drop it ──
 
