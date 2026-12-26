@@ -89,21 +89,18 @@ class TestCarryforwardEndToEnd(unittest.TestCase):
 
     def test_year1_excess_carries_and_applies_in_year2(self):
         # $50,000 tuition at QC (fed 14% + QC 8% = 22%) = $11,000 credit.
-        # Year-1 tax on $15,000 is ~$3,853, so ~$7,147 carries forward.
-        r = self._run({2026: 50_000})
+        # Year-1 tax on $30,000 is $2,955.01, so $8,044.99 carries forward.
+        r = self._run({2026: 50_000}, gross_income=30_000)
         # Year 0: the credit exceeds tax -> after_tax = gross (tax eliminated),
         # and the remainder is carried (positive carry-forward on the result).
         self.assertAlmostEqual(r[0].after_tax_income, r[0].employment_income,
                                places=2,
                                msg="year-1 tax is eliminated by the credit")
-        self.assertGreater(r[0].primary_tuition_carryforward, 5_000,
+        self.assertAlmostEqual(r[0].primary_tuition_carryforward, 8_044.99, places=1, msg=
                           "the year-1 unused credit must carry forward")
-        # Year 1 (no new tuition): the carry-forward eliminates (or nearly
-        # eliminates) year-2 tax, so after_tax is close to gross income --
-        # WITHOUT the fix, year-2 tax would NOT be eliminated (the excess was
-        # discarded). Pre-#784 year-2 after_tax was ~11,369; with carry-forward
-        # it is close to the gross income (~15,300).
-        self.assertGreater(r[1].after_tax_income, 14_000,
+        # Year 1 (no new tuition): the carry-forward eliminates year-2 tax --
+        # WITHOUT the fix it would NOT be eliminated (the excess was discarded).
+        self.assertAlmostEqual(r[1].after_tax_income, r[1].employment_income, places=2,
                            msg="the carried-forward credit must reduce year-2 "
                                "tax significantly (pre-#784 it was discarded)")
         # The carry-forward depletes over time (finite credit, finite tax).

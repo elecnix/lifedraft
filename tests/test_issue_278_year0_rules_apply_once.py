@@ -22,8 +22,8 @@ from strategy import AllocationStrategy
 
 # One year of a 40,000 loan at 3%, paid 700 a month.
 LOAN_AFTER_ONE_YEAR = 40_000.0 * 1.03 - 12 * 700.0
-# 2,640 of credit on 12,000 of tuition, less the 2,100 of tax it offsets.
-TUITION_CREDIT_LEFT = 540.0
+# 2,640 of credit on 12,000 of tuition, less the 1,670.51 of tax on 25,000 that it offsets.
+TUITION_CREDIT_LEFT = pytest.approx(969.49, abs=0.011)
 
 ALL_NON_REGISTERED = AllocationStrategy(
     name='non_registered', spousal_splitting=False, rrsp_pct=0.0, spousal_rrsp_pct=0.0,
@@ -43,7 +43,7 @@ def _run(time_step, margin, cash, tuition, **obligations):
         living_costs=5_000.0, margin_available=margin,
         house_value=500_000.0, mortgage_balance=100_000.0, mortgage_rate=0.05,
         family_members=[{
-            'role': 'primary', 'gross_income': 15_000.0, 'birth_year': 1995,
+            'role': 'primary', 'gross_income': 25_000.0, 'birth_year': 1995,
             'rrsp_room_accumulated': 0.0, 'tfsa_room_accumulated': 0.0,
             'tuition_by_year': tuition}],
         **obligations)
@@ -58,7 +58,7 @@ def test_year_0_pays_the_loan_and_carries_the_tuition_credit_once(time_step, mar
         'id': 'car', 'kind': 'car_loan', 'balance': 40_000.0, 'rate': 0.03,
         'payment_monthly': 700.0, 'amortization_years': 10}])[0]
     assert (first.consumer_loan_balance, first.primary_tuition_carryforward) == (
-        pytest.approx(LOAN_AFTER_ONE_YEAR), pytest.approx(TUITION_CREDIT_LEFT))
+        pytest.approx(LOAN_AFTER_ONE_YEAR), TUITION_CREDIT_LEFT)
 
 
 @TIME_STEPS

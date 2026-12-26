@@ -844,7 +844,7 @@ CONSUMED = {
     # rather than the strategy (SimulationConfig.deduct_later_bracket_target),
     # so the adapter lands it there too -- see input_contract.py's comment.
     "decisions.contribution_strategy[].deduct_later_bracket_target": (
-        "rules_contributions.py", "bracket_target=ctx.config.deduct_later_bracket_target,"),
+        "rules_contributions.py", "ctx.config.deduct_later_bracket_target"),
 
     # ── people[].study_periods[] -- issue #714. Mapped into
     # child['study_periods'] and read by NOBODY: every beneficiary's RESP wound
