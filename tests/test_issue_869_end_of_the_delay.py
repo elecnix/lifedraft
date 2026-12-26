@@ -101,10 +101,9 @@ def test_the_gain_from_waiting_counts_the_last_year(mode):
 # --- the last return ---
 
 
-def last_return(income, years):
-    """The tax on this income at death, with the brackets of the projection's last year."""
-    brackets = default_tax_provider().get_combined_brackets(2025 + len(years), 'quebec')
-    return tax_on_income(income, brackets)
+def last_return(income):
+    """The tax on this income at death, with the brackets of 2026: these households freeze them (#649)."""
+    return tax(0, income)
 
 
 def elections(rolled, first=True):
@@ -122,7 +121,7 @@ def test_what_waits_comes_off_the_return_of_its_owner(mode, rolled, first, used)
         retired('primary', 30_000, rrsp_balance=120_000, rrsp_undeducted_contributions=50_000),
         retired('spouse', 30_000, rrsp_balance=80_000)], estate_data=elections(rolled, first))
     estate = compute_after_tax_estate(years, objective_cfg(config))
-    due = last_return(200_000 - used, years) if rolled else last_return(70_000, years) + last_return(80_000, years)
+    due = last_return(200_000 - used) if rolled else last_return(70_000) + last_return(80_000)
     assert estate.registered_tax == pytest.approx(due, abs=0.01)
     assert (estate.rrsp_deducted, estate.rrsp_deduction_lost) == pytest.approx((used, 50_000 - used))
 
@@ -134,8 +133,8 @@ def test_someone_who_dies_at_work_deducts_what_they_delayed(mode):
                          estate_data=elections(0.0))
     cfg = objective_cfg(config)
     assert claims(years) == [10_000]
-    assert compute_after_tax_estate(years, cfg).registered_tax == pytest.approx(last_return(70_000, years), abs=0.01)
-    assert compute_net_benefit(years, cfg) == pytest.approx(years[-1].total_assets - last_return(70_000, years), abs=0.01)
+    assert compute_after_tax_estate(years, cfg).registered_tax == pytest.approx(last_return(70_000), abs=0.01)
+    assert compute_net_benefit(years, cfg) == pytest.approx(years[-1].total_assets - last_return(70_000), abs=0.01)
 
 
 @MODES
@@ -151,7 +150,7 @@ def test_every_dollar_is_deducted_once_or_lost(mode, waiting):
     left = waiting - 30_000
     assert claims(years) == [30_000, 0, 0]
     assert (estate.rrsp_deducted, estate.rrsp_deduction_lost) == pytest.approx((min(left, 30_000), max(0, left - 30_000)))
-    assert estate.total_tax == pytest.approx(last_return(30_000 - min(left, 30_000), years), abs=0.01)
+    assert estate.total_tax == pytest.approx(last_return(30_000 - min(left, 30_000)), abs=0.01)
 
 
 @MODES
@@ -160,7 +159,7 @@ def test_a_date_that_the_household_chose_doesnt_outlive_it(mode):
     member = retired('primary', 30_000, rrsp_balance=90_000, rrsp_undeducted_contributions=40_000,
                      rrsp_undeducted_first_deduction_year=2030)
     years, config = life(mode, 1, [member], estate_data=elections(0.0))
-    assert compute_after_tax_estate(years, objective_cfg(config)).registered_tax == pytest.approx(last_return(50_000, years), abs=0.01)
+    assert compute_after_tax_estate(years, objective_cfg(config)).registered_tax == pytest.approx(last_return(50_000), abs=0.01)
 
 
 @MODES
@@ -193,7 +192,7 @@ def test_a_single_adult_deducts_it_whatever_the_document_says_of_a_rollover():
     estate = compute_after_tax_estate(years, objective_cfg(config))
     assert len(years) == 1 and years[0].primary_rrsp > 90_000
     assert (estate.rrsp_deducted, estate.rrsp_deduction_lost) == (40_000, 0)
-    assert estate.registered_tax == pytest.approx(last_return(years[-1].primary_rrsp - 40_000, years), abs=0.01)
+    assert estate.registered_tax == pytest.approx(last_return(years[-1].primary_rrsp - 40_000), abs=0.01)
 
 
 def test_the_schedule_report_drops_the_threshold_with_the_delay():

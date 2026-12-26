@@ -289,9 +289,9 @@ def test_the_schedule_report_counts_no_claim_against_a_pension(mode):
     base = first_year(mode, [member], properties=[let(10_000)]).rrsp_deduction_base
     assert (base['primary'], base['not_taxed']['primary']) == pytest.approx((113_920, 80_000))
     path = [{'income': base['primary'], 'not_taxed': base['not_taxed']['primary'], 'brackets': base['brackets']}]
-    best = best_deduction_schedule([{'amount': 100_000, 'available_from': 0}], path, 0.0)
+    best = best_deduction_schedule([{'amount': 100_000, 'available_from': 0}], path, 0.0, 0.0)
     assert (best['claimed'], best['tax_saved']) == pytest.approx((33_920, tax(80_000, 33_920)))
-    assert _as_declared([], [40_000], path, 0.0)['tax_saved'] == pytest.approx(tax(80_000, 33_920))
+    assert _as_declared([], [40_000], path, 0.0, 0.0)['tax_saved'] == pytest.approx(tax(80_000, 33_920))
 
 
 # --- the figure that compares waiting with claiming everything in the first claim year ---
