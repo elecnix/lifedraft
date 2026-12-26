@@ -79,7 +79,7 @@ class TestAbsenceIsNoOp(unittest.TestCase):
     attributable transfers: the golden household (no private loans) is
     byte-identical to before the wiring."""
 
-    GOLDEN_TERMINAL_ASSETS = 10727703.52010393
+    GOLDEN_TERMINAL_ASSETS = 9683103.404069822
 
     def test_golden_invariant_unchanged(self):
         sys.path.insert(0, 'tests')

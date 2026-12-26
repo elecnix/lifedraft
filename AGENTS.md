@@ -120,7 +120,13 @@ count, not just the named lines.)
 
 ### The golden invariant
 
-The 46-year golden household's terminal `total_assets` is **`10727703.52010393`** (moved by #869:
+The 46-year golden household's terminal `total_assets` is **`9683103.404069822`** (moved by #649,
+which makes every yearly amount of a nominal document follow `assumptions.inflation`, and the household
+stopped freezing its tax brackets in the same change. Its $70,000 spending target now rises 2% a year, so
+it spends $1,822,600 more over its retirement. Its public pensions rise too and pay $1,258,395 of that; its
+investments pay the rest, and the growth they lose leaves $1,486,902 less at the end. Brackets that rise
+take less tax from pay and from the forced RRIF withdrawals, which adds $442,302. It previously read
+`10727703.52010393`, moved by #869:
 a deduction that still waits when an adult retires lowers the tax on what they sell, where it used to
 refund tax on a pension that the engine never taxed. The household deducts the same 6,524.77 and saves
 the same 1,676.21. Two refunds no longer reach a TFSA, and three emergency sales cost less in the

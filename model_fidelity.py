@@ -324,6 +324,15 @@ def amounts_lines(cfg: dict, by_row: Collection[str] = ()) -> List[str]:
     return lines
 
 
+def report_amounts_lines(cfg: dict) -> List[str]:
+    """:func:`amounts_lines`, for a report that converts none of its totals (#649)."""
+    lines = amounts_lines(cfg)
+    if lines and describe_units(cfg)['dollar_basis'] != 'real' and cfg['assumptions']['inflation'] > 0:
+        lines.append("Each balance, estate and net benefit is in dollars of the year it is counted "
+                     "in, so the last year's buy less than today's.")
+    return lines
+
+
 def comparison_dollars(cfg: dict) -> str:
     """The dollars in which runs of this household are compared (issue #649)."""
     units = describe_units(cfg)
@@ -337,7 +346,7 @@ def render_text(cfg: dict, objective_name: Optional[str] = None) -> List[str]:
     """Lines for the TXT/console 'MODEL FIDELITY' section. Empty caveats list
     still renders the units line — units are stated unconditionally."""
     lines = [units_line(cfg)]
-    amounts = amounts_lines(cfg)
+    amounts = report_amounts_lines(cfg)
     if amounts:
         lines.append(" ".join(amounts))
     ctx = FidelityContext(cfg=cfg or {}, objective_name=objective_name)
@@ -360,7 +369,7 @@ def to_dict(cfg: dict, objective_name: Optional[str] = None) -> Dict:
     ctx = FidelityContext(cfg=cfg or {}, objective_name=objective_name)
     return {
         'units': describe_units(cfg),
-        'amounts': " ".join(amounts_lines(cfg)),
+        'amounts': " ".join(report_amounts_lines(cfg)),
         'objective': objective_name or 'unspecified',
         'approximations': [a.to_dict(ctx)
                            for a in active_approximations(cfg, objective_name)],

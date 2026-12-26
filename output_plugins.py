@@ -1566,7 +1566,7 @@ class HtmlReport(OutputReport):
         return f'''<div class="card">
     <h2>🔍 Model Fidelity</h2>
     <p style="margin-bottom: 10px;"><strong>As of {html_text(units['as_of'])}</strong> | {html_text(units['currency'])} | {html_text(basis)} dollars</p>
-    <p style="margin-bottom: 10px;">{html_text(' '.join(model_fidelity.amounts_lines(self.base_cfg)))}</p>
+    <p style="margin-bottom: 10px;">{html_text(' '.join(model_fidelity.report_amounts_lines(self.base_cfg)))}</p>
     {table}
   </div>'''
 

@@ -519,7 +519,7 @@ def test_each_report_says_what_its_amounts_mean(tmp_path, monkeypatch, capsys, b
     retirement_analysis.main()
     said = " ".join(capsys.readouterr().out.split())
     assert meaning in said
-    assert ("Balances and estates are in dollars of the year they are counted in."
+    assert ("Each balance, estate and net benefit is in dollars of the year it is counted in"
             in said) == (basis == "nominal")
 
 
@@ -711,3 +711,18 @@ def test_a_saved_household_still_says_which_dollars_it_uses(dollars, said):
     config = SimulationConfig.from_dict(input_contract.to_internal_config(doc))
     saved = SimulationConfig.from_dict(config.to_dict()).to_dict()
     assert said in model_fidelity.amounts_lines(saved)[0]
+
+
+@pytest.mark.parametrize("basis, inflation, said", [
+    ("nominal", 0.02, True), ("nominal", 0.0, False), ("real", 0.02, False)])
+def test_the_main_reports_say_in_which_dollars_their_totals_are(basis, inflation, said):
+    """The sweeps convert their totals to the document's date, and the main reports don't."""
+    doc = minimal_example()
+    doc["assumptions"]["inflation"] = inflation
+    if basis == "real":
+        doc.update(dollars="real", real_base_year=2026)
+    cfg = input_contract.to_internal_config(doc)
+    sentence = ("Each balance, estate and net benefit is in dollars of the year it is counted in, "
+                "so the last year's buy less than today's.")
+    assert (sentence in "\n".join(model_fidelity.render_text(cfg))) == said
+    assert (sentence in model_fidelity.to_dict(cfg)["amounts"]) == said

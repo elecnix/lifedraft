@@ -139,7 +139,7 @@ def test_no_fhsa_room_household_is_unaffected():
 
 
 def test_golden_invariant_byte_exact():
-    """HARD CONSTRAINT (GLM_TASK.md): the golden invariant 10727703.52010393
+    """HARD CONSTRAINT (GLM_TASK.md): the golden invariant 9683103.404069822
     MUST stay byte-exact. The fix adds FHSA to the optimizer SEARCH only; the
     golden fixture runs adapter.get_default_strategy() (fhsa_pct=0), NOT the
     optimizer, so it is structurally immune to the FHSA change. The value was
@@ -149,11 +149,12 @@ def test_golden_invariant_byte_exact():
     projection through the #569 room-filling rule; a first-time-buyer-ineligible
     golden household is unaffected by FHSA), and to 10725233.112681072 by #648 (the
     yearly cash check runs in every year), and to 10727703.52010393 by #869 (a
-    deduction still waiting at retirement lowers the tax on sales). Verified
+    deduction still waiting at retirement lowers the tax on sales), and to
+    9683103.404069822 by #649 (yearly amounts and brackets follow inflation). Verified
     here by running the fixture directly -- if this moves, STOP and report
     (do not re-pin)."""
     from test_golden_trajectory_581 import _run
-    assert _run(golden_household_config())[-1].total_assets == 10727703.52010393
+    assert _run(golden_household_config())[-1].total_assets == 9683103.404069822
 
 
 def test_variant_skipped_when_non_reg_residual_is_zero():

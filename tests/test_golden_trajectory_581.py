@@ -163,7 +163,6 @@ def golden_household_config() -> dict:
             'investment_return': GROSS_RETURN,
             'salary_growth': 0.02,
             'inflation': 0.02,
-            'frozen_brackets': True,
         },
         'portfolio': {
             'accounts': {

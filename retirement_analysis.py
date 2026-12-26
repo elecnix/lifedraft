@@ -22,7 +22,7 @@ import copy
 import json
 
 from countries.canada.adapter import CanadaAdapter
-from model_fidelity import amounts_lines
+from model_fidelity import report_amounts_lines
 from objective import compute_after_tax_estate, objective_cfg
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
@@ -155,10 +155,8 @@ def main():
 
     print("=" * 100)
     print("  RETIREMENT · LONGEVITY · AFTER-TAX LEGACY")
-    for line in amounts_lines(base):
+    for line in report_amounts_lines(base):
         print(f"  {line}")
-    if base['assumptions'].get('dollar_basis') != 'real':
-        print("  Balances and estates are in dollars of the year they are counted in.")
     print(f"  Input: {args.input}")
     # DP#21/#591: resolve the representative return through return_model
     # (the single source of truth) rather than assuming the deprecated

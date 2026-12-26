@@ -346,7 +346,7 @@ class TestGoldenInvariantUnmoved(unittest.TestCase):
             terminal = _run(golden_household_config())[-1].total_assets
         finally:
             logging.disable(logging.NOTSET)
-        self.assertEqual(terminal, 10727703.52010393)
+        self.assertEqual(terminal, 9683103.404069822)
 
 
 if __name__ == "__main__":

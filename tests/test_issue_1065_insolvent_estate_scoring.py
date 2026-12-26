@@ -536,9 +536,9 @@ class TestGoldenHouseholdIsByteExact:
         # is not supposed to reach the engine is proven not to move it; if a
         # later PR moves the golden, update this constant in the SAME PR (the
         # byte-exact guard is structural, not a magic number).
-        assert rs[-1].total_assets == 10727703.52010393, (
+        assert rs[-1].total_assets == 9683103.404069822, (
             f"golden terminal total_assets {rs[-1].total_assets!r} != "
-            f"10727703.52010393 -- the diff must not move the golden household "
+            f"9683103.404069822 -- the diff must not move the golden household "
             f"beyond what its own rationale declares")
 
     def test_golden_min_after_tax_estate_score_follows_the_die_with_zero_formula(self):
