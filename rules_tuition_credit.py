@@ -26,13 +26,17 @@ from rule_registry import RuleContext, YearWorkingState, rule
 # import it).
 def tax_after_rrsp(ws: YearWorkingState, ctx: RuleContext, role: str) -> float:
     """The tax that a non-refundable credit can still lower: the year's tax, less what the RRSP
-    deduction gave back (#325).
+    deduction gave back (#325), plus the tax that ``rrif_minimum`` charged a worker for a LIF.
+    That deduction is priced with the LIF in the income, and the year's tax doesn't include it.
 
     A credit can't make the tax negative, so what is left stops at zero. For a worker it never
     gets there by itself. For a retired adult it does: they deduct from their pension too, and
     the year's tax doesn't include that pension until #329 taxes retired years with a return.
     Their refund stays as it is here, and only the credits see the zero."""
-    before = {'primary': ctx.primary_tax_before, 'spouse': ctx.spouse_tax_before}[role]
+    before, retired = {'primary': (ctx.primary_tax_before, ctx.primary_retired),
+                       'spouse': (ctx.spouse_tax_before, ctx.spouse_retired)}[role]
+    if not retired and role in ws.forced_tax_by_owner:
+        before += ws.forced_tax_by_owner[role]
     return max(0.0, before - ws.tax_lowered_by_deduction[role])
 
 

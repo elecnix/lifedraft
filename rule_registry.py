@@ -844,6 +844,8 @@ class YearWorkingState:
     # Issue #601: where the year's forced cash (RRIF and LIF minimums) went,
     # besides the spending slice above. Threaded onto YearResult.
     forced_withdrawal_tax: float = 0.0
+    # The same tax for each adult (#325). A worker's non-refundable credits can lower it.
+    forced_tax_by_owner: Dict[str, float] = field(default_factory=dict)
     forced_withdrawal_reinvested: float = 0.0
     # Issue #491: the forced-RRIF slice netted out of the drawdown target
     # (min(forced_rrif_after_tax, drawdown_net_target_pre_rrif)), and the part

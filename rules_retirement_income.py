@@ -71,13 +71,23 @@ def forced_minimum_tax(ws: YearWorkingState, ctx: RuleContext, income: Dict[str,
     ``forced`` is both minimums, and ``from_lif`` is the LIF's part.
 
     Only the OAS that the minimum itself takes back is counted. What a pension alone takes
-    back is booked by a planned withdrawal, or by nothing (#329)."""
+    back is booked by a planned withdrawal, or by nothing (#329).
+
+    A worker's LIF is taxed with the return of the year, like their pay (#325). It can also
+    raise the other worker's tax, through the credit that they share."""
     from countries.canada.withdrawal_tax import added_tax
-    from rules_registered_plans import working_income_under_lif
+    from rules_registered_plans import lif_minimum_of, working_income_under_lif
     before = {role: income[role].plus('pay', working_income_under_lif(ctx, role, from_lif[role]))
               for role in forced}
     after = {role: before[role].plus('rrif_or_lif', forced[role]) for role in forced}
-    return added_tax(tax_of_the_year(ws, ctx), before, after)
+    taxes = added_tax(tax_of_the_year(ws, ctx), before, after)
+    filed = ctx.allocations.get('_filed_year')
+    if filed is None or not any(lif_minimum_of(from_lif, role) for role in filed.incomes):
+        return taxes
+    # A worker's RRIF is never forced, so the LIF is all that comes on top of the pay.
+    pay = {role: year + income[role] for role, year in filed.incomes.items()}
+    return {**taxes, **added_tax(filed.tax_return, pay, {
+        role: pay[role].plus('rrif_or_lif', forced[role]) for role in pay})}
 
 
 @rule('retirement_income')

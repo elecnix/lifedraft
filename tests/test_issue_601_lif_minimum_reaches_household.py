@@ -60,6 +60,17 @@ def _tax_on_top(income, extra, year):
     return tax_on_income(income + extra, brackets) - tax_on_income(income, brackets)
 
 
+def _tax_on_top_of_90_000(lif, year):
+    """A worker's LIF is taxed with the whole return (#325). Up to 107,818 of income, that is
+    20.5% x 0.835 for the federal tax and 19% for Quebec's. From 65, in 2045, the LIF also
+    takes back 15% of the federal age amount and gives the credit on 2,000 of pension, both
+    at 14% x 0.835."""
+    assert 0 < lif < 17_818
+    if year < 2045:
+        return lif * 0.361175
+    return lif * 0.361175 + (0.15 * lif - 2_000) * 0.14 * 0.835
+
+
 def _pairs(results):
     """(calendar year, previous year, this year) from the first LIF minimum on."""
     pairs = [(START + r.year - 1, prev, r)
@@ -100,7 +111,7 @@ def test_a_working_owner_pays_tax_on_top_of_the_salary():
     for year, prev, r in _pairs(results):
         left_lif = prev.lif_balance - r.lif_balance
         assert r.non_reg_balance - prev.non_reg_balance == pytest.approx(
-            left_lif - _tax_on_top(90_000, left_lif, year), abs=0.01), year
+            left_lif - _tax_on_top_of_90_000(left_lif, year), abs=0.01), year
 
 
 @pytest.mark.parametrize("time_step", ["yearly", "monthly"])
@@ -120,7 +131,7 @@ def test_a_working_owner_spends_it_before_borrowing(living_costs, time_step):
     for (year, prev, r), alone in zip(_pairs(_run(**common)), without[1:]):
         gap = alone.solvency_shortfall
         assert gap > 0
-        after_tax = r.lif_withdrawal - _tax_on_top(90_000, r.lif_withdrawal, year)
+        after_tax = r.lif_withdrawal - _tax_on_top_of_90_000(r.lif_withdrawal, year)
         assert (gap < after_tax) == (living_costs == 70_000)
         spent = min(gap, after_tax)
         assert (r.credit_facility_balance - prev.credit_facility_balance

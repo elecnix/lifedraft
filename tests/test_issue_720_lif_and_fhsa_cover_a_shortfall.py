@@ -208,10 +208,22 @@ def test_the_job_loss_table_names_the_taxed_account_that_paid(savings, account):
         assert f'drew {account} — taxed at the low job-loss-year rate' in report
 
 
-def test_the_job_loss_table_names_a_lif_that_paid():
-    """An adult of 61 who still works already has a LIF."""
-    reports = _job_loss_reports({'birth_year': 1965, 'retirement_age': 70}, lira={
+def _job_lost_at_61_with_a_lif(living_costs):
+    return _job_loss_reports({'birth_year': 1965, 'retirement_age': 70}, living_costs, lira={
         'balance': 400_000, 'birth_year': 1965, 'conversion_year': 2025,
         'jurisdiction': 'quebec', 'reference_rate': 0.06})
+
+
+def test_the_job_loss_table_doesnt_name_a_lif_that_gave_only_its_minimum():
+    """20,000 of EI and a minimum of 13,800 leave 30,189.04 once taxed (#325). That pays
+    30,000 of living costs, so nothing more leaves the LIF."""
+    for report in _job_lost_at_61_with_a_lif(30_000):
+        assert 'survives working life' in report
+        assert 'drew LIF' not in report
+
+
+def test_the_job_loss_table_names_a_lif_that_paid():
+    """An adult of 61 who still works already has a LIF."""
+    reports = _job_lost_at_61_with_a_lif(35_000)
     assert 'drew LIF (taxed at low yr-rate)' in reports[0]
     assert all('drew LIF — taxed' in report for report in reports[1:])

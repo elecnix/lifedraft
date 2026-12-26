@@ -605,6 +605,7 @@ def apply_rrif_minimum(ws: YearWorkingState, ctx: RuleContext) -> bool:
     reinvest = after_tax_cash - to_spending
     ws.rrif_after_tax_to_spending = to_spending
     ws.forced_withdrawal_tax = income_tax
+    ws.forced_tax_by_owner = {role: tax.income_tax for role, tax in taxes.items()}
     before = ws.new_nonreg_bal
     ws.new_nonreg_bal += reinvest
     # Read from the account, so the yearly check sees what really arrived (#601).

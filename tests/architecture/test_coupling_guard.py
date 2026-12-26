@@ -190,8 +190,9 @@ def test_ws_field_inventory(inventory: _Inventory):
     #      (deduct_later_first_claim_brackets, and the opening_ field that carries it).
     #  306: #325 adds tax_lowered_by_deduction, written by rrsp_deduction and read by the
     #      two rules of non-refundable credits.
-    assert total_fields == 306, (
-        f"expected 306 ws fields, got {total_fields} -- the scanner missed "
+    #  307: #325 adds forced_tax_by_owner, written by rrif_minimum and read by the same two.
+    assert total_fields == 307, (
+        f"expected 307 ws fields, got {total_fields} -- the scanner missed "
         "rules_*.py files or failed to resolve a helper; the guard's"
         " measurements are no longer trustworthy."
     )
@@ -277,8 +278,10 @@ def test_seam_inventory(inventory: _Inventory):
     #      deduct the interest: principal_disposition, loan_prepayment, property_disposition.
     #  67: #325 limits the credits to the tax that the RRSP deduction left. Only
     #      rrsp_deduction -> tuition_credit is seen: the credits rule reads it through a helper.
-    assert len(seam_pairs) == 67, (
-        f"expected 67 producer-consumer rule pairs, got {len(seam_pairs)} -- "
+    #  68: #325 lets those credits lower the tax on a worker's LIF
+    #      (rrif_minimum -> tuition_credit).
+    assert len(seam_pairs) == 68, (
+        f"expected 68 producer-consumer rule pairs, got {len(seam_pairs)} -- "
         f"a rule was added/removed/reordered. Review the change."
     )
 

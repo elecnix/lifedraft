@@ -26,8 +26,9 @@ from tax_data import default_tax_provider  # noqa: E402
 
 
 def _run(*adults, years=1, province='quebec', time_step='yearly', deduct_later=False,
-         target=0.0):
-    """Each adult is ``(pay, RRSP money not deducted yet, other fields of the member)``."""
+         target=0.0, lira=0.0):
+    """Each adult is ``(pay, RRSP money not deducted yet, other fields of the member)``.
+    ``lira`` becomes the first adult's LIF in 2026, and pays its first minimum in 2027."""
     members = [{'role': role, 'id': role, 'birth_year': 1985, 'gross_income': pay,
                 'rrsp_room_accumulated': 0, 'tfsa_room_accumulated': 0,
                 'rrsp_undeducted_contributions': waiting, **fields}
@@ -37,7 +38,9 @@ def _run(*adults, years=1, province='quebec', time_step='yearly', deduct_later=F
         amortization_years=25, margin_available=0, savings_rate=0.0, living_costs=0.0,
         start_year=2026, province=province, investment_return=0.0, salary_growth=0.0,
         time_step=time_step, family_members=members, children=[], frozen_brackets=True,
-        deduct_later_bracket_target=target)
+        deduct_later_bracket_target=target, lira_data={
+            'balance': lira, 'birth_year': 1985, 'jurisdiction': 'quebec',
+            'reference_rate': 0.06, 'conversion_year': 2026} if lira else {})
     return FamilySimulation(cfg, adapter=CanadaAdapter(cfg), deduct_later=deduct_later).run()
 
 
@@ -119,7 +122,8 @@ def _tax_left(monkeypatch, *adults, **options):
         refund = ws.rrsp_deduction_savings + ws.spouse_deduction_savings
         left.append(ctx.primary_tax_before + ctx.spouse_tax_before - refund
                     - ws.tuition_credit_applied_primary - ws.tuition_credit_applied_spouse
-                    - ws.credits_applied_primary - ws.credits_applied_spouse)
+                    - ws.credits_applied_primary - ws.credits_applied_spouse
+                    + ws.forced_withdrawal_tax)
         return solvency(ws, ctx)
     monkeypatch.setitem(RULES, 'solvency', spy)
     return left, _run(*adults, **options)
@@ -169,17 +173,110 @@ def test_a_retired_deduction_never_books_a_credit_below_zero(monkeypatch):
     assert saved > 0 and credit == 0
 
 
+@pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
+@pytest.mark.parametrize('credit', [
+    {'tuition_by_year': {2027: 20_000.0}},
+    {'credits_by_year': {2027: {'medical_expenses': 30_000.0}}}], ids=['tuition', 'medical'])
+def test_a_credit_also_lowers_the_tax_on_a_workers_lif(monkeypatch, credit, time_step):
+    """In 2027, a LIF adds 5,102.04 (250,000 / 49) to 30,000 of pay. At 25.69%, less Quebec's
+    credit of 495.74 for retirement income (14% of 3,541), its tax is 814.97. With 5,000
+    deducted, 2,955.01 - 1,284.50 + 814.97 is charged, and the credit pays it all."""
+    fixed = {'rrsp_undeducted_claims': [{'year': 2027, 'amount': 5_000}], **credit}
+    left, (_, second) = _tax_left(
+        monkeypatch, (30_000, 5_000, fixed), years=2, time_step=time_step, lira=250_000)
+    assert second.forced_withdrawal_tax == pytest.approx(814.97, abs=0.011)
+    assert left[1] == pytest.approx(0.0, abs=0.011)
+    if 'tuition_by_year' in credit:
+        # 20,000 x 22% is 4,400, and 2,485.49 of it is used.
+        assert second.primary_tuition_carryforward == pytest.approx(1_914.51, abs=0.02)
+
+
+def _year_with_a_lif(monkeypatch, *adults, **options):
+    """2027, the first year that the LIF pays its minimum: the working state and the context."""
+    seen, solvency = [], RULES['solvency']
+
+    def spy(ws, ctx):
+        seen.append((ws, ctx))
+        return solvency(ws, ctx)
+    monkeypatch.setitem(RULES, 'solvency', spy)
+    _run(*adults, years=2, **options)
+    return seen[1]
+
+
+def _charged_and_owed(ws, ctx):
+    """The tax charged in the steps of the year, and the tax on a return of its final incomes."""
+    charged = (ctx.primary_tax_before + ctx.spouse_tax_before - ws.rrsp_deduction_savings
+               - ws.spouse_deduction_savings + ws.forced_withdrawal_tax)
+    filed = ctx.allocations['_filed_year']
+    final = {role: income._replace(
+        rrif_or_lif=ws.lif_withdrawal if role == 'primary' else 0.0,
+        other_deductions=income.other_deductions + ws.rrsp_deducted_by_owner.get(role, 0.0))
+        for role, income in filed.incomes.items()}
+    return charged, sum(line.total_tax for line in filed.tax_return.lines(final).values())
+
+
+def _claims_in_2027(amount, **fields):
+    return {'rrsp_undeducted_claims': [{'year': 2027, 'amount': amount}] if amount else [],
+            **fields}
+
+
+AGED_59 = (13_383, 13_797, _claims_in_2027(13_797, birth_year=1968, retirement_age=95))
+AGED_73 = (23_636, 12_431, _claims_in_2027(12_431, birth_year=1954, retirement_age=95))
+
+
+@pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
+@pytest.mark.parametrize('adults, lira', [
+    ([(30_000, 0, {})], 250_000), ([(30_000, 5_000, _claims_in_2027(5_000))], 250_000),
+    ([(56_000, 40_000, _claims_in_2027(40_000))], 250_000),
+    ([(56_000, 45_000, _claims_in_2027(45_000))], 900_000),
+    ([AGED_59, AGED_73], 900_000), ([AGED_73, AGED_59], 900_000)],
+    ids=['no deduction', 'a small one', 'a large one', 'a large LIF', '59 and 73', '73 and 59'])
+def test_a_workers_lif_is_charged_once_at_the_price_of_the_return(
+        monkeypatch, adults, lira, time_step):
+    ws, ctx = _year_with_a_lif(monkeypatch, *adults, lira=lira, time_step=time_step)
+    assert ws.lif_withdrawal > 5_000
+    charged, owed = _charged_and_owed(ws, ctx)
+    assert charged == pytest.approx(owed, abs=0.011)
+
+
+@pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
+def test_what_a_lif_costs_the_other_spouse_is_charged_once(monkeypatch, time_step):
+    """The LIF of the adult aged 59 takes away a credit of 558.04 that the one aged 73 used."""
+    ws, _ = _year_with_a_lif(monkeypatch, AGED_59, AGED_73, lira=900_000, time_step=time_step)
+    assert ws.forced_tax_by_owner['spouse'] == pytest.approx(558.04, abs=0.011)
+    assert ws.forced_withdrawal_tax == pytest.approx(sum(ws.forced_tax_by_owner.values()))
+
+
+@pytest.mark.parametrize('time_step', ['yearly', 'monthly'])
+def test_a_retired_adult_keeps_todays_tax_on_a_lif(monkeypatch, time_step):
+    """Until #329 taxes retired years with a return, their LIF is priced from the brackets."""
+    pensioner = {'birth_year': 1958, 'retirement_age': 65, 'cpp_monthly_estimated': 0}
+    ws, ctx = _year_with_a_lif(
+        monkeypatch, (0, 0, {**pensioner, 'pension_income_annual': 40_000}), (30_000, 0, {}),
+        lira=250_000, time_step=time_step)
+    assert set(ctx.allocations['_filed_year'].incomes) == {'spouse'}
+    assert ws.forced_tax_by_owner == {
+        'primary': pytest.approx(ws.lif_withdrawal * 0.2569, abs=0.011), 'spouse': 0.0}
+    monkeypatch.undo()
+    # And a worker's LIF adds no tax to a retired spouse.
+    ws, ctx = _year_with_a_lif(
+        monkeypatch, (30_000, 0, {}), (0, 0, {**pensioner, 'pension_income_annual': 40_000}),
+        lira=250_000, time_step=time_step)
+    assert set(ctx.allocations['_filed_year'].incomes) == {'primary'}
+    assert ws.forced_tax_by_owner['spouse'] == 0.0
+
+
 def test_no_random_couple_of_workers_gets_back_more_than_it_owes(monkeypatch):
     """Workers only: a retired adult's tax of the year doesn't hold their pension yet (#329)."""
     rng = random.Random(3253)
-    for household in range(150):
+    for household in range(400):
         adults = [(rng.uniform(0, 90_000), rng.uniform(1, 60_000), {
             'birth_year': rng.randint(1946, 2001), 'retirement_age': 95,
             'tuition_by_year': {2026: rng.uniform(0, 30_000)},
             'credits_by_year': {2026: {'medical_expenses': rng.uniform(0, 30_000)}}})
                   for _ in 'ab']
         with monkeypatch.context() as patch:
-            left, _ = _tax_left(patch, *adults, years=2)
+            left, _ = _tax_left(patch, *adults, years=2, lira=rng.choice([0, 900_000]))
         assert min(left) >= -0.02, household
 
 
