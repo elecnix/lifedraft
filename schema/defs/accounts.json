@@ -39,7 +39,7 @@
       "required": ["id", "owner", "kind", "balance", "acb", "holdings", "beneficiary", "successor_holder"],
       "properties": {
         "id": { "$ref": "#/$defs/account_id" },
-        "owner": { "$ref": "#/$defs/owner_ref", "x-outsider-refused": "The program would count the whole account as the couple's. Enter only the couple's part of the balance and of its cost, with the couple as its owner, or leave the account out if they own none of it (issue #875).", "description": "A single person for registered/individual account kinds (legally required); joint ownership only ever valid for the jurisdiction's non-registered/RESP-style kinds — enforced by the overlay's allOf." },
+        "owner": { "$ref": "#/$defs/owner_or_outsider_ref", "description": "A single person for registered/individual account kinds (legally required); joint ownership only ever valid for the jurisdiction's non-registered/RESP-style kinds — enforced by the overlay's allOf. An RESP may belong to somebody in outside_people[] (#877)." },
         "kind": { "$ref": "#/$defs/account_kind", "description": "$defs/account_kind is a jurisdiction-agnostic placeholder (non-empty string) here. The Canada overlay replaces that $def with the closed account-kind enum (rrsp/tfsa/fhsa/resp/lira/... ) and adds the corresponding kind-specific sub-objects (fhsa/lira/lsif/resp) and allOf conditionals to THIS ($defs/account) object." },
         "balance": { "$ref": "#/$defs/dated_amount" },
         "acb": { "anyOf": [{ "$ref": "#/$defs/money" }, { "type": "null" }], "description": "Adjusted cost base. null = unknown (must be estimated/obtained, not assumed equal to balance). Meaningful mainly for non-registered/taxable-on-disposition kinds; other kinds carry null." },

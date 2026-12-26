@@ -67,9 +67,10 @@ the household, such as a grandparent who owns part of the cottage, goes in
 ]
 ```
 
-The run counts the couple's part and doesn't follow the outsider. Only four
+The run counts the couple's part and doesn't follow the outsider. Only five
 fields accept one: the owner of a property that isn't the home and has no debt
-on it, the beneficiary of a life insurance policy or of an account other than
+on it, the owner and subscribers of an RESP that nobody in the household holds,
+the beneficiary of a life insurance policy or of an account other than
 an FHSA or a RESP, and `transfer_to` on a child's study period. Any other field
 refuses it, says what the run would get wrong, and says what to enter instead
 when there is a way.

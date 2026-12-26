@@ -878,7 +878,7 @@ class ChildOwnedAccountReachesTheEngineTest(unittest.TestCase):
         finally:
             logging.disable(logging.NOTSET)
         self.assertIn("/owner: names 'undeclared_owner', but no person with that id is declared "
-                      "in people[].", str(cm.exception))
+                      "in people[] or outside_people[].", str(cm.exception))
 
     def test_the_fixture_actually_declares_a_child(self):
         """A detector that cannot fail has never been tested: if the probe

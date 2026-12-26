@@ -132,7 +132,7 @@
       "required": ["id", "owner", "kind", "value", "acb", "designated_principal_residence_years"],
       "properties": {
         "id": { "$ref": "#/$defs/property_id" },
-        "owner": { "$ref": "#/$defs/property_owner_ref" },
+        "owner": { "$ref": "#/$defs/owner_or_outsider_ref" },
         "kind": { "type": "string", "enum": ["principal", "rental", "recreational", "vacant_land"] },
         "value": { "$ref": "#/$defs/dated_amount" },
         "appreciation_rate": { "anyOf": [{ "$ref": "#/$defs/rate" }, { "type": "null" }], "description": "OPTIONAL (#956 bite A): the property's REAL annual appreciation rate (dimensionless, e.g. 0.03 for 3%/yr; negative allowed). Absent/null = a static value, byte-identical to #692/#696 (DP#32). Its gross value compounds from the ownership year (the purchase year if dated, else the projection start), and equity = appreciated value - the secured mortgage (held static this bite; amortization is a follow-up). A sweepable numeric leaf: range it via sensitivity.sweeps (e.g. properties.N.appreciation_rate: [0, 0.03, 0.05]) so a purchase-timing conclusion is robust to the assumption rather than hostage to one guess." },

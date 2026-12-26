@@ -339,10 +339,6 @@ DEAD_ALLOWLIST = {
         "source_pension_plan above."),
     "accounts[kind=lif].lira.transfer_date": ("#603", "see accounts[kind=lira].lira."
         "source_pension_plan above."),
-    "accounts[kind=resp].resp.subscribers": ("#603", "parsed as part of the schema-required `resp` "
-        "sub-object, but to_internal_config's resp_composition aggregation (#647) reads only "
-        "contributions_total/cesg_received/qesi_received -- the subscriber identities never reach a "
-        "decision (the engine's RESP is a per-child balance list, not attributed to a subscriber)."),
     "accounts[kind=resp].owner.joint[].pct": ("#644", "was cited to _owner_shares' `return "
         "{j[\"person\"]: j[\"pct\"] ...}` -- one generic helper's keyword vouching for every kind "
         "that has a joint owner at once (#647's kind-blindness, surviving inside CONSUMED). "
@@ -585,10 +581,11 @@ CONSUMED = {
     "accounts[kind=lif].lira.jurisdiction": ("simulation_state.py", "'jurisdiction': lira_cfg.get('jurisdiction'"),
     "accounts[kind=lira].lira.reference_rate": ("simulation_state.py", "'reference_rate': lira_cfg.get('reference_rate'"),
     "accounts[kind=lif].lira.reference_rate": ("simulation_state.py", "'reference_rate': lira_cfg.get('reference_rate'"),
-    "accounts[kind=resp].resp.contributions_total": ("contract_accounts.py", "total_contrib = sum(a[\"resp\"][\"contributions_total\"] for a in resp_accounts)"),
-    "accounts[kind=resp].resp.cesg_received": ("contract_accounts.py", "total_cesg = sum(a[\"resp\"][\"cesg_received\"] for a in resp_accounts)"),
-    "accounts[kind=resp].resp.qesi_received": ("contract_accounts.py", "total_qesi = sum(a[\"resp\"][\"qesi_received\"] for a in resp_accounts)"),
+    "accounts[kind=resp].resp.contributions_total": ("contract_accounts.py", "total_contrib = sum(a[\"resp\"][\"contributions_total\"] for a in couple_resps)"),
+    "accounts[kind=resp].resp.cesg_received": ("contract_accounts.py", "total_cesg = sum(a[\"resp\"][\"cesg_received\"] for a in couple_resps)"),
+    "accounts[kind=resp].resp.qesi_received": ("contract_accounts.py", "total_qesi = sum(a[\"resp\"][\"qesi_received\"] for a in couple_resps)"),
     "accounts[kind=resp].resp.beneficiaries": ("contract_accounts.py", "declared = account[\"resp\"][\"beneficiaries\"]"),
+    "accounts[kind=resp].resp.subscribers": ("contract_person_ids.py", 'subscribers = account["resp"]["subscribers"]'),
     "accounts[kind=resp].resp.clb_received": ("contract_accounts.py", 'actual = float(account["resp"][field])'),
     # Issue #295: the per-beneficiary history is validated against the account
     # totals and seeded into RESPChild (the 16/17 CESG gate and lifetime caps).
@@ -930,7 +927,7 @@ _BALANCE_AMOUNT_CITATION = {
     "spousal_rrsp": ("contract_people.py", 'balances[spouse_id]["spousal_rrsp_balance"] = ('),
     "fhsa": ("contract_people.py", 'balances[owner]["fhsa_balance"] = balances[owner].get("fhsa_balance", 0) + amount'),
     "non_reg": ("contract_accounts.py", '"balance": sum(a["balance"]["amount"] for a in non_reg_accounts),'),
-    "resp": ("contract_accounts.py", 'resp_balance = sum(a["balance"]["amount"] for a in resp_accounts)'),
+    "resp": ("contract_accounts.py", 'resp_balance = sum(a["balance"]["amount"] for a in couple_resps)'),
     "lira": ("contract_accounts.py", '"balance": sum(a["balance"]["amount"] for a in lira_accounts),'),
     "lif": ("contract_accounts.py", '"balance": sum(a["balance"]["amount"] for a in lira_accounts),'),
     "lsif": ("contract_accounts.py", 'purchase_amount = acc["balance"]["amount"]'),

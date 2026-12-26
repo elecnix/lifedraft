@@ -86,7 +86,7 @@
       "description": "A single person, or a jointly-held asset/liability split by percentage. Reused by account/liability owner fields."
     },
 
-    "property_owner_ref": {
+    "owner_or_outsider_ref": {
       "anyOf": [
         { "$ref": "#/$defs/person_or_outsider_id" },
         {
@@ -107,7 +107,7 @@
           }
         }
       ],
-      "description": "owner_ref for a property, whose owners may include somebody in outside_people[]: only the couple's part counts (#550). Refused for the home (#768) and for a property with a debt on it (#696)."
+      "description": "owner_ref for a field whose owners may include somebody in outside_people[] (#550). contract_person_ids.py refuses the cases that the program would count wrongly: a home (#768), a property with a debt on it (#696), and every account except an RESP that is held only by people outside the household (#875, #877)."
     },
 
     "money": { "type": "number", "minimum": 0, "description": "A non-negative dollar amount in the document's declared currency/dollars units. Debts are recorded as positive magnitudes on liabilities, never as negative assets." },

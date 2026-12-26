@@ -1667,6 +1667,32 @@ register(Approximation(
 ))
 
 
+def resps_opened_outside(cfg: dict) -> List[str]:
+    """The ids of the RESPs that nobody in the household opened (issue #877)."""
+    found = ({} if cfg is None else cfg).get('assumptions', {}).get('resps_opened_outside')
+    return [] if found is None else found
+
+
+register(Approximation(
+    id='resp_opened_outside_the_household',
+    summary=("An RESP opened by somebody outside the household is left out of the couple's "
+             "assets, and its payments don't lower the cost of studies"),
+    biased_figure="the cost of studies that the couple pays",
+    direction=Direction.OVERSTATES,
+    detail=("contract_accounts.map_account_pots() leaves out the plan's money and keeps its "
+            "beneficiary_history, because the contribution and grant limits are the child's, "
+            "whoever opened the plan. Contributions made to it after the document's date "
+            "aren't seen, so the room left for the couple's own plan can look too large. "
+            "To count the plan's help with studies, enter a lower expense for those years."),
+    issue='#877',
+    applies=lambda ctx: bool(resps_opened_outside(ctx.cfg)),
+    findings=lambda ctx: [
+        f"{account}: left out of the couple's assets; its contributions and grants still "
+        "count toward each child's limits"
+        for account in resps_opened_outside(ctx.cfg)],
+))
+
+
 def resp_loss_found(cfg: dict) -> List[Dict]:
     """The RESP losses that ``optimize.main`` recorded for the run (issue #887)."""
     found = ({} if cfg is None else cfg).get('assumptions', {}).get('resp_loss')

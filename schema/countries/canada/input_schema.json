@@ -237,7 +237,7 @@
           "additionalProperties": false,
           "required": ["subscribers", "beneficiaries", "contributions_total", "cesg_received", "qesi_received", "clb_received"],
           "properties": {
-            "subscribers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/person_id" }, "x-outsider-refused": "The program would count the whole plan as the couple's. It can't follow a plan that somebody else opened yet (issue #877)." },
+            "subscribers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/person_or_outsider_id" }, "description": "Who opened the plan. When they are all in outside_people[], such as a grandparent, the plan's money stays out of the couple's figures, and its beneficiary_history still counts toward each child's limits (#877)." },
             "beneficiaries": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/person_id" } },
             "contributions_total": { "$ref": "#/$defs/money" },
             "cesg_received": { "$ref": "#/$defs/money" },

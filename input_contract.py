@@ -103,7 +103,7 @@ from contract_principal import map_property_config
 from contract_property import _find_property, _map_owned_properties
 from contract_disability import validate_disability_event
 from contract_family_ties import refuse_circular_parents, refuse_transfers_not_allowed
-from contract_person_ids import refuse_outsiders_not_counted
+from contract_person_ids import refuse_outsiders_not_counted, resps_opened_outside
 from contract_schema import load_contract_json, validate_contract
 from contract_contributions import map_registered_contributions
 from contract_transfers import (
@@ -216,6 +216,9 @@ def to_internal_config(doc: Dict) -> Dict:
     assumptions_cfg, resp_account_settings = map_assumptions(doc, start_year)
     if stale_rooms:
         assumptions_cfg["stale_contribution_rooms"] = stale_rooms
+    opened_outside = [account["id"] for account in resps_opened_outside(doc)]
+    if opened_outside:
+        assumptions_cfg["resps_opened_outside"] = opened_outside
     accounts_cfg.update(resp_account_settings)
 
     # Issue #823: per-account expected_return / locked_until overrides,

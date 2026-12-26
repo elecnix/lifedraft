@@ -126,6 +126,47 @@ def duplicate_ids(declared: DeclaredIds) -> Iterator[Tuple[str, str]]:
                 seen[person_id] = path
 
 
+def _holders(account: Dict) -> Set[str]:
+    """The owners of an account, with the subscribers of an RESP."""
+    subscribers = account["resp"]["subscribers"] if account["kind"] == "resp" else []
+    return set(_owner_shares(account["owner"])) | set(subscribers)
+
+
+def resps_opened_outside(doc: Dict) -> List[Dict]:
+    """The RESPs held only by people outside the household (issue #877)."""
+    return [account for account in doc["accounts"]
+            if account["kind"] == "resp" and _holders(account) <= set(named_outsiders(doc))]
+
+
+def _refuse_accounts_held_outside(doc: Dict, outsiders: Dict[str, str]) -> None:
+    """Refuse an account that somebody outside the household holds, except an RESP
+    that only they hold and that declares each child's history."""
+    opened_outside = resps_opened_outside(doc)
+    for account in doc["accounts"]:
+        holders = _holders(account)
+        others = sorted(holders & set(outsiders))
+        if not others:
+            continue
+        where = f"Account {account['id']!r} is partly or wholly held by {outsiders[others[0]]}."
+        if account["kind"] != "resp":
+            raise ContractAdaptationError(
+                f"{where} The program would count the whole account as the couple's. Enter only "
+                "the couple's part of the balance and of its cost, with the couple as its "
+                "owner, or leave the account out if they own none of it (issue #875).")
+        if account not in opened_outside:
+            inside = sorted(holders - set(outsiders))
+            raise ContractAdaptationError(
+                f"{where} It is also held by {inside[0]!r}, who is in people[]. The program "
+                "can't divide one RESP between the household and somebody outside it "
+                "(issue #877).")
+        if account["resp"].get("beneficiary_history") is None:
+            raise ContractAdaptationError(
+                f"{where} Its money stays out of the couple's figures, but its contributions "
+                "and grants count toward each child's limits. Add "
+                "`resp.beneficiary_history` to it, with each child's amounts by year "
+                "(issue #877).")
+
+
 #: Kinds whose ``beneficiary`` reaches no calculation. A TFSA isn't one: its value at death is
 #: tax-free, whoever receives it.
 _HEIR_NOT_READ = frozenset({"fhsa", "resp"})
@@ -140,6 +181,7 @@ def refuse_outsiders_not_counted(doc: Dict, adults: Set[str]) -> None:
     outsiders = named_outsiders(doc)
     if not outsiders:
         return
+    _refuse_accounts_held_outside(doc, outsiders)
     home = _find_property(doc, "principal")
     for prop in doc["properties"]:
         others = sorted(set(outsiders) & set(_owner_shares(prop["owner"])))

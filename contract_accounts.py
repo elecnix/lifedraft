@@ -23,6 +23,7 @@ import math
 from typing import Any, Dict, List
 
 from contract_errors import ContractAdaptationError
+from contract_person_ids import resps_opened_outside
 from contract_people import _active_employment_income, _owner_shares, _people_by_id
 
 
@@ -669,7 +670,11 @@ def map_account_pots(doc: Dict, as_of: str) -> tuple:
     eligibility) the document is refused loudly rather than blended into a
     plausible wrong answer (DP#32)."""
     resp_accounts = [a for a in doc.get("accounts", []) if a["kind"] == "resp"]
-    resp_balance = sum(a["balance"]["amount"] for a in resp_accounts)
+    # Issue #877: a plan that a grandparent opened isn't the couple's money. Its history
+    # still counts below, because the contribution and grant limits are the child's.
+    opened_outside = [a["id"] for a in resps_opened_outside(doc)]
+    couple_resps = [a for a in resp_accounts if a["id"] not in opened_outside]
+    resp_balance = sum(a["balance"]["amount"] for a in couple_resps)
     accounts_cfg: Dict[str, Any] = {"resp_current_balance": resp_balance}
     if resp_accounts:
         # #647: SUM every RESP account's composition into the one household
@@ -679,9 +684,9 @@ def map_account_pots(doc: Dict, as_of: str) -> tuple:
         # dropped every subsequent RESP's contribution/grant history (a real
         # dollar amount, not a rounding nicety: a family with a joint RESP
         # plus a grandparent-funded second RESP lost the second entirely).
-        total_contrib = sum(a["resp"]["contributions_total"] for a in resp_accounts)
-        total_cesg = sum(a["resp"]["cesg_received"] for a in resp_accounts)
-        total_qesi = sum(a["resp"]["qesi_received"] for a in resp_accounts)
+        total_contrib = sum(a["resp"]["contributions_total"] for a in couple_resps)
+        total_cesg = sum(a["resp"]["cesg_received"] for a in couple_resps)
+        total_qesi = sum(a["resp"]["qesi_received"] for a in couple_resps)
         accounts_cfg["resp_composition"] = {
             "total_contributions": total_contrib,
             "total_cesg_received": total_cesg,
