@@ -102,6 +102,7 @@ from contract_people import (
 from contract_principal import map_property_config
 from contract_property import _find_property, _map_owned_properties
 from contract_disability import validate_disability_event
+from contract_family_ties import refuse_circular_parents, refuse_transfers_not_allowed
 from contract_person_ids import refuse_outsiders_not_counted
 from contract_schema import load_contract_json, validate_contract
 from contract_contributions import map_registered_contributions
@@ -131,6 +132,8 @@ def to_internal_config(doc: Dict) -> Dict:
     ContractValidationError here, not a confusing KeyError three functions
     deep)."""
     validate_contract(doc)
+    refuse_circular_parents(doc)
+    refuse_transfers_not_allowed(doc)
     # Issue #600: an income no reader maps is refused, never ignored.
     refuse_unmodelled_incomes(doc)
     stale_rooms = stale_contribution_rooms(doc)

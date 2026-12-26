@@ -62,7 +62,8 @@ def resp(doc):
 
 
 def outside(doc, person_id='gm'):
-    doc['outside_people'] = [{'id': person_id, 'relationship': 'grandparent'}]
+    doc['outside_people'] = [{'id': person_id, 'relationship': 'grandparent',
+                              'relationships': [{'type': 'parent_of', 'person': 'p1'}]}]
 
 
 def refusal(doc, error=ContractValidationError):
@@ -122,6 +123,9 @@ FIELDS = {
         doc, 'liabilities', 'car_loan_p2').update(owner=who),
     'liabilities[].owner.joint[].person': lambda doc, who: by_id(
         doc, 'liabilities', 'mortgage_main').update(owner=joint(('p1', 0.8), (who, 0.2))),
+    'outside_people[].relationships[].person': lambda doc, who: doc.setdefault(
+        'outside_people', []).append({'id': 'friend_a', 'relationship': 'friend', 'relationships': [
+            {'type': 'parent_of', 'person': who}]}),
     'people[].relationships[].person': lambda doc, who: doc[
         'people'][0]['relationships'][1].update(person=who),
     'people[].study_periods[].transfer_to': lambda doc, who: doc['people'][2].update(
@@ -137,8 +141,8 @@ FIELDS = {
 }
 ACCEPT_OUTSIDERS = {
     'accounts[].beneficiary', 'estate.life_insurance[].beneficiary',
-    'people[].study_periods[].transfer_to', 'properties[].owner',
-    'properties[].owner.joint[].person'}
+    'outside_people[].relationships[].person', 'people[].study_periods[].transfer_to',
+    'properties[].owner', 'properties[].owner.joint[].person'}
 
 
 def schema_strings():
@@ -195,9 +199,10 @@ def test_a_person_nobody_declares_is_refused(field):
     doc = example()
     FIELDS[field](doc, 'nobody_here')
     text = refusal(doc)
+    declared = sorted(person['id'] for person in doc['people'] + doc.get('outside_people', []))
     lists = 'people[] or outside_people[]' if field in ACCEPT_OUTSIDERS else 'people[]'
     assert (f"names 'nobody_here', but no person with that id is declared in {lists}. "
-            f"Declared: {PEOPLE}.") in text
+            f"Declared: {declared}.") in text
     assert '(1 error)' in text
 
 

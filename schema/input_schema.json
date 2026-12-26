@@ -47,7 +47,7 @@
     "outside_people": {
       "type": "array",
       "items": { "$ref": "#/$defs/outside_person" },
-      "description": "Issue #550: people outside the household whom another block names, such as a grandparent who co-owns a cottage. Only these fields accept one: the owner of a property that isn't the home and has no debt on it, the beneficiary of a TFSA or of a life insurance policy, and transfer_to on a child's study period. Absent = nobody."
+      "description": "Issue #550: people outside the household whom another block names, such as a grandparent who co-owns a cottage. Only these fields accept one: the owner of a property that isn't the home and has no debt on it, the beneficiary of a TFSA or of a life insurance policy, and transfer_to on a child's study period, when their own relationships make them the child's parent or grandparent. Absent = nobody."
     },
 
     "accounts": {

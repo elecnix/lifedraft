@@ -32,9 +32,20 @@
       "required": ["id", "relationship"],
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "The id that the other blocks use for this person. It must differ from every id in people[]." },
-        "relationship": { "type": "string", "minLength": 1, "description": "How the person relates to the household, such as 'grandparent' or 'friend'. Refusal messages show it." }
+        "relationship": { "type": "string", "minLength": 1, "description": "How the person relates to the household, such as 'grandparent' or 'friend'. Refusal messages show it." },
+        "relationships": { "type": "array", "items": { "$ref": "#/$defs/outside_relationship" }, "description": "Whose parent this person is. Needed when a student transfers their tuition credit to them (#880). Absent = nobody's." }
       },
       "description": "Issue #550: somebody outside the household, whom the document names but the projection doesn't follow."
+    },
+
+    "outside_relationship": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "person"],
+      "properties": {
+        "type": { "const": "parent_of", "description": "The only tie the program reads for somebody outside the household. A step-parent counts as a parent under the Income Tax Act, so declare them the same way." },
+        "person": { "$ref": "#/$defs/person_or_outsider_id", "description": "Their child. For the grandparent of an adult, both generations go in outside_people[]." }
+      }
     },
 
     "account_id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },

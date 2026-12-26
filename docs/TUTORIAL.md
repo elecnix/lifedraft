@@ -73,6 +73,15 @@ on it, the beneficiary of a TFSA or of a life insurance policy, and
 `transfer_to` on a child's study period. Any other field refuses it, says what
 the run would get wrong, and says what to enter instead when there is a way.
 
+A tuition credit only goes to the student's spouse, parent or grandparent, or
+to the spouse's parent or grandparent. For somebody in `outside_people`, say
+whose parent they are:
+
+```jsonc
+{ "id": "grandparent_a", "relationship": "grandparent",
+  "relationships": [{ "type": "parent_of", "person": "p1" }] }
+```
+
 Two things are *not* obvious from that list, both learned by running:
 
 1. **The Canada overlay adds required fields** to `assumptions`

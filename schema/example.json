@@ -351,8 +351,14 @@
   ],
   "outside_people": [
     {
-      "id": "family_friend",
-      "relationship": "friend"
+      "id": "p2_mother",
+      "relationship": "mother of p2",
+      "relationships": [
+        {
+          "type": "parent_of",
+          "person": "p2"
+        }
+      ]
     }
   ],
   "accounts": [

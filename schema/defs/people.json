@@ -11,7 +11,7 @@
       "additionalProperties": false,
       "required": ["type", "person"],
       "properties": {
-        "type": { "type": "string", "enum": ["spouse_of", "parent_of"], "description": "Minimal generative set: 'child_of'/generation/household membership are all DERIVED by traversing these edges from any person, at the as_of date — never separately declared. Declare each relationship ONCE (e.g. only the parent declares parent_of the child); a loader-level check (#582) rejects a graph where both directions are declared inconsistently or a cycle exists." },
+        "type": { "type": "string", "enum": ["spouse_of", "parent_of"], "description": "Minimal generative set: 'child_of'/generation/household membership are all DERIVED by traversing these edges from any person, at the as_of date — never separately declared. Declare each relationship ONCE (e.g. only the parent declares parent_of the child); a document whose parent_of lines go in a circle is refused (#880). Nothing checks spouse_of: a person may name two spouses, or a spouse who names somebody else." },
         "person": { "$ref": "#/$defs/person_id" },
         "from": { "anyOf": [{ "$ref": "#/$defs/date" }, { "type": "null" }], "description": "Marriage date for spouse_of; null = unknown." },
         "to": { "anyOf": [{ "$ref": "#/$defs/date" }, { "type": "null" }], "description": "Divorce/dissolution date for spouse_of; null = ongoing or unknown. Not used for parent_of." }
@@ -59,7 +59,7 @@
         },
         "transfer_to": {
           "anyOf": [{ "$ref": "#/$defs/person_or_outsider_id" }, { "type": "null" }],
-          "description": "Issue #785: the person (spouse/parent) to whom the student TRANSFERS their unused federal tuition credit (ITA s.118.8, $5,000 annual limit). null/absent = no transfer declared; the student uses the credit against their own tax first, then carries forward the remainder (#784). For a CHILD student (#701), the child has no own tax, so the entire credit (up to $5,000) transfers to this person, reducing THEIR federal tax."
+          "description": "Issue #785: the person to whom the student TRANSFERS their unused federal tuition credit (ITA s.118.8 and s.118.9, $5,000 annual limit). The relationships must make them the student's spouse, parent or grandparent, or the spouse's parent or grandparent; anybody else is refused (#880). null/absent = no transfer declared; the student uses the credit against their own tax first, then carries forward the remainder (#784). For a CHILD student (#701), the child has no own tax, so the entire credit (up to $5,000) transfers to this person, reducing THEIR federal tax."
         }
       }
     },

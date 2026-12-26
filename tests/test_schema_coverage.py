@@ -540,6 +540,8 @@ CONSUMED = {
     # ── people[] ──
     "people[].id": ("contract_people.py", "def _people_by_id(doc: Dict) -> Dict[str, Dict]"),
     "outside_people[].id": ("contract_person_ids.py", '{person["id"]: f"{person[\'id\']!r}'),
+    "outside_people[].relationships[].type": ("contract_family_ties.py", 'if tie["type"] == "parent_of"'),
+    "outside_people[].relationships[].person": ("contract_family_ties.py", 'parents.setdefault(tie["person"], [])'),
     "outside_people[].relationship": ("contract_person_ids.py", "({person['relationship']})"),
     "people[].label": ("simulation.py", "ch.get('name', 'Child')"),
     "people[].birth_date": ("rules_retirement_income.py", "m.get('birth_year', 0)"),

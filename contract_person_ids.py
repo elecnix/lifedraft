@@ -33,7 +33,7 @@ class DeclaredIds(NamedTuple):
     named_outsiders: Dict[str, str]
 
 
-def _named_outsiders(doc: Dict) -> Dict[str, str]:
+def named_outsiders(doc: Dict) -> Dict[str, str]:
     """How a refusal names each person in ``outside_people``, by id."""
     return {person["id"]: f"{person['id']!r} ({person['relationship']}), who is in "
                           "outside_people[]"
@@ -57,7 +57,7 @@ def declared_ids(document: Any) -> Optional[DeclaredIds]:
                 for entry in entries):
             return None
         lists.append([entry["id"] for entry in entries])
-    return DeclaredIds(*lists, _named_outsiders(document))
+    return DeclaredIds(*lists, named_outsiders(document))
 
 
 def person_id_keyword(declared: Optional[DeclaredIds]):
@@ -132,7 +132,7 @@ def refuse_outsiders_not_counted(doc: Dict, adults: Set[str]) -> None:
     Each case depends on more than the field, so the schema can't state it.
     ``adults`` are the people whose own tax the projection follows.
     """
-    outsiders = _named_outsiders(doc)
+    outsiders = named_outsiders(doc)
     if not outsiders:
         return
     home = _find_property(doc, "principal")
