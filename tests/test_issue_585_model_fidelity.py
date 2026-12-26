@@ -555,6 +555,9 @@ _CODE_ANCHORS = {
     # classify_window() in superficial_loss.py IS that abstraction -- the
     # same-step/Y+1 limb pair and the pended-loss carry. Delete the window
     # primitive and the caveat no longer describes anything real.
+    # Issue #887: what an RESP lost before it was paid out.
+    'resp_paid_out_with_a_loss': (
+        'rules_registered_plans.py', 'contributions_lost += contrib_i'),
     'superficial_loss_annual_window': (
         'superficial_loss.py', 'def classify_window('),
     # Issue #601: no tax rule reads the LIF's owner until #602; delete the assumed one and
