@@ -61,7 +61,7 @@ Every person the document names must be declared. Somebody who isn't part of
 the household, such as a grandparent who owns part of the cottage, goes in
 `outside_people`, and the other blocks use that id:
 
-```json
+```jsonc
 "outside_people": [
   { "id": "grandparent_a", "relationship": "grandparent" }
 ]
