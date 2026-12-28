@@ -127,14 +127,18 @@ def test_empty_results_returns_zero_estate():
 def test_estate_never_exceeds_pretax_balance_sheet_on_golden_scenario():
     cfg = golden_household_config()
     results = _run(cfg)
+    # Issue #896: the province and the estate PLAN are pricing inputs, so both
+    # come from the config through the objective's own cfg -- hardcoding an
+    # empty plan here would price the undeclared defaults whatever the golden
+    # household declares (Cite review: the `assumptions` line beside it was
+    # already derived, and this one must be too).
+    ocfg = objective.objective_cfg(SimulationConfig.from_dict(cfg))
     ctx = {
         'start_year': START_YEAR,
         'house_value': cfg['property']['house_value'],
-        'tax_province': cfg['tax']['province'],
-        # Issue #896: the plan is a pricing input too.
-        'estate': {},
-        'assumptions': objective.objective_cfg(
-            SimulationConfig.from_dict(cfg))['assumptions'],
+        'tax_province': ocfg['tax']['province'],
+        'estate': ocfg['estate'],
+        'assumptions': ocfg['assumptions'],
     }
     assert_invariant('estate_value_never_exceeds_pretax_balance_sheet', results, ctx)
 

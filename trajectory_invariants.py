@@ -1230,6 +1230,14 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     # cannot price.
     province = require_tax_province(
         ctx, 'estate_value_never_exceeds_pretax_balance_sheet')
+    # ... and the third pricing input, refused here for the same reason: the
+    # PLAN decides how much tax the bound allows, so a missing plan must be
+    # named before any skip can answer `[]` in its place (Cite review on the
+    # diff: the first version of this read sat below the RESP early return,
+    # where a trajectory holding an RESP and missing its EAP rates returned []
+    # with the plan never named).
+    estate_block = require_estate_plan(
+        ctx, 'estate_value_never_exceeds_pretax_balance_sheet')
     assumptions = ctx.get('assumptions', {})
     if any(r.resp_balance > 0 for r in results) and any(
             assumptions.get(rate) is None
@@ -1255,10 +1263,6 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
         return []
     tol = ctx.get('tolerance', 1.0)
 
-    # Before the RESP no-op, with `start_year` and `tax_province`: choosing the
-    # plan is a pricing decision, so it must not be taken after a skip.
-    estate_block = require_estate_plan(
-        ctx, 'estate_value_never_exceeds_pretax_balance_sheet')
     death_benefit = estate_block.get('life_insurance_death_benefit')
     death_benefit = 0.0 if death_benefit is None else death_benefit
     last_purchase_year = ctx.get('last_property_purchase_year')

@@ -85,16 +85,36 @@ class UnanalysableCtxUse(AssertionError):
     """
 
 
-def _ctx_param(fn: ast.FunctionDef) -> str:
-    """The name a check receives its context under (``ctx`` in this module)."""
-    names = [a.arg for a in fn.args.args]
-    if 'ctx' in names:
-        return 'ctx'
-    if len(names) > 1:
-        return names[1]
-    raise UnanalysableCtxUse(
-        f'{fn.name} takes fewer than two parameters, so it cannot be an '
-        f'invariant check (results, ctx)')
+def _positional(fn: ast.FunctionDef) -> List[str]:
+    return [a.arg for a in fn.args.args]
+
+
+def _check_ctx_param(fn: ast.FunctionDef) -> str:
+    """The parameter a ``@invariant`` check receives its context under.
+
+    By POSITION, not by name: the registry's contract is ``(results, ctx)``, so
+    the context is the second positional parameter whatever it is called.
+    Guessing the name and falling back to ``names[1]`` is how the walk would
+    mis-read a helper (Cite review: a callee's context is its FIRST positional
+    parameter, which need not be called ``ctx`` either).
+    """
+    names = _positional(fn)
+    if len(names) < 2:
+        raise UnanalysableCtxUse(
+            f'{fn.name} takes fewer than two parameters, so it cannot be an '
+            f'invariant check (results, ctx)')
+    return names[1]
+
+
+def _callee_ctx_param(fn: ast.FunctionDef) -> str:
+    """The parameter a module helper receives a handed-over ``ctx`` under: its
+    first positional parameter, by position again."""
+    names = _positional(fn)
+    if not names:
+        raise UnanalysableCtxUse(
+            f'{fn.name} is called with ctx as its first argument but takes no '
+            f'positional parameter')
+    return names[0]
 
 
 def _walk_source(source: str) -> Dict[str, Set[str]]:
@@ -114,12 +134,13 @@ def _walk_source(source: str) -> Dict[str, Set[str]]:
     tree = ast.parse(source)
     functions = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
 
-    def keys_for(fn_name: str, seen: Set[str], call_stack: str) -> Set[str]:
+    def keys_for(fn_name: str, seen: Set[str], call_stack: str,
+                 entry: bool = False) -> Set[str]:
         if fn_name in seen:
             return set()
         seen = seen | {fn_name}
         fn = functions[fn_name]
-        param = _ctx_param(fn)
+        param = _check_ctx_param(fn) if entry else _callee_ctx_param(fn)
         parents = {child: node for node in ast.walk(fn)
                    for child in ast.iter_child_nodes(node)}
 
@@ -163,7 +184,8 @@ def _walk_source(source: str) -> Dict[str, Set[str]]:
             raise unrecognised(node)
 
         for handoff in handoffs:
-            keys |= keys_for(handoff, seen, f'{call_stack} -> {handoff}')
+            keys |= keys_for(handoff, seen, f'{call_stack} -> {handoff}',
+                             entry=False)
         return keys
 
     registered: Dict[str, Set[str]] = {}
@@ -171,7 +193,7 @@ def _walk_source(source: str) -> Dict[str, Set[str]]:
         for dec in fn.decorator_list:
             if isinstance(dec, ast.Call) and getattr(dec.func, 'id', '') == 'invariant':
                 registered[dec.args[0].value] = keys_for(
-                    fn.name, set(), dec.args[0].value)
+                    fn.name, set(), dec.args[0].value, entry=True)
     return registered
 
 
@@ -704,7 +726,15 @@ class TestTheRegimesTheBoundCannotCover:
                'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS), 'estate': {}}
         caplog.clear()
         assert ti.run_invariant(CHECK, rows, ctx) == []
+        # Cite review: `'NOT priced'` is not a substring of `'NOTHING priced'`,
+        # so the first version of this guard passed even if the terminal-year
+        # skip fired. Any announcement -- skip or priced-years note -- carries
+        # the check's own name, so assert on THAT (and on both wordings).
+        assert CHECK not in caplog.text, (
+            f'a one-year horizon has nothing to leave out, so nothing should '
+            f'be announced -- got {caplog.text!r}')
         assert 'NOT priced' not in caplog.text
+        assert 'NOTHING priced' not in caplog.text
         assert ti.run_invariant(CHECK, rows, {**ctx, 'tolerance': -5_000_000.0})
 
     def test_the_violation_is_reported_at_the_terminal_year(self):
@@ -949,3 +979,50 @@ class TestTheContractMappedPlanCarriesTheInsuranceTerm:
             'check reads the mapped scalar, not the document')
         # ... and the check prices it, so the term is live end to end.
         assert ti.run_path_ctx(config)['estate'] is config.estate_data
+
+
+class TestThePlanRefusalIsNotMaskedByASkip:
+    """Cite review, thread on trajectory_invariants.py:1261: the first version
+    read the plan BELOW the RESP early return while its comment claimed it sat
+    above. A missing plan must be named before any skip can answer `[]` in its
+    place -- the #553 ordering rule, one key over."""
+
+    def test_a_resp_skip_does_not_answer_for_a_missing_plan(self):
+        rows = [YearResult(year=1, resp_balance=10_000.0, total_assets=10_000.0,
+                           non_reg_acb=0.0)]
+        ctx = {'house_value': 0.0, 'start_year': START_YEAR,
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS)}
+        # Without the EAP rates the RESP no-op WOULD fire -- if it were reached
+        # first. The absent plan must refuse instead of that skip.
+        ctx.pop('assumptions')
+        with pytest.raises(ValueError, match=r"ctx\['estate'\]"):
+            ti.run_invariant(CHECK, rows, ctx)
+
+    def test_a_resp_skip_still_fires_when_the_plan_is_declared(self):
+        """The ordering fix did not turn the announced skip into a refusal."""
+        rows = [YearResult(year=1, resp_balance=10_000.0, total_assets=10_000.0,
+                           non_reg_acb=0.0)]
+        ctx = {'house_value': 0.0, 'start_year': START_YEAR,
+               'tax_province': 'quebec', 'estate': {}}
+        with pytest.warns(UserWarning, match='skipped'):
+            assert ti.run_invariant(CHECK, rows, ctx) == []
+
+
+class TestTheWalkerResolvesCtxByPosition:
+    """Cite review: a helper's context parameter need not be called ``ctx``, and
+    guessing the name would make the audit miss the keys it reads -- the
+    under-reporting this walker exists to refuse."""
+
+    def test_a_helper_with_a_differently_named_parameter_is_followed(self):
+        source = (
+            'def invariant(name):\n'
+            '    return lambda fn: fn\n'
+            '\n'
+            'def helper(inner, label):\n'
+            '    return inner.get("start_year")\n'
+            '\n'
+            '@invariant("via_odd_helper")\n'
+            'def check_via_odd_helper(results, context):\n'
+            '    return helper(context, "via_odd_helper")\n'
+        )
+        assert _walk_source(source) == {'via_odd_helper': {'start_year'}}
