@@ -314,6 +314,28 @@ def _refuse_margin_without_facility(config: 'SimulationConfig') -> None:
         )
 
 
+def _refuse_non_statutory_eap_terms(config: 'SimulationConfig') -> None:
+    """Refuse RESP EAP terms this module's READ half would reject (issue #894).
+
+    ``config_to_dict`` writes ``assumptions.resp_eap_taxable_portion`` and
+    ``assumptions.resp_lump_sum_eap_tax_rate`` verbatim, and
+    ``config_fields_from_dict`` REFUSES a taxable portion other than 1.0 and a
+    lump-sum rate below the tax system's floor (CRA RC4092 allows no fraction of
+    an EAP). Exporting such a config would therefore write a document this very
+    module refuses to read back -- the DP#24 inverse property would be false,
+    and the household would hold a saved file that cannot be loaded.
+
+    ``from_dict`` cannot produce the state; only a direct construction, an
+    attribute assignment or ``dataclasses.replace`` can -- exactly the shape
+    ``_refuse_margin_without_facility`` guards for #99.
+    """
+    from countries.canada.resp_rules import refuse_non_statutory_eap_terms
+
+    refuse_non_statutory_eap_terms(
+        config.resp_eap_taxable_portion, config.resp_lump_sum_eap_tax_rate,
+        tax_year=config.start_year, province=getattr(config, 'province', 'quebec'))
+
+
 def config_to_dict(config: 'SimulationConfig') -> Dict:
     """Export ``config`` as a dict matching the input.json schema.
 
@@ -322,9 +344,12 @@ def config_to_dict(config: 'SimulationConfig') -> Dict:
 
     Raises:
         ValueError: ``has_heloc`` is False but ``margin_available`` is not 0
-            (see ``_refuse_margin_without_facility``).
+            (see ``_refuse_margin_without_facility``); or the RESP EAP terms are
+            ones ``config_fields_from_dict`` would refuse, so exporting them
+            would emit a document this module cannot read back (#894).
     """
     _refuse_margin_without_facility(config)
+    _refuse_non_statutory_eap_terms(config)
     return {
         'assumptions': {
             # DP#24: re-emit the horizon rule (when set) alongside the span it

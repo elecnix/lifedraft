@@ -106,22 +106,41 @@ def test_net_benefit_refuses_an_resp_without_its_eap_rates():
 
 def test_the_estate_invariant_is_a_no_op_without_the_rates_an_resp_needs():
     """The registry's contract: a check whose context was not given returns []
-    rather than raising, so one ctx can serve every check."""
-    from trajectory_invariants import run_invariant
+    rather than raising, so one ctx can serve every check.
+
+    Issue #894 review: the skip is NAMED (a warning naming the check and the
+    missing keys) instead of a silent empty answer, because a guard that skips
+    without saying so is indistinguishable from a guard that passes. The
+    PRODUCTION ctx (`run_path_ctx`) now supplies both keys, so this warning is
+    what a hand-built ctx -- this test -- gets."""
+    from simulation_config import SimulationConfig
+    from trajectory_invariants import run_invariant, run_path_ctx
     from year_result import YearResult
+
     name = 'estate_value_never_exceeds_pretax_balance_sheet'
     rows = [YearResult(year=1, resp_balance=10_000.0, total_assets=10_000.0,
                        non_reg_acb=0.0)]
     ctx = {'house_value': 0.0, 'start_year': 2026}
-    assert run_invariant(name, rows, ctx) == []
 
-    # Half of the rates price nothing either.
-    for partial in ({}, {'resp_lump_sum_eap_tax_rate': 0.15},
-                    {'resp_eap_taxable_portion': 1.0, 'resp_lump_sum_eap_tax_rate': None}):
-        assert run_invariant(name, rows, {**ctx, 'assumptions': partial}) == []
+    with pytest.warns(UserWarning, match='skipped'):
+        assert run_invariant(name, rows, ctx) == []
 
-    # With the rates, the check runs: a tolerance the estate cannot meet is a
-    # violation, so the empty list above it is a verdict and not a skip.
-    ctx['assumptions'] = {'resp_eap_taxable_portion': 1.0, 'resp_lump_sum_eap_tax_rate': 0.15}
-    assert run_invariant(name, rows, ctx) == []
-    assert run_invariant(name, rows, {**ctx, 'tolerance': -20_000.0})
+    # Half of the rates price nothing either -- and each half says so.
+    for partial in ({'resp_lump_sum_eap_tax_rate': 0.15},
+                    {'resp_eap_taxable_portion': 1.0,
+                     'resp_lump_sum_eap_tax_rate': None}):
+        with pytest.warns(UserWarning, match='skipped'):
+            assert run_invariant(name, rows, {**ctx, 'assumptions': partial}) == []
+
+    # With both rates the check RUNS: a tolerance the estate cannot meet is a
+    # violation, so the empty lists above are skips and not vacuous passes.
+    priced = {**ctx, 'assumptions': {'resp_eap_taxable_portion': 1.0,
+                                     'resp_lump_sum_eap_tax_rate': 0.15}}
+    assert run_invariant(name, rows, priced) == []
+    assert run_invariant(name, rows, {**priced, 'tolerance': -20_000.0})
+
+    # ... and the PRODUCTION ctx carries the keys, so the check is not dead
+    # where it matters (it used to skip on every RESP trajectory).
+    production = run_path_ctx(SimulationConfig.from_dict({}))
+    assert production['assumptions']['resp_eap_taxable_portion'] == 1.0
+    assert 'resp_lump_sum_eap_tax_rate' in production['assumptions']

@@ -529,3 +529,85 @@ def test_a_beneficiary_salary_that_starts_later_is_refused_not_silently_zeroed(t
 
     with pytest.raises(ContractAdaptationError):
         _run_document(future, tmp_path)
+
+
+# ===========================================================================
+# Both halves of the round trip refuse the same terms, and the objective's
+# assumptions block EMITS them (issue #894 review threads 1 and 2).
+# ===========================================================================
+
+def test_export_refuses_the_terms_the_loader_refuses(tmp_path):
+    """Thread 1: `config_to_dict` writes both EAP terms verbatim, so exporting a
+    config the LOADER refuses would emit a document this module cannot read
+    back -- DP#24's "exact inverses" would be false, and the household would hold
+    a saved file that cannot be loaded.
+
+    Same shape as `_refuse_margin_without_facility` (#99): a state
+    `from_dict` cannot produce (only `dataclasses.replace`/attribute assignment
+    can) is refused on the way OUT too."""
+    import dataclasses
+
+    good = SimulationConfig.from_dict({})
+    exported = good.to_dict()['assumptions']
+    # The round trip is exact for the statutory state.
+    assert exported['resp_eap_taxable_portion'] == 1.0
+    assert exported['resp_lump_sum_eap_tax_rate'] == good.resp_lump_sum_eap_tax_rate
+
+    for broken in ({'resp_eap_taxable_portion': 0.6},
+                   {'resp_lump_sum_eap_tax_rate': 0.05}):
+        config = dataclasses.replace(good, **broken)
+        with pytest.raises(ValueError, match='RC4092'):
+            config.to_dict()
+        # ... and the document never reaches the disk.
+        path = tmp_path / 'saved.json'
+        with pytest.raises(ValueError):
+            path.write_text(__import__('json').dumps(config.to_dict()))
+        assert not path.exists()
+
+
+def test_objective_cfg_emits_both_eap_terms_with_their_renamed_names():
+    """Thread 2: the trajectory invariant no-ops when these keys are absent, so
+    a rename that ORPHANED them would silently disable a real check. Pin the
+    emission here, where the rename would land."""
+    import objective
+
+    config = SimulationConfig.from_dict({})
+    assumptions = objective.objective_cfg(config)['assumptions']
+    assert assumptions['resp_eap_taxable_portion'] == config.resp_eap_taxable_portion
+    assert (assumptions['resp_lump_sum_eap_tax_rate']
+            == config.resp_lump_sum_eap_tax_rate)
+    # The pre-rename spelling is gone from the emitted block.
+    assert 'resp_eap_tax_rate' not in assumptions
+
+
+def test_the_estate_invariant_NAMES_its_skip_when_it_cannot_price_the_resp():
+    """Thread 2, mechanism half: the check cannot price a terminal RESP without
+    both terms, so it skips -- but an unnamed skip is indistinguishable from a
+    pass (the "a check that cannot fail" defect). The skip is announced, naming
+    the check and the keys that were missing."""
+    from trajectory_invariants import run_invariant
+    from year_result import YearResult
+
+    rows = [YearResult(year=1, resp_balance=10_000.0, total_assets=10_000.0,
+                       non_reg_acb=0.0)]
+    ctx = {'house_value': 0.0, 'start_year': START_YEAR}
+
+    with pytest.warns(UserWarning, match='skipped') as caught:
+        assert run_invariant(
+            'estate_value_never_exceeds_pretax_balance_sheet', rows, ctx) == []
+    message = str(caught[0].message)
+    assert 'estate_value_never_exceeds_pretax_balance_sheet' in message
+    assert 'resp_lump_sum_eap_tax_rate' in message
+    assert 'objective_cfg' in message, (
+        'the skip must name the line that emits the keys in a real run')
+
+    # With the keys, it runs and stays silent: the warning is the SKIP, not a
+    # blanket one.
+    import warnings as _warnings
+
+    with _warnings.catch_warnings():
+        _warnings.simplefilter('error')
+        assert run_invariant(
+            'estate_value_never_exceeds_pretax_balance_sheet', rows,
+            {**ctx, 'assumptions': {'resp_eap_taxable_portion': 1.0,
+                                    'resp_lump_sum_eap_tax_rate': 0.15}}) == []
