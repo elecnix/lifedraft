@@ -967,6 +967,15 @@ class TestTheContractMappedPlanCarriesTheInsuranceTerm:
         config = SimulationConfig.from_dict(input_contract.to_internal_config(doc))
 
         estate_data = config.estate_data
+        # Cite's plan question, production half: a contract-mapped plan is never
+        # empty, so the run path can never hand the check `{}` (the value that
+        # resolves to objective._UNDECLARED_ESTATE_DEFAULTS) for a household
+        # whose contract declares an estate block. `require_estate_plan`
+        # refuses ABSENCE; this asserts the mapper never produces the empty
+        # "declared nothing" spelling for a contract that DID declare.
+        assert estate_data, (
+            'a contract with an estate block must map to a non-empty plan; an '
+            'empty one would price the undeclared defaults on the run path')
         assert 'life_insurance_death_benefit' in estate_data, (
             'a contract-mapped plan must carry the death benefit under the key '
             f'this check reads -- it carries {sorted(estate_data)}')
