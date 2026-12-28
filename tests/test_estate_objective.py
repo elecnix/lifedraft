@@ -131,6 +131,8 @@ def test_estate_never_exceeds_pretax_balance_sheet_on_golden_scenario():
         'start_year': START_YEAR,
         'house_value': cfg['property']['house_value'],
         'tax_province': cfg['tax']['province'],
+        # Issue #896: the plan is a pricing input too.
+        'estate': {},
         'assumptions': objective.objective_cfg(
             SimulationConfig.from_dict(cfg))['assumptions'],
     }

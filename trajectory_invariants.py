@@ -1105,6 +1105,53 @@ def require_tax_province(ctx: Dict[str, Any], check_name: str) -> str:
     return province.strip()
 
 
+def require_estate_plan(ctx: Dict[str, Any], check_name: str) -> Dict[str, Any]:
+    """The estate plan the household's contract DECLARES, or a refusal naming
+    the key (issue #896, Cite review).
+
+    The same argument as ``require_tax_province``, and the same defect if it is
+    skipped: ``objective.plan_from_config`` resolves a missing or empty
+    ``estate`` block to ``_UNDECLARED_ESTATE_DEFAULTS``, which this file's own
+    comment calls a DIFFERENT estate in both directions -- a missing plan errs
+    toward ``registered_rolled_fraction: 0.0`` (MORE tax than a declared
+    spousal rollover, so the bound is too loose and a genuine breach passes)
+    and toward ``principal_residence_designated: True`` (LESS tax than a
+    contract declaring non-designated years, so the bound is too tight and a
+    correct trajectory is refused). A ctx that never declared a plan must not
+    be priced on one that was invented for it: a false green and a false
+    refusal are the two ways a bound stops meaning anything.
+
+    An EMPTY block is accepted, and the distinction is the point: ``{}`` is
+    what ``objective.objective_cfg`` hands the objective when a config declares
+    no estate block (a hand-built ``SimulationConfig``, which every test and
+    ad-hoc driver uses), so the check and the objective price the SAME plan --
+    one spelling, no divergence. What is refused is ABSENCE: a ctx that never
+    told the check which plan to price.
+    """
+    plan = ctx.get('estate')
+    if plan is None:
+        raise ValueError(
+            f"invariant {check_name!r} needs ctx['estate'] -- the estate plan "
+            f"the household's contract DECLARES (the block "
+            f"contract_estate._map_estate builds, carried on the config as "
+            f"`estate_data`) -- because the deemed-disposition tax it prices "
+            f"depends on that block's elections. Without it the plan resolves "
+            f"to objective._UNDECLARED_ESTATE_DEFAULTS, a different estate in "
+            f"BOTH directions: `registered_rolled_fraction: 0.0` charges MORE "
+            f"tax than a declared spousal rollover (so the bound is too loose "
+            f"and a real breach can pass), and `principal_residence_"
+            f"designated: True` charges LESS than a contract declaring "
+            f"non-designated years (so the bound is too tight and a correct "
+            f"trajectory is refused). Pass ctx['estate'] = config.estate_data, "
+            f"which run_path_ctx() already does for every production run -- so "
+            f"this refusal only ever fires on a hand-built ctx. An empty dict "
+            f"is a DECLARED plan with no elections (it is what "
+            f"objective_cfg() hands the objective for a config that declares "
+            f"none); an absent key is a check that was never told."
+        )
+    return plan
+
+
 @invariant('estate_value_never_exceeds_pretax_balance_sheet')
 def check_estate_le_pretax_balance_sheet(results, ctx):
     """``max_after_tax_estate`` (objective.py, issue #580) must never report
@@ -1163,9 +1210,10 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     legitimate declared households, and the suite runs
     ``filterwarnings = error``.
 
-    ``ctx['estate']`` is the declared plan, so the estate priced here is the
-    one the objective prices; ``ctx['last_property_purchase_year']`` decides
-    the second skip.
+    ``ctx['estate']`` is REQUIRED (``require_estate_plan``: absent refuses, an
+    empty block is a declared plan with no elections), so the estate priced
+    here is the one the objective prices; ``ctx['last_property_purchase_year']``
+    decides the second skip.
     """
     house_value = ctx.get('house_value')
     if house_value is None:
@@ -1207,8 +1255,10 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
         return []
     tol = ctx.get('tolerance', 1.0)
 
-    estate_block = ctx.get('estate')
-    estate_block = {} if estate_block is None else estate_block
+    # Before the RESP no-op, with `start_year` and `tax_province`: choosing the
+    # plan is a pricing decision, so it must not be taken after a skip.
+    estate_block = require_estate_plan(
+        ctx, 'estate_value_never_exceeds_pretax_balance_sheet')
     death_benefit = estate_block.get('life_insurance_death_benefit')
     death_benefit = 0.0 if death_benefit is None else death_benefit
     last_purchase_year = ctx.get('last_property_purchase_year')

@@ -548,13 +548,13 @@ class TestTheProvinceHasNoDefault:
         (DP#13/DP#32). The check now refuses.
         """
         ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
-               'assumptions': dict(EAP_TERMS)}
+               'assumptions': dict(EAP_TERMS), 'estate': {}}
         with pytest.raises(ValueError, match='tax_province'):
             ti.run_invariant(CHECK, _rows(), ctx)
 
     def test_the_refusal_names_what_is_missing_and_where_it_comes_from(self):
         ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
-               'assumptions': dict(EAP_TERMS)}
+               'assumptions': dict(EAP_TERMS), 'estate': {}}
         with pytest.raises(ValueError) as excinfo:
             ti.run_invariant(CHECK, _rows(), ctx)
         message = str(excinfo.value)
@@ -571,14 +571,14 @@ class TestTheProvinceHasNoDefault:
         resolved to something, which is the same silent default in a different
         costume."""
         ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
-               'assumptions': dict(EAP_TERMS), 'tax_province': '   '}
+               'assumptions': dict(EAP_TERMS), 'tax_province': '   ', 'estate': {}}
         with pytest.raises(ValueError, match='tax_province'):
             ti.run_invariant(CHECK, _rows(), ctx)
 
     @pytest.mark.parametrize('province', ['quebec', 'ontario', 'qc', 'on'])
     def test_a_declared_province_prices_without_a_default(self, province):
         ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
-               'assumptions': dict(EAP_TERMS), 'tax_province': province}
+               'assumptions': dict(EAP_TERMS), 'tax_province': province, 'estate': {}}
         assert ti.run_invariant(CHECK, _rows(), ctx) == []
 
     def test_the_declared_province_reaches_the_pricing(self):
@@ -600,7 +600,8 @@ class TestTheProvinceHasNoDefault:
         try:
             ti.run_invariant(CHECK, _rows(), {
                 'house_value': 800_000.0, 'start_year': START_YEAR,
-                'assumptions': dict(EAP_TERMS), 'tax_province': 'ontario'})
+                'assumptions': dict(EAP_TERMS), 'tax_province': 'ontario',
+                'estate': {}})
         finally:
             objective.compute_after_tax_estate = original
         assert seen == ['ontario']
@@ -651,7 +652,7 @@ class TestTheRegimesTheBoundCannotCover:
                            non_reg_acb=0.0, mortgage_balance=100_000.0,
                            total_debt=100_000.0)]
         ctx = {'house_value': 0.0, 'start_year': START_YEAR,
-               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS)}
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS), 'estate': {}}
         caplog.clear()
         assert ti.run_invariant(CHECK, rows, ctx) == []
         message = caplog.text
@@ -670,7 +671,7 @@ class TestTheRegimesTheBoundCannotCover:
                            non_reg_acb=0.0, mortgage_balance=400_000.0,
                            total_debt=400_000.0)]
         ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
-               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS)}
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS), 'estate': {}}
         with warnings.catch_warnings():
             warnings.simplefilter('error')  # any announcement is a failure here
             assert ti.run_invariant(CHECK, rows, ctx) == []
@@ -683,7 +684,7 @@ class TestTheRegimesTheBoundCannotCover:
         rows = [YearResult(year=i, total_assets=500_000.0, total_tfsa=100_000.0,
                            non_reg_acb=0.0) for i in range(1, 5)]
         ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
-               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS)}
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS), 'estate': {}}
         caplog.clear()
         assert ti.run_invariant(CHECK, rows, ctx) == []
         message = caplog.text
@@ -700,7 +701,7 @@ class TestTheRegimesTheBoundCannotCover:
         rows = [YearResult(year=1, total_assets=500_000.0, total_tfsa=100_000.0,
                            non_reg_acb=0.0)]
         ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
-               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS)}
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS), 'estate': {}}
         caplog.clear()
         assert ti.run_invariant(CHECK, rows, ctx) == []
         assert 'NOT priced' not in caplog.text
@@ -714,7 +715,7 @@ class TestTheRegimesTheBoundCannotCover:
                            non_reg_acb=0.0)]
         ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
                'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
-               'tolerance': -5_000_000.0}
+               'tolerance': -5_000_000.0, 'estate': {}}
         violations = ti.run_invariant(CHECK, rows, ctx)
         assert [v.year for v in violations] == [START_YEAR + 1]
 
@@ -830,7 +831,8 @@ class TestTheTerminalYearSkips:
         assert ti.run_invariant(CHECK, [], {'house_value': 800_000.0,
                                             'start_year': START_YEAR,
                                             'tax_province': 'quebec',
-                                            'assumptions': dict(EAP_TERMS)}) == []
+                                            'assumptions': dict(EAP_TERMS),
+                                            'estate': {}}) == []
 
     def test_a_purchase_AFTER_the_terminal_year_is_announced_not_priced(self, caplog):
         """The estate snapshot values a property bought after the household
@@ -841,7 +843,7 @@ class TestTheTerminalYearSkips:
         ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
                'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
                'last_property_purchase_year': START_YEAR + 5,
-               'tolerance': -5_000_000.0}  # would fire if a year were priced
+               'tolerance': -5_000_000.0, 'estate': {}}  # would fire if a year were priced
         caplog.clear()
         assert ti.run_invariant(CHECK, rows, ctx) == []
         message = caplog.text
@@ -850,3 +852,100 @@ class TestTheTerminalYearSkips:
             'the announcement must name the purchase year that makes the '
             'terminal snapshot inapplicable')
         assert 'terminal snapshot' in message
+
+
+class TestTheEstatePlanIsRequired:
+    """``require_estate_plan`` (#896, Cite review on the diff).
+
+    The same defect ``tax_province`` had, one key over: ``objective.
+    plan_from_config`` resolves a missing block to
+    ``_UNDECLARED_ESTATE_DEFAULTS``, which errs in BOTH directions -- so a ctx
+    that never declared a plan could report a false green or a false refusal
+    depending on what the household actually declared."""
+
+    def _ctx(self, **overrides):
+        base = {'house_value': 800_000.0, 'start_year': START_YEAR,
+                'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS)}
+        base.update(overrides)
+        return base
+
+    def test_a_ctx_without_a_plan_REFUSES(self):
+        with pytest.raises(ValueError, match=r"ctx\['estate'\]"):
+            ti.run_invariant(CHECK, _rows(), self._ctx())
+
+    def test_the_refusal_names_the_key_the_provider_and_BOTH_directions(self):
+        with pytest.raises(ValueError) as excinfo:
+            ti.run_invariant(CHECK, _rows(), self._ctx())
+        message = str(excinfo.value)
+        assert "ctx['estate']" in message
+        assert 'run_path_ctx' in message and 'config.estate_data' in message, (
+            'the refusal must name the provider that supplies it, or the '
+            'reader is sent to the wrong file')
+        # Both directions, because they are different mistakes: one hides a
+        # breach, the other invents one.
+        assert 'registered_rolled_fraction' in message, (
+            'the too-loose direction (more tax than a declared rollover -> a '
+            'real breach passes) must be named')
+        assert 'principal_residence_designated' in message, (
+            'the too-tight direction (less tax than non-designated years -> a '
+            'correct trajectory is refused) must be named')
+        assert 'MORE' in message and 'LESS' in message
+
+    def test_an_EMPTY_plan_is_accepted_and_is_the_objectives_own_plan(self):
+        """`{}` is not an absence: it is what `objective_cfg` hands the
+        objective for a config that declares no estate block, so the check and
+        the objective price the SAME plan. Refusing it would refuse every
+        hand-built `SimulationConfig` run -- the objective prices those
+        happily."""
+        import objective
+        config = SimulationConfig(house_value=800_000.0, start_year=START_YEAR)
+        from_run_path = ti.run_path_ctx(config)
+        assert from_run_path['estate'] == {}
+        assert objective.objective_cfg(config)['estate'] == from_run_path['estate']
+        assert ti.run_invariant(CHECK, _rows(), from_run_path) == []
+
+    def test_run_path_ctx_never_hands_the_check_an_absent_plan(self):
+        """The refusal can only fire on a hand-built ctx: `run_path_ctx` always
+        supplies `config.estate_data`, which is a dict on every config."""
+        for config in (SimulationConfig(),
+                       SimulationConfig.from_dict({}),
+                       SimulationConfig(house_value=800_000.0)):
+            assert isinstance(ti.run_path_ctx(config)['estate'], dict)
+
+
+class TestTheContractMappedPlanCarriesTheInsuranceTerm:
+    """Cite review, thread 2 on #898: is `life_insurance_death_benefit` the key
+    a loaded contract actually carries?
+
+    It is, and the check never reads the raw document. `contract_estate.
+    _map_estate` WRITES that key (`"life_insurance_death_benefit": death_benefit`,
+    contract_estate.py:465) after walking the contract's `estate.life_insurance[]`
+    list through `_policy_coverage_end` (so a lapsed term policy pays nothing).
+    `input_contract.to_internal_config` runs that mapping BEFORE
+    `SimulationConfig` exists, so the raw `[]` is not the shape the invariant
+    reads -- and a rename would fail HERE rather than silently price the
+    death benefit at 0.
+    """
+
+    def test_estate_data_carries_the_mapped_death_benefit_not_the_raw_list(self):
+        import contract_schema
+        import input_contract
+        from test_input_contract import _load_example, _two_generation_subset
+
+        doc = _two_generation_subset(_load_example())
+        contract_schema.validate_contract(doc)
+        config = SimulationConfig.from_dict(input_contract.to_internal_config(doc))
+
+        estate_data = config.estate_data
+        assert 'life_insurance_death_benefit' in estate_data, (
+            'a contract-mapped plan must carry the death benefit under the key '
+            f'this check reads -- it carries {sorted(estate_data)}')
+        assert estate_data['life_insurance_death_benefit'] > 0.0, (
+            'the reference contract declares in-force policies, so the mapped '
+            'benefit must be non-zero; a 0.0 here is the silent zero that '
+            'would tighten the bound')
+        assert 'life_insurance' not in estate_data, (
+            'the raw contract list must not leak into the mapped plan: the '
+            'check reads the mapped scalar, not the document')
+        # ... and the check prices it, so the term is live end to end.
+        assert ti.run_path_ctx(config)['estate'] is config.estate_data

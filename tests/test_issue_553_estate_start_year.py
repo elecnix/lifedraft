@@ -47,7 +47,10 @@ def _rows():
 
 
 def _ctx(province, **overrides):
-    ctx = {'house_value': 800_000.0, 'tax_province': province}
+    # Issue #896: the plan is a pricing input now -- a hand-built ctx
+    # declares it, like a contract does (`{}` = the same plan the objective
+    # prices when a config declares no estate block).
+    ctx = {'house_value': 800_000.0, 'tax_province': province, 'estate': {}}
     ctx.update(overrides)
     return ctx
 
