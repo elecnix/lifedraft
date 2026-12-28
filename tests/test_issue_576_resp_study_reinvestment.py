@@ -85,22 +85,30 @@ def test_study_year_eap_and_pse_fill_tfsa_room_and_change_terminal_wealth():
     with_room = _run(tfsa_room=100_000.0)
     without_room = _run(tfsa_room=0.0)
 
-    withdrawn = with_room[0].resp_eap_paid + with_room[0].resp_pse_paid
+    # Issue #894: the beneficiary's tax on the EAP leaves the household before
+    # the #569 rule invests what remains, so the amount available to reinvest is
+    # the withdrawal NET of that tax -- not the gross.
+    available = (with_room[0].resp_eap_paid + with_room[0].resp_pse_paid
+                 - with_room[0].resp_eap_tax)
+    assert with_room[0].resp_eap_tax > 0.0, (
+        "this fixture's beneficiary must owe tax on the EAP, or the net/gross "
+        "distinction below proves nothing")
     assert with_room[0].resp_eap_paid > 0.0
     assert with_room[0].resp_pse_paid > 0.0
-    assert with_room[0].contributions['primary_tfsa'] == pytest.approx(withdrawn)
+    assert with_room[0].contributions['primary_tfsa'] == pytest.approx(available)
     assert without_room[0].contributions['primary_tfsa'] == pytest.approx(0.0)
-    assert without_room[0].contributions['non_reg'] == pytest.approx(withdrawn)
+    assert without_room[0].contributions['non_reg'] == pytest.approx(available)
     assert with_room[-1].total_assets > without_room[-1].total_assets
 
 
 def test_study_year_withdrawal_uses_rrsp_room_through_the_same_rule():
     rows = _run(tfsa_room=0.0, rrsp_room=100_000.0)
 
-    withdrawn = rows[0].resp_eap_paid + rows[0].resp_pse_paid
-    assert rows[0].contributions['primary_rrsp'] == pytest.approx(withdrawn)
+    available = (rows[0].resp_eap_paid + rows[0].resp_pse_paid
+                 - rows[0].resp_eap_tax)
+    assert rows[0].contributions['primary_rrsp'] == pytest.approx(available)
     assert rows[0].contributions['primary_tfsa'] == pytest.approx(0.0)
-    assert rows[0].primary_rrsp == pytest.approx(withdrawn)
+    assert rows[0].primary_rrsp == pytest.approx(available)
     assert rows[0].rrsp_tax_savings > 0.0
 
 

@@ -173,6 +173,23 @@ This document catalogs ALL types of taxable income and investment rules directly
 - **EAP (Educational Assistance Payment):** 100% taxable to student
 - **Non-EAP (contributions):** Not taxable, returned tax-free
 
+**Source for the 100% (not this file, not the contract):** CRA guide RC4092(E)
+Rev. 26, *Registered Education Savings Plans (RESPs)*,
+<https://www.canada.ca/en/revenue-agency/services/forms-publications/publications/rc4092/registered-education-savings-plans-resps.html>:
+> "Beneficiaries generally receive the contributions and the EAPs from the
+> promoter. **They have to include the EAPs in their income for the year in
+> which they receive them.** However, they do not have to include the
+> contributions they receive in their income." (p. 5)
+
+> "The CESG and accumulated earnings **will be part of the EAPs** paid out of
+> the RESP to the beneficiary." (p. 6)
+
+There is no fraction in the guide: the EAP *is* the grants plus the earnings, it
+all goes on the beneficiary's return for the year it is received, and the
+contributions are a separate payment. So `assumptions.resp.eap_taxable_portion`
+is **1.0** by law; the 0.60 this engine used to default to invented a tax-free
+40% inside an EAP and under-taxed every study-year withdrawal (issue #894).
+
 ### Family Plan Strategy
 - **One RESP can hold beneficiaries** (multiple children)
 - **EAPs can be split** among children

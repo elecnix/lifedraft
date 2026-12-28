@@ -50,7 +50,17 @@ class SimulationConfig:
     savings_rate: float = 0.0  # DP#13: personal data - set from config (0 = not set)
     capital_gains_inclusion: float = 0.50
     resp_eap_tax_rate: float = 0.15
-    resp_eap_taxable_portion: float = 0.60
+    # Issue #894: the WHOLE EAP is taxable to the beneficiary. CRA guide
+    # RC4092(E) Rev. 26, p. 5: "They have to include the EAPs in their income
+    # for the year in which they receive them. However, they do not have to
+    # include the contributions they receive in their income" -- and p. 6: "The
+    # CESG and accumulated earnings will be part of the EAPs paid out of the
+    # RESP to the beneficiary." An EAP is BY DEFINITION the grants + earnings, so
+    # no fraction of it is a tax-free return of contributions (that money leaves
+    # the plan separately as a PSE). The previous 0.60 default invented a
+    # tax-free 40% INSIDE an EAP; a contract that declares a fraction still
+    # decides the base (DP#2/#13), and is charged as declared.
+    resp_eap_taxable_portion: float = 1.0
 
     # RESP wind-down (issue #578): the study window is computed from each
     # beneficiary's birth_year + resp_study_start_age, for

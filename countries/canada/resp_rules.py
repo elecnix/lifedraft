@@ -875,17 +875,22 @@ class RESPCalculator:
 # number" (DP#32).
 RESP_MODEL_APPROXIMATIONS = [
     {
-        'id': 'resp_eap_student_tax_not_computed',
+        'id': 'resp_eap_tax_omits_the_beneficiary_personal_credits',
         'affects': 'RESP EAP tax cost',
-        'direction': 'understates tax (assumes ~0%)',
+        'direction': 'overstates tax (charged on the projection tax seam)',
         'description': (
-            "EAPs are paid to the student and taxed in the student's hands. The "
-            "engine models them as leaving the household untaxed, i.e. it assumes "
-            "the basic personal amount plus tuition credits reduce the student's "
-            "rate to ~0% -- which is the ordinary case, and the entire point of "
-            "the vehicle. It is NOT computed from the student's bracket, so an "
-            "unusually large single-year EAP, or a student with significant other "
-            "income, is under-taxed by this model."
+            "Since #894 an EAP is taxed on the BENEFICIARY's own return, at the "
+            "increment it adds to the tax their declared income already owes, "
+            "through ``projected_income_tax`` -- the one seam every adult in "
+            "the projection is priced with (#530, DP#9). That seam applies the "
+            "federal brackets, the abatement and the federal non-refundable "
+            "credits, and it does NOT apply the QUEBEC personal credit (nor the "
+            "student's tuition credit, which #785 computes and TRANSFERS to the "
+            "supporting parent). Both omissions push the same way: a "
+            "low-income student's EAP is taxed when a real return would likely "
+            "show no tax at all. Over-taxing a withdrawal is the safe "
+            "direction -- it makes a plan look worse, never better -- but it is "
+            "a modelled overstatement, not the law."
         ),
     },
     {
@@ -1248,6 +1253,81 @@ def resp_annual_withdrawal(contributions: float, cesg: float, qesi: float,
         'qesi_withdrawn': w_qesi,
         'earnings_withdrawn': w_earnings,
     }
+
+
+def resp_eap_tax_on_payment(eap: float, taxable_portion: Optional[float],
+                            beneficiary_taxable_income: float, *,
+                            beneficiary_employment_income: float = 0.0,
+                            tax_year: int, province: str,
+                            tax_provider=None) -> float:
+    """The tax ONE EAP payment adds to the BENEFICIARY's own return (#894).
+
+    An EAP is the beneficiary's income, not the subscriber's. CRA's guide
+    RC4092(E) Rev. 26 ("Registered Education Savings Plans (RESPs)") is
+    explicit on both halves:
+
+      "Beneficiaries generally receive the contributions and the EAPs from the
+       promoter. They have to include the EAPs in their income for the year in
+       which they receive them. However, they do not have to include the
+       contributions they receive in their income." (p. 5)
+
+      "The CESG and accumulated earnings will be part of the EAPs paid out of
+       the RESP to the beneficiary." (p. 6)
+
+    https://www.canada.ca/en/revenue-agency/services/forms-publications/publications/rc4092/registered-education-savings-plans-resps.html
+
+    So the taxable portion of an EAP is the WHOLE payment: the grants and the
+    earnings are the payment, and the contributions leave the plan separately
+    as a PSE (this engine pays them as ``resp_pse_paid``, tax-free).
+    ``taxable_portion`` therefore decides the taxable BASE -- 1.0 is the law,
+    and a contract that declares anything else is declaring that fraction of
+    the payment taxable, which the engine then charges as declared (DP#2/#13:
+    a declared belief is honoured, never silently corrected).
+
+    The rate is not a declared number and not a bracket constant: the payment is
+    priced as the INCREMENT it adds to the tax the beneficiary already owes on
+    their own declared income -- tax(income + base) - tax(income), through the
+    engine's own income-tax seam (#530, DP#9). That is the real marginal rate,
+    including the basic personal amount, so a student with no declared income is
+    correctly taxed at ~zero on a modest EAP (the entire point of the vehicle)
+    and a student with a $60,000 income is not.
+
+    No payment -> 0.0 (a modelled zero: nothing was withdrawn). A ``None``
+    taxable portion is REFUSED rather than priced tax-free, exactly as
+    ``countries.canada.estate.resp_eap_tax`` refuses it (DP#32).
+    """
+    if eap <= 0.0:
+        return 0.0
+    if taxable_portion is None:
+        raise ValueError(
+            f"cannot price the tax on a {eap:.2f} EAP payment without "
+            f"assumptions.resp.eap_taxable_portion; pricing it tax-free would "
+            f"be a silent zero (DP#32). The law taxes the WHOLE EAP (CRA "
+            f"RC4092), so 1.0 is the value to declare.")
+    if not 0.0 <= taxable_portion <= 1.0:
+        raise ValueError(
+            f"assumptions.resp.eap_taxable_portion is {taxable_portion!r}; it "
+            f"is a fraction of the EAP payment between 0 and 1 (DP#32).")
+
+    base = eap * taxable_portion
+    if base <= 0.0:
+        return 0.0
+
+    from countries.canada.tax_calc import projected_income_tax
+    from tax_data import default_tax_provider
+
+    # A caller that resolved no provider (a direct unit test) gets the
+    # process-wide cached default -- real year-versioned data, never a zero.
+    if tax_provider is None:
+        tax_provider = default_tax_provider()
+
+    def _tax_on(taxable_income: float) -> float:
+        return projected_income_tax(
+            taxable_income, beneficiary_employment_income, 0.0,
+            tax_year=tax_year, province=province, provider=tax_provider)
+
+    return _tax_on(beneficiary_taxable_income + base) - _tax_on(
+        beneficiary_taxable_income)
 
 
 def resp_collapse_aip(cesg: float, qesi: float, earnings: float,

@@ -109,22 +109,40 @@ def _initial_child_accounts(children: list) -> list:
     return accounts
 
 
+def child_grown_income_for_year(children: list, salary_growth: float,
+                                year: int) -> list:
+    """Each child's OWN taxable income this year: their declared gross income
+    grown by the household's salary curve.
+
+    Parallel to ``config.children`` by index, and the ONE spelling of that
+    curve -- the child's own savings (#812/#701) and the beneficiary's EAP tax
+    (#894) must price the same income, or a child's declared pay would land in
+    two different brackets in one year. ``0.0`` for a child with no declared
+    income is a MODELLED zero (the entry exists; the income is declared absent),
+    never a defaulted split (DP#32).
+    """
+    return [
+        ch.get('gross_income', 0) * (1 + salary_growth) ** year
+        for ch in children
+    ]
+
+
 def child_savings_for_year(children: list, savings_rate: float,
                            salary_growth: float, year: int) -> list:
     """Each child's OWN incremental savings this year: the child's OWN grown
     gross income times the household savings rate (epic #841 bite 2, #812).
 
-    Parallel to ``config.children`` by index. Uses the SAME salary-growth curve
-    the prologue already applies when it adds child income to ``total_income``.
-    0.0 for a child with no declared income -- a modelled zero (the entry
-    exists), not a defaulted split (DP#32). The prologue carves this sum out of
-    the adult allocation base so a child's dollars fund the child's OWN accounts
-    rather than being routed into the household pot twice (DP#18: money is
-    redirected, never created).
+    Parallel to ``config.children`` by index, over the SAME grown income the
+    prologue already applies when it adds child income to ``total_income``
+    (``child_grown_income_for_year``). 0.0 for a child with no declared income
+    -- a modelled zero (the entry exists), not a defaulted split (DP#32). The
+    prologue carves this sum out of the adult allocation base so a child's
+    dollars fund the child's OWN accounts rather than being routed into the
+    household pot twice (DP#18: money is redirected, never created).
     """
     return [
-        ch.get('gross_income', 0) * (1 + salary_growth) ** year * savings_rate
-        for ch in children
+        grown * savings_rate
+        for grown in child_grown_income_for_year(children, salary_growth, year)
     ]
 
 
@@ -150,8 +168,7 @@ def child_after_tax_savings_for_year(children: list, savings_rate: float,
     """
     from tax_calculator import tax_on_income
     out = []
-    for ch in children:
-        grown = ch.get('gross_income', 0) * (1 + salary_growth) ** year
+    for grown in child_grown_income_for_year(children, salary_growth, year):
         after_tax = grown - tax_on_income(grown, brackets)
         out.append(after_tax * savings_rate)
     return out
@@ -296,14 +313,14 @@ def child_room_accrual_for_year(children: list, calendar_year: int,
     """
     tfsa_accruals = []
     rrsp_accruals = []
-    for ch in children:
+    grown_incomes = child_grown_income_for_year(children, salary_growth, year)
+    for ch, earned in zip(children, grown_incomes):
         birth_year = ch.get('birth_year', 0)
         if not birth_year:
             age0 = ch.get('age', 0)
             birth_year = (start_year - age0) if age0 else 0
         age = (calendar_year - birth_year) if birth_year else 0
         tfsa_accruals.append(tfsa_annual_limit if age >= 18 else 0.0)
-        earned = ch.get('gross_income', 0) * (1 + salary_growth) ** year
         rrsp_accruals.append(min(rrsp_annual_percent * earned, rrsp_annual_limit))
     return tfsa_accruals, rrsp_accruals
 
@@ -2891,6 +2908,7 @@ def simulate_year_pure(
         resp_balance=resp_total,
         resp_eap_paid=ws.resp_eap_paid,
         resp_pse_paid=ws.resp_pse_paid,
+        resp_eap_tax=ws.resp_eap_tax,
         resp_aip_tax=ws.resp_aip_tax,
         resp_aip_rrsp_transfer=ws.resp_aip_rrsp_transfer,
         non_reg_balance=ws.new_nonreg_bal,

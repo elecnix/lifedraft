@@ -54,7 +54,7 @@ YEAR = 2026
 # priced in the 2026 tax system).
 PRIMARY_INCOME = 120_000
 SPOUSE_INCOME = 80_000
-GOLDEN_TERMINAL = 11_621_510.459504452
+GOLDEN_TERMINAL = 11_560_109.37419815
 
 
 def _combined(income: float) -> list:
@@ -292,6 +292,7 @@ def test_golden_household_is_unmoved_by_construction():
     assert [r.after_tax_income for r in results[:5]] == [0.0] * 5
 
 
+
 def test_the_fix_reaches_the_trajectory_where_the_identity_engages():
     """Same household, same declared budget -> the corrected tax compounds.
 
@@ -302,11 +303,13 @@ def test_the_fix_reaches_the_trajectory_where_the_identity_engages():
     $27,290.65 over 46 years. Issue #306 later moved the absolute figure to
     10,015,463.607122667 by booking the RRSP refund as TFSA and non-registered cash;
     issue #576 moves it to 10,716,126.736362115 by keeping study-year RESP
-    withdrawals in the projection. The mechanism under test (the corrected tax
-    reaching the trajectory) is unchanged.
+    withdrawals in the projection, and issue #894 moves it to
+    10,662,618.656445576 by charging the beneficiary's tax on the EAP it pays
+    out. The mechanism under test (the corrected tax reaching the trajectory)
+    is unchanged.
     """
     cfg = golden_household_config()
     cfg['household_budget'] = {'living_costs': 60_000}
     results = _run(cfg)
 
-    assert results[-1].total_assets == 10_716_126.736362115
+    assert results[-1].total_assets == 10_662_618.656445576

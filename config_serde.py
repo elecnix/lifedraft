@@ -83,7 +83,10 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
         tfsa_growth=assumptions.get('tfsa_growth', 0.02),
         capital_gains_inclusion=assumptions.get('capital_gains_inclusion', 0.50),
         resp_eap_tax_rate=assumptions.get('resp_eap_tax_rate', 0.15),
-        resp_eap_taxable_portion=assumptions.get('resp_eap_taxable_portion', 0.60),
+        # Issue #894: absence falls back to the statutory 1.0 (CRA RC4092: the
+        # whole EAP is the beneficiary's income), never to the old 0.60 that
+        # manufactured a tax-free slice of it.
+        resp_eap_taxable_portion=assumptions.get('resp_eap_taxable_portion', 1.0),
         savings_rate=savings.get('rate', 0.0),  # DP#13: personal data, not a default
         house_value=prop.get('house_value', 0),
         # Issue #963 (epic #956 bite F): absence-safe -- .get(key) with no

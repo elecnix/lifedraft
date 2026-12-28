@@ -742,7 +742,7 @@
     "default_non_reg_yield": null,
     "resp": {
       "eap_tax_rate": 0.15,
-      "eap_taxable_portion": 0.6,
+      "eap_taxable_portion": 1.0,
       "study_start_age": 18,
       "study_duration_years": 4,
       "used_for_education": true

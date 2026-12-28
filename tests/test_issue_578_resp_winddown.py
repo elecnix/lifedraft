@@ -330,16 +330,17 @@ def test_zeroed_composition_against_a_real_balance_fails_loudly():
 
 def test_resp_approximations_are_declared_not_buried():
     """#585/DP#32: an approximation that biases a headline figure must declare
-    itself. Both RESP wind-down approximations (the student's EAP tax is not
-    computed; the returned contributions are assumed consumed by education)
-    are stated in structured, auditable form, ready to register with the
-    model-fidelity registry when #585 lands. #276 adds the two EAP-limit
-    approximations: the first-13-weeks cap applied to a whole calendar year,
-    and the part-time (specified program) cap not modelled."""
+    itself. Both RESP wind-down approximations (the student's EAP tax is priced
+    on the projection's seam, which omits the personal credits; the returned
+    contributions are assumed consumed by education) are stated in structured,
+    auditable form, ready to register with the model-fidelity registry when #585
+    lands. #276 adds the two EAP-limit approximations: the first-13-weeks cap
+    applied to a whole calendar year, and the part-time (specified program) cap
+    not modelled."""
     from countries.canada.resp_rules import RESP_MODEL_APPROXIMATIONS
 
     ids = {a['id'] for a in RESP_MODEL_APPROXIMATIONS}
-    assert ids == {'resp_eap_student_tax_not_computed',
+    assert ids == {'resp_eap_tax_omits_the_beneficiary_personal_credits',
                    'resp_pse_consumed_by_education',
                    'resp_eap_first_year_limit_is_calendar_year',
                    'resp_eap_part_time_limit_not_modelled'}

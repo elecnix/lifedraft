@@ -755,8 +755,12 @@ CONSUMED = {
     "assumptions.return_model.rate": ("return_model.py", "\"fixed\": (\"rate\",),"),
 
     # ── Canada overlay: assumptions.resp (issue #578) ──
-    "assumptions.resp.eap_tax_rate": ("countries/canada/resp_rules.py", "student_mtr = base_cfg.get('assumptions', {}).get('resp_eap_tax_rate'"),
-    "assumptions.resp.eap_taxable_portion": ("countries/canada/resp_rules.py", "student_mtr = base_cfg.get('assumptions', {}).get('resp_eap_tax_rate'"),
+    # #894: the LIVE study-window EAP is priced by resp_eap_tax_on_payment on the
+    # beneficiary's own return, and the declared rate now prices only a
+    # HYPOTHETICAL EAP (the terminal RESP the estate plan pays out, #489, and the
+    # sweep anchor). Both leaves stay genuinely consumed.
+    "assumptions.resp.eap_tax_rate": ("countries/canada/estate.py", "resp_tax = resp_eap_tax(resp_balance, resp_eap_taxable_portion,"),
+    "assumptions.resp.eap_taxable_portion": ("rules_registered_plans.py", "draw['eap'], ctx.config.resp_eap_taxable_portion,"),
     # #714 moved these call sites: the window is now computed ONCE per child by
     # resp_study_window_for_child(), which prefers the child's DECLARED
     # study_periods and falls back to these household-wide age assumptions only

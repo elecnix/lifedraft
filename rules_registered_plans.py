@@ -298,9 +298,11 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
         RESPCalculator,
         resp_study_window_for_child,
         resp_annual_withdrawal, resp_collapse_aip,
+        resp_eap_tax_on_payment,
         eap_payment_limit, eap_limited_years,
         assert_eap_within_limit,
     )
+    from simulation_state import child_grown_income_for_year
 
     resp_balances = ws.opening_resp_balances
     resp_contributions = ws.opening_resp_contributions
@@ -314,9 +316,24 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     resp_eap_paid = 0.0
     resp_pse_paid = 0.0
     resp_study_proceeds = 0.0
+    resp_eap_tax = 0.0
     resp_aip_tax = 0.0
     resp_aip_rrsp_transfer = 0.0
     fired = False
+    # Issue #894: each beneficiary's taxable income this year, on the SAME
+    # salary curve the child's own savings path uses (DP#9). The EAP is taxed
+    # at the beneficiary's own marginal rate ON TOP of it, so the rate is a
+    # fact about the year, not an assumption.
+    child_incomes = child_grown_income_for_year(
+        ctx.config.children, ctx.config.salary_growth, ctx.year)
+    # The calendar year whose tax SYSTEM prices this projection year, resolved
+    # exactly as the prologue's own tax call resolves it
+    # (``simulation._tax_year_for``): a frozen-bracket run prices the start
+    # year's credits against the start year's brackets, never against a later
+    # year's table (DP#5/DP#9). The rule layer may not import ``simulation``
+    # (DP#25), so the two-line rule is spelled here against the config it reads.
+    eap_tax_year = (ctx.config.start_year if ctx.config.frozen_brackets
+                    else ctx.calendar_year)
 
     for i in range(n_resp_children):
         bal = resp_balances[i]
@@ -385,6 +402,26 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
                                               eap_limit=limit)
                 assert_eap_within_limit(draw['eap'], limit, child_index=i,
                                         calendar_year=ctx.calendar_year)
+                # Issue #894: the EAP is the BENEFICIARY's income, so it is
+                # taxed on the beneficiary's own return, at the increment it
+                # adds to the tax that declared income already owes -- the
+                # real marginal rate, not a declared flat assumption. The tax
+                # is a real outflow: it leaves the household with the CRA, so
+                # it is charged against the proceeds this year reinvests
+                # rather than invented out of another pocket (DP#18).
+                #
+                # The index is safe: paying an EAP requires this child's
+                # ``birth_year`` above, which is only read for
+                # ``i < len(ctx.config.children)``, and ``child_incomes`` is
+                # built from that same list -- so an EAP without a beneficiary
+                # to tax raises IndexError rather than being priced at zero.
+                beneficiary_income = child_incomes[i]
+                eap_tax_i = resp_eap_tax_on_payment(
+                    draw['eap'], ctx.config.resp_eap_taxable_portion,
+                    beneficiary_income,
+                    beneficiary_employment_income=beneficiary_income,
+                    tax_year=eap_tax_year, province=ctx.config.province,
+                    tax_provider=ctx.tax_provider)
                 contrib_i -= draw['contributions_withdrawn']
                 cesg_i -= draw['cesg_withdrawn']
                 qesi_i -= draw['qesi_withdrawn']
@@ -392,7 +429,8 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
                 bal -= (draw['pse'] + draw['eap'])
                 resp_pse_paid += draw['pse']
                 resp_eap_paid += draw['eap']
-                resp_study_proceeds += draw['pse'] + draw['eap']
+                resp_eap_tax += eap_tax_i
+                resp_study_proceeds += draw['pse'] + draw['eap'] - eap_tax_i
                 fired = True
             elif bal > 1e-6 and (
                     has_aged_out
@@ -447,6 +485,7 @@ def apply_resp(ws: YearWorkingState, ctx: RuleContext) -> bool:
     ws.new_resp_qesi = new_resp_qesi
     ws.resp_eap_paid = resp_eap_paid
     ws.resp_pse_paid = resp_pse_paid
+    ws.resp_eap_tax = resp_eap_tax
     ws.resp_aip_tax = resp_aip_tax
     ws.resp_aip_rrsp_transfer = resp_aip_rrsp_transfer
     ws.new_resp_aip_rrsp_transferred = (

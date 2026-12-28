@@ -541,6 +541,7 @@ class YearWorkingState:
     new_resp_qesi: list = field(default_factory=list)
     resp_eap_paid: float = 0.0
     resp_pse_paid: float = 0.0
+    resp_eap_tax: float = 0.0
     resp_aip_tax: float = 0.0
     # Issue #576: the EAP/PSE proceeds of a study-year withdrawal, by the
     # destination the #569 room-filling rule selected. The same dollars leave

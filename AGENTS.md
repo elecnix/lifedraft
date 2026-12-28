@@ -120,7 +120,14 @@ count, not just the named lines.)
 
 ### The golden invariant
 
-The 46-year golden household's terminal `total_assets` is **`11621510.459504452`** (moved by #576,
+The 46-year golden household's terminal `total_assets` is **`11560109.37419815`** (moved by #894,
+which taxes a study-year EAP on the BENEFICIARY's own return: the payment is no longer paid out
+gross, so the tax leaves the household instead of being reinvested through the #569 rule, and
+compounds for the rest of the horizon. The golden household's two beneficiaries declare no income,
+so their computed tax is the province's on the first dollar (the projection's tax seam applies the
+federal credits and not the Quebec personal credit — see `RESP_MODEL_APPROXIMATIONS`); $6,094.18 of
+EAP tax is charged across 2028-2034 and terminal assets fell by $61,401.08. It previously read
+`11621510.459504452`, moved by #576,
 which reinvests the EAP/PSE proceeds of each study-year RESP withdrawal through the #569
 declared room-filling rule — TFSA first when it has at least as much room, then RRSP, then
 non-registered — instead of letting those dollars leave the projection; the golden household's

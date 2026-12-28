@@ -1356,59 +1356,27 @@ def _projected_income_tax(taxable_income: float, employment_income: float,
                           tax_year: int, province: str, provider) -> float:
     """Issue #530: the regular income tax one projected year charges ONE adult.
 
-    The projection used to price each adult with ``tax_calculator.
-    tax_on_income``, which applies the combined brackets and NOTHING ELSE -- no
-    basic personal amount, no Quebec abatement, no non-refundable credits. That
-    charged roughly the personal amount's worth of extra tax, every year, to
-    every taxed adult (Quebec 2026: $2,303 at $60k, $2,303 at $100k, $2,249 at
-    $200k), and every after-tax figure in the projection inherited it.
-
-    ``countries.canada.tax_calc.compute_total_tax`` is where the engine already
-    prices a real return: brackets, the abatement, and every non-refundable
-    credit computed on the income the credits are actually based on. This
-    function is the projection's ONE call into it (DP#9), so the fold charges
-    what the tax calculator says is owed instead of a second, cruder spelling.
-
-    WHY THE RETURNED COMPONENT AND NOT ``total_tax``. Two of the three blocks
-    ``compute_total_tax`` adds on top of the regular tax are ALREADY priced by
-    the fold, elsewhere, and taking them here would double-charge:
-
-    * AMT (``amt_surcharge``): ``rules_amt.apply_amt`` assesses the year's
-      minimum tax at year end over ALL realized income -- capital gains from the
-      drawdown and from every forced liquidation, which this seam never sees.
-    * The Quebec refundable-credit / payroll block (solidarity, QPIP, FSS): the
-      payroll half is charged by ``_self_employed_contribution_stack`` (#978) as
-      a separate pre-savings outflow, and the refundable-credit half is its own
-      deferred wiring (#745).
-
-    So the projection asks for ``combined_before_quebec_credits`` -- federal tax
-    after the abatement and the non-refundable credits, plus provincial tax --
-    and adds neither surcharge nor payroll premium. That keeps this change to
-    "the income tax", which is what #530 is about.
-
-    ``employment_income`` and ``self_employment_income`` describe the SAME
-    dollars inside ``taxable_income``: the credit base (Canada Employment
-    Amount, QPIP/FSS) must be the real one, not a guess. The remaining
-    ``compute_total_tax`` arguments are AMT preference items; the fold has no
-    modelled stock-option deduction or non-capital-loss carryforward at this
-    seam, and passing the carrying charges here would let this call book an AMT
-    surcharge ``rules_amt`` also books (see above).
-
-    DP#3: pure function -- same inputs, same output.
+    The figure, the choice of ``compute_total_tax``'s component, and the reason
+    that component is the right one all live in
+    ``countries.canada.tax_calc.projected_income_tax`` (DP#9: one spelling of
+    the projection's income tax). This function is only the fold's DOORWAY to
+    it: DP#25 forbids a country import at ``simulation.py`` module scope, so
+    the jurisdiction call is made lazily, once, here -- the RESP beneficiary's
+    EAP tax (#894) reaches the same function from
+    ``countries.canada.resp_rules``, which needs no doorway.
     """
     # DP#25: the jurisdiction module is imported lazily -- no Canada import at
     # simulation.py module scope.
-    from countries.canada.tax_calc import compute_total_tax
+    from countries.canada.tax_calc import projected_income_tax
 
-    result = compute_total_tax(
+    return projected_income_tax(
         taxable_income,
-        employment_income=employment_income,
-        self_employment_income=self_employment_income,
-        year=tax_year,
+        employment_income,
+        self_employment_income,
+        tax_year=tax_year,
         province=province,
         provider=provider,
     )
-    return result['breakdown']['combined_before_quebec_credits']
 
 
 def _income_tax_by_adult(config, income_by_role, loan_by_role, brackets, *,

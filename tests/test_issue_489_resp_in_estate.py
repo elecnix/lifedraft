@@ -57,8 +57,9 @@ def test_resp_moves_the_estate_by_its_after_eap_tax_value():
     resp0, estate0, _ = _scores(0)
     resp1, estate1, _ = _scores(10_000)
     assert resp0 == 0 and resp1 > 0
-    # defaults: 60% taxable at 15%
-    assert estate1 - estate0 == pytest.approx(resp1 * (1 - 0.60 * 0.15))
+    # Engine defaults: the WHOLE EAP is taxable (1.0, issue #894 / CRA RC4092)
+    # at the declared 15% assumption.
+    assert estate1 - estate0 == pytest.approx(resp1 * (1 - 1.0 * 0.15))
 
 
 def test_both_objectives_price_the_resp_with_the_declared_rate():

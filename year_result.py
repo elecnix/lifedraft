@@ -56,6 +56,12 @@ class YearResult:
     # paid out this year, plus the AIP tax cost if the plan collapsed unused.
     resp_eap_paid: float = 0.0
     resp_pse_paid: float = 0.0
+    # Issue #894: the tax the EAP actually owed, charged on the BENEFICIARY's
+    # own return at its own marginal rate. Distinct from ``resp_aip_tax``, which
+    # prices a collapse at the SUBSCRIBER's rate plus the 20% penalty: a plan
+    # cannot owe both in one year, and reporting them as one figure is what let
+    # an untaxed EAP hide behind a permanent 0.00.
+    resp_eap_tax: float = 0.0
     resp_aip_tax: float = 0.0
     # Issue #568: the slice of an unused plan's AIP moved to an RRSP instead
     # of being taxed immediately. It remains taxable when withdrawn.
