@@ -145,8 +145,8 @@ This is the floor. Save it as `ex1.json`:
       { "person": "p1", "assumed_death_age": 95, "assumed_death_date": null }
     ],
     "resp": {
-      "eap_tax_rate": 0.15,
-      "eap_taxable_portion": 0.6,
+      "lump_sum_eap_tax_rate": 0.15,
+      "eap_taxable_portion": 1.0,
       "study_start_age": 18,
       "study_duration_years": 4,
       "used_for_education": true
@@ -353,7 +353,7 @@ from Example 1 still present (mortgage, property, `assumptions.resp`,
     },
     "retirement": { "spending_target": 90000, "net_replacement_rate": 0.7, "drawdown_tax_mode": "net", "drawdown_order": ["tfsa", "non_reg", "rrsp", "rrif", "lif"] },
     "mortality": [ { "person": "p1", "assumed_death_age": 95, "assumed_death_date": null } ],
-    "resp": { "eap_tax_rate": 0.15, "eap_taxable_portion": 0.6, "study_start_age": 18, "study_duration_years": 4, "used_for_education": true },
+    "resp": { "lump_sum_eap_tax_rate": 0.15, "eap_taxable_portion": 1.0, "study_start_age": 18, "study_duration_years": 4, "used_for_education": true },
     "tax_law_overrides": {
       "capital_gains_inclusion": null,
       "frozen_brackets": false,
@@ -515,7 +515,7 @@ Copy-paste it whole; it runs as-is.
     },
     "retirement": { "spending_target": 90000, "net_replacement_rate": 0.7, "drawdown_tax_mode": "net", "drawdown_order": ["tfsa", "non_reg", "rrsp", "rrif", "lif"] },
     "mortality": [ { "person": "p1", "assumed_death_age": 95, "assumed_death_date": null } ],
-    "resp": { "eap_tax_rate": 0.15, "eap_taxable_portion": 0.6, "study_start_age": 18, "study_duration_years": 4, "used_for_education": true },
+    "resp": { "lump_sum_eap_tax_rate": 0.15, "eap_taxable_portion": 1.0, "study_start_age": 18, "study_duration_years": 4, "used_for_education": true },
     "tax_law_overrides": {
       "capital_gains_inclusion": null,
       "frozen_brackets": false,
@@ -703,7 +703,7 @@ Copy-paste it whole; it runs as-is.
     },
     "retirement": { "spending_target": 90000, "net_replacement_rate": 0.7, "drawdown_tax_mode": "net", "drawdown_order": ["tfsa", "non_reg", "rrsp", "rrif", "lif"] },
     "mortality": [ { "person": "p1", "assumed_death_age": 95, "assumed_death_date": null } ],
-    "resp": { "eap_tax_rate": 0.15, "eap_taxable_portion": 0.6, "study_start_age": 18, "study_duration_years": 4, "used_for_education": true },
+    "resp": { "lump_sum_eap_tax_rate": 0.15, "eap_taxable_portion": 1.0, "study_start_age": 18, "study_duration_years": 4, "used_for_education": true },
     "tax_law_overrides": {
       "capital_gains_inclusion": null,
       "frozen_brackets": false,

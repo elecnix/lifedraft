@@ -592,7 +592,7 @@ def resp_eap_tax(resp_balance: float, taxable_portion: Optional[float],
     rate, so it needs no brackets and no ACB: a caller that supplies neither
     still gets a number. Both rates are the caller's. In an engine run they are
     the contract's ``assumptions.resp`` (``eap_taxable_portion`` and
-    ``eap_tax_rate``), or SimulationConfig's visible defaults when the contract
+    ``lump_sum_eap_tax_rate``), or SimulationConfig's visible defaults when the contract
     declares none. This function holds no constant of its own: a positive
     balance without both rates is refused, not priced tax-free (DP#32)."""
     if resp_balance <= 0.0:
@@ -600,7 +600,7 @@ def resp_eap_tax(resp_balance: float, taxable_portion: Optional[float],
     if taxable_portion is None or rate is None:
         raise ValueError(
             f"cannot price a terminal RESP balance of {resp_balance} without "
-            f"resp_eap_taxable_portion and resp_eap_tax_rate; pricing it "
+            f"resp_eap_taxable_portion and resp_lump_sum_eap_tax_rate; pricing it "
             f"tax-free would be a silent zero (DP#32).")
     return resp_balance * taxable_portion * rate
 
@@ -616,7 +616,7 @@ def compute_estate(*, members: Sequence[TerminalReturn],
                    qc_provincial_brackets: Optional[list] = None,
                    resp_balance: float = 0.0,
                    resp_eap_taxable_portion: Optional[float] = None,
-                   resp_eap_tax_rate: Optional[float] = None) -> EstateResult:
+                   resp_lump_sum_eap_tax_rate: Optional[float] = None) -> EstateResult:
     """After-tax estate under a deemed disposition, per the DECLARED ``plan``.
 
     ``plan`` is MANDATORY (epic #603 Track C Phase 2c, issue #600): there is no
@@ -665,7 +665,7 @@ def compute_estate(*, members: Sequence[TerminalReturn],
             carry-forward is applied against it here, in death order, up to
             each return's investment income (#1035). 0.0 -> byte-identical.
         resp_balance: terminal RESP balance, priced as EAP-taxable (#489):
-            ``resp_balance x resp_eap_taxable_portion x resp_eap_tax_rate``.
+            ``resp_balance x resp_eap_taxable_portion x resp_lump_sum_eap_tax_rate``.
             Both rates are REQUIRED when the balance is positive -- a
             missing rate refuses rather than pricing the RESP tax-free
             (DP#32). 0.0 -> byte-identical.
@@ -864,7 +864,7 @@ def compute_estate(*, members: Sequence[TerminalReturn],
     registered_gross = sum(m.registered for m in members)
 
     resp_tax = resp_eap_tax(resp_balance, resp_eap_taxable_portion,
-                            resp_eap_tax_rate)
+                            resp_lump_sum_eap_tax_rate)
 
     return EstateResult(
         tfsa=tfsa,

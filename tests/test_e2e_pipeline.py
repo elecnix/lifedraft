@@ -89,8 +89,8 @@ def _full_cfg():
             "salary_growth": 0.02,
             "projection_years": 10,
             "capital_gains_inclusion": 0.50,
-            "resp_eap_tax_rate": 0.15,
-            "resp_eap_taxable_portion": 0.60,
+            "resp_lump_sum_eap_tax_rate": 0.15,
+            "resp_eap_taxable_portion": 1.0,
         },
         "savings": {
             "rate": 0.20,

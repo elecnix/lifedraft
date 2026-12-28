@@ -131,8 +131,8 @@ class TestLSIFNetBenefit:
             'assumptions': {
                 'oas_annual': 8500,
                 'capital_gains_inclusion': 0.50,
-                'resp_eap_taxable_portion': 0.60,
-                'resp_eap_tax_rate': 0.15,
+                'resp_eap_taxable_portion': 1.0,
+                'resp_lump_sum_eap_tax_rate': 0.15,
             },
             # Issue #290: the household's own tax context (fabricated), read by
             # the registered leg and the LSIF year -- never an assumed 2026.

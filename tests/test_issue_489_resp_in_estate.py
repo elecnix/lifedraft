@@ -23,7 +23,7 @@ def _config(resp_balance, portion=None, rate=None):
     if portion is not None:
         assumptions['resp_eap_taxable_portion'] = portion
     if rate is not None:
-        assumptions['resp_eap_tax_rate'] = rate
+        assumptions['resp_lump_sum_eap_tax_rate'] = rate
     return {
         'family': {
             'members': [
@@ -64,9 +64,9 @@ def test_resp_moves_the_estate_by_its_after_eap_tax_value():
 
 def test_both_objectives_price_the_resp_with_the_declared_rate():
     for rate in (0.15, 0.30):
-        resp0, estate0, nb0 = _scores(0, portion=0.60, rate=rate)
-        resp1, estate1, nb1 = _scores(10_000, portion=0.60, rate=rate)
-        expected = resp1 * (1 - 0.60 * rate)
+        resp0, estate0, nb0 = _scores(0, portion=1.0, rate=rate)
+        resp1, estate1, nb1 = _scores(10_000, portion=1.0, rate=rate)
+        expected = resp1 * (1 - 1.0 * rate)
         assert estate1 - estate0 == pytest.approx(expected)
         # net benefit moves by the same RESP value (plus unrelated tax-leg
         # noise of zero: nothing else differs between the two runs)
@@ -76,8 +76,8 @@ def test_both_objectives_price_the_resp_with_the_declared_rate():
 def test_a_terminal_resp_without_declared_eap_rates_is_refused_not_priced_free():
     sc, results = _run(10_000)
     cfg = objective.objective_cfg(sc)
-    del cfg['assumptions']['resp_eap_tax_rate']
-    with pytest.raises(ValueError, match='resp_eap_tax_rate'):
+    del cfg['assumptions']['resp_lump_sum_eap_tax_rate']
+    with pytest.raises(ValueError, match='resp_lump_sum_eap_tax_rate'):
         objective.compute_after_tax_estate(results, cfg)
 
 
@@ -90,17 +90,17 @@ def test_net_benefit_prices_an_resp_only_household_without_brackets_or_acb():
                      non_reg_acb=None)
     # oas_annual is declared because the capital-gains leg reads the OAS table
     # by cfg['tax']['start_year'] otherwise, RESP or not
-    cfg = {'assumptions': {'resp_eap_taxable_portion': 0.60,
-                           'resp_eap_tax_rate': 0.15, 'oas_annual': 0.0}}
-    assert objective.compute_net_benefit([row], cfg) == pytest.approx(9_100.0)
+    cfg = {'assumptions': {'resp_eap_taxable_portion': 1.0,
+                           'resp_lump_sum_eap_tax_rate': 0.15, 'oas_annual': 0.0}}
+    assert objective.compute_net_benefit([row], cfg) == pytest.approx(8_500.0)
 
 
 def test_net_benefit_refuses_an_resp_without_its_eap_rates():
     from year_result import YearResult
     row = YearResult(year=1, resp_balance=10_000.0, total_assets=10_000.0)
-    with pytest.raises(ValueError, match='resp_eap_tax_rate'):
+    with pytest.raises(ValueError, match='resp_lump_sum_eap_tax_rate'):
         objective.compute_net_benefit(
-            [row], {'assumptions': {'resp_eap_taxable_portion': 0.60,
+            [row], {'assumptions': {'resp_eap_taxable_portion': 1.0,
                                     'oas_annual': 0.0}})
 
 
@@ -116,12 +116,12 @@ def test_the_estate_invariant_is_a_no_op_without_the_rates_an_resp_needs():
     assert run_invariant(name, rows, ctx) == []
 
     # Half of the rates price nothing either.
-    for partial in ({}, {'resp_eap_tax_rate': 0.15},
-                    {'resp_eap_taxable_portion': 0.60, 'resp_eap_tax_rate': None}):
+    for partial in ({}, {'resp_lump_sum_eap_tax_rate': 0.15},
+                    {'resp_eap_taxable_portion': 1.0, 'resp_lump_sum_eap_tax_rate': None}):
         assert run_invariant(name, rows, {**ctx, 'assumptions': partial}) == []
 
     # With the rates, the check runs: a tolerance the estate cannot meet is a
     # violation, so the empty list above it is a verdict and not a skip.
-    ctx['assumptions'] = {'resp_eap_taxable_portion': 0.60, 'resp_eap_tax_rate': 0.15}
+    ctx['assumptions'] = {'resp_eap_taxable_portion': 1.0, 'resp_lump_sum_eap_tax_rate': 0.15}
     assert run_invariant(name, rows, ctx) == []
     assert run_invariant(name, rows, {**ctx, 'tolerance': -20_000.0})

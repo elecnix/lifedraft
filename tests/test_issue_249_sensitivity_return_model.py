@@ -68,7 +68,7 @@ def _fixture_cfg_with_fixed_return_model():
             "projection_years": 10,
             "heloc_rate": 0.05,
             "capital_gains_inclusion": 0.5,
-            "resp_eap_tax_rate": 0.15,
+            "resp_lump_sum_eap_tax_rate": 0.15,
         },
         # DP#21: modern, engine-preferred return model. This is the field the
         # sweep failed to update.

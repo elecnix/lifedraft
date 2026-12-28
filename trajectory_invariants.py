@@ -974,7 +974,7 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     assumptions = ctx.get('assumptions', {})
     if any(r.resp_balance > 0 for r in results) and any(
             assumptions.get(rate) is None
-            for rate in ('resp_eap_taxable_portion', 'resp_eap_tax_rate')):
+            for rate in ('resp_eap_taxable_portion', 'resp_lump_sum_eap_tax_rate')):
         return []
     province = ctx.get('tax_province', 'quebec')
     tol = ctx.get('tolerance', 1.0)

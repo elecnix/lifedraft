@@ -69,6 +69,23 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
     tax = cfg.get('tax', {}) if isinstance(cfg.get('tax', {}), dict) else {}
 
     start_year = assumptions.get('start_year', 2026)
+
+    # Issue #894: the two RESP EAP terms are checked HERE, at the one seam every
+    # construction passes through (the contract loader AND a hand-built dict), so
+    # no path can hand the engine an under-taxed withdrawal. `eap_taxable_portion`
+    # is the law's 1.0 or it is refused (CRA RC4092 allows no fraction); the
+    # whole-plan lump rate may not fall below what the tax system charges on the
+    # first dollar of taxable income. See
+    # countries.canada.resp_rules.refuse_non_statutory_eap_terms for the reasoning
+    # and the citation, and #502/#565 for the refusal style.
+    resp_eap_taxable_portion = assumptions.get('resp_eap_taxable_portion', 1.0)
+    resp_lump_sum_eap_tax_rate = assumptions.get(
+        'resp_lump_sum_eap_tax_rate', 0.15)
+    from countries.canada.resp_rules import refuse_non_statutory_eap_terms
+    refuse_non_statutory_eap_terms(
+        resp_eap_taxable_portion, resp_lump_sum_eap_tax_rate,
+        tax_year=start_year, province=tax.get('province', 'quebec'))
+
     return dict(
         projection_years=projection_span(
             horizon_age=horizon_age,
@@ -82,11 +99,11 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
         inflation=assumptions.get('inflation', 0.025),
         tfsa_growth=assumptions.get('tfsa_growth', 0.02),
         capital_gains_inclusion=assumptions.get('capital_gains_inclusion', 0.50),
-        resp_eap_tax_rate=assumptions.get('resp_eap_tax_rate', 0.15),
+        resp_lump_sum_eap_tax_rate=resp_lump_sum_eap_tax_rate,
         # Issue #894: absence falls back to the statutory 1.0 (CRA RC4092: the
-        # whole EAP is the beneficiary's income), never to the old 0.60 that
-        # manufactured a tax-free slice of it.
-        resp_eap_taxable_portion=assumptions.get('resp_eap_taxable_portion', 1.0),
+        # whole EAP is the beneficiary's income) -- and anything else is refused
+        # above, never coerced into the default.
+        resp_eap_taxable_portion=resp_eap_taxable_portion,
         savings_rate=savings.get('rate', 0.0),  # DP#13: personal data, not a default
         house_value=prop.get('house_value', 0),
         # Issue #963 (epic #956 bite F): absence-safe -- .get(key) with no
@@ -320,7 +337,7 @@ def config_to_dict(config: 'SimulationConfig') -> Dict:
             'tfsa_growth': config.tfsa_growth,
             'capital_gains_inclusion': config.capital_gains_inclusion,
             'resp_eap_taxable_portion': config.resp_eap_taxable_portion,
-            'resp_eap_tax_rate': config.resp_eap_tax_rate,
+            'resp_lump_sum_eap_tax_rate': config.resp_lump_sum_eap_tax_rate,
             'start_year': config.start_year,
             'non_reg_yield_rate': config.non_reg_yield_rate,
             'frozen_brackets': config.frozen_brackets,

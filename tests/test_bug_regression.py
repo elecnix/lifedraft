@@ -407,7 +407,7 @@ class TestRespCashoutTax(unittest.TestCase):
                 },
             },
             'assumptions': {
-                'resp_eap_tax_rate': 0.15,
+                'resp_lump_sum_eap_tax_rate': 0.15,
             },
         }
     
@@ -473,7 +473,7 @@ class TestRespCashoutTax(unittest.TestCase):
         """When no composition data, estimate from balance."""
         base = {
             'accounts': {'resp_current_balance': 100000},
-            'assumptions': {'resp_eap_tax_rate': 0.15},
+            'assumptions': {'resp_lump_sum_eap_tax_rate': 0.15},
         }
         
         calc = RESPCalculator()

@@ -3,9 +3,9 @@ is taxed at ITS OWN marginal rate, computed from its own declared income.
 
 The two symptoms this pins, both measured on `main` before the fix:
 
-1. `assumptions.resp.eap_tax_rate` and `eap_taxable_portion` were declared,
+1. `assumptions.resp.lump_sum_eap_tax_rate` and `eap_taxable_portion` were declared,
    mapped and reported, and the study-window path used neither: the same
-   contract with `eap_tax_rate` at 0.0 and at 0.99 produced IDENTICAL
+   contract with `lump_sum_eap_tax_rate` at 0.0 and at 0.99 produced IDENTICAL
    trajectories, and no year ever charged a cent of EAP tax -- a plan paying
    $79,670 of EAP paid it out gross.
 2. A child's declared income never reached the projection: from $6,000 to
@@ -83,6 +83,24 @@ def _run(cfg: dict):
     return sim.run()
 
 
+def _run_without_eap_tax(cfg: dict):
+    """The same fold with the EAP tax not charged, for the outflow comparison.
+
+    `eap_taxable_portion` can no longer be declared below 1.0 (that is the point
+    of the refusal), so the no-tax counterfactual is built by patching the pure
+    rule the fold calls -- NOT by a config value the engine would (rightly)
+    refuse."""
+    import countries.canada.resp_rules as rules
+
+    original = rules.resp_eap_tax_on_payment
+    rules.resp_eap_tax_on_payment = lambda *a, **k: 0.0
+    try:
+        results = _run(cfg)
+    finally:
+        rules.resp_eap_tax_on_payment = original
+    return results
+
+
 def _study_years(results):
     """The years that actually paid an EAP (the study window, #578)."""
     return [r for r in results if r.resp_eap_paid > 0]
@@ -104,7 +122,7 @@ def test_eap_tax_is_the_increment_the_payment_adds_to_the_beneficiary_return():
 
     The first dollar of the EAP starts at the beneficiary's own taxable income,
     so the payment is priced where it actually lands. The figure is NOT
-    ``eap * eap_tax_rate``: it is the projection's own tax seam
+    ``eap * lump_sum_eap_tax_rate``: it is the projection's own tax seam
     (``projected_income_tax``, #530), which -- like every adult's tax in the
     fold -- applies the federal credits and prices provincial tax without the
     Quebec personal credit. That gap pushes the conservative way (it never
@@ -136,24 +154,103 @@ def test_eap_tax_rises_with_the_beneficiary_income_and_stays_in_its_own_bracket(
     assert high == pytest.approx(expected)
 
 
-def test_the_taxable_portion_decides_the_taxable_base():
-    """`eap_taxable_portion` decides WHICH dollars of the payment are taxable.
+def test_the_declared_taxable_portion_is_refused_unless_it_is_the_whole_eap():
+    """BRANCH 2 of `refuse_non_statutory_eap_terms`: any fraction but 1.0.
 
-    Declaring 0 is a declaration (no tax), not an absence: the engine must
-    charge exactly nothing rather than fall back to a default (#32/#13)."""
-    income = 60_000
-    full = resp_eap_tax_on_payment(
-        10_000, 1.0, income, tax_year=START_YEAR, province=PROVINCE)
-    partial = resp_eap_tax_on_payment(
-        10_000, 0.6, income, tax_year=START_YEAR, province=PROVINCE)
-    none = resp_eap_tax_on_payment(
-        10_000, 0.0, income, tax_year=START_YEAR, province=PROVINCE)
-    assert none == 0.0
-    assert 0.0 < partial < full
-    # The partial base is the same dollars priced as a smaller slice.
-    assert partial == pytest.approx(
-        projected_income_tax(income + 6_000, tax_year=START_YEAR, province=PROVINCE)
-        - projected_income_tax(income, tax_year=START_YEAR, province=PROVINCE))
+    The pure rule still takes whatever base it is handed (it is a pure function
+    over its arguments), but the CONFIG refuses every fraction -- not coerced to
+    the default and not honoured as a "lens" -- and the message must carry the
+    LAW, not our opinion, or the household has no way to check the refusal."""
+    for refused in (0.60, 0.0, 0.5, 0.99):
+        with pytest.raises(ValueError, match="the law taxes the WHOLE EAP") as refusal:
+            SimulationConfig.from_dict(
+                {'assumptions': {'resp_eap_taxable_portion': refused}})
+        message = str(refusal.value)
+        assert 'RC4092' in message, 'the refusal must cite the guide'
+        assert 'canada.ca' in message, 'the refusal must carry the address'
+        assert 'p. 5' in message and 'p. 6' in message, 'the refusal must cite the pages'
+        assert 'Declare 1.0' in message, 'the refusal must name the fix'
+
+    # 1.0 -- the law's value -- is accepted, and is what absence resolves to.
+    assert SimulationConfig.from_dict(
+        {'assumptions': {'resp_eap_taxable_portion': 1.0}}
+    ).resp_eap_taxable_portion == 1.0
+
+
+def test_a_missing_taxable_portion_is_refused_not_defaulted_silently():
+    """BRANCH 1: an explicit `None` is ABSENCE, and absence must fail loudly
+    rather than be coerced into the default (DP#13/#32)."""
+    with pytest.raises(ValueError, match='eap_taxable_portion is required') as refusal:
+        SimulationConfig.from_dict(
+            {'assumptions': {'resp_eap_taxable_portion': None}})
+    assert 'RC4092' in str(refusal.value)
+
+
+def test_a_missing_lump_sum_eap_rate_is_refused_not_priced_free():
+    """BRANCH 3: the whole-plan lump rate, when explicitly None, is refused
+    rather than priced at zero (DP#32)."""
+    with pytest.raises(
+            ValueError,
+            match='lump_sum_eap_tax_rate is required') as refusal:
+        SimulationConfig.from_dict(
+            {'assumptions': {'resp_lump_sum_eap_tax_rate': None}})
+    assert 'silent zero' in str(refusal.value)
+
+
+def test_the_lump_sum_eap_rate_is_refused_below_the_computable_floor():
+    """BRANCH 4: `lump_sum_eap_tax_rate` prices a HYPOTHETICAL whole-plan EAP
+    (the terminal RESP a declared estate plan pays out, #489, and the sweep
+    anchor). It may not be declared below what the tax system charges even on
+    the FIRST dollar of taxable income: no beneficiary owes less.
+
+    The floor is COMPUTED from the tax table, never a constant copied into this
+    test -- so the day the rates change, this test follows them instead of going
+    quietly stale."""
+    from countries.canada.resp_rules import lump_sum_eap_rate_floor
+
+    floor = lump_sum_eap_rate_floor(START_YEAR, PROVINCE)
+    # The floor is the province's tax on the first dollar: strictly positive,
+    # and strictly below the city-wide combined first-bracket rate (whose
+    # federal half the credits absorb at #530's seam).
+    assert 0.0 < floor < _brackets()[0]['rate']
+
+    for refused in (floor / 2, floor - 0.001, 0.0):
+        with pytest.raises(
+                ValueError,
+                match='under-taxes every beneficiary') as refusal:
+            SimulationConfig.from_dict(
+                {'assumptions': {'resp_lump_sum_eap_tax_rate': refused}})
+        assert f'{floor:.4f}' in str(refusal.value), (
+            'the refusal must name the floor it computed')
+
+    accepted = SimulationConfig.from_dict(
+        {'assumptions': {'resp_lump_sum_eap_tax_rate': floor}})
+    assert accepted.resp_lump_sum_eap_tax_rate == pytest.approx(floor)
+    # The engine default still clears its own floor.
+    assert SimulationConfig().resp_lump_sum_eap_tax_rate >= floor
+
+
+def test_the_pure_rule_refuses_a_missing_or_impossible_portion():
+    """The pure rule's own guards, so the refusal does not depend on the config
+    path having run first (a direct caller gets the same loud answer)."""
+    with pytest.raises(ValueError, match='eap_taxable_portion'):
+        resp_eap_tax_on_payment(
+            10_000, None, 45_000, tax_year=START_YEAR, province=PROVINCE)
+    for impossible in (-0.1, 1.5):
+        with pytest.raises(ValueError, match='between 0 and 1'):
+            resp_eap_tax_on_payment(
+                10_000, impossible, 45_000,
+                tax_year=START_YEAR, province=PROVINCE)
+
+
+def test_an_eap_payment_of_zero_adds_no_tax():
+    """The "the payment changes nothing" branch: no payment -> 0.0, and a
+    payment with a zero base -> 0.0. A modelled zero (nothing was withdrawn),
+    not a defaulted one."""
+    assert resp_eap_tax_on_payment(
+        0.0, 1.0, 45_000, tax_year=START_YEAR, province=PROVINCE) == 0.0
+    assert resp_eap_tax_on_payment(
+        10_000, 0.0, 45_000, tax_year=START_YEAR, province=PROVINCE) == 0.0
 
 
 def test_the_engine_default_taxable_portion_is_the_whole_eap():
@@ -174,8 +271,8 @@ def test_the_engine_default_taxable_portion_is_the_whole_eap():
     There is no fraction in the guide. The EAP IS the grants plus the earnings,
     all of it goes on the beneficiary's return, and the contributions leave the
     plan separately (this engine pays them as ``resp_pse_paid``, tax-free). So
-    the law's value is 1.0, and the 0.60 this engine used to default to invented
-    a tax-free 40% INSIDE an EAP."""
+    the law's value is 1.0, the only value the config accepts, and the 0.60 this
+    engine used to default to invented a tax-free 40% INSIDE an EAP."""
     cfg = SimulationConfig()
     assert cfg.resp_eap_taxable_portion == 1.0
     assert SimulationConfig.from_dict({}).resp_eap_taxable_portion == 1.0
@@ -215,26 +312,25 @@ def test_the_declared_child_income_changes_the_terminal_assets():
             > sum(r.resp_eap_tax for r in poor))
 
 
-def test_the_taxable_portion_changes_what_the_fold_charges():
-    """DP#18: a declared key must change engine OUTPUT, not evaporate.
+def test_the_eap_tax_is_an_outflow_not_a_reallocation():
+    """The charge leaves the household for the CRA: in the study year the
+    household is strictly poorer, and the whole of it is gone rather than being
+    reinvested through #569's room-filling rule (DP#18 money conservation).
 
-    Before the fix, `eap_taxable_portion` was mapped, reported and read by
-    nobody in the study window -- 0.0 and 1.0 produced the same trajectory."""
-    whole = _run(_one_child_config(child_income=45_000, eap_taxable_portion=1.0))
-    none = _run(_one_child_config(child_income=45_000, eap_taxable_portion=0.0))
+    (The gap is an inequality, not an exact cash identity: with a smaller
+    withdrawal the year's own savings flow keeps RRSP room whose deduction is
+    worth the primary's rate, which is a second-order effect of the same
+    scenario.)"""
+    charged = _run(_one_child_config(child_income=45_000))
+    assert sum(r.resp_eap_tax for r in charged) > 0
+    study = _study_years(charged)[0]
+    assert study.resp_eap_tax > 0
 
-    assert sum(r.resp_eap_tax for r in whole) > 0
-    assert sum(r.resp_eap_tax for r in none) == 0
-    # The tax is an OUTFLOW, not a reallocation: in the year it is charged the
-    # household is strictly poorer, and the whole of it is gone rather than
-    # reinvested through #569's room-filling rule. (The remaining gap in this
-    # scenario is second-order -- the smaller withdrawal leaves RRSP room for
-    # the year's own savings flow, whose deduction is worth the primary's rate
-    # -- so the inequality is asserted, not an exact cash identity.)
-    assert whole[0].total_assets < none[0].total_assets
-    assert none[0].total_assets - whole[0].total_assets >= sum(
-        r.resp_eap_tax for r in whole[:1])
-    assert whole[-1].total_assets != none[-1].total_assets
+    uncharged = _run_without_eap_tax(_one_child_config(child_income=45_000))
+    assert sum(r.resp_eap_tax for r in uncharged) == 0
+    assert study.total_assets < uncharged[0].total_assets
+    assert uncharged[0].total_assets - study.total_assets >= study.resp_eap_tax
+    assert charged[-1].total_assets != uncharged[-1].total_assets
 
 
 def test_the_tax_is_charged_on_the_declared_base_at_the_declared_income():

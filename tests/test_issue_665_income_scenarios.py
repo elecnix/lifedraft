@@ -92,7 +92,7 @@ def _fixture_cfg(income_scenarios=None):
             "projection_years": 10,
             "heloc_rate": 0.05,
             "capital_gains_inclusion": 0.5,
-            "resp_eap_tax_rate": 0.15,
+            "resp_lump_sum_eap_tax_rate": 0.15,
         },
         "return_model": {
             "type": "fixed",

@@ -84,7 +84,7 @@ def _fixture_cfg():
             "projection_years": 25,
             "heloc_rate": 0.05,
             "capital_gains_inclusion": 0.5,
-            "resp_eap_tax_rate": 0.15,
+            "resp_lump_sum_eap_tax_rate": 0.15,
         },
         "scenarios": {},
         "savings": {

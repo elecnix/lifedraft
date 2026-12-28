@@ -433,8 +433,8 @@ class TestComputeNetBenefitIntegration(unittest.TestCase):
     def test_registered_tax_does_not_depend_on_birth_year(self):
         tax = {'province': 'quebec', 'start_year': 2026}
         base = {'assumptions': {'capital_gains_inclusion': 0.50,
-                                'resp_eap_taxable_portion': 0.60,
-                                'resp_eap_tax_rate': 0.15},
+                                'resp_eap_taxable_portion': 1.0,
+                                'resp_lump_sum_eap_tax_rate': 0.15},
                 'tax': tax}
         cfg_no_age = {**base, 'family': {'members': [{'role': 'primary'}]}}
         cfg_with_age = {**base,

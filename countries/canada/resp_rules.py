@@ -812,13 +812,22 @@ class RESPCalculator:
         }
 
     def resp_eap_proceeds(self, base_cfg: dict) -> dict:
-        """Compute net proceeds from normal EAP RESP withdrawals (student enrolled)."""
+        """Estimate the net proceeds of paying the plan out as one EAP lump.
+
+        This is the SWEEP/CLI anchor's what-if, not the fold: it answers "what
+        if we took the whole plan now", for a beneficiary-year income the caller
+        has not modelled. It therefore prices the lump with the contract's
+        declared ``assumptions.resp.lump_sum_eap_tax_rate`` (which
+        ``refuse_non_statutory_eap_terms`` refuses to let under-tax), where a
+        study-window EAP actually paid is priced on the beneficiary's own return
+        (``resp_eap_tax_on_payment``, #894).
+        """
         resp_balance, contributions, cesg, qesi, earnings = _resp_balance_and_composition(base_cfg)
         if resp_balance <= 0:
             return {'net_proceeds': 0.0, 'tax_cost': 0.0}
 
         eap_portion = cesg + qesi + earnings
-        student_mtr = base_cfg.get('assumptions', {}).get('resp_eap_tax_rate', 0.15)
+        student_mtr = base_cfg.get('assumptions', {}).get('resp_lump_sum_eap_tax_rate', 0.15)
         eap_tax = eap_portion * student_mtr
 
         net_proceeds = contributions + eap_portion - eap_tax
@@ -1253,6 +1262,100 @@ def resp_annual_withdrawal(contributions: float, cesg: float, qesi: float,
         'qesi_withdrawn': w_qesi,
         'earnings_withdrawn': w_earnings,
     }
+
+
+#: The CRA reference every EAP refusal cites. Guide RC4092(E) Rev. 26, p. 5-6.
+RESP_EAP_LAW = (
+    'CRA guide RC4092(E) Rev. 26, Registered Education Savings Plans (RESPs), '
+    'p. 5: "They have to include the EAPs in their income for the year in which '
+    'they receive them. However, they do not have to include the contributions '
+    'they receive in their income." p. 6: "The CESG and accumulated earnings '
+    'will be part of the EAPs paid out of the RESP to the beneficiary." '
+    'https://www.canada.ca/en/revenue-agency/services/forms-publications/'
+    'publications/rc4092/registered-education-savings-plans-resps.html'
+)
+
+#: The income the floor probe is priced at. Every bracket boundary makes the
+#: effective rate non-decreasing in income, so the FIRST dollar is the floor for
+#: every taxpayer this seam can price.
+_LUMP_RATE_PROBE = 1.0
+
+
+def lump_sum_eap_rate_floor(tax_year: int, province: str,
+                            tax_provider=None) -> float:
+    """The rate a whole-plan EAP lump cannot be taxed BELOW (#894).
+
+    The projection's tax seam (#530) applies the federal credits and no Quebec
+    personal credit, so at a zero income the federal tax after credits is 0.0 and
+    what remains on the first dollar is the province's bracket rate. That is the
+    cheapest any beneficiary can be taxed on a dollar of EAP, so a declared
+    ``lump_sum_eap_tax_rate`` below it under-taxes every beneficiary the model
+    can describe -- the direction that makes a plan look better than it is.
+    """
+    from countries.canada.tax_calc import projected_income_tax
+    from tax_data import default_tax_provider
+
+    if tax_provider is None:
+        tax_provider = default_tax_provider()
+    return projected_income_tax(
+        _LUMP_RATE_PROBE, tax_year=tax_year, province=province,
+        provider=tax_provider) / _LUMP_RATE_PROBE
+
+
+def refuse_non_statutory_eap_terms(taxable_portion: Optional[float],
+                                   lump_sum_rate: Optional[float], *,
+                                   tax_year: int, province: str,
+                                   tax_provider=None) -> None:
+    """Refuse RESP EAP terms a contract may not declare (#894).
+
+    TWO terms, ONE rule: a contract may not give itself a cheaper EAP.
+
+    1. ``eap_taxable_portion`` must be 1.0. The CRA allows no fraction, so a
+       declared 0.6 is not a belief about this household -- it is a declaration
+       that 40 % of a taxable payment is tax-free, which the Act does not offer.
+       It is refused here, loudly, as #502/#565 refuse a contradiction: not
+       honoured as a lens (DP#2 does not license a contract to legislate) and
+       not silently corrected (which would leave the household unable to learn
+       what its own declaration did).
+    2. ``lump_sum_eap_tax_rate`` may not be below :func:`lump_sum_eap_rate_floor`
+       -- no modelled beneficiary can owe less on a dollar of EAP, so a lower
+       rate is an understated withdrawal.
+
+    Raises ``ValueError`` naming the term, the law, and the fix.
+    """
+    if taxable_portion is None:
+        raise ValueError(
+            "assumptions.resp.eap_taxable_portion is required: an EAP is "
+            "entirely taxable income of the beneficiary, and pricing it without "
+            "that fact would be a silent zero (DP#32). Declare 1.0. "
+            + RESP_EAP_LAW)
+    if taxable_portion != 1.0:
+        raise ValueError(
+            f"assumptions.resp.eap_taxable_portion = {taxable_portion!r} is "
+            f"refused: the law taxes the WHOLE EAP, so no fraction is "
+            f"declarable. A declared fraction is a field by which a contract "
+            f"grants itself an under-taxed withdrawal -- 'the rest is a tax-free "
+            f"return of contributions' describes a slice the Act does not offer "
+            f"inside an EAP (the tax-free money is the PSE, paid separately). "
+            f"Declare 1.0, the only statutory value. " + RESP_EAP_LAW)
+
+    floor = lump_sum_eap_rate_floor(tax_year, province, tax_provider)
+    if lump_sum_rate is None:
+        raise ValueError(
+            "assumptions.resp.lump_sum_eap_tax_rate is required: a declared "
+            "estate plan or a sweep prices a whole-plan EAP lump with it, and "
+            "pricing that lump tax-free would be a silent zero (DP#32). Declare "
+            f"at least {floor:.4f}, the floor this tax system charges on the "
+            f"first dollar of taxable income. " + RESP_EAP_LAW)
+    if lump_sum_rate < floor:
+        raise ValueError(
+            f"assumptions.resp.lump_sum_eap_tax_rate = {lump_sum_rate!r} is "
+            f"refused: it under-taxes every beneficiary this engine can model. "
+            f"The projection's tax seam charges {floor:.4f} on the first dollar "
+            f"of taxable income ({tax_year}, {province}) before any bracket "
+            f"applies -- no beneficiary owes less -- so a declared lump rate "
+            f"below it makes a withdrawal look cheaper than it is. Declare "
+            f"{floor:.4f} or more. " + RESP_EAP_LAW)
 
 
 def resp_eap_tax_on_payment(eap: float, taxable_portion: Optional[float],

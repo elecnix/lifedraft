@@ -97,7 +97,7 @@ class TestOutputPlugins(unittest.TestCase):
             ]},
             'property': {'house_value': 800000, 'mortgage_balance': 100000, 'margin_available': 250000},
             'accounts': {'resp_current_balance': 130000},
-            'assumptions': {'investment_return': 0.07, 'resp_eap_taxable_portion': 0.60, 'resp_eap_tax_rate': 0.15},
+            'assumptions': {'investment_return': 0.07, 'resp_eap_taxable_portion': 1.0, 'resp_lump_sum_eap_tax_rate': 0.15},
         }
 
     def test_text_report_contains_key_data(self):

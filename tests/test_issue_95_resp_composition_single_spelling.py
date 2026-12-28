@@ -31,7 +31,7 @@ def _resp_calc():
 def _cfg(resp_balance=100_000, composition=None):
     cfg = {
         'accounts': {'resp_current_balance': resp_balance},
-        'assumptions': {'resp_eap_tax_rate': 0.15},
+        'assumptions': {'resp_lump_sum_eap_tax_rate': 0.15},
     }
     if composition is not None:
         cfg['accounts']['resp_composition'] = composition

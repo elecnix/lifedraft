@@ -180,7 +180,7 @@ def objective_cfg(config: SimulationConfig) -> Dict:
         'assumptions': {
             'capital_gains_inclusion': config.capital_gains_inclusion,
             'resp_eap_taxable_portion': config.resp_eap_taxable_portion,
-            'resp_eap_tax_rate': config.resp_eap_tax_rate,
+            'resp_lump_sum_eap_tax_rate': config.resp_lump_sum_eap_tax_rate,
         },
         'family': {'members': config.family_members},
         'property': {'house_value': config.house_value},
@@ -389,7 +389,7 @@ def compute_net_benefit(results: List[YearResult], cfg: Dict) -> float:
     # pot is an RESP has no other reason to supply. Missing rates are refused.
     resp_tax = _resp_eap_tax(
         final.resp_balance, _assumptions.get('resp_eap_taxable_portion'),
-        _assumptions.get('resp_eap_tax_rate'))
+        _assumptions.get('resp_lump_sum_eap_tax_rate'))
 
     return (final.total_assets - final.total_debt
             + total_sm_savings + total_traced_savings
@@ -857,7 +857,7 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
         resp_args = {
             'resp_balance': final.resp_balance,
             'resp_eap_taxable_portion': _a.get('resp_eap_taxable_portion'),
-            'resp_eap_tax_rate': _a.get('resp_eap_tax_rate'),
+            'resp_lump_sum_eap_tax_rate': _a.get('resp_lump_sum_eap_tax_rate'),
         }
     return {
         **resp_args,

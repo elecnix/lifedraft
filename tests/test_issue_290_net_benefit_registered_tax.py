@@ -239,7 +239,7 @@ def test_objective_cfg_is_the_ranking_cfg():
     assert ocfg['assumptions'] == {
         'capital_gains_inclusion': config.capital_gains_inclusion,
         'resp_eap_taxable_portion': config.resp_eap_taxable_portion,
-        'resp_eap_tax_rate': config.resp_eap_tax_rate,
+        'resp_lump_sum_eap_tax_rate': config.resp_lump_sum_eap_tax_rate,
     }
     assert ocfg['family'] == {'members': config.family_members}
     assert ocfg['property'] == {'house_value': config.house_value}
@@ -250,7 +250,7 @@ def test_objective_cfg_is_the_ranking_cfg():
 def test_optimize_uses_objective_cfg_not_an_inline_literal():
     src = _read('optimize.py')
     assert 'cfg_dict = objective_cfg(config)' in src
-    assert "'resp_eap_tax_rate': config.resp_eap_tax_rate" not in src
+    assert "'resp_lump_sum_eap_tax_rate': config.resp_lump_sum_eap_tax_rate" not in src
 
 
 # ── refusals: never a plausible number from absent data ────────────────────

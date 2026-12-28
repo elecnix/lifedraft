@@ -657,8 +657,8 @@ class TestAutoDetection(unittest.TestCase):
         cfg_no_tax = {
             'family': {'members': [{'role': 'primary', 'birth_year': 1990}]},
             'assumptions': {'capital_gains_inclusion': 0.50,
-                           'resp_eap_taxable_portion': 0.60,
-                           'resp_eap_tax_rate': 0.15,
+                           'resp_eap_taxable_portion': 1.0,
+                           'resp_lump_sum_eap_tax_rate': 0.15,
                            'oas_annual': 8000},
         }
         with self.assertRaises(ValueError):

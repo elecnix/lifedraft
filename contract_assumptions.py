@@ -128,7 +128,7 @@ def map_assumptions(doc: Dict, start_year: int) -> tuple:
         assumptions_cfg["base_year"] = doc["real_base_year"]
     resp_beliefs = assumptions.get("resp")
     if resp_beliefs:
-        assumptions_cfg["resp_eap_tax_rate"] = resp_beliefs["eap_tax_rate"]
+        assumptions_cfg["resp_lump_sum_eap_tax_rate"] = resp_beliefs["lump_sum_eap_tax_rate"]
         assumptions_cfg["resp_eap_taxable_portion"] = resp_beliefs["eap_taxable_portion"]
         # issue #578 (epic #603 Phase 2b): these three used to have NO home
         # anywhere in the contract schema at all -- worse than dead, they
