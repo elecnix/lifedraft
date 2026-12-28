@@ -1422,10 +1422,10 @@ def resp_eap_tax_on_payment(eap: float, taxable_portion: Optional[float],
     if eap <= 0.0:
         return 0.0
 
-    base = eap * taxable_portion
-    if base <= 0.0:
-        return 0.0
-
+    # The taxable base IS the payment: the portion is the law, not a variable
+    # (1.0 or this function has already refused). #894 review: multiplying by it
+    # left `if base <= 0.0: return 0.0` unreachable -- a branch no path can take,
+    # which is not something a test may cover; it is something to delete.
     from countries.canada.tax_calc import projected_income_tax
     from tax_data import default_tax_provider
 
@@ -1439,7 +1439,7 @@ def resp_eap_tax_on_payment(eap: float, taxable_portion: Optional[float],
             taxable_income, beneficiary_employment_income, 0.0,
             tax_year=tax_year, province=province, provider=tax_provider)
 
-    return _tax_on(beneficiary_taxable_income + base) - _tax_on(
+    return _tax_on(beneficiary_taxable_income + eap) - _tax_on(
         beneficiary_taxable_income)
 
 
