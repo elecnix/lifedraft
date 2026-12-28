@@ -611,3 +611,44 @@ def test_the_estate_invariant_NAMES_its_skip_when_it_cannot_price_the_resp():
             'estate_value_never_exceeds_pretax_balance_sheet', rows,
             {**ctx, 'assumptions': {'resp_eap_taxable_portion': 1.0,
                                     'resp_lump_sum_eap_tax_rate': 0.15}}) == []
+
+
+def test_the_schema_pins_the_portion_to_the_law_and_the_loader_refuses_anyway():
+    """Issue #894 review: the schema and the load-time refusal are BOTH
+    load-bearing, and neither replaces the other.
+
+    The schema's `"const": 1.0` refuses a DOCUMENT at the contract boundary,
+    where its author reads the schema. It does not protect a raw
+    `SimulationConfig.from_dict({...})` or a `dataclasses.replace(...)`, which
+    never pass through validation -- that is what
+    `refuse_non_statutory_eap_terms` covers. This test pins both, so a future
+    reader cannot delete one believing it is a duplicate."""
+    import json
+    from pathlib import Path
+
+    from contract_schema import validate_contract
+    from contract_errors import ContractValidationError
+
+    schema = json.loads(
+        (Path(__file__).resolve().parent.parent / 'schema' / 'countries'
+         / 'canada' / 'input_schema.json').read_text())
+    leaf = (schema['$defs']['assumptions']['properties']['resp']
+            ['properties']['eap_taxable_portion'])
+    assert leaf['const'] == 1.0, 'the schema must not describe a value the engine refuses'
+    assert 'RC4092' in leaf['description'], 'the schema must carry the law'
+    assert 'refuse_non_statutory_eap_terms' in leaf['description'], (
+        'the schema must say the load-time refusal exists beside it')
+
+    # The schema refuses a 0.6 document at the contract boundary ...
+    doc = json.loads(
+        (Path(__file__).resolve().parent.parent / 'examples' / 'lifedraft'
+         / 'minimal-two-adult' / 'input.json').read_text())
+    validate_contract(doc)  # the shipped example is valid
+    doc['assumptions']['resp']['eap_taxable_portion'] = 0.6
+    with pytest.raises(ContractValidationError):
+        validate_contract(doc)
+
+    # ... and the loader refuses a dict that never met the schema.
+    with pytest.raises(ValueError, match='the law taxes the WHOLE EAP'):
+        SimulationConfig.from_dict(
+            {'assumptions': {'resp_eap_taxable_portion': 0.6}})

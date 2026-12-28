@@ -57,9 +57,18 @@ class SimulationConfig:
     # CESG and accumulated earnings will be part of the EAPs paid out of the
     # RESP to the beneficiary." An EAP is BY DEFINITION the grants + earnings, so
     # no fraction of it is a tax-free return of contributions (that money leaves
-    # the plan separately as a PSE). The previous 0.60 default invented a
-    # tax-free 40% INSIDE an EAP; a contract that declares a fraction still
-    # decides the base (DP#2/#13), and is charged as declared.
+    # the plan separately as a PSE).
+    #
+    # 1.0 is therefore not the DEFAULT, it is the LAW: a contract may not
+    # declare any other value. The schema pins it with `"const": 1.0` (which
+    # refuses a document at the contract boundary, where its author reads the
+    # schema) and `countries.canada.resp_rules.refuse_non_statutory_eap_terms`
+    # refuses it again at load (which covers a raw `from_dict()` on a dict, or a
+    # `dataclasses.replace()`, that never saw the schema). The previous 0.60
+    # default invented a tax-free 40% INSIDE an EAP and under-taxed every
+    # study-year withdrawal; a declared fraction is no longer honoured as a
+    # belief (DP#2 licenses a household to state facts, not to legislate a
+    # cheaper tax), it is refused by name.
     resp_eap_taxable_portion: float = 1.0
 
     # RESP wind-down (issue #578): the study window is computed from each
