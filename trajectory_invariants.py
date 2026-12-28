@@ -225,16 +225,15 @@ RUN_PATH_INVARIANTS: tuple = (
     # wrote. Both halves are fixed here: the key now comes from the contract
     # through `run_path_ctx`, and the check refuses rather than defaulting.
     # Cost, measured on the golden household (46 years) and reported in the PR
-    # body rather than left implicit: the estate guard costs 7.7 ms per
-    # trajectory (~0.17 ms/year, and the same per year on a 10-year horizon),
-    # against 0.18 ms for the other five checks TOGETHER. That is ~12% of that
-    # household's 61.7 ms run -- and ~9.5 ms / 15% for the whole tuple, since
-    # the others are not free either. Registered on EVERY trajectory rather
-    # than sampled: pricing one year in five would cost 1.7 ms instead, and
-    # would be the same defect with a smaller denominator (4 of 5 years
-    # unpriced). If the maintainer judges 12% too much for a sweep of
-    # thousands of scenarios, sampling is the cheap, VISIBLE alternative --
-    # but it must be a decision, not a quiet optimisation.
+    # body rather than left implicit. As registered it prices the TERMINAL year
+    # only (see the check: the estate block is a terminal snapshot), which
+    # costs 0.178 ms -- 0.3% of a 57 ms run, indistinguishable from the six-
+    # check total of 0.29 ms against this box's run-to-run noise. Pricing the
+    # WHOLE horizon is the alternative that was measured and rejected as an
+    # assertion rather than a fact (7.7 ms per trajectory, ~0.17 ms/year, 12%
+    # of the same run; sampling one year in five would have cost 1.7 ms). Those
+    # figures are kept here and in the PR body because the narrow scope is a
+    # decision with evidence behind it, not an accident.
     'estate_value_never_exceeds_pretax_balance_sheet',
 )
 
@@ -1140,21 +1139,33 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     back undoes the double subtraction). Each term was measured against a
     trajectory that failed without it; see the code comments.
 
-    Two regimes remain unboundable, and they are ANNOUNCED and SKIPPED rather
-    than reported as violations the model created: a mortgage larger than the
-    declared property (``objective._estate_call_args`` floors the home's equity
-    at zero -- ``house_equity = max(0.0, house_value - mortgage)`` -- while
-    passing only ``other_debt = max(0.0, total_debt - mortgage)``, so the excess
-    drops out of the estate; the contract boundary refuses a facility above its
-    charge limit, OSFI B-20 80% LTV, #664/#681, so this takes a hand-built
-    ``SimulationConfig``), and years before a declared property purchase (the
-    estate block is a TERMINAL snapshot, so it prices that property from year 0
-    while the balance sheet correctly holds no equity until the purchase year,
-    #696). Both are announced in ONE warning naming every exempt year.
+    **It prices the TERMINAL year only, and SAYS SO on every call** (#896).
+    The estate block is a terminal snapshot -- ``contract_estate._map_estate``
+    bakes the property FMV, the death benefit's lapse test and the rollover
+    elections for a death at the horizon -- so it is the correct plan for
+    exactly one year. Pricing earlier years with it asserts a number the model
+    would not produce (measured on the example household plus its dated
+    $400,000 rental: estate 1,392,799.68 against a balance sheet of
+    1,054,504.98 in 2026, for a property only bought in 2031). "The tax never
+    exceeds the balance sheet at death" is a fact; the same statement repeated
+    over years priced on a snapshot that does not describe them is not. The
+    years not priced are named, with the mechanism, in one log line per call.
+
+    The terminal year itself is still skipped, announced the same way, when it
+    cannot be bounded: a mortgage larger than the declared property
+    (``objective._estate_call_args`` floors the home's equity at zero --
+    ``house_equity = max(0.0, house_value - mortgage)`` -- while passing only
+    ``other_debt = max(0.0, total_debt - mortgage)``, so the excess drops out
+    of the estate; the contract boundary refuses a facility above its charge
+    limit, OSFI B-20 80% LTV, #664/#681, so that takes a hand-built
+    ``SimulationConfig``), or a property whose purchase year is after the
+    terminal year (#696). Those skips LOG rather than warn: they fire on
+    legitimate declared households, and the suite runs
+    ``filterwarnings = error``.
 
     ``ctx['estate']`` is the declared plan, so the estate priced here is the
-    one the objective prices; ``ctx['last_property_purchase_year']`` orders the
-    second skip window.
+    one the objective prices; ``ctx['last_property_purchase_year']`` decides
+    the second skip.
     """
     house_value = ctx.get('house_value')
     if house_value is None:
@@ -1202,108 +1213,118 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     death_benefit = 0.0 if death_benefit is None else death_benefit
     last_purchase_year = ctx.get('last_property_purchase_year')
 
-    # Issue #896: the years this check cannot bound, and why. Two regimes, both
-    # cases where the estate prices something the pre-tax balance sheet does
-    # not hold -- so a comparison against it is not a bound, and reporting a
-    # violation would report a breach the MODEL created (see the docstring):
+    if not results:
+        # No year to price. Not a verdict, and not a skip to announce: an empty
+        # trajectory holds no balance sheet at all.
+        return []
+
+    # Issue #896: ONE year is priced -- the TERMINAL one -- and this check SAYS
+    # which years it did not price, on every call. The estate block is a
+    # TERMINAL snapshot: `contract_estate._map_estate` bakes
+    # `taxable_property_fmv`, the death benefit's lapse test and the rollover
+    # elections for a death at the horizon, so it is the correct plan for
+    # exactly one year. Pricing an earlier year with it asserts a number the
+    # model itself would not produce -- measured on the example household plus
+    # its dated $400,000 rental: estate 1,392,799.68 against a pre-tax balance
+    # sheet of 1,054,504.98 in 2026, while the property is only bought in 2031.
+    # Pricing just the terminal year is therefore a FACT ("the tax never
+    # exceeds the balance sheet at death"); pricing every year with a terminal
+    # snapshot was an assertion. The narrower guard is worth more than the
+    # wider one that has to be believed.
+    terminal_index = len(results) - 1
+    terminal_year = start_year + terminal_index
+    terminal = results[terminal_index]
+    unpriced = list(range(start_year, terminal_year))
+
+    # The terminal year can STILL be unboundable, for two measured reasons --
+    # both cases where the estate prices something the pre-tax balance sheet
+    # does not hold:
     #
     #   - `mortgage_floor`: the mortgage exceeds the declared property value,
     #     and `objective._estate_call_args` floors the home's equity at zero
     #     while passing only `total_debt - mortgage` as debt, so the excess
     #     mortgage leaves the estate entirely;
-    #   - `pre_purchase`: the estate block is a TERMINAL snapshot, so a
-    #     property with a dated mid-horizon purchase is priced from year 0,
-    #     while the balance sheet correctly holds no equity for it until its
-    #     purchase year (#696).
-    unbounded = {}
-    for i, r in enumerate(results):
-        year = start_year + i
-        if r.mortgage_balance > house_value:
-            unbounded[year] = 'mortgage_floor'
-        elif last_purchase_year is not None and year < last_purchase_year:
-            unbounded[year] = 'pre_purchase'
-    if unbounded:
-        # One announcement per trajectory, naming every exempt year and both
-        # mechanisms: a per-year warning would be unreadable on a 50-year
-        # horizon.
-        #
-        # LOGGED, not `warnings.warn`, and deliberately: this skip fires on a
-        # LEGITIMATE household (a declared, dated property purchase is a
-        # contract feature, #696/#967/#1011), and the suite runs
-        # `filterwarnings = error`. A Python warning here would therefore turn
-        # every such household's run into a TEST FAILURE, i.e. the guard would
-        # fail the very runs it is supposed to watch -- the #894 RESP skip can
-        # use `warnings.warn` precisely because it only ever fires on a
-        # hand-built ctx, which no legitimate run produces. The announcement is
-        # still named, on every run, in the engine's log; `caplog` pins it.
-        by_reason = {
-            'mortgage_floor': (
-                'the mortgage exceeds the declared property value (worst: '
-                f'{max(r.mortgage_balance for r in results):,.2f} against '
-                f'{house_value:,.2f}), and objective._estate_call_args floors '
-                "the home's equity at zero (`house_equity = max(0.0, "
-                'house_value - mortgage)`) while `other_debt` carries only '
-                '`total_debt - mortgage`: the excess mortgage leaves the '
-                'estate entirely. The contract boundary refuses a facility '
-                'above its charge limit (OSFI B-20, 80% LTV -- #664/#681), so '
-                'this is a hand-built SimulationConfig'),
-            'pre_purchase': (
-                f'a property is declared with a {last_purchase_year} purchase '
-                'year, and the estate block is a TERMINAL snapshot: '
-                'contract_estate._map_estate bakes `taxable_property_fmv` for a '
-                'death at the horizon, so the estate prices that property from '
-                'the FIRST year while the balance sheet correctly holds no '
-                'equity for it until its purchase year (#696)'),
-        }
-        lines = []
-        for reason, text in by_reason.items():
-            years = sorted(y for y, kind in unbounded.items() if kind == reason)
-            if not years:
-                continue
-            shown = years if len(years) <= 8 else years[:8] + ['...']
-            lines.append(f'  - {len(years)} year(s) {shown}: {text}')
+    #   - `pre_purchase`: a property whose declared purchase year is AFTER the
+    #     terminal year is valued anyway, while the balance sheet holds no
+    #     equity for it (#696).
+    #
+    # LOGGED, not `warnings.warn`, and deliberately: this fires on a LEGITIMATE
+    # household (a declared, dated property purchase is a contract feature,
+    # #696/#967/#1011) and the suite runs `filterwarnings = error`, so a
+    # Python warning here would turn every such household's run into a TEST
+    # FAILURE -- the guard failing the very runs it is supposed to watch. The
+    # #894 RESP skip above can use `warnings.warn` precisely because it only
+    # ever fires on a hand-built ctx, which no real run produces. The
+    # announcement is still named, on every run, in the engine's log; `caplog`
+    # pins it.
+    unbounded_reason = None
+    if terminal.mortgage_balance > house_value:
+        unbounded_reason = (
+            'the mortgage exceeds the declared property value '
+            f'({terminal.mortgage_balance:,.2f} against {house_value:,.2f}), '
+            "and objective._estate_call_args floors the home's equity at zero "
+            '(`house_equity = max(0.0, house_value - mortgage)`) while '
+            '`other_debt` carries only `total_debt - mortgage`: the excess '
+            'mortgage leaves the estate entirely. The contract boundary refuses '
+            'a facility above its charge limit (OSFI B-20, 80% LTV -- '
+            '#664/#681), so this is a hand-built SimulationConfig')
+    elif last_purchase_year is not None and terminal_year < last_purchase_year:
+        unbounded_reason = (
+            f'a property is declared with a {last_purchase_year} purchase '
+            f'year, AFTER the terminal year {terminal_year}: the estate block '
+            'is a terminal snapshot that values it anyway, while the balance '
+            'sheet correctly holds no equity for it (#696)')
+
+    if unbounded_reason is not None:
         logger.warning(
-            'estate_value_never_exceeds_pretax_balance_sheet: cannot be '
-            f'bounded in {len(unbounded)} of {len(results)} year(s) -- the '
-            'estate prices value the pre-tax balance sheet does not hold, so '
-            'no comparison against `total_assets - total_debt + house_value` '
-            'applies:\n' + '\n'.join(lines) +
-            '\nThose years are SKIPPED AND NAMED rather than silently passed, '
-            'and no violation is reported for a bound that does not apply '
-            '(#896).')
+            'estate_value_never_exceeds_pretax_balance_sheet: NOTHING priced '
+            f'-- neither the terminal year {terminal_year} nor the '
+            f'{len(unpriced)} year(s) before it. {unbounded_reason}. No '
+            'violation is reported for a bound that does not apply (#896).')
+        return []
+
+    if unpriced:
+        logger.warning(
+            'estate_value_never_exceeds_pretax_balance_sheet: priced the '
+            f'TERMINAL year {terminal_year} only; years {start_year}-'
+            f'{terminal_year - 1} are NOT priced. The estate block is a '
+            'terminal snapshot (contract_estate._map_estate bakes the property '
+            'FMV, the death-benefit lapse and the rollover elections for a '
+            'death at the horizon), so it is the correct plan for exactly one '
+            'year -- pricing the earlier years with it would assert a number '
+            'the model would not produce (#896).')
 
     from objective import compute_after_tax_estate
 
+    cfg = {
+        'property': {'house_value': house_value},
+        'tax': {'province': province, 'year': terminal_year},
+        'assumptions': assumptions,
+        'estate': estate_block,
+    }
+    est = compute_after_tax_estate([terminal], cfg)
+    # Issue #896: `total_assets` is ACCOUNTS plus the non-principal
+    # properties' NET equity -- so it already nets their mortgages, and
+    # `total_debt` carries those mortgages again. Adding
+    # `second_property_mortgage_balance` back undoes that double subtraction.
+    # `resp_balance` is a CHILD's account (#602), excluded from `total_assets`,
+    # and the estate prices it (`resp_gross`), so it belongs on the pre-tax
+    # side too. Measured: a $25,000 RESP alone read as a 21,250 estate against
+    # a 0 balance sheet before this term.
+    pretax_balance_sheet = (terminal.total_assets - terminal.total_debt
+                            + house_value
+                            + death_benefit
+                            + terminal.resp_balance
+                            + terminal.second_property_mortgage_balance)
+
     violations = []
-    for i, r in enumerate(results):
-        if start_year + i in unbounded:
-            continue
-        cfg = {
-            'property': {'house_value': house_value},
-            'tax': {'province': province, 'year': start_year + i},
-            'assumptions': assumptions,
-            'estate': estate_block,
-        }
-        est = compute_after_tax_estate([r], cfg)
-        # Issue #896: `total_assets` is ACCOUNTS plus the non-principal
-        # properties' NET equity -- so it already nets their mortgages, and
-        # `total_debt` carries those mortgages again. Adding
-        # `second_property_mortgage_balance` back undoes that double
-        # subtraction. `resp_balance` is a CHILD's account (#602), excluded
-        # from `total_assets`, and the estate prices it (`resp_gross`), so it
-        # belongs on the pre-tax side too. Measured: a $25,000 RESP alone read
-        # as a 21,250 estate against a 0 balance sheet before this term.
-        pretax_balance_sheet = (r.total_assets - r.total_debt + house_value
-                                + death_benefit
-                                + r.resp_balance
-                                + r.second_property_mortgage_balance)
-        if est.net_estate > pretax_balance_sheet + tol:
-            violations.append(Violation(
-                start_year + i,
-                f'after-tax estate ({est.net_estate:.2f}) exceeds the '
-                f'pre-tax balance sheet ({pretax_balance_sheet:.2f}) it was '
-                f'computed from',
-                est.net_estate))
+    if est.net_estate > pretax_balance_sheet + tol:
+        violations.append(Violation(
+            terminal_year,
+            f'after-tax estate ({est.net_estate:.2f}) exceeds the '
+            f'pre-tax balance sheet ({pretax_balance_sheet:.2f}) it was '
+            f'computed from',
+            est.net_estate))
     return violations
 
 

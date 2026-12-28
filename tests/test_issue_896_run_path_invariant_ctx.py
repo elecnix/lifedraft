@@ -457,8 +457,8 @@ class TestRegistration:
         estate check is actually EXERCISED by counting the estate pricings it
         made (a check that no-ops because a key was missing would count zero).
 
-        Cost, measured on the 46-year golden household: 7.6 ms per trajectory
-        (~0.17 ms per year), 6.9% of the 110 ms run. See the PR body.
+        Cost, measured on the 46-year golden household (terminal year only):
+        see the PR body and ``RUN_PATH_INVARIANTS`` for the figures.
         """
         import objective
         from countries.canada.adapter import CanadaAdapter
@@ -477,11 +477,11 @@ class TestRegistration:
         results = FamilySimulation(cfg, adapter=CanadaAdapter(cfg),
                                    use_readvanceable=False).run()
 
-        priced: List[str] = []
+        priced: List[tuple] = []
         original = objective.compute_after_tax_estate
 
         def spy(rows, est_cfg):
-            priced.append(est_cfg['tax']['province'])
+            priced.append((est_cfg['tax']['province'], est_cfg['tax']['year']))
             return original(rows, est_cfg)
 
         objective.compute_after_tax_estate = spy
@@ -493,9 +493,11 @@ class TestRegistration:
         assert priced, ('assert_run_invariants() never priced an estate: the '
                         'check is registered but no-ops, which is #896 with '
                         'the registry entry added and nothing else')
-        assert priced == ['ontario'] * len(results), (
-            'the estate check must price EVERY year of the horizon, at the '
-            f"contract's declared province -- priced {priced!r}")
+        # Issue #896: the TERMINAL year only -- the estate block is a terminal
+        # snapshot, so it is the correct plan for exactly that year.
+        assert priced == [('ontario', cfg.start_year + len(results) - 1)], (
+            'the estate check must price the terminal year, at the contract\'s '
+            f'declared province, and nothing else -- priced {priced!r}')
 
     def test_a_breach_reaches_the_run_path_as_an_error(self):
         """Enforcement, not narration: ``assert_run_invariants`` -- the call the
@@ -653,8 +655,9 @@ class TestTheRegimesTheBoundCannotCover:
         caplog.clear()
         assert ti.run_invariant(CHECK, rows, ctx) == []
         message = caplog.text
-        assert 'cannot be bounded' in message, (
-            'the exempt years must be ANNOUNCED, never a silent pass')
+        assert 'NOTHING priced' in message, (
+            'the terminal year itself is exempt here, so the announcement must '
+            'say that no year was priced -- not that the horizon was')
         assert 'house_equity' in message, (
             'the announcement must name the mechanism that makes the bound '
             'inapplicable, or the reader cannot tell a model gap from a bug')
@@ -673,23 +676,47 @@ class TestTheRegimesTheBoundCannotCover:
             assert ti.run_invariant(CHECK, rows, ctx) == []
         assert ti.run_invariant(CHECK, rows, {**ctx, 'tolerance': -5_000_000.0})
 
-    def test_a_bounded_year_is_still_checked_beside_an_unboundable_one(self):
-        """Skipping the unboundable year must not skip the rest of the
-        horizon -- a partial skip that also disables the check would be #896
-        again, one branch further in."""
-        bounded = YearResult(year=1, total_assets=500_000.0, total_tfsa=100_000.0,
-                             non_reg_acb=0.0, mortgage_balance=200_000.0,
-                             total_debt=200_000.0)
-        unbounded = YearResult(year=2, total_assets=110_000.0, total_tfsa=110_000.0,
-                               non_reg_acb=0.0, mortgage_balance=400_000.0,
-                               total_debt=400_000.0)
-        ctx = {'house_value': 300_000.0, 'start_year': START_YEAR,
+    def test_the_years_it_did_not_price_are_NAMED(self, caplog):
+        """#896: a control that prices one year of a horizon and reports only
+        "no violation" is indistinguishable from one that priced them all. The
+        years it did not price, and the mechanism, must be in the output."""
+        rows = [YearResult(year=i, total_assets=500_000.0, total_tfsa=100_000.0,
+                           non_reg_acb=0.0) for i in range(1, 5)]
+        ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS)}
+        caplog.clear()
+        assert ti.run_invariant(CHECK, rows, ctx) == []
+        message = caplog.text
+        assert f'TERMINAL year {START_YEAR + 3}' in message, (
+            'the announcement must name the year it DID price')
+        assert f'{START_YEAR}-{START_YEAR + 2}' in message, (
+            'the announcement must name the years it did NOT price')
+        assert 'terminal snapshot' in message, (
+            'the announcement must say WHY those years are not priced')
+
+    def test_a_single_year_horizon_prices_that_year_and_announces_no_skip(self, caplog):
+        """With one year there is nothing to leave out, so there is no gap to
+        announce -- and the bound is still asserted."""
+        rows = [YearResult(year=1, total_assets=500_000.0, total_tfsa=100_000.0,
+                           non_reg_acb=0.0)]
+        ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS)}
+        caplog.clear()
+        assert ti.run_invariant(CHECK, rows, ctx) == []
+        assert 'NOT priced' not in caplog.text
+        assert ti.run_invariant(CHECK, rows, {**ctx, 'tolerance': -5_000_000.0})
+
+    def test_the_violation_is_reported_at_the_terminal_year(self):
+        """The year on the violation is the one that was priced."""
+        rows = [YearResult(year=1, total_assets=500_000.0, total_tfsa=100_000.0,
+                           non_reg_acb=0.0),
+                YearResult(year=2, total_assets=500_000.0, total_tfsa=100_000.0,
+                           non_reg_acb=0.0)]
+        ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
                'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
                'tolerance': -5_000_000.0}
-        violations = ti.run_invariant(CHECK, [bounded, unbounded], ctx)
-        assert [v.year for v in violations] == [START_YEAR], (
-            'the bounded year must still be checked; only the unboundable one '
-            f'is exempt -- got {[v.year for v in violations]}')
+        violations = ti.run_invariant(CHECK, rows, ctx)
+        assert [v.year for v in violations] == [START_YEAR + 1]
 
 
 # ============================================================================
