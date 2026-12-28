@@ -230,27 +230,48 @@ def test_the_lump_sum_eap_rate_is_refused_below_the_computable_floor():
     assert SimulationConfig().resp_lump_sum_eap_tax_rate >= floor
 
 
-def test_the_pure_rule_refuses_a_missing_or_impossible_portion():
-    """The pure rule's own guards, so the refusal does not depend on the config
-    path having run first (a direct caller gets the same loud answer)."""
+def test_the_pure_rule_refuses_any_portion_but_the_whole_eap():
+    """THE consumption-point guard (issue #894 review): the refusal sits where
+    the EAP is actually priced, so no construction path can slip past it.
+
+    The schema warns a contract author and the loader refuses a document; a
+    `dataclasses.replace(config, resp_eap_taxable_portion=0.6)` -- or plain
+    attribute assignment -- passes through neither. This is the third layer,
+    the one on the path where the number is produced."""
     with pytest.raises(ValueError, match='eap_taxable_portion'):
         resp_eap_tax_on_payment(
             10_000, None, 45_000, tax_year=START_YEAR, province=PROVINCE)
-    for impossible in (-0.1, 1.5):
-        with pytest.raises(ValueError, match='between 0 and 1'):
+    for refused in (0.6, 0.0, 0.5, -0.1, 1.5):
+        with pytest.raises(ValueError,
+                           match='refused at the point the EAP is priced'):
             resp_eap_tax_on_payment(
-                10_000, impossible, 45_000,
+                10_000, refused, 45_000,
                 tax_year=START_YEAR, province=PROVINCE)
 
 
+def test_a_config_built_without_from_dict_is_still_refused_when_it_is_priced():
+    """The end-to-end half of the same guard: a config that never met the
+    schema or the loader still cannot under-tax an EAP, because the fold's own
+    calculation refuses the value."""
+    import dataclasses
+
+    good = SimulationConfig.from_dict(_one_child_config(child_income=45_000))
+    broken = dataclasses.replace(good, resp_eap_taxable_portion=0.6)
+    sim = FamilySimulation(broken, adapter=CanadaAdapter(broken),
+                           use_readvanceable=False, deduct_later=False)
+    with pytest.raises(ValueError, match='refused at the point the EAP is priced'):
+        sim.run()
+
+
 def test_an_eap_payment_of_zero_adds_no_tax():
-    """The "the payment changes nothing" branch: no payment -> 0.0, and a
-    payment with a zero base -> 0.0. A modelled zero (nothing was withdrawn),
-    not a defaulted one."""
+    """The "the payment changes nothing" branch: no payment -> 0.0. A modelled
+    zero (nothing was withdrawn), not a defaulted one. The portion is still
+    checked FIRST, so an illegal value is refused whatever the payment is."""
     assert resp_eap_tax_on_payment(
         0.0, 1.0, 45_000, tax_year=START_YEAR, province=PROVINCE) == 0.0
-    assert resp_eap_tax_on_payment(
-        10_000, 0.0, 45_000, tax_year=START_YEAR, province=PROVINCE) == 0.0
+    with pytest.raises(ValueError, match='refused at the point the EAP is priced'):
+        resp_eap_tax_on_payment(
+            0.0, 0.0, 45_000, tax_year=START_YEAR, province=PROVINCE)
 
 
 def test_the_engine_default_taxable_portion_is_the_whole_eap():
@@ -652,3 +673,31 @@ def test_the_schema_pins_the_portion_to_the_law_and_the_loader_refuses_anyway():
     with pytest.raises(ValueError, match='the law taxes the WHOLE EAP'):
         SimulationConfig.from_dict(
             {'assumptions': {'resp_eap_taxable_portion': 0.6}})
+
+
+def test_run_path_ctx_carries_exactly_the_objectives_assumptions_block():
+    """Issue #894 review, the structural half: `run_path_ctx` must take the
+    emitter's block, not re-list keys.
+
+    It re-listed two of the three keys and dropped `capital_gains_inclusion`,
+    which `objective.py:331` then read at its 0.50 default -- so the
+    after-tax-estate check priced a terminal unrealized gain at the DEFAULT
+    rate instead of the contract's. That is a wrong price, not a style nit, and
+    a hand-copied list drifts again on the next key.
+
+    The assertion compares the WHOLE block's keys and values against the
+    emitter's, so it catches an omission instead of freezing one."""
+    import dataclasses
+
+    import objective
+    from trajectory_invariants import run_path_ctx
+
+    config = dataclasses.replace(
+        SimulationConfig.from_dict(_one_child_config(child_income=45_000)),
+        capital_gains_inclusion=0.6667)
+
+    emitted = objective.objective_cfg(config)['assumptions']
+    carried = run_path_ctx(config)['assumptions']
+    assert carried == emitted, (
+        'run_path_ctx must carry the objective\'s assumptions block verbatim')
+    assert carried['capital_gains_inclusion'] == 0.6667

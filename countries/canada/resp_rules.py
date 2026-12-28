@@ -1382,10 +1382,15 @@ def resp_eap_tax_on_payment(eap: float, taxable_portion: Optional[float],
     So the taxable portion of an EAP is the WHOLE payment: the grants and the
     earnings are the payment, and the contributions leave the plan separately
     as a PSE (this engine pays them as ``resp_pse_paid``, tax-free).
-    ``taxable_portion`` therefore decides the taxable BASE -- 1.0 is the law,
-    and a contract that declares anything else is declaring that fraction of
-    the payment taxable, which the engine then charges as declared (DP#2/#13:
-    a declared belief is honoured, never silently corrected).
+    ``taxable_portion`` is therefore not a knob: 1.0 is the law, and this
+    function REFUSES anything else (issue #894 review).
+
+    That refusal lives HERE, at the point of consumption, on purpose. The
+    schema's ``const: 1.0`` warns a contract AUTHOR; the loader's
+    ``refuse_non_statutory_eap_terms`` refuses a DOCUMENT; neither covers a
+    ``SimulationConfig`` built by ``dataclasses.replace`` or by attribute
+    assignment, which never passes through either. A guard that is not on the
+    path where the number is produced is not a guard.
 
     The rate is not a declared number and not a bracket constant: the payment is
     priced as the INCREMENT it adds to the tax the beneficiary already owes on
@@ -1395,22 +1400,27 @@ def resp_eap_tax_on_payment(eap: float, taxable_portion: Optional[float],
     correctly taxed at ~zero on a modest EAP (the entire point of the vehicle)
     and a student with a $60,000 income is not.
 
-    No payment -> 0.0 (a modelled zero: nothing was withdrawn). A ``None``
-    taxable portion is REFUSED rather than priced tax-free, exactly as
-    ``countries.canada.estate.resp_eap_tax`` refuses it (DP#32).
+    No payment -> 0.0 (a modelled zero: nothing was withdrawn), checked AFTER
+    the portion so an illegal value is refused whatever the payment is. A
+    ``None`` portion is refused rather than priced tax-free (DP#32), and any
+    fraction other than 1.0 is refused by name.
     """
-    if eap <= 0.0:
-        return 0.0
     if taxable_portion is None:
         raise ValueError(
             f"cannot price the tax on a {eap:.2f} EAP payment without "
             f"assumptions.resp.eap_taxable_portion; pricing it tax-free would "
             f"be a silent zero (DP#32). The law taxes the WHOLE EAP (CRA "
-            f"RC4092), so 1.0 is the value to declare.")
-    if not 0.0 <= taxable_portion <= 1.0:
+            f"RC4092), so 1.0 is the value to declare. " + RESP_EAP_LAW)
+    if taxable_portion != 1.0:
         raise ValueError(
-            f"assumptions.resp.eap_taxable_portion is {taxable_portion!r}; it "
-            f"is a fraction of the EAP payment between 0 and 1 (DP#32).")
+            f"assumptions.resp.eap_taxable_portion = {taxable_portion!r} is "
+            f"refused at the point the EAP is priced: the law taxes the WHOLE "
+            f"EAP, so any other value would under-tax this withdrawal, and no "
+            f"construction path (a raw SimulationConfig, dataclasses.replace, "
+            f"attribute assignment) may reach this calculation with one. "
+            f"Declare 1.0. " + RESP_EAP_LAW)
+    if eap <= 0.0:
+        return 0.0
 
     base = eap * taxable_portion
     if base <= 0.0:

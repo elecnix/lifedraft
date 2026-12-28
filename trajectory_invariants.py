@@ -230,18 +230,27 @@ def run_path_ctx(config) -> Dict[str, Any]:
         'opening_mortgage_balance': (config.mortgage_balance
                                      if config.house_value > 0 else None),
         'principal_sale': getattr(config, 'principal_sale', None),
-        # Issue #894 review: the estate check prices a TERMINAL RESP with these
-        # two terms, and without them it announced a skip for every trajectory
-        # that holds an RESP -- i.e. the check was dead on the production path,
-        # because this builder never carried the block objective_cfg emits.
-        # Supplied here for the SAME config, as the objective's assumptions
-        # block spells them (DP#9: one set of key names, read where the check
-        # reads them).
-        'assumptions': {
-            'resp_eap_taxable_portion': config.resp_eap_taxable_portion,
-            'resp_lump_sum_eap_tax_rate': config.resp_lump_sum_eap_tax_rate,
-        },
+        # Issue #894 review: this block IS objective.objective_cfg's block, taken
+        # from its ONE emitter rather than re-listed here. A hand-copied list
+        # drifted on the first attempt -- it carried the two RESP terms and
+        # dropped `capital_gains_inclusion`, which objective.py:331 then read at
+        # its 0.50 default -- so the estate check priced a terminal unrealized
+        # gain at the DEFAULT rate instead of the contract's. Any key added to
+        # the emitter lands here for free (DP#9: one spelling, not a mirror).
+        'assumptions': _objective_assumptions(config),
     }
+
+
+def _objective_assumptions(config) -> Dict[str, Any]:
+    """``objective.objective_cfg(config)['assumptions']`` -- DP#25 lazy import.
+
+    ``objective`` is the simulation/optimization layer and this module is the
+    data-contract layer's consumer, so the import is made at call time, exactly
+    as the estate check itself imports ``compute_after_tax_estate``.
+    """
+    from objective import objective_cfg
+
+    return objective_cfg(config)['assumptions']
 
 
 def assert_run_invariants(results: List[Any], config) -> None:
