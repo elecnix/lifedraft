@@ -818,3 +818,35 @@ class TestTheLastPurchaseYear:
         for bogus in (0, 1, True, '2031', None):
             cfg = self._cfg([{'id': 'x', 'purchase': {'year': bogus}}])
             assert ti._last_property_purchase_year(cfg) is None, bogus
+
+
+class TestTheTerminalYearSkips:
+    """The one year priced can itself be unboundable, and both reasons are
+    announced rather than passed off as a verdict (#896)."""
+
+    def test_an_empty_trajectory_prices_nothing_and_says_nothing(self):
+        """A caller with no year has no balance sheet to price: not a verdict,
+        and not a skip with a reason either."""
+        assert ti.run_invariant(CHECK, [], {'house_value': 800_000.0,
+                                            'start_year': START_YEAR,
+                                            'tax_province': 'quebec',
+                                            'assumptions': dict(EAP_TERMS)}) == []
+
+    def test_a_purchase_AFTER_the_terminal_year_is_announced_not_priced(self, caplog):
+        """The estate snapshot values a property bought after the household
+        dies, while the balance sheet correctly holds no equity for it (#696).
+        The terminal year is then unbounded too, and nothing is priced."""
+        rows = [YearResult(year=1, total_assets=500_000.0, total_tfsa=100_000.0,
+                           non_reg_acb=0.0)]
+        ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
+               'last_property_purchase_year': START_YEAR + 5,
+               'tolerance': -5_000_000.0}  # would fire if a year were priced
+        caplog.clear()
+        assert ti.run_invariant(CHECK, rows, ctx) == []
+        message = caplog.text
+        assert 'NOTHING priced' in message
+        assert str(START_YEAR + 5) in message, (
+            'the announcement must name the purchase year that makes the '
+            'terminal snapshot inapplicable')
+        assert 'terminal snapshot' in message
