@@ -85,12 +85,34 @@ an absolute year, from a declared year**. A key that only *labels* a
 mispriced, never-fired or falsely-broken one is not. And the year must be a
 four-digit calendar year (``require_start_year``): 0, 1 and 46 are one missing
 value wearing three different clothes.
+
+The same question finds jurisdictions (issue #896). ``tax_province`` is not a
+label either: it SELECTS the bracket table the estate's deemed-disposition tax
+is priced against. The estate check read it with a ``'quebec'`` default for
+years, which priced every Ontario contract at the Quebec barème and returned a
+verdict in the same voice it uses when it is right -- so it is now required
+(``require_tax_province``) and supplied from the contract by ``run_path_ctx``.
+That is the general shape to look for: a ``ctx.get(key, <plausible value>)``
+where the plausible value is a JURISDICTION, a TABLE, or a YEAR. A default
+there is not a fallback for absent input, it is an answer nobody asked for.
+
+The other half of the same defect is that no test can see it: a check whose
+context is never supplied is a check that never runs, and one that runs on a
+fixture but not on the run path is decoration (#681). ``RUN_PATH_INVARIANTS``
+below is what the engine actually calls, and
+``tests/test_issue_896_run_path_invariant_ctx.py`` walks both directions --
+every ``ctx`` key a registered check reads must have a provider (a FAILURE),
+and every key the run-path context carries must be read by something or be
+declared intentional (a WARNING in that test's output).
 """
 
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional
+import logging
 import math
 import warnings
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -195,6 +217,25 @@ RUN_PATH_INVARIANTS: tuple = (
     # Issue #601: the LIF minimum left its account and arrived nowhere, on every
     # run, and nothing noticed. No correct run can lose forced cash.
     'forced_withdrawals_accounted',
+    # Issue #896: the after-tax estate can never exceed the pre-tax balance
+    # sheet it is derived from -- death tax only ever removes value. The check
+    # existed since #580 and ran on NOTHING: it was not in this tuple, so no
+    # production fold ever called it, and the one key it needed to price the
+    # tax (`tax_province`) was read with a `'quebec'` default that no module
+    # wrote. Both halves are fixed here: the key now comes from the contract
+    # through `run_path_ctx`, and the check refuses rather than defaulting.
+    # Cost, measured on the golden household (46 years) and reported in the PR
+    # body rather than left implicit: the estate guard costs 7.7 ms per
+    # trajectory (~0.17 ms/year, and the same per year on a 10-year horizon),
+    # against 0.18 ms for the other five checks TOGETHER. That is ~12% of that
+    # household's 61.7 ms run -- and ~9.5 ms / 15% for the whole tuple, since
+    # the others are not free either. Registered on EVERY trajectory rather
+    # than sampled: pricing one year in five would cost 1.7 ms instead, and
+    # would be the same defect with a smaller denominator (4 of 5 years
+    # unpriced). If the maintainer judges 12% too much for a sweep of
+    # thousands of scenarios, sampling is the cheap, VISIBLE alternative --
+    # but it must be a decision, not a quiet optimisation.
+    'estate_value_never_exceeds_pretax_balance_sheet',
 )
 
 
@@ -238,7 +279,64 @@ def run_path_ctx(config) -> Dict[str, Any]:
         # gain at the DEFAULT rate instead of the contract's. Any key added to
         # the emitter lands here for free (DP#9: one spelling, not a mirror).
         'assumptions': _objective_assumptions(config),
+        # Issue #896: the jurisdiction the household's contract DECLARES. The
+        # estate check prices a deemed-disposition tax at a province's
+        # brackets and used to read this key with a `'quebec'` default, so an
+        # Ontario contract was priced at the Quebec barème on every trajectory
+        # (and, before #896 registered the check, on no trajectory at all).
+        # `config.province` is the contract's `jurisdiction.province`, mapped
+        # by `input_contract` and resolved by the tax layer through its
+        # province aliases ('qc' == 'quebec'), so the value handed over is the
+        # contract's spelling, not a normalised copy that could drift from it.
+        'tax_province': config.province,
+        # Issue #896: the declared estate plan, so the estate invariant prices
+        # the SAME estate the objective ranks on. Without it the check priced
+        # `objective._UNDECLARED_ESTATE_DEFAULTS`, which is a different estate
+        # in BOTH directions -- `registered_rolled_fraction: 0.0` charges more
+        # tax than a contract that declares a spousal rollover, while
+        # `principal_residence_designated: True` charges less than a contract
+        # that declares non-designated years -- so the bound was too tight
+        # (a false refusal) or too loose (a false green) depending on what the
+        # household declared. `objective.objective_cfg` hands the objective
+        # this exact field (`config.estate_data`), so the two cannot drift.
+        'estate': config.estate_data,
+        # Issue #896: the LATEST declared property purchase year, or None. The
+        # estate block is a TERMINAL snapshot (`contract_estate._map_estate`
+        # bakes `taxable_property_fmv` for a death at the horizon), so a check
+        # that prices year i with it values a property the household does not
+        # own yet -- the estate then reports more than the balance sheet holds
+        # and the invariant cannot bound those years. Measured on the example
+        # household plus its dated $400,000 rental (purchased 2031): the
+        # estate reads 1,392,799.68 in 2026 against a balance sheet of
+        # 1,054,504.98. Those years are announced and skipped, not reported as
+        # a breach of a bound that does not apply.
+        'last_property_purchase_year': _last_property_purchase_year(config),
     }
+
+
+def _last_property_purchase_year(config) -> Optional[int]:
+    """The latest declared ``properties[].purchase.year``, or ``None``.
+
+    A property with no dated purchase is owned from year 0 (#692), so it
+    constrains nothing; a property with one is not on the balance sheet until
+    that year (#696), while the terminal estate snapshot prices it from the
+    first year (#896's finding). ``None`` means "every declared property is
+    owned from the start", which is the golden household's shape.
+    """
+    years = []
+    for prop in config.properties:
+        # `SimulationConfig.properties` is a list of the internal property
+        # dicts (contract_property's mapping); an absent `purchase` block means
+        # "owned from year 0" (#692), which constrains nothing.
+        purchase = prop.get('purchase')
+        if purchase is None:
+            continue
+        year = purchase.get('year')
+        # A four-digit calendar year, like `require_start_year`: an offset or a
+        # sentinel is not a date and must not order the skip window.
+        if isinstance(year, int) and not isinstance(year, bool) and 1000 <= year <= 9999:
+            years.append(year)
+    return max(years) if years else None
 
 
 def _objective_assumptions(config) -> Dict[str, Any]:
@@ -962,6 +1060,52 @@ def require_start_year(ctx: Dict[str, Any], check_name: str) -> int:
     return start_year
 
 
+def require_tax_province(ctx: Dict[str, Any], check_name: str) -> str:
+    """The province the household's contract DECLARES, or a refusal naming
+    the key (issue #896).
+
+    The estate check prices a deemed-disposition tax at death (ITA s.70(5)),
+    and a province's brackets are not a detail of that price: they are the
+    price. It used to read ``ctx.get('tax_province', 'quebec')``, so a
+    contract declaring Ontario was priced at the Quebec barème, silently, on
+    every year of the horizon -- a confident answer to a question the
+    trajectory never asked (DP#13: a default is a fallback for ABSENT input,
+    never a way to coerce a value that was supplied; DP#32: absence must fail
+    loudly).
+
+    That is strictly worse than an absent check. An absent check asserts
+    nothing; a check that prices the wrong jurisdiction asserts something
+    false, in the same voice it uses when it is right -- and the trajectory it
+    priced cannot tell the difference.
+
+    So the province is now required, exactly like ``start_year``: the run
+    path supplies it from the contract (``run_path_ctx``), and a hand-built
+    ``ctx`` that omits it is refused rather than defaulted. An empty or
+    whitespace-only string is a MISSING province, not a jurisdiction: it would
+    otherwise reach the tax layer and be resolved to whatever that layer does
+    with an unknown name (``No tax data for canada/   /2026``, which sends the
+    reader to the tax tables instead of to the caller).
+    """
+    province = ctx.get('tax_province')
+    if not isinstance(province, str) or not province.strip():
+        raise ValueError(
+            f"invariant {check_name!r} needs ctx['tax_province'] -- the "
+            f"province the household's contract DECLARES "
+            f"(jurisdiction.province) -- because it prices the deemed-"
+            f"disposition tax at that province's brackets. It used to "
+            f"default to 'quebec', which priced every Ontario (or Alberta, or "
+            f"...) household at the Quebec bareme and returned a verdict "
+            f"anyway -- the most dangerous kind of wrong answer, because it "
+            f"reads exactly like a right one (issue #896). That default is "
+            f"gone: pass ctx['tax_province'] = config.province, which "
+            f"run_path_ctx() already does for every production run, so this "
+            f"refusal only ever fires on a hand-built ctx. {province!r} is "
+            f"not a jurisdiction: a non-empty string (or a postal alias such "
+            f"as 'qc', which the tax layer resolves) is required."
+        )
+    return province.strip()
+
+
 @invariant('estate_value_never_exceeds_pretax_balance_sheet')
 def check_estate_le_pretax_balance_sheet(results, ctx):
     """``max_after_tax_estate`` (objective.py, issue #580) must never report
@@ -970,20 +1114,47 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     (ITA s.70(5)/s.146(8.8)) only ever removes value, it cannot add any.
 
     Needs ``ctx['house_value']`` (the property is not tracked in
-    ``total_assets``, see ``simulation_state.SimState.total_assets``) and
-    ``ctx['start_year']``; a no-op without ``house_value`` since the pre-tax
-    balance sheet can't be assembled without it, but a REFUSAL without
-    ``start_year`` -- this check prices the deemed-disposition tax, so an
-    absent year is not a check with nothing to do, it is a check about to
-    price the wrong barème (#553; see ``require_start_year``).
-    ``ctx['tax_province']``
-    defaults to ``'quebec'``. ``ctx['assumptions']`` (the
+    ``total_assets``, see ``simulation_state.SimState.total_assets``),
+    ``ctx['start_year']`` and ``ctx['tax_province']``; a no-op without
+    ``house_value`` since the pre-tax balance sheet can't be assembled without
+    it, but a REFUSAL without ``start_year`` or ``tax_province`` -- this check
+    prices the deemed-disposition tax, so an absent year is not a check with
+    nothing to do, it is a check about to price the wrong barème (#553; see
+    ``require_start_year``), and an absent province is a check about to price
+    the wrong jurisdiction (#896; see ``require_tax_province``).
+    ``ctx['assumptions']`` (the
     ``objective.objective_cfg`` assumptions block) carries the RESP EAP rates
     the estate prices a terminal RESP with (#489). Without both rates the check is a
     no-op for a trajectory that holds an RESP: the RESP's tax cannot be priced,
     and pricing it at $0 would check a different estate. That skip is ANNOUNCED
     (a warning naming this check and the missing keys, #894 review), never a
     silent empty verdict.
+
+    The bound is the pre-tax balance sheet assembled the way the estate is
+    netted: ``total_assets - total_debt + house_value`` plus the two things the
+    estate prices and that expression does not carry -- the declared tax-free
+    death benefit (ITA s.148(1); not a ``YearResult`` field, it exists only at
+    death) and the terminal RESP (a CHILD's account, excluded from
+    ``total_assets`` by #602) -- minus the second-property mortgages that
+    ``total_assets`` already nets (adding ``second_property_mortgage_balance``
+    back undoes the double subtraction). Each term was measured against a
+    trajectory that failed without it; see the code comments.
+
+    Two regimes remain unboundable, and they are ANNOUNCED and SKIPPED rather
+    than reported as violations the model created: a mortgage larger than the
+    declared property (``objective._estate_call_args`` floors the home's equity
+    at zero -- ``house_equity = max(0.0, house_value - mortgage)`` -- while
+    passing only ``other_debt = max(0.0, total_debt - mortgage)``, so the excess
+    drops out of the estate; the contract boundary refuses a facility above its
+    charge limit, OSFI B-20 80% LTV, #664/#681, so this takes a hand-built
+    ``SimulationConfig``), and years before a declared property purchase (the
+    estate block is a TERMINAL snapshot, so it prices that property from year 0
+    while the balance sheet correctly holds no equity until the purchase year,
+    #696). Both are announced in ONE warning naming every exempt year.
+
+    ``ctx['estate']`` is the declared plan, so the estate priced here is the
+    one the objective prices; ``ctx['last_property_purchase_year']`` orders the
+    second skip window.
     """
     house_value = ctx.get('house_value')
     if house_value is None:
@@ -993,6 +1164,12 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     # different estate" -- so taking it first would leave a missing
     # start_year silent on precisely the path this check cannot price (#553).
     start_year = require_start_year(
+        ctx, 'estate_value_never_exceeds_pretax_balance_sheet')
+    # Before the RESP no-op, for the reason #553 gives above: an unpriced
+    # terminal RESP is itself a pricing decision, so taking that skip first
+    # would let a missing province pass silently on the one path this check
+    # cannot price.
+    province = require_tax_province(
         ctx, 'estate_value_never_exceeds_pretax_balance_sheet')
     assumptions = ctx.get('assumptions', {})
     if any(r.resp_balance > 0 for r in results) and any(
@@ -1017,20 +1194,109 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
             "was hand-built.",
             stacklevel=2)
         return []
-    province = ctx.get('tax_province', 'quebec')
     tol = ctx.get('tolerance', 1.0)
+
+    estate_block = ctx.get('estate')
+    estate_block = {} if estate_block is None else estate_block
+    death_benefit = estate_block.get('life_insurance_death_benefit')
+    death_benefit = 0.0 if death_benefit is None else death_benefit
+    last_purchase_year = ctx.get('last_property_purchase_year')
+
+    # Issue #896: the years this check cannot bound, and why. Two regimes, both
+    # cases where the estate prices something the pre-tax balance sheet does
+    # not hold -- so a comparison against it is not a bound, and reporting a
+    # violation would report a breach the MODEL created (see the docstring):
+    #
+    #   - `mortgage_floor`: the mortgage exceeds the declared property value,
+    #     and `objective._estate_call_args` floors the home's equity at zero
+    #     while passing only `total_debt - mortgage` as debt, so the excess
+    #     mortgage leaves the estate entirely;
+    #   - `pre_purchase`: the estate block is a TERMINAL snapshot, so a
+    #     property with a dated mid-horizon purchase is priced from year 0,
+    #     while the balance sheet correctly holds no equity for it until its
+    #     purchase year (#696).
+    unbounded = {}
+    for i, r in enumerate(results):
+        year = start_year + i
+        if r.mortgage_balance > house_value:
+            unbounded[year] = 'mortgage_floor'
+        elif last_purchase_year is not None and year < last_purchase_year:
+            unbounded[year] = 'pre_purchase'
+    if unbounded:
+        # One announcement per trajectory, naming every exempt year and both
+        # mechanisms: a per-year warning would be unreadable on a 50-year
+        # horizon.
+        #
+        # LOGGED, not `warnings.warn`, and deliberately: this skip fires on a
+        # LEGITIMATE household (a declared, dated property purchase is a
+        # contract feature, #696/#967/#1011), and the suite runs
+        # `filterwarnings = error`. A Python warning here would therefore turn
+        # every such household's run into a TEST FAILURE, i.e. the guard would
+        # fail the very runs it is supposed to watch -- the #894 RESP skip can
+        # use `warnings.warn` precisely because it only ever fires on a
+        # hand-built ctx, which no legitimate run produces. The announcement is
+        # still named, on every run, in the engine's log; `caplog` pins it.
+        by_reason = {
+            'mortgage_floor': (
+                'the mortgage exceeds the declared property value (worst: '
+                f'{max(r.mortgage_balance for r in results):,.2f} against '
+                f'{house_value:,.2f}), and objective._estate_call_args floors '
+                "the home's equity at zero (`house_equity = max(0.0, "
+                'house_value - mortgage)`) while `other_debt` carries only '
+                '`total_debt - mortgage`: the excess mortgage leaves the '
+                'estate entirely. The contract boundary refuses a facility '
+                'above its charge limit (OSFI B-20, 80% LTV -- #664/#681), so '
+                'this is a hand-built SimulationConfig'),
+            'pre_purchase': (
+                f'a property is declared with a {last_purchase_year} purchase '
+                'year, and the estate block is a TERMINAL snapshot: '
+                'contract_estate._map_estate bakes `taxable_property_fmv` for a '
+                'death at the horizon, so the estate prices that property from '
+                'the FIRST year while the balance sheet correctly holds no '
+                'equity for it until its purchase year (#696)'),
+        }
+        lines = []
+        for reason, text in by_reason.items():
+            years = sorted(y for y, kind in unbounded.items() if kind == reason)
+            if not years:
+                continue
+            shown = years if len(years) <= 8 else years[:8] + ['...']
+            lines.append(f'  - {len(years)} year(s) {shown}: {text}')
+        logger.warning(
+            'estate_value_never_exceeds_pretax_balance_sheet: cannot be '
+            f'bounded in {len(unbounded)} of {len(results)} year(s) -- the '
+            'estate prices value the pre-tax balance sheet does not hold, so '
+            'no comparison against `total_assets - total_debt + house_value` '
+            'applies:\n' + '\n'.join(lines) +
+            '\nThose years are SKIPPED AND NAMED rather than silently passed, '
+            'and no violation is reported for a bound that does not apply '
+            '(#896).')
 
     from objective import compute_after_tax_estate
 
     violations = []
     for i, r in enumerate(results):
+        if start_year + i in unbounded:
+            continue
         cfg = {
             'property': {'house_value': house_value},
             'tax': {'province': province, 'year': start_year + i},
             'assumptions': assumptions,
+            'estate': estate_block,
         }
         est = compute_after_tax_estate([r], cfg)
-        pretax_balance_sheet = r.total_assets - r.total_debt + house_value
+        # Issue #896: `total_assets` is ACCOUNTS plus the non-principal
+        # properties' NET equity -- so it already nets their mortgages, and
+        # `total_debt` carries those mortgages again. Adding
+        # `second_property_mortgage_balance` back undoes that double
+        # subtraction. `resp_balance` is a CHILD's account (#602), excluded
+        # from `total_assets`, and the estate prices it (`resp_gross`), so it
+        # belongs on the pre-tax side too. Measured: a $25,000 RESP alone read
+        # as a 21,250 estate against a 0 balance sheet before this term.
+        pretax_balance_sheet = (r.total_assets - r.total_debt + house_value
+                                + death_benefit
+                                + r.resp_balance
+                                + r.second_property_mortgage_balance)
         if est.net_estate > pretax_balance_sheet + tol:
             violations.append(Violation(
                 start_year + i,

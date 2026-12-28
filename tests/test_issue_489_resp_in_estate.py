@@ -120,7 +120,10 @@ def test_the_estate_invariant_is_a_no_op_without_the_rates_an_resp_needs():
     name = 'estate_value_never_exceeds_pretax_balance_sheet'
     rows = [YearResult(year=1, resp_balance=10_000.0, total_assets=10_000.0,
                        non_reg_acb=0.0)]
-    ctx = {'house_value': 0.0, 'start_year': 2026}
+    ctx = {'house_value': 0.0, 'start_year': 2026,
+           # Issue #896: the province is a pricing input, not a default -- a
+           # hand-built ctx declares it exactly like a real contract does.
+           'tax_province': 'quebec'}
 
     with pytest.warns(UserWarning, match='skipped'):
         assert run_invariant(name, rows, ctx) == []

@@ -375,7 +375,19 @@ def test_stash_is_identity_keyed_for_the_registered_leg(golden):
 def test_ranking_path_computes_the_estate_once(monkeypatch):
     """evaluate_strategy_with_simulation calls compute_estate exactly once per
     strategy: the objective's registered + SM legs and both report columns
-    reuse the stash."""
+    reuse the stash.
+
+    Issue #896 registered ``estate_value_never_exceeds_pretax_balance_sheet``
+    on the run path, which is a THIRD consumer of the same estate math -- one
+    terminal-estate pricing per year of the horizon, asserting that the tax
+    never exceeds the balance sheet it was computed from. Those calls are
+    labelled ``guard`` and filtered out below: #290's property is about the
+    RANKING path not pricing the same estate twice, and a guard that prices
+    each year once is not a duplicate of it. Filtering them (rather than
+    raising the expected count to one-plus-per-year) keeps this test failing if
+    a report column ever computes the estate again.
+    """
+    import inspect
     import optimize
     from countries.canada.strategies import STRATEGY_BALANCED
 
@@ -383,12 +395,16 @@ def test_ranking_path_computes_the_estate_once(monkeypatch):
     _orig_opt = optimize.compute_estate
     _orig_obj = objective._compute_estate
 
+    def _from_the_run_path_guard():
+        return any(frame.frame.f_globals.get('__name__') == 'trajectory_invariants'
+                   for frame in inspect.stack())
+
     def _count_opt(**kw):
-        calls.append('optimize')
+        calls.append('guard' if _from_the_run_path_guard() else 'optimize')
         return _orig_opt(**kw)
 
     def _count_obj(**kw):
-        calls.append('objective')
+        calls.append('guard' if _from_the_run_path_guard() else 'objective')
         return _orig_obj(**kw)
 
     monkeypatch.setattr(optimize, 'compute_estate', _count_opt)
@@ -402,7 +418,10 @@ def test_ranking_path_computes_the_estate_once(monkeypatch):
         name='once', strategy=STRATEGY_BALANCED, config=config, rate_path=rp,
         use_readvanceable=False, objective=objective.MAX_NET_BENEFIT,
         include_year_by_year=False)
-    assert calls == ['optimize']
+    assert [c for c in calls if c != 'guard'] == ['optimize']
+    # ... and the guard really did run, so the filter above cannot hide a
+    # trajectory on which it silently no-ops.
+    assert 'guard' in calls
     import math
     assert math.isfinite(out['net_benefit'])
 

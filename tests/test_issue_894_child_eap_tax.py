@@ -611,7 +611,9 @@ def test_the_estate_invariant_NAMES_its_skip_when_it_cannot_price_the_resp():
 
     rows = [YearResult(year=1, resp_balance=10_000.0, total_assets=10_000.0,
                        non_reg_acb=0.0)]
-    ctx = {'house_value': 0.0, 'start_year': START_YEAR}
+    ctx = {'house_value': 0.0, 'start_year': START_YEAR,
+           # Issue #896: the province is a pricing input, not a default.
+           'tax_province': 'quebec'}
 
     with pytest.warns(UserWarning, match='skipped') as caught:
         assert run_invariant(
