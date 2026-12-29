@@ -145,6 +145,9 @@ class TestParallelEqualsSerial(unittest.TestCase):
 class TestSerialFallback(unittest.TestCase):
     """``--workers 1`` is a genuine pool-free path (provably == pre-parallel)."""
 
+    def setUp(self):
+        process_pool.shutdown_pool()  # an earlier test may have left one open
+
     def tearDown(self):
         process_pool.shutdown_pool()
         optimize.set_workers(1)
@@ -348,6 +351,9 @@ class TestScenarioRefusedSentinel(unittest.TestCase):
 class TestPayloadLabels(unittest.TestCase):
     """#292: every scenario payload names itself, so a stalled task is
     identified in the PoolStallError instead of hanging anonymously."""
+
+    def setUp(self):
+        process_pool.shutdown_pool()  # an earlier test may have left one open
 
     def tearDown(self):
         process_pool.shutdown_pool()
