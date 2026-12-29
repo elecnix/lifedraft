@@ -21,12 +21,15 @@ meaning. The mapping lives in the ``contract_*`` modules the
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Dict, Optional
 
 import jsonschema
 
 from contract_errors import ContractValidationError
+
+UNPAIRED_SURROGATE = "unpaired Unicode surrogate"
 
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -161,6 +164,61 @@ def get_validator():
     return _VALIDATOR
 
 
+def _unicode_errors(document: Dict):
+    """Yield one error per string JSON can hold and UTF-8 cannot write (#699).
+
+    JSON joins a valid surrogate pair but also ACCEPTS a lone half, e.g.
+    ``"a\\ud800"``. The loader took such a document, the projection ran to the
+    end, and writing the HTML or CSV report then failed because UTF-8 has no
+    form for a lone surrogate -- the run was lost and what remained was an
+    empty or partial report. Refusing at load, before the projection starts, is
+    the fix, and keys are checked as well as values because a key can be half a
+    character too and it lands in the same report.
+
+    ITERATIVE, and that is load-bearing rather than stylistic. The walk must
+    hold for every document that can reach it, and the only way a document
+    reaches ``validate_contract`` is through ``json.loads``, whose own ceiling
+    on this interpreter is about 10,000 levels of nesting. A recursive walk of
+    this shape runs out of Python frames at roughly 1,200 -- well below -- and
+    would turn a clean refusal into an uncaught ``RecursionError`` on every
+    entry point that loads a contract. An explicit stack has no ceiling to
+    justify, so there is no threshold to pick and defend.
+    """
+    found = []
+    # The path is a chain rebuilt only when an error is appended: copying a
+    # tuple at every level would make a deep document quadratic, and a walk that
+    # a 10,000-level input can slow to a second is a denial of service on the
+    # gate it was added to protect.
+    stack = [((), document)]
+    while stack:
+        chain, value = stack.pop()
+        if isinstance(value, str):
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                found.append(jsonschema.ValidationError(
+                    UNPAIRED_SURROGATE, path=_rebuild_path(chain)))
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                child = (key, chain)
+                stack.append((child, key))
+                stack.append((child, item))
+        elif isinstance(value, list):
+            for index, item in enumerate(value):
+                stack.append(((index, chain), item))
+    return found
+
+
+def _rebuild_path(chain) -> tuple:
+    """Turn a parent chain back into the path tuple a ValidationError wants."""
+    segments = []
+    while chain:
+        segment, chain = chain
+        segments.append(segment)
+    segments.reverse()
+    return tuple(segments)
+
+
 def validate_contract(document: Dict) -> None:
     """Validate ``document`` against the composed target schema.
 
@@ -168,12 +226,28 @@ def validate_contract(document: Dict) -> None:
     first) when invalid. Returns None (no exception) when valid.
     """
     validator = get_validator()
-    errors = sorted(validator.iter_errors(document), key=lambda e: list(e.path))
+    try:
+        schema_errors = list(validator.iter_errors(document))
+    except RecursionError:
+        # A document can be deeper than the schema walk can descend. That is a
+        # refusal, not a crash: callers catch ContractValidationError, and a
+        # gate that raises something else fails open (#699 review).
+        raise ContractValidationError(
+            "Input contract failed validation (1 error):\n"
+            f"  - <root>: the document is nested more deeply than this "
+            f"interpreter's recursion limit ({sys.getrecursionlimit()} "
+            "levels), so it cannot be validated. Refused rather than crashed."
+        ) from None
+    errors = schema_errors + _unicode_errors(document)
     if errors:
         formatted = "\n".join(
             f"  - {'/'.join(str(p) for p in e.path) or '<root>'}: {e.message}"
-            for e in errors
+            for e in sorted(errors, key=lambda e: list(e.path))
         )
+        # A malformed KEY is part of its own error path, so the message can hold
+        # a lone surrogate. backslashreplace is the identity on any string that
+        # has none, so no other diagnostic changes.
+        formatted = formatted.encode("utf-8", "backslashreplace").decode("utf-8")
         raise ContractValidationError(
             f"Input contract failed validation ({len(errors)} error"
             f"{'s' if len(errors) != 1 else ''}):\n{formatted}"
