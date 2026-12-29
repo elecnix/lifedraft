@@ -20,6 +20,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from functools import lru_cache
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -119,6 +120,27 @@ class LoneSurrogateTest(unittest.TestCase):
         document = _nested(_parser_ceiling() * 2)
         with self.assertRaises(contract_errors.ContractValidationError):
             contract_schema.validate_contract(document)
+
+    def test_a_validator_that_cannot_descend_is_a_refusal_not_a_crash(self):
+        """The other half of the failure mode, and it needs forcing.
+
+        A document deeper than the *schema* walk can descend makes
+        ``iter_errors`` raise ``RecursionError``, which is not what any caller
+        catches. It cannot be produced through ``iter_errors`` today because
+        this schema's own depth is bounded, so the branch is exercised through a
+        validator that raises: the property under test is that the conversion
+        happens, not that ``jsonschema`` recurses on this particular schema.
+        """
+        class Deep:
+            def iter_errors(self, document):
+                raise RecursionError('maximum recursion depth exceeded')
+
+        with unittest.mock.patch.object(
+                contract_schema, 'get_validator', return_value=Deep()):
+            with self.assertRaises(contract_errors.ContractValidationError) as caught:
+                contract_schema.validate_contract({'as_of': '2026-01-01'})
+        self.assertIn('Refused rather than crashed', str(caught.exception))
+        self.assertIn(str(sys.getrecursionlimit()), str(caught.exception))
 
 
 if __name__ == '__main__':
