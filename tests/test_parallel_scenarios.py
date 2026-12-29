@@ -388,6 +388,35 @@ class TestPayloadLabels(unittest.TestCase):
         self.assertIsNone(process_pool._POOL)
 
 
+class TestPoolLeftByAnEarlierTest(unittest.TestCase):
+    """A sweep in an earlier test of the same process leaves its pool open. With the same
+    number of workers, ``set_workers`` doesn't close it."""
+
+    def tearDown(self):
+        process_pool.shutdown_pool()
+        optimize.set_workers(1)
+
+    def _run_after_a_pool_of(self, width, case):
+        optimize.set_workers(width)
+        process_pool.get_pool(optimize._resolve_workers())
+        result = unittest.TestResult()
+        case.run(result)
+        self.assertEqual(result.testsRun, 1)
+        self.assertEqual(result.failures + result.errors, [])
+
+    def test_the_label_check_starts_without_a_pool(self):
+        self._run_after_a_pool_of(
+            2, TestPayloadLabels('test_a_payload_without_a_label_is_refused'))
+
+    def test_the_empty_sweep_check_starts_without_a_pool(self):
+        self._run_after_a_pool_of(
+            4, TestSerialFallback('test_map_scenarios_empty_is_noop'))
+
+    def test_the_single_scenario_check_starts_without_a_pool(self):
+        self._run_after_a_pool_of(
+            4, TestSerialFallback('test_single_payload_and_in_worker_take_the_serial_path'))
+
+
 class TestPoolFailuresPropagate(unittest.TestCase):
     """DP#32: a stalled or broken pool is never turned into a result."""
 
