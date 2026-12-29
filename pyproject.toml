@@ -126,6 +126,9 @@ python_classes = ["Test*"]
 python_functions = ["test_*"]
 filterwarnings = ["error"]
 strict_config = true
+# A passed test's tmp_path folder is removed as soon as the test ends.
+# A failed test's folder stays, so that it can be read.
+tmp_path_retention_policy = "failed"
 
 [tool.coverage.run]
 # `source = ["."]` (a directory, not a module list) is load-bearing: it makes
