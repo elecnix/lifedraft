@@ -1318,12 +1318,15 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     appreciation_rate = estate_block.get(
         'principal_residence_appreciation_rate')
     principal_sale = ctx.get('principal_sale')
-    # `.get('year')`, like `check_mortgage_conserves_principal` (#94) reads the
-    # same ctx value: a year-less sale block must not turn every engine run into a
-    # KeyError from inside the guard. The ESTATE owns the refusal
-    # (`objective._estate_call_args`), so a hand-built config still fails loudly,
-    # once, with a message naming the key.
-    sale_year = principal_sale.get('year') if principal_sale is not None else None
+    # Read the same ctx value the way `check_mortgage_conserves_principal` (#94)
+    # does -- `isinstance(dict)` then `.get('year')` -- so neither a year-less nor
+    # a non-dict sale block turns every engine run into a KeyError or an
+    # AttributeError from inside a check (Cite review on #908). The ESTATE owns
+    # the refusal (`objective._estate_call_args`), so a hand-built config still
+    # fails loudly, once, with a message naming the key and the shape.
+    sale_year = None
+    if isinstance(principal_sale, dict):
+        sale_year = principal_sale.get('year')
     properties = ctx.get('properties')
     # DP#32: an explicit absence test, never `or ()` -- an EMPTY list is a
     # declared household with no non-principal property (the golden shape) and

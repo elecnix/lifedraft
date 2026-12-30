@@ -1052,15 +1052,16 @@ def _cca_recapture_for(final: YearResult, cfg: Dict,
     for prop in props:
         if not isinstance(prop, dict):
             continue
-        # Issue #964: a property sold on/before the terminal year is not owned
-        # at death -- skip it (its recapture was realized at the sale).
-        sale = prop.get('sale')
-        if sale is not None and terminal_cal_year is not None:
-            # The internal `sale` block always carries the resolved calendar
-            # `year` (carried by `input_contract._map_property_sale`, which
-            # resolves `date`->`year` at map time) -- read it directly.
-            if sale['year'] <= terminal_cal_year:
-                continue
+        # Issue #964/#696/#899: recapture belongs to a death the household OWNS
+        # the rental for. A property sold on/before the priced year realized its
+        # recapture at the sale (skip it), and one bought afterwards has no CCA
+        # to recapture yet -- charging it there (Cite review on #908) added a
+        # future rental's recapture income to an early death, reporting a SMALLER
+        # estate and so a silently looser bound. One gate, the same
+        # `property_owned_in_year` the year's real-property picture uses (DP#9).
+        if terminal_cal_year is not None and not property_owned_in_year(
+                prop, terminal_cal_year):
+            continue
         rental = prop.get('rental')
         cca = rental.get('cca') if rental else None
         if not cca:
@@ -1163,13 +1164,19 @@ def _estate_call_args(results: List[YearResult], cfg: Dict,
     # a contract, only through `SimulationConfig(principal_sale=...)`.
     sale_year = None
     if principal_sale is not None:
-        sale_year = principal_sale.get('year')
+        # A non-dict or year-less block is a hand-built SimulationConfig, and both
+        # are refused HERE by name (Cite review on #908: `.get` on an int raised
+        # AttributeError, which is the same unhelpful crash as the bare KeyError
+        # one spelling over).
+        sale_year = (principal_sale.get('year')
+                     if isinstance(principal_sale, dict) else None)
         if sale_year is None:
             raise ValueError(
                 "objective._estate_call_args cannot price a declared principal-"
-                f"residence sale without its calendar year: got {principal_sale!r}. "
+                "residence sale without its calendar year: got "
+                f"{principal_sale!r} (a sale block is a dict carrying 'year'). "
                 "input_contract._map_principal_sale resolves `date`->`year` at "
-                "map time, so a year-less block is a hand-built "
+                "map time, so a year-less or non-dict block is a hand-built "
                 "SimulationConfig; the estate would otherwise value a home the "
                 "household has sold (DP#32).")
     # Issue #963 (epic #956 bite F): the principal residence's value at the

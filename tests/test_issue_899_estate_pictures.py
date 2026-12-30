@@ -746,24 +746,25 @@ class TestThePricedYearDecidesTheBrackets:
         obj.compute_after_tax_estate(self._rows(), self._cfg(year=2040), index=0)
         assert seen == [2040]
 
-    def test_an_earlier_death_is_never_taxed_on_the_horizon_table(self):
-        """The behaviour the plumbing buys: pricing year 0 and the horizon give
-        different deemed-disposition tax on the same balance sheet whenever the
-        tables differ, and they cannot be the same object."""
+    def test_the_registered_tax_matches_the_table_of_the_priced_year(self):
+        """Each year's registered tax is the SAME arithmetic on that year's
+        table -- an unconditional identity (Cite review on #908: the previous
+        version fell back to `assert True` whenever the two years' tables were
+        equal, so it could not fail). The table-to-index threading itself is
+        pinned by `test_the_bracket_year_follows_the_index`, which does not
+        depend on the tables differing."""
         import objective as obj
 
         rows = self._rows(2)
-        first = obj.compute_after_tax_estate(rows, self._cfg(), index=0)
-        last = obj.compute_after_tax_estate(rows, self._cfg(), index=1)
         provider = obj.default_tax_provider()
-        b_first = provider.get_combined_brackets(START_YEAR, 'quebec')
-        b_last = provider.get_combined_brackets(START_YEAR + 1, 'quebec')
-        # The registered balance is identical, so the tax can only differ through
-        # the table it was priced on.
-        assert (first.registered_tax == pytest.approx(
-                    _registered_tax_on(last, b_first), rel=1e-9)
-                if b_first != b_last else True)
-        assert first.registered_tax > 0.0 and last.registered_tax > 0.0
+        for index in range(len(rows)):
+            year = START_YEAR + index
+            estate = obj.compute_after_tax_estate(rows, self._cfg(), index=index)
+            expected = _registered_tax_on(
+                estate, provider.get_combined_brackets(year, 'quebec'))
+            assert estate.registered_tax == pytest.approx(expected, rel=1e-9), (
+                f'year index {index} was not taxed on {year}\'s table')
+            assert estate.registered_tax > 0.0
 
 
 def _registered_tax_on(estate, brackets):
@@ -835,3 +836,54 @@ class TestOneStartYearForTheWholeReport:
         rows = self._rows(3)
         assert (objective._projection_start_year(cfg) + len(rows) - 1
                 == objective._terminal_calendar_year(rows, cfg))
+
+
+class TestARentalIsRecapturedOnlyInAYearItIsOwned:
+    """CCA recapture belongs to a death the household owns the rental for. A
+    rental bought after the priced year has no CCA to recapture yet, and charging
+    it there added the future rental's recapture income to an early death -- a
+    SMALLER estate, so a silently looser bound (Cite review on #908; it gated on
+    the sale year only)."""
+
+    @staticmethod
+    def _rental_cfg(purchase_year):
+        return {'property': {'house_value': 0.0},
+                'tax': {'province': 'quebec', 'start_year': START_YEAR},
+                'assumptions': dict(EAP_TERMS),
+                # The declared plan carries the property at its horizon value,
+                # as the mapper writes it; the per-year assembly adjusts from
+                # there.
+                'estate': {'taxable_property_fmv': 400_000.0,
+                           'taxable_property_acb': 300_000.0},
+                'properties': [{
+                    'id': 'rental', 'net_equity': 400_000.0,
+                    'value_share': 400_000.0, 'secured_share': 0.0,
+                    'acb_share': 300_000.0,
+                    'purchase': {'year': purchase_year},
+                    # UCC below cost so there is something to recapture
+                    # (proceeds cap at capital cost, ITA s.13(1)).
+                    'rental': {'cca': {'rate': 0.04, 'capital_cost': 380_000,
+                                       'opening_ucc': 300_000,
+                                       'fmv_at_disposition': 400_000}}}]}
+
+    @staticmethod
+    def _rows(n=3):
+        return [YearResult(year=i + 1, total_assets=100_000.0, total_tfsa=100_000.0,
+                           non_reg_acb=0.0) for i in range(n)]
+
+    def test_recapture_is_charged_in_the_year_the_rental_is_owned(self):
+        cfg = self._rental_cfg(START_YEAR)
+        estate = objective.compute_after_tax_estate(self._rows(), cfg, index=0)
+        assert estate.cca_recapture_tax > 0.0
+
+    def test_recapture_is_not_charged_before_the_purchase_year(self):
+        cfg = self._rental_cfg(START_YEAR + 2)
+        rows = self._rows()
+        for index in range(2):  # years 2026, 2027 -- before the 2028 purchase
+            estate = objective.compute_after_tax_estate(rows, cfg, index=index)
+            assert estate.cca_recapture_tax == 0.0, (
+                f'year index {index} is before the rental exists; recapture '
+                f'must be zero, got {estate.cca_recapture_tax:,.2f}')
+        owned = objective.compute_after_tax_estate(rows, cfg, index=2)
+        assert owned.cca_recapture_tax > 0.0, (
+            'the purchase year itself is owned, so recapture applies')
