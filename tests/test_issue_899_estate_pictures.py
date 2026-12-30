@@ -362,6 +362,28 @@ class TestAFinancedPurchaseIsBoundedEveryYear:
     invariant is asserted by ``FamilySimulation.run`` itself, so reaching the
     end of this test is the proof; the explicit call pins it anyway."""
 
+    @staticmethod
+    def _home_at(config, index):
+        """The principal residence's gross value at ``index`` -- the one spelling
+        the bound's pre-tax side uses too."""
+        return objective.principal_value_for_year(
+            config.house_value,
+            config.estate_data.get('principal_residence_appreciation_rate'),
+            None, config.start_year + index, config.start_year)
+
+    def _assert_estate_nets_the_years_own_debt(self, config, rows, index):
+        """The estate's contribution for the home and the household's debt is the
+        BALANCE SHEET's figure for that year (``house_equity - debts == home -
+        total_debt``), not a declared static mortgage. One identity, asserted on
+        the two sides of the amortization."""
+        estate = _at(config, rows, index)
+        assert (estate.house_equity - estate.debts) == pytest.approx(
+            self._home_at(config, index) - rows[index].total_debt), (
+            f'year index {index}: the estate nets '
+            f'{estate.house_equity - estate.debts:,.2f} of home-less-debt while '
+            f'the balance sheet holds '
+            f'{self._home_at(config, index) - rows[index].total_debt:,.2f}')
+
     def test_every_year_of_a_financed_purchase_is_bounded(self):
         base = _two_generation_subset(_load_example())
         doc = _add_rental(base, purchase={"date": "2031-06-30",
@@ -369,12 +391,20 @@ class TestAFinancedPurchaseIsBoundedEveryYear:
                           financed=240_000)
         config, rows = _run(doc)
         assert ti.run_invariant(CHECK, rows, ti.run_path_ctx(config)) == []
+        last = len(rows) - 1
         # ... and the last year is priced on a property the household holds.
-        estate = _at(config, rows, len(rows) - 1)
-        assert estate.taxable_property_gross == pytest.approx(400_000.0)
-        assert estate.debts > 0.0, (
-            'the amortized second-property mortgage is a debt of the year, so '
-            'the estate must net it')
+        assert _at(config, rows, last).taxable_property_gross == pytest.approx(
+            400_000.0)
+        # Cite review on #908: `debts > 0` at the terminal year passed on an
+        # unrelated HELOC and proved nothing about this mortgage. The 25-year
+        # mortgage taken in 2031 is repaid by 2056, so the horizon owes it
+        # nothing -- and the estate must net the year's BALANCE, on both sides of
+        # that: outstanding in the purchase year, zero after the payoff.
+        purchase = 2031 - config.start_year
+        assert rows[purchase].second_property_mortgage_balance > 0.0
+        assert rows[last].second_property_mortgage_balance == 0.0
+        self._assert_estate_nets_the_years_own_debt(config, rows, purchase)
+        self._assert_estate_nets_the_years_own_debt(config, rows, last)
 
 
 # ============================================================================
