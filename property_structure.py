@@ -556,21 +556,33 @@ def apply_structure_overlay(property_cfg: dict, structure: Dict) -> dict:
             (65% LTV, independent of the combined cap) -- refused rather
             than silently clamped (DP#32).
     """
+    return _apply_share_form(property_cfg, structure, source_surplus=False)
+
+
+def _apply_share_form(property_cfg: dict, structure: Dict,
+                      source_surplus: bool) -> dict:
+    """The routing EVERY share-form overlay does, spelled once (Cite on #909).
+
+    Copy the property, send a tranches-declared structure to the tranche
+    machinery (issue #1075: the tranche amounts ARE the drawn/room split, and
+    carry the deductible-tranche facts the share form cannot express), return
+    an undeclared split untouched (DP#13/DP#32 -- absence is not a 0% line),
+    and otherwise write the split.
+
+    ``apply_structure_overlay`` and ``apply_sourcing_overlay`` are thin named
+    doors onto this: two names because they answer two different questions
+    (#687's split at the CURRENT charge, #845/#849's sourcing at a cash-out
+    basis), one body because a second copy is how the two drifted apart in the
+    first place.
+    """
     property_cfg = deepcopy(property_cfg)
-    # Issue #1075: a structure that declares ``tranches`` (the 3-tranche
-    # readvanceable form -- house / deductible investment / line) is applied
-    # by the tranche machinery, NOT the share machinery: the tranches define
-    # the split directly (and carry the deductible-tranche facts the share
-    # form cannot express). See ``_apply_tranched_structure``.
     if structure.get('tranches') is not None:
         return _apply_tranched_structure(property_cfg, structure)
-
     if structure.get('revolving_share') is None:
         return property_cfg
-
     return _write_share_split(property_cfg, structure,
                               charge_split(property_cfg, structure),
-                              source_surplus=False)
+                              source_surplus)
 
 
 def _write_share_split(property_cfg: Dict, structure: Dict, split: Dict,
@@ -790,24 +802,7 @@ def apply_sourcing_overlay(property_cfg: dict, structure: Dict) -> dict:
         ChargeLimitExceededError: same two OSFI B-20 ceilings
             ``apply_structure_overlay`` enforces, from the same helper (DP#9).
     """
-    property_cfg = deepcopy(property_cfg)
-    # Issue #1075: a tranches-declared structure is applied by the tranche
-    # machinery, not the share machinery -- see ``apply_structure_overlay``'s
-    # identical routing. For the tranched form the sweep point's AMOUNTS
-    # already ARE the post-refinance drawn/room split (the investment
-    # tranche is the advance; the line holds the rest as room), so the
-    # sourcing line-draw re-split does not apply -- the year-0 lump-sum
-    # machinery (``margin_draw_for_lump_sum``) still prices how much of the
-    # surplus is drawn from the line when a cash-out is invested.
-    if structure.get('tranches') is not None:
-        return _apply_tranched_structure(property_cfg, structure)
-
-    if structure.get('revolving_share') is None:
-        return property_cfg
-
-    return _write_share_split(property_cfg, structure,
-                              charge_split(property_cfg, structure),
-                              source_surplus=True)
+    return _apply_share_form(property_cfg, structure, source_surplus=True)
 
 
 def apply_property_funding_overlay(cfg: dict, assignment: Dict[str, Dict]) -> dict:
