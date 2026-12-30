@@ -782,7 +782,11 @@ class TestThePreTaxBalanceSheet:
                 'estate': {'principal_residence_designated': False}})
         finally:
             objective.plan_from_config = original
-        assert seen == [False], (
+        # Issue #899: the bound resolves the plan once itself (to ask which
+        # owned properties the per-property PRE allocation cannot price) and the
+        # estate resolves it once per priced year -- every one of them must be
+        # the DECLARED plan.
+        assert seen and set(seen) == {False}, (
             'the estate must be priced under the DECLARED plan; got '
             f'{seen!r}')
 

@@ -1328,7 +1328,9 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
 
     from objective import (
         compute_after_tax_estate,
+        plan_from_config,
         principal_value_for_year,
+        properties_the_pre_allocation_cannot_price,
     )
 
     cfg = {
@@ -1339,7 +1341,11 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
         'property': ({'house_value': house_value,
                       **({'principal_sale': principal_sale}
                          if principal_sale is not None else {})}),
-        'tax': {'province': province},
+        # `start_year` rides beside `province` so this cfg dates the household
+        # the way `objective_cfg` does (`objective._projection_start_year`
+        # reads it) -- a 2030-start household's property years are its own, not
+        # 2026-relative (issue #899, Cite review).
+        'tax': {'province': province, 'start_year': start_year},
         'assumptions': assumptions,
         'estate': estate_block,
         # Issue #899: the properties whose ownership or value moves inside the
@@ -1348,12 +1354,23 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
         'properties': properties,
     }
 
+    # Issue #899: under the per-property PRE allocation (#695) a property sold
+    # by the horizon is absent from the plan's entries, so the years in which the
+    # household still owned it are priced without it (the conservative
+    # direction). Announced ONCE for the whole horizon below, not once per year.
+    plan = plan_from_config(cfg)
+    unpriceable_properties = set()
+
     violations = []
     for index, row in enumerate(results):
         cal_year = start_year + index
         # The tax year follows the year being priced (the estate resolves its
-        # brackets off `tax.year` -- DP#20: year-versioned tables).
-        cfg['tax'] = {'province': province, 'year': cal_year}
+        # brackets off `tax.start_year` + the index -- DP#20: year-versioned
+        # tables).
+        cfg['tax'] = {'province': province, 'start_year': start_year,
+                      'year': cal_year}
+        unpriceable_properties.update(
+            properties_the_pre_allocation_cannot_price(plan, properties, cal_year))
         est = compute_after_tax_estate(results, cfg, index=index)
         # Issue #899: `total_assets` is ACCOUNTS plus the non-principal
         # properties' NET equity -- so it already nets each property's secured
@@ -1383,6 +1400,15 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
                 f'pre-tax balance sheet ({pretax_balance_sheet:.2f}) it was '
                 f'computed from',
                 est.net_estate))
+    if unpriceable_properties:
+        logger.warning(
+            'estate_value_never_exceeds_pretax_balance_sheet: %s owned in some '
+            'priced year but absent from the declared per-property PRE '
+            'allocation, so those years are priced WITHOUT their value and '
+            'their gain (the mapper drops a property sold by the horizon and '
+            'its s.40(2)(b) exemption share is not carried on the plan). The '
+            'bound is conservative there, never refused (#899).',
+            ', '.join(repr(pid) for pid in sorted(unpriceable_properties)))
     return violations
 
 

@@ -571,10 +571,89 @@ class TestThePerPropertyPathAnnouncesWhatItCannotPrice:
                 prop['sale'] = {'year': START_YEAR + 6, 'selling_costs': 5_000}
         return doc
 
-    def test_a_year_the_sold_property_was_still_owned_is_announced(self, caplog):
+    def test_the_omission_is_announced_ONCE_for_the_whole_horizon(self, caplog):
+        """A per-year guard pricing 40 years must not print 40 identical lines:
+        the omission is a property of the plan, not of the year."""
+        config, rows = _run(self._household())
+        caplog.clear()
+        assert ti.run_invariant(CHECK, rows, ti.run_path_ctx(config)) == []
+        lines = [r for r in caplog.records
+                 if r.name == 'trajectory_invariants' and CHECK in r.getMessage()]
+        assert len(lines) == 1, (
+            f'the omission must be announced exactly once; got {len(lines)} '
+            f'line(s): {[r.getMessage() for r in lines]!r}')
+        message = lines[0].getMessage()
+        assert 'couple_rental' in message, (
+            f'the announcement must name the property; got {message!r}')
+        assert 'WITHOUT their value' in message, (
+            f'the announcement must say what the bound did instead; got {message!r}')
+
+
+class TestTheYearIsTheConfigsStartYearNot2026:
+    """The estate's real-property year is the CONFIG's projection start, and the
+    config writes it in two places: `objective_cfg` under `tax`, and the mapped
+    internal config (`input_contract.to_internal_config`) under `assumptions`.
+    `_estate_call_args` read only the second, so on the run path (which uses
+    `objective_cfg`) every property year was 2026-relative."""
+
+    @staticmethod
+    def _shift_dates(node, years):
+        """Every ISO date in the fixture moved by ``years`` -- a projection that
+        starts in 2030 needs its declared room/balances dated then, or the
+        contract refuses them as stale (#565)."""
+        if isinstance(node, dict):
+            return {k: TestTheYearIsTheConfigsStartYearNot2026._shift_dates(v, years)
+                    for k, v in node.items()}
+        if isinstance(node, list):
+            return [TestTheYearIsTheConfigsStartYearNot2026._shift_dates(v, years)
+                    for v in node]
+        if isinstance(node, str) and len(node) == 10 and node[4] == '-' and node[7] == '-':
+            return f'{int(node[:4]) + years}{node[4:]}'
+        return node
+
+    @staticmethod
+    def _household():
+        """The example shifted to a 2030 projection start, plus a rental bought
+        in 2032 that appreciates and is SOLD in 2073 -- two years before the
+        2075 horizon. Read 2026-relative, the terminal year is 2071, the sale is
+        invisible, and the terminal estate values a property the household no
+        longer owns."""
+        doc = _two_generation_subset(_load_example())
+        doc = TestTheYearIsTheConfigsStartYearNot2026._shift_dates(doc, 4)
+        # p1 is born in 1984 after the shift; age 91 ends the horizon in 2075.
+        doc['decisions']['horizon']['until_age'] = 91  # 2030..2075 inclusive
+        doc = _add_rental(doc, value=400_000, acb=300_000,
+                          purchase={"date": "2032-06-30", "closing_costs": 0},
+                          appreciation_rate=0.03)
+        for prop in doc['properties']:
+            # No designation anywhere -> the LEGACY aggregate path, where the
+            # estate values the property it owns that year (the per-property PRE
+            # path cannot price a property sold by the horizon; see the class
+            # below for that announcement).
+            prop['designated_principal_residence_years'] = []
+            if prop['kind'] == 'principal':
+                prop['acb'] = 400_000  # a taxable gain needs a cost base
+            if prop['kind'] == 'rental':
+                prop['sale'] = {'year': 2073, 'selling_costs': 0}
+        return doc
+
+    def test_the_projection_start_is_the_configs_not_a_2026_default(self):
+        config, _ = _run(self._household())
+        assert config.start_year == 2030, (
+            'the fixture must start in 2030, or it cannot tell the two '
+            f'spellings apart; got {config.start_year}')
+
+    def test_a_rental_sold_before_the_horizon_is_not_in_the_terminal_estate(self):
+        config, rows = _run(self._household())
+        assert config.start_year + len(rows) - 1 == 2075
+        estate = _at(config, rows, len(rows) - 1)
+        assert estate.taxable_property_gross == 0.0, (
+            'the rental was sold in 2073, two years before the 2075 horizon, so '
+            'the terminal estate cannot value it')
+
+    def test_the_bound_agrees_on_every_year_of_a_2030_start(self):
         config, rows = _run(self._household())
         assert ti.run_invariant(CHECK, rows, ti.run_path_ctx(config)) == []
-        assert 'absent from the declared plan' in caplog.text, (
-            'the year the household still owned the property must be named; '
-            f'got {caplog.text!r}')
-        assert 'rental' in caplog.text or 'couple_rental' in caplog.text
+        # ... and the year the household DID own the rental is priced with it.
+        owned = 2072 - config.start_year
+        assert _at(config, rows, owned).taxable_property_gross > 0.0

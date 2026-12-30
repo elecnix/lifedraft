@@ -781,6 +781,36 @@ def property_gross_for_year(prop: Dict, cal_year: int, start_year: int) -> float
     return value * ((1.0 + rate) ** max(0, cal_year - owned_from))
 
 
+def _projection_start_year(cfg: Dict) -> int:
+    """The projection's first CALENDAR year (DP#9 -- one spelling, #899).
+
+    Two producers write it in two places, and the estate used to read only the
+    second:
+
+      - ``objective.objective_cfg`` (what every production run hands the
+        objective) writes ``cfg['tax']['start_year']``;
+      - the mapped internal config (``input_contract.to_internal_config``, which
+        tests and ``simulate.py`` pass straight through) writes
+        ``cfg['assumptions']['start_year']``.
+
+    Reading only ``assumptions`` made every production run 2026-relative: a
+    2030-start household's property years were all four years early, so a rental
+    sold in 2073 was still owned at the (mis-computed) 2071 horizon and its
+    appreciated value re-entered the terminal estate, while the run-path bound
+    priced the same year from the contract's real start and excluded it.
+
+    2026 is retained as the last resort it always was (documented in
+    ``compute_after_tax_estate``), for a hand-built cfg that declares neither:
+    that is the pre-existing contract of this assembly, not a new default.
+    """
+    tax_cfg = cfg.get('tax')
+    tax_cfg = {} if tax_cfg is None else tax_cfg
+    start_year = tax_cfg.get('start_year')
+    if start_year is None:
+        start_year = cfg.get('assumptions', {}).get('start_year')
+    return 2026 if start_year is None else start_year
+
+
 def _real_property_plan_for_year(plan, *, properties, cal_year: int,
                                  horizon_terminal_year: int,
                                  start_year: int, house_value: float):
@@ -886,19 +916,39 @@ def _real_property_plan_for_year(plan, *, properties, cal_year: int,
         entries.append({**gain,
                         'fmv': property_gross_for_year(prop, cal_year,
                                                        start_year)})
-    declared_ids = {gain.get('id') for gain in plan.property_gains}
-    omitted = [p['id'] for p in carried
-               if property_owned_in_year(p, cal_year) and p['id'] not in declared_ids]
-    if omitted:
-        logger.warning(
-            "estate: %s is owned in %d but absent from the declared plan's "
-            "per-property gains (the mapper drops a property sold by the "
-            "horizon), and its share of the s.40(2)(b) exemption is not "
-            "carried on the plan -- so %d is priced WITHOUT its value and its "
-            "gain. The bound is conservative in those years, never refused "
-            "(#899).", ', '.join(repr(pid) for pid in omitted), cal_year,
-            cal_year)
+    # A property the household owns this year but whose entry the plan does not
+    # carry (sold by the horizon) is priced WITHOUT its value and its gain -- the
+    # conservative direction. `properties_the_pre_allocation_cannot_price` is
+    # the ONE spelling of that set, and the run-path bound announces it once per
+    # trajectory rather than this function announcing it once per year (#899).
     return replace(plan, property_gains=tuple(entries))
+
+
+def properties_the_pre_allocation_cannot_price(plan, properties, cal_year: int):
+    """The ids of properties the household OWNS in ``cal_year`` that the
+    declared per-property PRE allocation (#695) cannot price.
+
+    Under that path ``plan.property_gains`` carries one entry per property, and
+    ``contract_estate._map_pre_property_gains`` DROPS a property sold by the
+    horizon -- with its share of the family's s.40(2)(b) exemption, which the
+    plan does not otherwise carry. So a year in which the household still owned
+    that property is priced WITHOUT its value and its gain: the conservative
+    direction for a bound (an estate too small can never refuse a correct
+    trajectory), never a false refusal.
+
+    Empty on the legacy aggregate path, and empty whenever every owned property
+    has its entry. Public so the RUN-PATH BOUND, the one caller that prices
+    non-terminal years, can name the omission ONCE for the whole horizon instead
+    of once per year (issue #899).
+    """
+    if plan.property_gains is None:
+        return ()
+    declared = {gain.get('id') for gain in plan.property_gains}
+    return tuple(
+        prop['id'] for prop in (properties if properties is not None else ())
+        if isinstance(prop, dict) and 'value_share' in prop
+        and prop.get('id') not in declared
+        and property_owned_in_year(prop, cal_year))
 
 
 def _qc_provincial_brackets(terminal_cal_year: int, cfg: Dict) -> Optional[list]:
@@ -1041,8 +1091,13 @@ def _estate_call_args(results: List[YearResult], cfg: Dict,
     # compounding below, the #964 sold-property exclusion and the #899
     # per-year real-property resolution, so all three value the estate on the
     # SAME year.
-    sim_start = cfg.get('assumptions', {}).get('start_year', 2026)
-    # Issue #899: the year being priced, and the projection's OWN last year.
+    # Issue #899: the projection's first calendar year, read from where its
+    # producers write it (`_projection_start_year`: `tax.start_year` for
+    # `objective_cfg`, `assumptions.start_year` for a mapped config). Reading
+    # only `assumptions` made every production run 2026-relative, so a dated
+    # property was gated and compounded against the wrong years.
+    sim_start = _projection_start_year(cfg)
+    # The year being priced, and the projection's OWN last year.
     # They differ only when the run-path bound prices an earlier year; the
     # second is what the declared plan's real-property snapshot describes, so
     # `_real_property_plan_for_year` needs both.
