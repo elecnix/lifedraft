@@ -613,10 +613,13 @@ def compute_after_tax_estate(results: List[YearResult], cfg: Dict,
     context:
 
       - **Tax year / brackets**: ``cfg['tax']['year']`` (explicit calendar
-        year) if given; else ``cfg['tax']['start_year'] + len(results) - 1``
-        (``YearResult.year`` is a 1-indexed *relative* offset, not a calendar
-        year, so the terminal calendar year has to be derived from the
-        projection's start year); else 2026. **Province**:
+        year) if given; else the projection's start year plus ``index`` (issue
+        #899: ``objective._priced_calendar_year``, so pricing an EARLIER year
+        prices that year's table -- ``index`` defaults to the terminal year);
+        the start year itself comes from ``cfg['tax']['start_year']``, then
+        ``cfg['assumptions']['start_year']`` (``_projection_start_year``);
+        else 2026 (``YearResult.year`` is a 1-indexed *relative* offset, not a
+        calendar year, so a calendar year always has to be derived). **Province**:
         ``cfg['tax']['province']``, default ``'quebec'``.
       - **House FMV**: ``cfg['property']['house_value']``. Still read from the
         property block (the simulation needs it for LTV anyway), but it is no
@@ -665,12 +668,16 @@ def _terminal_calendar_year(results: List[YearResult], cfg: Dict) -> int:
     """
     tax_cfg = cfg.get('tax', {}) or {}
     explicit_year = tax_cfg.get('year')
-    start_year = tax_cfg.get('start_year')
     if explicit_year is not None:
         return explicit_year
-    if start_year is not None:
-        return start_year + len(results) - 1
-    return 2026
+    # Issue #899 (Cite review on #908): the start year comes from
+    # `_projection_start_year`, the SAME fallback chain the estate uses
+    # (`tax.start_year`, then `assumptions.start_year`). Reading only
+    # `tax.start_year` priced a mapped config's members -- the children's after-
+    # tax net worth, the extra adults', `family_balance_sheet` -- on 2026's table
+    # while the estate priced the same household on its own projection year, so
+    # one family report mixed two tax years.
+    return _projection_start_year(cfg) + len(results) - 1
 
 
 # ── The real-property picture of ONE year (issue #899) ─────────────────────

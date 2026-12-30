@@ -802,3 +802,36 @@ class TestADeclaredSaleNeedsItsYear:
                'estate': {}, 'principal_sale': {'selling_costs': 10_000.0}}
         with pytest.raises(ValueError, match='calendar year'):
             ti.run_invariant(CHECK, rows, ctx)
+
+
+class TestOneStartYearForTheWholeReport:
+    """`_terminal_calendar_year` and the estate must read the projection's start
+    year through the SAME fallback chain (Cite review on #908). Reading only
+    `tax.start_year` priced a mapped config's adults on their projection year and
+    its children on 2026's table, so `family_balance_sheet` mixed two tax years."""
+
+    @staticmethod
+    def _rows(n=3):
+        return [YearResult(year=i + 1, total_assets=500_000.0, total_tfsa=0.0,
+                           non_reg_acb=0.0) for i in range(n)]
+
+    def test_the_terminal_year_reads_the_assumptions_start_year(self):
+        """The mapped internal config (`input_contract.to_internal_config`) puts
+        the start year under `assumptions`, not `tax`."""
+        assert objective._terminal_calendar_year(
+            self._rows(3), {'assumptions': {'start_year': 2030}}) == 2032
+
+    def test_tax_start_year_still_wins_over_assumptions(self):
+        """`objective_cfg` writes it under `tax`; that is the production path and
+        it must not be displaced by a stale `assumptions` block."""
+        assert objective._terminal_calendar_year(
+            self._rows(3),
+            {'tax': {'start_year': 2030}, 'assumptions': {'start_year': 2050}}) == 2032
+
+    def test_the_children_and_the_estate_agree_on_the_year(self):
+        """The two consumers of the fallback chain agree, which is the whole
+        point: one household, one tax year, in one report."""
+        cfg = {'assumptions': {'start_year': 2030}}
+        rows = self._rows(3)
+        assert (objective._projection_start_year(cfg) + len(rows) - 1
+                == objective._terminal_calendar_year(rows, cfg))
