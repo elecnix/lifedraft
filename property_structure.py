@@ -119,6 +119,118 @@ def _validate_tranche_spec(structure: Dict) -> Dict:
     return by_kind
 
 
+def charge_split(property_cfg: Dict, structure: Dict) -> Dict:
+    """Issue #897: THE allocation of one registered charge by a declared
+    ``revolving_share`` -- one spelling, read by both overlays and by the
+    optimizer's record of the split it scored.
+
+    The rule: **the charge is the budget, the declared share divides it, and
+    the amortizing mortgage is the COMPLEMENT** -- never a number sized on its
+    own and then reconciled against the line.
+
+      charge  = drawn + room   (the registered charge: what the household
+                  already owes on the facility, mortgage and drawn line, plus
+                  the undrawn room it still has)
+      line    = share * charge  (the declaration, untouched)
+      mortgage = charge - line  (the complement)
+
+    Sizing the two SEPARATELY is the #897 fault: the refinance overlay moved
+    the amortizing side while the line kept its own ``share x charge``, so a
+    household at 86.6% of its charge with a 15% line asked 101.6% of it and the
+    run aborted on ``total_secured_debt_within_charge_limit`` -- the invariant
+    correctly refusing a loan no lender would grant.
+
+    ``drawn`` includes a DECLARED drawn line (``heloc_opening_balance``, #1039)
+    because that balance consumes the same charge the amortizing mortgage does;
+    a charge computed without it understates the budget by exactly the drawn
+    line. DP#32: every term is explicit-absence-tested, never ``x or 0`` -- a
+    declared ``0`` room and an absent facility are the same arithmetic here and
+    different states everywhere else.
+
+    Returns ``{house_value, charge, drawn, declared_share, mortgage, line}``. Raises nothing: feasibility is
+    ``refuse_required_mortgage``'s question, because only the caller knows what
+    the structure must CARRY.
+    """
+    share = structure.get('revolving_share')
+    if share is None:
+        raise ValueError(
+            f"structure {_structure_label(structure)!r} declares no "
+            f"revolving_share -- there is no declared split to allocate "
+            f"(DP#13: absence is not a 0% line; see apply_structure_overlay's "
+            f"identity case)."
+        )
+    house_value = property_cfg.get('house_value')
+    house_value = 0.0 if house_value is None else house_value
+    mortgage_balance = property_cfg.get('mortgage_balance')
+    mortgage_balance = 0.0 if mortgage_balance is None else mortgage_balance
+    room = property_cfg.get('margin_available')
+    room = 0.0 if room is None else room
+    drawn_line = property_cfg.get('heloc_opening_balance')
+    drawn_line = 0.0 if drawn_line is None else drawn_line
+
+    drawn = mortgage_balance + drawn_line
+    charge = drawn + room
+    line = charge * share
+    return {
+        'house_value': house_value,
+        'charge': charge,
+        'drawn': drawn,
+        'declared_share': share,
+        'mortgage': charge - line,
+        'line': line,
+    }
+
+
+def refuse_required_mortgage(structure: Dict, split: Dict,
+                             required_mortgage: float) -> None:
+    """Issue #897: skip a candidate whose required AMORTIZING debt does not
+    fit the amortizing tranche the declared share leaves it.
+
+    This is the load-bearing half of the fix, and it is deliberately a SKIP and
+    not a clamp. The two clamps both look reasonable and both price a household
+    nobody described:
+
+      - shrinking the LINE keeps the advance the projection wanted and quietly
+        changes the declared structure -- the plan explored is then not the plan
+        described, and no abort ever reveals it (the quieter version of the very
+        fault #897 removes);
+      - shrinking the MORTGAGE delivers less than the household asked to owe,
+        and books a debt reduction nothing funded.
+
+    So neither facility is resized: the candidate is refused BY NAME with the
+    shortfall in dollars, and the traversal records it as a named refusal
+    (``optimize._compose_structure_cell``) rather than letting the run start and
+    abort later on ``total_secured_debt_within_charge_limit``.
+
+    Called from the TRAVERSAL, not from the two overlays: the same overlays are
+    also run once at contract-load time as a fail-fast probe
+    (``contract_decisions.map_mortgage_decisions``), where a refusal refuses the
+    whole DOCUMENT. A structure that cannot hold the debt at one refinance basis
+    is a candidate to skip, not a contract to reject -- the household declared
+    other structures beside it, and a cash-out basis grows the charge and can
+    make the same structure feasible again.
+
+    The check is exactly "would the pair exceed the charge": the mortgage the
+    structure must carry plus the line's declared share may not exceed the
+    charge, and since the line's share is fixed by the declaration, that is
+    ``required_mortgage <= charge - line``.
+    """
+    shortfall = required_mortgage - split['mortgage']
+    if shortfall <= _CHARGE_TOLERANCE:
+        return
+    raise ChargeLimitExceededError(
+        f"structure {_structure_label(structure)!r} is skipped, not resized: "
+        f"its declared {split['declared_share']:.1%} revolving share allocates "
+        f"${split['line']:,.0f} of the ${split['charge']:,.0f} charge to the "
+        f"revolving line and leaves ${split['mortgage']:,.0f} for the "
+        f"amortizing mortgage (house value ${split['house_value']:,.0f}), but "
+        f"this candidate needs ${required_mortgage:,.0f} of amortizing debt -- "
+        f"a shortfall of ${shortfall:,.0f}. The line is the declared share and "
+        f"the mortgage its complement, so fitting the debt would mean "
+        f"shrinking one of them without saying so (#897)."
+    )
+
+
 def _tranche_house_floor(by_kind: Dict, charge: float) -> float:
     """Issue #1075 (optimizer half): the house tranche amount's SWEEP FLOOR.
 
@@ -423,10 +535,14 @@ def apply_structure_overlay(property_cfg: dict, structure: Dict) -> dict:
     if revolving_share is None:
         return property_cfg
 
-    house_value = property_cfg.get('house_value', 0.0)
+    # Issue #897: the charge is the budget and the declared share divides it --
+    # ``line = share x charge``, ``mortgage = charge - line``. Sizing the two
+    # separately is the fault this issue exists to remove (see
+    # ``charge_split``).
+    split = charge_split(property_cfg, structure)
+    house_value = split['house_value']
     orig_mortgage = property_cfg.get('mortgage_balance', 0.0)
-    orig_margin = property_cfg.get('margin_available', 0.0)
-    total_secured = orig_mortgage + orig_margin
+    total_secured = split['charge']
 
     charge_ltv_limit = property_cfg.get('charge_ltv_limit', OSFI_B20_CHARGE_LTV_MAX)
     heloc_ltv_limit = property_cfg.get('heloc_ltv_limit', OSFI_B20_REVOLVING_LTV_MAX)
@@ -449,7 +565,7 @@ def apply_structure_overlay(property_cfg: dict, structure: Dict) -> dict:
     # separation at cash_out=0 (the no-cash-out path this overlay owns): total
     # booked debt stays ``orig_mortgage`` for EVERY share, and any revolving
     # segment carved out is UNDRAWN room, costing nothing until drawn.
-    new_margin = total_secured * revolving_share
+    new_margin = split['line']
     new_mortgage = orig_mortgage
 
     _refuse_structure_over_charge(
@@ -486,25 +602,38 @@ def _refuse_structure_over_charge(structure: Dict, revolving_share: float,
     disagree with the engine.
     """
     label = _structure_label(structure)
+    # Issue #897: this checks the CHARGE, which is the budget the share divides --
+    # not the pair. Whether the pair fits the charge is the traversal's question
+    # (``refuse_required_mortgage``, called from ``optimize._compose_structure_
+    # cell``), because only the traversal knows what debt a candidate must carry:
+    # this helper also runs once as a contract-load probe, where a refusal
+    # refuses the whole document.
+    pair = new_mortgage + new_margin
     if total_secured > combined_max + _CHARGE_TOLERANCE:
         raise ChargeLimitExceededError(
-            f"structure {label!r}: ${new_mortgage:,.0f} mortgage + "
-            f"${new_margin:,.0f} revolving = ${total_secured:,.0f} secured "
-            f"debt exceeds the ${combined_max:,.0f} charge limit "
-            f"({charge_ltv_limit:.0%} of ${house_value:,.0f} house value) "
-            f"-- OSFI B-20's legal maximum LTV for an uninsured combined "
-            f"loan plan. Refused rather than simulated (#664/#687)."
+            f"structure {label!r}: the ${total_secured:,.0f} charge this "
+            f"structure divides exceeds the ${combined_max:,.0f} charge limit "
+            f"by ${total_secured - combined_max:,.0f} "
+            f"({charge_ltv_limit:.0%} of ${house_value:,.0f} house value) -- "
+            f"OSFI B-20's legal maximum LTV for an uninsured combined "
+            f"loan plan; the declared {revolving_share:.0%} share would put "
+            f"${new_mortgage:,.0f} on the amortizing mortgage and "
+            f"${new_margin:,.0f} on the revolving line = ${pair:,.0f}. "
+            f"Refused rather than simulated (#664/#687), and skipped by "
+            f"name rather than resized to fit (#897)."
         )
     if new_margin > revolving_max + _CHARGE_TOLERANCE:
         raise ChargeLimitExceededError(
             f"structure {label!r}: ${new_margin:,.0f} revolving segment "
             f"({revolving_share:.0%} of ${total_secured:,.0f} secured debt) "
             f"exceeds the ${revolving_max:,.0f} revolving-only ceiling "
+            f"by ${new_margin - revolving_max:,.0f} "
             f"({heloc_ltv_limit:.0%} of ${house_value:,.0f} house value) -- "
             f"OSFI B-20 caps the readvanceable/revolving segment of a "
             f"combined loan plan independent of the 80% combined cap; "
             f"lending above it must be amortizing and non-readvanceable. "
-            f"Refused rather than simulated (#664/#687)."
+            f"Refused rather than simulated (#664/#687), and skipped by "
+            f"name rather than resized to fit (#897)."
         )
 
 
@@ -608,17 +737,16 @@ def apply_sourcing_overlay(property_cfg: dict, structure: Dict) -> dict:
     if revolving_share is None:
         return property_cfg
 
-    house_value = property_cfg.get('house_value', 0.0)
-    drawn = property_cfg.get('mortgage_balance', 0.0)
-    # DP#32: explicit absence-testing, never `x or 0`. `margin_available`
-    # absent means "no facility at all" (#663) -- a DIFFERENT state from a
-    # declared facility with $0 room -- but the charge it contributes is 0
-    # either way, which is the only thing the arithmetic below needs. A
-    # `cash_out` of 0 is likewise a real value ("this option advances
-    # nothing"), not an unset one.
-    room = property_cfg.get('margin_available')
-    room = 0.0 if room is None else room
-    charge = drawn + room
+    # Issue #897: the charge is the budget and the declared share divides it,
+    # on this path too -- ``line = share x charge``, ``mortgage = its
+    # complement`` (see ``charge_split``). ``charge`` here is the
+    # POST-refinance charge: ``apply_overlay`` has already booked the advance
+    # on the mortgage and shrunk the pre-existing room by it, so the advance is
+    # inside it exactly once.
+    split = charge_split(property_cfg, structure)
+    house_value = split['house_value']
+    drawn = split['drawn']
+    charge = split['charge']
     cash_out = property_cfg.get('cash_out')
     cash_out = 0.0 if cash_out is None else cash_out
 
@@ -627,7 +755,7 @@ def apply_sourcing_overlay(property_cfg: dict, structure: Dict) -> dict:
     combined_max = charge_limit(house_value, charge_ltv_limit)
     revolving_max = heloc_revolving_limit(house_value, heloc_ltv_limit)
 
-    new_margin = charge * revolving_share
+    new_margin = split['line']
     line_draw = min(cash_out, new_margin)
     new_mortgage = drawn - line_draw
 

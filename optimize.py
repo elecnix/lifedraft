@@ -1455,7 +1455,8 @@ def _compose_structure_cell(cfg: Dict, basis: Dict, structure: Dict) -> List[Dic
             cells.extend(_compose_structure_cell(cfg, basis, point))
         return cells
 
-    cell = {'basis': basis, 'structure': structure, 'cfg': None, 'refusal': None}
+    cell = {'basis': basis, 'structure': structure, 'cfg': None, 'refusal': None,
+            'charge_split': None}
     try:
         if structure.get('tranche_amounts') is not None:
             # Issue #1075 sweep point: apply the basis (the refinance, so the
@@ -1484,8 +1485,21 @@ def _compose_structure_cell(cfg: Dict, basis: Dict, structure: Dict) -> List[Dic
         elif basis['cash_out'] > 0:
             cfg_basis = build_overlay_config(cfg, _candidate_overlay(cfg, basis))
             cell['cfg'] = _apply_sourcing_scenario(cfg_basis, structure)
+            # Issue #897: AFTER the overlay, so the two OSFI B-20 ceilings keep
+            # their own, more precise refusals (a share over the 65% revolving
+            # cap is refused for THAT reason, not for the charge arithmetic this
+            # check polices) -- and so the check runs on exactly the property the
+            # overlay read.
+            _refuse_if_the_split_cannot_carry_the_debt(
+                cfg_basis['property'], structure)
+            cell['charge_split'] = _charge_split_record(
+                cfg_basis['property'], structure, cell['cfg']['property'])
         else:
             cell['cfg'] = _apply_structure_scenario(cfg, structure)
+            _refuse_if_the_split_cannot_carry_the_debt(
+                cfg['property'], structure)
+            cell['charge_split'] = _charge_split_record(
+                cfg['property'], structure, cell['cfg']['property'])
     except (ChargeLimitExceededError, MissingRefinanceAmortizationError,
             ValueError) as exc:
         # ValueError LAST: the typed refusals first (they subclass ValueError),
@@ -1493,8 +1507,94 @@ def _compose_structure_cell(cfg: Dict, basis: Dict, structure: Dict) -> List[Dic
         # ValueError -- a tranches-declared structure the engine would not
         # simulate is NAMED and explained in the refusal cell, never allowed
         # to crash the ranking (DP#32, issue #1075).
+        cell['cfg'] = None
+        cell['charge_split'] = None
         cell['refusal'] = f"{type(exc).__name__}: {exc}"
     return [cell]
+
+
+def _refuse_if_the_split_cannot_carry_the_debt(property_cfg: Dict,
+                                              structure: Dict) -> None:
+    """Issue #897: the traversal's charge check, before any run starts.
+
+    The structure's declared ``revolving_share`` divides the post-refinance
+    charge into a revolving line (``share x charge`` -- the declaration,
+    untouched) and an amortizing mortgage (the complement). Whatever debt this
+    candidate must carry on the amortizing side has to fit that complement;
+    otherwise the pair sums past the charge and the simulation dies on
+    ``total_secured_debt_within_charge_limit`` -- which is exactly what used to
+    happen on the repository's reference contract, at the first candidate.
+
+    The debt the amortizing side must carry is the overlay's own rule, read
+    from the same helper the overlay will write with (DP#9 -- this is a check
+    in front of the write, never a second, divergent formula):
+
+      - at a cash-out basis the surplus is sourced LINE-FIRST
+        (``apply_sourcing_overlay``: ``line_draw = min(cash_out, line)``), so
+        the mortgage carries ``drawn - line_draw``;
+      - at cash-out $0 there is no surplus to source, so the mortgage carries
+        the drawn position itself (``apply_structure_overlay``, #851).
+
+    Raises:
+        ChargeLimitExceededError: named, with the shortfall in dollars. The
+            caller turns it into a refusal CELL, so the candidate is skipped by
+            name and the rest of the cross is still scored (DP#32): never
+            silently resized into a structure the contract did not ask for, and
+            never left to abort the run later.
+    """
+    from property_structure import charge_split, refuse_required_mortgage
+
+    share = structure.get('revolving_share')
+    if share is None:
+        return
+    split = charge_split(property_cfg, structure)
+    cash_out = property_cfg.get('cash_out')
+    cash_out = 0.0 if cash_out is None else cash_out
+    required_mortgage = split['drawn'] - min(cash_out, split['line'])
+    refuse_required_mortgage(structure, split, required_mortgage)
+
+
+def _charge_split_record(property_cfg: Dict, structure: Dict,
+                         built_property: Dict) -> Optional[Dict]:
+    """Issue #897: what this candidate's split ACTUALLY was, for the row.
+
+    Six figures, so a reader can check that the split the optimizer chose is
+    the split the contract asked for instead of inferring it from a total that
+    happens to sit under the limit:
+
+      - ``house_value`` and ``charge``: the budget the share divided;
+      - ``declared_share``: what the structure asked for;
+      - ``mortgage`` / ``line``: the allocation the rule produced --
+        ``(1 - share) x charge`` and ``share x charge``, the mortgage the
+        COMPLEMENT of the line, never a separately sized number;
+      - ``realised_share``: the line the built config actually carries, over
+        the charge. Equal to ``declared_share`` unless something resized the
+        line -- which is the one fault this record exists to make visible,
+        because a silently shrunk line still satisfies ``mortgage + line <=
+        charge``.
+
+    ``None`` for a structure that declares no share (the identity case, DP#13).
+    Tranche points (#1075) record their own amounts, which already ARE the
+    allocation (``structure_tranche_amounts``).
+    """
+    from property_structure import charge_split
+
+    share = structure.get('revolving_share')
+    if share is None:
+        return None
+    split = charge_split(property_cfg, structure)
+    room = built_property.get('margin_available')
+    room = 0.0 if room is None else room
+    charge = split['charge']
+    realised = (room / charge) if charge > 0 else 0.0
+    return {
+        'house_value': split['house_value'],
+        'charge': charge,
+        'declared_share': share,
+        'mortgage': split['mortgage'],
+        'line': split['line'],
+        'realised_share': realised,
+    }
 
 
 def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
@@ -1622,7 +1722,7 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
             draw_fraction_options = _discover_draw_fraction_options(cfg_structure)
         for inc in income_scenarios:
             cfg_variant = _apply_income_scenario(cfg_structure, inc)
-            scenarios.append((basis, structure, inc, {
+            scenarios.append((basis, structure, inc, cell, {
                 'label': (f"mortgage_structure #{len(scenarios)} basis {basis['id']}"
                           f" x structure {structure['id']} x income {inc['id']}"),
                 'kwargs': dict(cfg=cfg_variant, input_path=input_path,
@@ -1630,13 +1730,21 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
                                draw_fraction_options=draw_fraction_options)}))
 
     all_results: List[Dict] = []
-    for (basis, structure, inc, _payload), results in zip(
-            scenarios, _map_scenarios([s[3] for s in scenarios])):
+    for (basis, structure, inc, cell, _payload), results in zip(
+            scenarios, _map_scenarios([s[4] for s in scenarios])):
         for r in results:
             r['structure_id'] = structure['id']
             r['structure_label'] = structure['label']
             r['structure_revolving_share'] = structure.get('revolving_share')
             r['structure_readvanceable'] = structure.get('readvanceable')
+            # Issue #897: the charge this candidate divided, and the split it
+            # ACTUALLY built -- read off the same cell that was composed and
+            # scored, so the recorded allocation cannot disagree with the
+            # config the engine ran (DP#9).
+            split = cell.get('charge_split')
+            for key in ('house_value', 'charge', 'declared_share', 'mortgage',
+                        'line', 'realised_share'):
+                r[f'structure_{key}'] = None if split is None else split[key]
             # Issue #1075: the sweep point this row was scored at, carried ON
             # the row -- so the winning row's OWN tranche amounts are what the
             # report prints (DP#9: the printed optimal split cannot disagree
