@@ -977,15 +977,16 @@ def _apply_income_scenario(cfg: Dict, income_scenario: Dict) -> Dict:
 
 def _one_fold_per_income(cfg: Dict, income_scenarios: List[Dict],
                          input_path: str, objective,
-                         build_task) -> List[tuple]:
+                         build_task, tag) -> List[Dict]:
     """Issue #665: the per-income fold, spelled ONCE (DP#9).
 
     Each declared income scenario is an INDEPENDENT ``run_optimization`` fold.
     ``build_task(cfg_variant, inc, index)`` returns that scenario's own
     parameters -- ``{'label': ..., 'kwargs': {...}, ...}``, the extra keys
-    riding along for the caller's tagging -- and every fold comes back IN
-    INPUT ORDER, so a caller's tagging and final sort stay byte-identical to
-    the serial loop this replaces.
+    riding along for the caller's tagging -- and ``tag(row, inc, task)`` writes
+    that scenario's facts onto each of its rows. Folds are tagged and collected
+    IN INPUT ORDER and the union is ranked, byte-identical to the serial loop
+    this replaces.
 
     Two explorations cross income scenarios (``_sweep_income_scenario``,
     ``_sweep_mortgage_structure``), and the enumeration, the pool and the
@@ -999,8 +1000,14 @@ def _one_fold_per_income(cfg: Dict, income_scenarios: List[Dict],
             'label': task['label'],
             'kwargs': dict(cfg=cfg_variant, input_path=input_path,
                            objective=objective, **task['kwargs'])}))
-    return [(inc, task, results) for (inc, task, _payload), results in zip(
-        scenarios, _map_scenarios([s[2] for s in scenarios]))]
+    all_results: List[Dict] = []
+    for (inc, task, _payload), results in zip(
+            scenarios, _map_scenarios([s[2] for s in scenarios])):
+        for r in results:
+            tag(r, inc, task)
+        all_results.extend(results)
+    all_results.sort(key=lambda r: ranking_key(r, r.get('net_benefit', 0)), reverse=True)
+    return all_results
 
 
 def _sweep_income_scenario(cfg: Dict, input_path: str = "input.json",
@@ -1044,30 +1051,24 @@ def _sweep_income_scenario(cfg: Dict, input_path: str = "input.json",
                 'kwargs': {'overlay': overlay},
                 'overlay': overlay}
 
-    all_results: List[Dict] = []
-    for inc, task, results in _one_fold_per_income(
-            cfg, income_scenarios, input_path, objective, build_task):
-        overlay = task['overlay']
-        for r in results:
-            r['income_scenario_id'] = inc['id']
-            r['income_scenario_label'] = inc['label']
-            r['income_primary'] = inc.get('primary_income')
-            r['income_spouse'] = inc.get('spouse_income')
-            # Issue #789: tag each result with the cash_out DOLLARS and LTV
-            # of the scenario that produced it (the overlay applied at
-            # ltv_max), so every report consumer (category_bests,
-            # optimal_refi_level, the execution plan, the cash-flow
-            # re-simulation) labels each entry from the SAME row whose
-            # net_benefit/year_by_year it reports -- one source of truth
-            # (DP#9). Pre-#789 the rows carried neither key, so
-            # _category_bests read r.get('cash_out', 0) -> 0 for every row
-            # and labelled the max-refinance winner "No Refinance".
-            r['cash_out'] = overlay.cash_out
-            r['ltv'] = ltv_max
-        all_results.extend(results)
+    def tag(r, inc, task):
+        r['income_scenario_id'] = inc['id']
+        r['income_scenario_label'] = inc['label']
+        r['income_primary'] = inc.get('primary_income')
+        r['income_spouse'] = inc.get('spouse_income')
+        # Issue #789: tag each result with the cash_out DOLLARS and LTV of the
+        # scenario that produced it (the overlay applied at ltv_max), so every
+        # report consumer (category_bests, optimal_refi_level, the execution
+        # plan, the cash-flow re-simulation) labels each entry from the SAME row
+        # whose net_benefit/year_by_year it reports -- one source of truth
+        # (DP#9). Pre-#789 the rows carried neither key, so _category_bests read
+        # r.get('cash_out', 0) -> 0 for every row and labelled the
+        # max-refinance winner "No Refinance".
+        r['cash_out'] = task['overlay'].cash_out
+        r['ltv'] = ltv_max
 
-    all_results.sort(key=lambda r: ranking_key(r, r.get('net_benefit', 0)), reverse=True)
-    return all_results
+    return _one_fold_per_income(cfg, income_scenarios, input_path, objective,
+                                build_task, tag)
 
 
 def run_runway_sweep(cfg: Dict, shock_dates: List[_date],
@@ -1726,7 +1727,8 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
     # Each (cell x income scenario) is an INDEPENDENT run_optimization fold;
     # enumerate them exactly as the serial nested loop did, run them across
     # cores (perf), and collect IN INPUT ORDER so the per-row tagging below and
-    # the final sort are byte-identical to serial.
+    # the final sort are byte-identical to serial. ``_one_fold_per_income`` is
+    # the ONE walk both income-crossing explorations use (DP#9).
     all_results: List[Dict] = []
     for cell in cells:
         # DP#32/#681: a refused cell is NOT scored and NOT silently dropped --
@@ -1770,47 +1772,46 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
                           f" x structure {structure['id']} x income {inc['id']}"),
                 'kwargs': {'draw_fraction_options': draw_fraction_options}}
 
-        for inc, _task, results in _one_fold_per_income(
-                cfg_structure, income_scenarios, input_path, objective,
-                build_task):
-            for r in results:
-                r['structure_id'] = structure['id']
-                r['structure_label'] = structure['label']
-                r['structure_revolving_share'] = structure.get('revolving_share')
-                r['structure_readvanceable'] = structure.get('readvanceable')
-                # Issue #897: the charge this candidate divided, and the split it
-                # ACTUALLY built -- read off the same cell that was composed and
-                # scored, so the recorded allocation cannot disagree with the
-                # config the engine ran (DP#9).
-                split = cell.get('charge_split')
-                for key in ('house_value', 'charge', 'declared_share', 'mortgage',
-                            'line', 'realised_share'):
-                    r[f'structure_{key}'] = None if split is None else split[key]
-                # Issue #1075: the sweep point this row was scored at, carried ON
-                # the row -- so the winning row's OWN tranche amounts are what the
-                # report prints (DP#9: the printed optimal split cannot disagree
-                # with the row that produced it) -- and the point's cash-back
-                # verdict (whether the conditional origination cash-back was
-                # credited under this house amount), which the report states
-                # beside the split.
-                r['structure_tranche_amounts'] = structure.get('tranche_amounts')
-                r['structure_cash_back_amount'] = structure.get('cash_back_amount')
-                r['structure_cash_back_threshold'] = structure.get('cash_back_threshold')
-                r['structure_cash_back_credited'] = structure.get('cash_back_credited')
-                r['income_scenario_id'] = inc['id']
-                r['income_scenario_label'] = inc['label']
-                # Issue #845: the refinance option -- and the leverage -- this
-                # row was scored at, carried ON the row whose net_benefit is
-                # reported, so the printed basis is read off the same rows and
-                # cannot disagree with them (DP#9, #848's shape).
-                r['structure_basis_id'] = basis['id']
-                r['structure_basis_label'] = basis['label']
-                r['structure_basis_source'] = basis['source']
-                r['structure_basis_cash_out'] = basis['cash_out']
-                r['structure_basis_ltv'] = basis['ltv']
-            all_results.extend(results)
+        def tag(r, inc, _task):
+            r['structure_id'] = structure['id']
+            r['structure_label'] = structure['label']
+            r['structure_revolving_share'] = structure.get('revolving_share')
+            r['structure_readvanceable'] = structure.get('readvanceable')
+            # Issue #897: the charge this candidate divided, and the split it
+            # ACTUALLY built -- read off the same cell that was composed and
+            # scored, so the recorded allocation cannot disagree with the
+            # config the engine ran (DP#9).
+            split = cell.get('charge_split')
+            for key in ('house_value', 'charge', 'declared_share', 'mortgage',
+                        'line', 'realised_share'):
+                r[f'structure_{key}'] = None if split is None else split[key]
+            # Issue #1075: the sweep point this row was scored at, carried ON
+            # the row -- so the winning row's OWN tranche amounts are what the
+            # report prints (DP#9: the printed optimal split cannot disagree
+            # with the row that produced it) -- and the point's cash-back
+            # verdict (whether the conditional origination cash-back was
+            # credited under this house amount), which the report states
+            # beside the split.
+            r['structure_tranche_amounts'] = structure.get('tranche_amounts')
+            r['structure_cash_back_amount'] = structure.get('cash_back_amount')
+            r['structure_cash_back_threshold'] = structure.get('cash_back_threshold')
+            r['structure_cash_back_credited'] = structure.get('cash_back_credited')
+            r['income_scenario_id'] = inc['id']
+            r['income_scenario_label'] = inc['label']
+            # Issue #845: the refinance option -- and the leverage -- this
+            # row was scored at, carried ON the row whose net_benefit is
+            # reported, so the printed basis is read off the same rows and
+            # cannot disagree with them (DP#9, #848's shape).
+            r['structure_basis_id'] = basis['id']
+            r['structure_basis_label'] = basis['label']
+            r['structure_basis_source'] = basis['source']
+            r['structure_basis_cash_out'] = basis['cash_out']
+            r['structure_basis_ltv'] = basis['ltv']
 
-    all_results.sort(key=lambda r: ranking_key(r, r.get('net_benefit', 0)), reverse=True)
+        all_results.extend(
+            _one_fold_per_income(cfg_structure, income_scenarios, input_path,
+                                 objective, build_task, tag))
+
     return all_results
 
 

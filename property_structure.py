@@ -176,99 +176,93 @@ def charge_split(property_cfg: Dict, structure: Dict) -> Dict:
             f"(DP#13: absence is not a 0% line; see apply_structure_overlay's "
             f"identity case)."
         )
-    mortgage_balance = _zero_if_absent(property_cfg, 'mortgage_balance')
-    drawn_line = _zero_if_absent(property_cfg, 'heloc_opening_balance')
-    room = _zero_if_absent(property_cfg, 'margin_available')
-    house_value = _zero_if_absent(property_cfg, 'house_value')
+    terms = {key: _zero_if_absent(property_cfg, key)
+             for key in ('mortgage_balance', 'heloc_opening_balance',
+                         'margin_available', 'house_value')}
 
-    charge = mortgage_balance + drawn_line + room
+    charge = (terms['mortgage_balance'] + terms['heloc_opening_balance']
+              + terms['margin_available'])
     line = charge * share
     return {
-        'house_value': house_value,
+        'house_value': terms['house_value'],
         'charge': charge,
-        'drawn_mortgage': mortgage_balance,
-        'drawn_line': drawn_line,
+        'drawn_mortgage': terms['mortgage_balance'],
+        'drawn_line': terms['heloc_opening_balance'],
         'declared_share': share,
         'mortgage': charge - line,
         'line': line,
     }
 
 
-def refuse_required_mortgage(structure: Dict, split: Dict,
-                             required_mortgage: float) -> None:
-    """Issue #897: skip a candidate whose required AMORTIZING debt does not
-    fit the amortizing tranche the declared share leaves it.
+def _refuse_shortfall(structure: Dict, split: Dict, shortfall: float,
+                      detail: str) -> None:
+    """Issue #897: skip a candidate by name, with the shortfall in dollars.
 
-    This is the load-bearing half of the fix, and it is deliberately a SKIP and
-    not a clamp. The two clamps both look reasonable and both price a household
-    nobody described:
+    ONE refusal body for both sides of the split (DP#9): a structure can fail
+    on the amortizing tranche (``refuse_required_mortgage``) or on the line
+    (``refuse_drawn_line_over_share``), and both are the same answer -- the
+    candidate is not available at this charge, nothing is resized, and the
+    reason says by how much.
 
-      - shrinking the LINE keeps the advance the projection wanted and quietly
-        changes the declared structure -- the plan explored is then not the plan
-        described, and no abort ever reveals it (the quieter version of the very
-        fault #897 removes);
-      - shrinking the MORTGAGE delivers less than the household asked to owe,
-        and books a debt reduction nothing funded.
-
-    So neither facility is resized: the candidate is refused BY NAME with the
-    shortfall in dollars, and the traversal records it as a named refusal
-    (``optimize._compose_structure_cell``) rather than letting the run start and
-    abort later on ``total_secured_debt_within_charge_limit``.
-
-    Called from the TRAVERSAL, not from the two overlays: the same overlays are
-    also run once at contract-load time as a fail-fast probe
-    (``contract_decisions.map_mortgage_decisions``), where a refusal refuses the
-    whole DOCUMENT. A structure that cannot hold the debt at one refinance basis
-    is a candidate to skip, not a contract to reject -- the household declared
-    other structures beside it, and a cash-out basis grows the charge and can
-    make the same structure feasible again.
-
-    The check is exactly "would the pair exceed the charge": the mortgage the
-    structure must carry plus the line's declared share may not exceed the
-    charge, and since the line's share is fixed by the declaration, that is
-    ``required_mortgage <= charge - line``.
+    A SKIP and not a clamp, deliberately. The two clamps both look reasonable
+    and both price a household nobody described: shrinking the LINE quietly
+    changes the declared structure (the plan explored is then not the plan
+    described, and no abort reveals it -- the quieter version of the very fault
+    #897 removes), and shrinking the MORTGAGE delivers less than the household
+    asked to owe and books a debt reduction nothing funded.
     """
-    shortfall = required_mortgage - split['mortgage']
     if shortfall <= _CHARGE_TOLERANCE:
         return
     raise ChargeLimitExceededError(
         f"structure {_structure_label(structure)!r} is skipped, not resized: "
-        f"its declared {split['declared_share']:.1%} revolving share allocates "
-        f"${split['line']:,.0f} of the ${split['charge']:,.0f} charge to the "
-        f"revolving line and leaves ${split['mortgage']:,.0f} for the "
-        f"amortizing mortgage (house value ${split['house_value']:,.0f}), but "
-        f"this candidate needs ${required_mortgage:,.0f} of amortizing debt -- "
-        f"a shortfall of ${shortfall:,.0f}. The line is the declared share and "
-        f"the mortgage its complement, so fitting the debt would mean "
-        f"shrinking one of them without saying so (#897)."
+        f"its declared {split['declared_share']:.1%} revolving share {detail} "
+        f"-- a shortfall of ${shortfall:,.0f} against a "
+        f"${split['charge']:,.0f} charge (house value "
+        f"${split['house_value']:,.0f}). Fitting it would mean resizing one "
+        f"facility without saying so (#897)."
     )
+
+
+def refuse_required_mortgage(structure: Dict, split: Dict,
+                             required_mortgage: float) -> None:
+    """Issue #897: skip when the AMORTIZING debt this candidate must carry does
+    not fit the amortizing tranche the declared share leaves it.
+
+    ``required_mortgage <= charge - line`` is the whole test; the caller knows
+    what the candidate must carry (the traversal passes the overlay's own
+    arithmetic), because only it knows whether a surplus is being sourced.
+
+    Called from the TRAVERSAL, not from the two overlays: the same overlays
+    also run once as a contract-load probe
+    (``contract_decisions.map_mortgage_decisions``), where a refusal refuses
+    the whole DOCUMENT. A structure that cannot hold the debt at one refinance
+    basis is a candidate to skip, not a contract to reject -- the household
+    declared other structures beside it, and a cash-out basis grows the charge
+    and can make the same structure feasible again.
+    """
+    _refuse_shortfall(
+        structure, split, required_mortgage - split['mortgage'],
+        f"allocates ${split['line']:,.0f} of the charge to the revolving line "
+        f"and leaves ${split['mortgage']:,.0f} for the amortizing mortgage, "
+        f"but this candidate needs ${required_mortgage:,.0f} of amortizing "
+        f"debt")
 
 
 def refuse_drawn_line_over_share(structure: Dict, split: Dict) -> None:
-    """Issue #897: skip a candidate whose line is ALREADY drawn past the share
-    it declares.
+    """Issue #897: skip when the line is ALREADY drawn past the share it
+    declares.
 
-    ``line = share x charge`` is the line's whole capacity; a declared drawn
-    balance (``heloc_opening_balance``, #1039) is part of it, so what the line
-    still has to lend is ``line - drawn_line``. A household that owes more on
-    the line than the structure allocates to it cannot be put into this
-    structure without paying the line down -- a real cash outflow this model
-    does not fund -- so the candidate is skipped by name rather than modelled
-    as a repayment nobody made (the same rule, and the same reason, as
-    ``refuse_required_mortgage`` on the amortizing side).
+    ``line = share x charge`` is the line's whole capacity and a declared drawn
+    balance (``heloc_opening_balance``, #1039) is part of it, so a household
+    that owes more on the line than the structure allocates to it cannot be put
+    into this structure without paying the line down -- a real cash outflow
+    this model does not fund. Same answer as the amortizing side: skipped by
+    name, with the shortfall, never modelled as a repayment nobody made.
     """
-    over = split['drawn_line'] - split['line']
-    if over <= _CHARGE_TOLERANCE:
-        return
-    raise ChargeLimitExceededError(
-        f"structure {_structure_label(structure)!r} is skipped, not resized: "
-        f"its declared {split['declared_share']:.1%} revolving share gives the "
-        f"line ${split['line']:,.0f} of the ${split['charge']:,.0f} charge, "
-        f"but ${split['drawn_line']:,.0f} is ALREADY drawn on that line -- "
-        f"${over:,.0f} more than the share allows. Putting this structure in "
-        f"place would mean repaying the line, which nothing in this projection "
-        f"funds (#897)."
-    )
+    _refuse_shortfall(
+        structure, split, split['drawn_line'] - split['line'],
+        f"gives the line ${split['line']:,.0f} of the charge, but "
+        f"${split['drawn_line']:,.0f} is ALREADY drawn on that line")
 
 
 def _tranche_house_floor(by_kind: Dict, charge: float) -> float:
