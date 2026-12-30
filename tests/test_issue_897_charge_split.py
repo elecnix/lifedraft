@@ -580,3 +580,20 @@ class TestAPropertyLessContractDoesNotCrash:
             {"scenarios": {}, "family": {"members": []}})
         assert cells, "the cross must still return its one identity cell"
         assert all("refusal" in c for c in cells)
+
+    def test_the_returned_union_is_ranked_across_cells_not_grouped_by_them(self):
+        """Cite on #909: sorting each (basis x structure) slice is not ranking
+        the union -- a reader takes ``results[0]`` as the winner, and with the
+        best row in a LATER cell that is a different plan. The cross must come
+        back in one descending order, as it did before the fold was extracted.
+        """
+        results = optimize.explore(
+            'mortgage_structure',
+            _cfg(loan=WITH_ROOM, refinance_options=(NO_CASH_OUT, REFI_80),
+                 structure_options=(ALL_MORTGAGE, SPLIT_30)))
+        net = [r['net_benefit'] for r in results]
+        assert net == sorted(net, reverse=True), (
+            f"the union is not ranked: first row {net[0]:,.0f}, best "
+            f"{max(net):,.0f}")
+        assert {r['structure_basis_id'] for r in results} >= {
+            'no_cash_out', 'refi_80pct_ltv'}, "premise: more than one cell"

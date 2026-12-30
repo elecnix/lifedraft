@@ -1814,6 +1814,12 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
             _one_fold_per_income(cfg_structure, income_scenarios, input_path,
                                  objective, build_task, tag))
 
+    # The union is ranked ONCE, here: ``_one_fold_per_income`` sorts its own
+    # slice, and extending cell after cell would otherwise return the cells in
+    # DECLARATION order with only their rows sorted (Cite on #909 -- readers
+    # take ``results[0]`` as the winner). The helper keeps its sort for
+    # ``_sweep_income_scenario``, whose union is the whole of its result.
+    all_results.sort(key=lambda r: ranking_key(r, r.get('net_benefit', 0)), reverse=True)
     return all_results
 
 
