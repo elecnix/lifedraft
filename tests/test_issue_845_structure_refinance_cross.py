@@ -299,14 +299,25 @@ class TestStructureRefinanceCells:
 
     def test_a_cash_out_of_zero_takes_no_overlay_at_all(self):
         """DP#13: at cash-out $0 there is no surplus to source, so the sourcing
-        question does not arise and must not perturb the pre-#845 answer."""
-        cells = {(c["basis"]["id"], c["structure"]["id"]): c
-                 for c in optimize.structure_refinance_cells(_cfg())}
+        question does not arise and must not perturb the pre-#845 answer.
+
+        The ADVANCE structure is the one that can be split at cash-out $0 on
+        this fixture: it holds the whole 160,000 charge on the amortizing side,
+        so the composition is byte-identical to the plain structure overlay.
+        The LINE structure asks for a 75% line against a charge that is nothing
+        but a 160,000 mortgage, so its amortizing tranche (40,000) cannot hold
+        the debt -- since #897 that candidate is SKIPPED BY NAME at this basis
+        (``tests/test_issue_897_charge_split.py`` pins that), instead of being
+        composed into a 208,000 pair against a 160,000 charge.
+        """
         cfg = _cfg()
-        for sid, structure in (("advance", ADVANCE), ("line", LINE)):
-            composed = cells[("no_cash_out", sid)]["cfg"]["property"]
-            assert composed == optimize._apply_structure_scenario(
-                cfg, structure)["property"]
+        cells = {(c["basis"]["id"], c["structure"]["id"]): c
+                 for c in optimize.structure_refinance_cells(cfg)}
+        composed = cells[("no_cash_out", "advance")]["cfg"]["property"]
+        assert composed == optimize._apply_structure_scenario(
+            cfg, ADVANCE)["property"]
+        assert cells[("no_cash_out", "line")]["cfg"] is None
+        assert "skipped, not resized" in cells[("no_cash_out", "line")]["refusal"]
 
     def test_a_refused_cell_is_named_with_its_reason_never_dropped(self):
         """DP#32/#681: a cell absent from the ranking must say why, in words --
@@ -316,14 +327,20 @@ class TestStructureRefinanceCells:
                 "revolving_rate_type": "variable"}
         cells = optimize.structure_refinance_cells(
             _cfg(structure_options=(ADVANCE, over)))
-        refused = [c for c in cells if c["refusal"] is not None]
-        assert refused, "a 90% revolving share at an 80% charge must be refused"
-        for c in refused:
-            assert c["cfg"] is None
-            assert "revolving-only ceiling" in c["refusal"]
-            assert c["basis"]["id"] == "cash_out_80", (
-                "the refusal must be scoped to the cell that breached -- the "
-                "same structure at cash-out $0 is inside the ceiling")
+        cells = {(c["basis"]["id"], c["structure"]["id"]): c for c in cells}
+        breached = cells[("cash_out_80", "over")]
+        assert breached["cfg"] is None
+        assert "revolving-only ceiling" in breached["refusal"], (
+            "the refusal must be scoped to the cell that breached the 65% "
+            "revolving ceiling: $576,000 of line against $520,000 allowed")
+        assert cells[("cash_out_80", "advance")]["refusal"] is None
+        # Issue #897: the SAME structure at cash-out $0 is inside the revolving
+        # ceiling (its charge is 160,000, so 90% of it is 144,000), and is
+        # refused for the other reason -- the amortizing tranche cannot hold the
+        # incumbent mortgage. Still named, still in words, never silent.
+        at_zero = cells[("no_cash_out", "over")]
+        assert at_zero["cfg"] is None
+        assert "skipped, not resized" in at_zero["refusal"]
 
 
 # ============================================================================

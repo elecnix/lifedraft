@@ -975,6 +975,41 @@ def _apply_income_scenario(cfg: Dict, income_scenario: Dict) -> Dict:
     return cfg_variant
 
 
+def _one_fold_per_income(cfg: Dict, income_scenarios: List[Dict],
+                         input_path: str, objective,
+                         build_task, tag) -> List[Dict]:
+    """Issue #665: the per-income fold, spelled ONCE (DP#9).
+
+    Each declared income scenario is an INDEPENDENT ``run_optimization`` fold.
+    ``build_task(cfg_variant, inc, index)`` returns that scenario's own
+    parameters -- ``{'label': ..., 'kwargs': {...}, ...}``, the extra keys
+    riding along for the caller's tagging -- and ``tag(row, inc, task)`` writes
+    that scenario's facts onto each of its rows. Folds are tagged and collected
+    IN INPUT ORDER and the union is ranked, byte-identical to the serial loop
+    this replaces.
+
+    Two explorations cross income scenarios (``_sweep_income_scenario``,
+    ``_sweep_mortgage_structure``), and the enumeration, the pool and the
+    ordering are the same walk in both: one place, so they cannot drift.
+    """
+    scenarios = []
+    for inc in income_scenarios:
+        cfg_variant = _apply_income_scenario(cfg, inc)
+        task = build_task(cfg_variant, inc, len(scenarios))
+        scenarios.append((inc, task, {
+            'label': task['label'],
+            'kwargs': dict(cfg=cfg_variant, input_path=input_path,
+                           objective=objective, **task['kwargs'])}))
+    all_results: List[Dict] = []
+    for (inc, task, _payload), results in zip(
+            scenarios, _map_scenarios([s[2] for s in scenarios])):
+        for r in results:
+            tag(r, inc, task)
+        all_results.extend(results)
+    all_results.sort(key=lambda r: ranking_key(r, r.get('net_benefit', 0)), reverse=True)
+    return all_results
+
+
 def _sweep_income_scenario(cfg: Dict, input_path: str = "input.json",
                            objective: ObjectiveFunction = None,
                            ltv_max: float = None) -> List[Dict]:
@@ -1009,41 +1044,31 @@ def _sweep_income_scenario(cfg: Dict, input_path: str = "input.json",
     if ltv_max is None:
         ltv_max = max_refinance_ltv(cfg)
 
-    # Each income scenario is an INDEPENDENT run_optimization fold; build the
-    # scenario list, run them across cores (perf), and collect IN INPUT ORDER
-    # so the tagging below and the final sort are byte-identical to serial.
-    scenarios = []
-    for inc in income_scenarios:
-        cfg_variant = _apply_income_scenario(cfg, inc)
-        overlay = _scenario_overlay(cfg_variant, ltv_max, label=f"LTV {ltv_max:.0%}")
-        scenarios.append((inc, overlay, {
-            'label': f"income_scenario #{len(scenarios)} {inc['id']}",
-            'kwargs': dict(cfg=cfg_variant, input_path=input_path,
-                           objective=objective, overlay=overlay)}))
+    def build_task(cfg_variant, inc, index):
+        overlay = _scenario_overlay(cfg_variant, ltv_max,
+                                    label=f"LTV {ltv_max:.0%}")
+        return {'label': f"income_scenario #{index} {inc['id']}",
+                'kwargs': {'overlay': overlay},
+                'overlay': overlay}
 
-    all_results: List[Dict] = []
-    for (inc, overlay, _payload), results in zip(
-            scenarios, _map_scenarios([s[2] for s in scenarios])):
-        for r in results:
-            r['income_scenario_id'] = inc['id']
-            r['income_scenario_label'] = inc['label']
-            r['income_primary'] = inc.get('primary_income')
-            r['income_spouse'] = inc.get('spouse_income')
-            # Issue #789: tag each result with the cash_out DOLLARS and LTV
-            # of the scenario that produced it (the overlay applied at
-            # ltv_max), so every report consumer (category_bests,
-            # optimal_refi_level, the execution plan, the cash-flow
-            # re-simulation) labels each entry from the SAME row whose
-            # net_benefit/year_by_year it reports -- one source of truth
-            # (DP#9). Pre-#789 the rows carried neither key, so
-            # _category_bests read r.get('cash_out', 0) -> 0 for every row
-            # and labelled the max-refinance winner "No Refinance".
-            r['cash_out'] = overlay.cash_out
-            r['ltv'] = ltv_max
-        all_results.extend(results)
+    def tag(r, inc, task):
+        r['income_scenario_id'] = inc['id']
+        r['income_scenario_label'] = inc['label']
+        r['income_primary'] = inc.get('primary_income')
+        r['income_spouse'] = inc.get('spouse_income')
+        # Issue #789: tag each result with the cash_out DOLLARS and LTV of the
+        # scenario that produced it (the overlay applied at ltv_max), so every
+        # report consumer (category_bests, optimal_refi_level, the execution
+        # plan, the cash-flow re-simulation) labels each entry from the SAME row
+        # whose net_benefit/year_by_year it reports -- one source of truth
+        # (DP#9). Pre-#789 the rows carried neither key, so _category_bests read
+        # r.get('cash_out', 0) -> 0 for every row and labelled the
+        # max-refinance winner "No Refinance".
+        r['cash_out'] = task['overlay'].cash_out
+        r['ltv'] = ltv_max
 
-    all_results.sort(key=lambda r: ranking_key(r, r.get('net_benefit', 0)), reverse=True)
-    return all_results
+    return _one_fold_per_income(cfg, income_scenarios, input_path, objective,
+                                build_task, tag)
 
 
 def run_runway_sweep(cfg: Dict, shock_dates: List[_date],
@@ -1455,7 +1480,8 @@ def _compose_structure_cell(cfg: Dict, basis: Dict, structure: Dict) -> List[Dic
             cells.extend(_compose_structure_cell(cfg, basis, point))
         return cells
 
-    cell = {'basis': basis, 'structure': structure, 'cfg': None, 'refusal': None}
+    cell = {'basis': basis, 'structure': structure, 'cfg': None, 'refusal': None,
+            'charge_split': None}
     try:
         if structure.get('tranche_amounts') is not None:
             # Issue #1075 sweep point: apply the basis (the refinance, so the
@@ -1484,8 +1510,27 @@ def _compose_structure_cell(cfg: Dict, basis: Dict, structure: Dict) -> List[Dic
         elif basis['cash_out'] > 0:
             cfg_basis = build_overlay_config(cfg, _candidate_overlay(cfg, basis))
             cell['cfg'] = _apply_sourcing_scenario(cfg_basis, structure)
+            # Issue #897: AFTER the overlay, so the two OSFI B-20 ceilings keep
+            # their own, more precise refusals (a share over the 65% revolving
+            # cap is refused for THAT reason, not for the charge arithmetic this
+            # check polices) -- and so the check runs on exactly the property the
+            # overlay read. ``.get`` for the same reason as the branch below
+            # (Cite on #909): a property-less contract must refuse by name, not
+            # raise KeyError out of the whole cross.
+            basis_prop = cfg_basis.get('property', {})
+            _refuse_if_the_split_cannot_carry_the_debt(basis_prop, structure)
+            cell['charge_split'] = _charge_split_record(
+                basis_prop, structure, cell['cfg'].get('property', {}))
         else:
             cell['cfg'] = _apply_structure_scenario(cfg, structure)
+            # ``.get``, like every other reader of the property block here: a
+            # household that declares no property has no ``property`` key at
+            # all (#663/DP#32), and the cross must compose (or refuse by name)
+            # rather than raise KeyError out of an exploration (Cite on #909).
+            prop_cfg = cfg.get('property', {})
+            _refuse_if_the_split_cannot_carry_the_debt(prop_cfg, structure)
+            cell['charge_split'] = _charge_split_record(
+                prop_cfg, structure, cell['cfg'].get('property', {}))
     except (ChargeLimitExceededError, MissingRefinanceAmortizationError,
             ValueError) as exc:
         # ValueError LAST: the typed refusals first (they subclass ValueError),
@@ -1493,8 +1538,110 @@ def _compose_structure_cell(cfg: Dict, basis: Dict, structure: Dict) -> List[Dic
         # ValueError -- a tranches-declared structure the engine would not
         # simulate is NAMED and explained in the refusal cell, never allowed
         # to crash the ranking (DP#32, issue #1075).
+        cell['cfg'] = None
+        cell['charge_split'] = None
         cell['refusal'] = f"{type(exc).__name__}: {exc}"
     return [cell]
+
+
+def _refuse_if_the_split_cannot_carry_the_debt(property_cfg: Dict,
+                                              structure: Dict) -> None:
+    """Issue #897: the traversal's charge check, before any run starts.
+
+    The structure's declared ``revolving_share`` divides the post-refinance
+    charge into a revolving line (``share x charge`` -- the declaration,
+    untouched) and an amortizing mortgage (the complement). Whatever debt this
+    candidate must carry on the amortizing side has to fit that complement;
+    otherwise the pair sums past the charge and the simulation dies on
+    ``total_secured_debt_within_charge_limit`` -- which is exactly what used to
+    happen on the repository's reference contract, at the first candidate.
+
+    The debt the amortizing side must carry is the overlay's own rule, read
+    from the same arithmetic the overlay will write with (DP#9 -- this is a
+    check in front of the write, never a second, divergent formula):
+
+      - the line can source the surplus only out of its UNDRAWN room,
+        ``line - drawn_line`` (``margin_available`` is room; a declared drawn
+        balance is booked separately by ``heloc_opening_balance``);
+      - at a cash-out basis the surplus is sourced line-first, so the mortgage
+        carries ``mortgage_balance - min(cash_out, room)``;
+      - at cash-out $0 there is no surplus to source, so the mortgage carries
+        the amortizing balance itself (``apply_structure_overlay``, #851).
+
+    The drawn line is therefore never counted as amortizing debt -- an earlier
+    draft added it and skipped a feasible structure for the drawn line's own
+    dollars (Cite on #909).
+
+    Raises:
+        ChargeLimitExceededError: named, with the shortfall in dollars. The
+            caller turns it into a refusal CELL, so the candidate is skipped by
+            name and the rest of the cross is still scored (DP#32): never
+            silently resized into a structure the contract did not ask for, and
+            never left to abort the run later.
+    """
+    from property_structure import (
+        charge_split, refuse_drawn_line_over_share, refuse_required_mortgage)
+
+    share = structure.get('revolving_share')
+    if share is None:
+        return
+    split = charge_split(property_cfg, structure)
+    # The line first: a share smaller than what is already drawn makes the
+    # room below NEGATIVE, and the mortgage arithmetic would then be measured
+    # against a line that cannot exist (DP#32 -- the more specific refusal
+    # names the real problem).
+    refuse_drawn_line_over_share(structure, split)
+    cash_out = property_cfg.get('cash_out')
+    cash_out = 0.0 if cash_out is None else cash_out
+    room = split['line'] - split['drawn_line']
+    required_mortgage = split['drawn_mortgage'] - min(cash_out, room)
+    refuse_required_mortgage(structure, split, required_mortgage)
+
+
+def _charge_split_record(property_cfg: Dict, structure: Dict,
+                         built_property: Dict) -> Optional[Dict]:
+    """Issue #897: what this candidate's split ACTUALLY was, for the row.
+
+    Six figures, so a reader can check that the split the optimizer chose is
+    the split the contract asked for instead of inferring it from a total that
+    happens to sit under the limit:
+
+      - ``house_value`` and ``charge``: the budget the share divided;
+      - ``declared_share``: what the structure asked for;
+      - ``mortgage`` / ``line``: the allocation the rule produced --
+        ``(1 - share) x charge`` and ``share x charge``, the mortgage the
+        COMPLEMENT of the line, never a separately sized number;
+      - ``realised_share``: the revolving side the built config actually
+        carries -- undrawn room PLUS the drawn balance, both read off the
+        config the engine will run -- over the charge. Equal to
+        ``declared_share`` unless something resized the line, which is the one
+        fault this record exists to make visible, because a silently shrunk
+        line still satisfies ``mortgage + line <= charge``.
+
+    ``None`` for a structure that declares no share (the identity case, DP#13).
+    Tranche points (#1075) record their own amounts, which already ARE the
+    allocation (``structure_tranche_amounts``).
+    """
+    from property_structure import charge_split
+
+    share = structure.get('revolving_share')
+    if share is None:
+        return None
+    split = charge_split(property_cfg, structure)
+    room = built_property.get('margin_available')
+    room = 0.0 if room is None else room
+    drawn_line = built_property.get('heloc_opening_balance')
+    drawn_line = 0.0 if drawn_line is None else drawn_line
+    charge = split['charge']
+    realised = ((room + drawn_line) / charge) if charge > 0 else 0.0
+    return {
+        'house_value': split['house_value'],
+        'charge': charge,
+        'declared_share': share,
+        'mortgage': split['mortgage'],
+        'line': split['line'],
+        'realised_share': realised,
+    }
 
 
 def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
@@ -1582,8 +1729,9 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
     # Each (cell x income scenario) is an INDEPENDENT run_optimization fold;
     # enumerate them exactly as the serial nested loop did, run them across
     # cores (perf), and collect IN INPUT ORDER so the per-row tagging below and
-    # the final sort are byte-identical to serial.
-    scenarios = []
+    # the final sort are byte-identical to serial. ``_one_fold_per_income`` is
+    # the ONE walk both income-crossing explorations use (DP#9).
+    all_results: List[Dict] = []
     for cell in cells:
         # DP#32/#681: a refused cell is NOT scored and NOT silently dropped --
         # _print_structure_report names it and prints its reason, read off this
@@ -1620,23 +1768,25 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
             # -- structure A (no revolving component) sweeps nothing extra;
             # structure C (a standing line) does.
             draw_fraction_options = _discover_draw_fraction_options(cfg_structure)
-        for inc in income_scenarios:
-            cfg_variant = _apply_income_scenario(cfg_structure, inc)
-            scenarios.append((basis, structure, inc, {
-                'label': (f"mortgage_structure #{len(scenarios)} basis {basis['id']}"
+        def build_task(cfg_variant, inc, index):
+            return {
+                'label': (f"mortgage_structure #{index} basis {basis['id']}"
                           f" x structure {structure['id']} x income {inc['id']}"),
-                'kwargs': dict(cfg=cfg_variant, input_path=input_path,
-                               objective=objective,
-                               draw_fraction_options=draw_fraction_options)}))
+                'kwargs': {'draw_fraction_options': draw_fraction_options}}
 
-    all_results: List[Dict] = []
-    for (basis, structure, inc, _payload), results in zip(
-            scenarios, _map_scenarios([s[3] for s in scenarios])):
-        for r in results:
+        def tag(r, inc, _task):
             r['structure_id'] = structure['id']
             r['structure_label'] = structure['label']
             r['structure_revolving_share'] = structure.get('revolving_share')
             r['structure_readvanceable'] = structure.get('readvanceable')
+            # Issue #897: the charge this candidate divided, and the split it
+            # ACTUALLY built -- read off the same cell that was composed and
+            # scored, so the recorded allocation cannot disagree with the
+            # config the engine ran (DP#9).
+            split = cell.get('charge_split')
+            for key in ('house_value', 'charge', 'declared_share', 'mortgage',
+                        'line', 'realised_share'):
+                r[f'structure_{key}'] = None if split is None else split[key]
             # Issue #1075: the sweep point this row was scored at, carried ON
             # the row -- so the winning row's OWN tranche amounts are what the
             # report prints (DP#9: the printed optimal split cannot disagree
@@ -1659,8 +1809,16 @@ def _sweep_mortgage_structure(cfg: Dict, input_path: str = "input.json",
             r['structure_basis_source'] = basis['source']
             r['structure_basis_cash_out'] = basis['cash_out']
             r['structure_basis_ltv'] = basis['ltv']
-        all_results.extend(results)
 
+        all_results.extend(
+            _one_fold_per_income(cfg_structure, income_scenarios, input_path,
+                                 objective, build_task, tag))
+
+    # The union is ranked ONCE, here: ``_one_fold_per_income`` sorts its own
+    # slice, and extending cell after cell would otherwise return the cells in
+    # DECLARATION order with only their rows sorted (Cite on #909 -- readers
+    # take ``results[0]`` as the winner). The helper keeps its sort for
+    # ``_sweep_income_scenario``, whose union is the whole of its result.
     all_results.sort(key=lambda r: ranking_key(r, r.get('net_benefit', 0)), reverse=True)
     return all_results
 
