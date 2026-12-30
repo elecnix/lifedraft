@@ -338,15 +338,31 @@ class TestTheBoundPricesEveryYear:
                 f'{START_YEAR + 5}, so no priced year may hold its value; got '
                 f'{estate.taxable_property_gross:,.2f}')
 
-    def test_a_property_owned_from_year_zero_is_unchanged(self):
-        """A property with no dated purchase is on the balance sheet from year
-        0 (#692), so nothing about it is gated and the bound is the same one."""
+    def test_a_property_owned_from_year_zero_is_priced_in_every_year(self):
+        """A property with no dated purchase is on the balance sheet from year 0
+        (#692), so the year's picture holds it in EVERY year.
+
+        Cite review on #908: the first version gave the cottage only a
+        `net_equity`, which cannot be valued at all (no `value_share`), so the
+        cottage contributed nothing and `one == two == []` held whether or not the
+        gate was right. It now carries its shares and its ACB, the plan carries
+        its aggregate, and the value is asserted year by year."""
         rows = self._rows(2)
-        one = ti.run_invariant(CHECK, rows, self._ctx())
-        two = ti.run_invariant(
-            CHECK, rows,
-            self._ctx(properties=[{'id': 'cottage', 'net_equity': 250_000.0}]))
-        assert one == two == []
+        props = [{'id': 'cottage', 'net_equity': 250_000.0,
+                  'value_share': 250_000.0, 'secured_share': 0.0,
+                  'acb_share': 200_000.0}]
+        ctx = self._ctx(
+            properties=props,
+            estate={'taxable_property_fmv': 250_000.0,
+                    'taxable_property_acb': 200_000.0})
+        assert ti.run_invariant(CHECK, rows, ctx) == []
+        for index in range(len(rows)):
+            estate = objective.compute_after_tax_estate(
+                rows, {**ctx, 'property': {'house_value': 800_000.0}},
+                index=index)
+            assert estate.taxable_property_gross == pytest.approx(250_000.0), (
+                f'year index {index}: a cottage held from year 0 is priced in '
+                f'every year; got {estate.taxable_property_gross:,.2f}')
 
 
 # ============================================================================
