@@ -529,3 +529,40 @@ class TestADrawnLineSitsOnTheLineSide:
             refuse_drawn_line_over_share(SPLIT_30, split)
         assert "ALREADY drawn" in str(exc.value)
         assert "20,000" in str(exc.value)
+
+    def test_an_over_drawn_line_never_raises_the_mortgage(self):
+        """Neither overlay may turn a line drawn past its share into amortizing
+        debt: with a 400,000 mortgage, a 100,000 drawn line and a 15% share of a
+        500,000 charge, the line's room is ZERO (not -25,000), so the mortgage
+        stays 400,000 and the household owes what it owed. The candidate is
+        refused by name in the traversal; the overlay writes a coherent config
+        because it is also the contract-load probe (Cite on #909)."""
+        from property_structure import apply_sourcing_overlay
+        over = {"house_value": 800_000.0, "mortgage_balance": 400_000.0,
+                "margin_available": 0.0, "heloc_opening_balance": 100_000.0,
+                "cash_out": 0.0, "mortgage_rate": 0.037,
+                "refinance_amortization_years": 25}
+        thin = {"id": "thin", "label": "15% line", "revolving_share": 0.15,
+                "revolving_rate": 0.047, "revolving_rate_type": "variable"}
+        prop = apply_sourcing_overlay(over, thin)
+        assert prop["margin_available"] == 0.0, "room can never be negative"
+        assert prop["mortgage_balance"] == pytest.approx(400_000.0), (
+            "the drawn line must not be added to the amortizing side")
+        # And the traversal still names it, rather than scoring it.
+        from property_structure import charge_split, refuse_drawn_line_over_share
+        with pytest.raises(ChargeLimitExceededError, match="ALREADY drawn"):
+            refuse_drawn_line_over_share(thin, charge_split(over, thin))
+
+
+class TestAPropertyLessContractDoesNotCrash:
+    """A household that declares no property has no ``property`` key at all
+    (#663/DP#32), and every reader of that block in the cross uses ``.get``.
+    The structure cross must compose (or refuse by name), never raise KeyError
+    out of the exploration (Cite on #909)."""
+
+    def test_the_cross_composes_without_a_property_block(self):
+        import optimize
+        cells = optimize.structure_refinance_cells(
+            {"scenarios": {}, "family": {"members": []}})
+        assert cells, "the cross must still return its one identity cell"
+        assert all("refusal" in c for c in cells)

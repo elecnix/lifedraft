@@ -1520,10 +1520,14 @@ def _compose_structure_cell(cfg: Dict, basis: Dict, structure: Dict) -> List[Dic
                 cfg_basis['property'], structure, cell['cfg']['property'])
         else:
             cell['cfg'] = _apply_structure_scenario(cfg, structure)
-            _refuse_if_the_split_cannot_carry_the_debt(
-                cfg['property'], structure)
+            # ``.get``, like every other reader of the property block here: a
+            # household that declares no property has no ``property`` key at
+            # all (#663/DP#32), and the cross must compose (or refuse by name)
+            # rather than raise KeyError out of an exploration (Cite on #909).
+            prop_cfg = cfg.get('property', {})
+            _refuse_if_the_split_cannot_carry_the_debt(prop_cfg, structure)
             cell['charge_split'] = _charge_split_record(
-                cfg['property'], structure, cell['cfg']['property'])
+                prop_cfg, structure, cell['cfg'].get('property', {}))
     except (ChargeLimitExceededError, MissingRefinanceAmortizationError,
             ValueError) as exc:
         # ValueError LAST: the typed refusals first (they subclass ValueError),

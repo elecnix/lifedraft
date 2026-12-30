@@ -608,7 +608,13 @@ def _write_share_split(property_cfg: Dict, structure: Dict, split: Dict,
     spend it again (Cite on #909).
     """
     house_value = split['house_value']
-    room = split['line'] - split['drawn_line']
+    # A line already drawn PAST its declared share has no room left, not
+    # negative room: ``margin_available`` is undrawn room, and a negative one
+    # would make ``min(cash_out, room)`` NEGATIVE and book the drawn dollars as
+    # amortizing debt as well (Cite on #909). The candidate itself is refused by
+    # name in the traversal (``refuse_drawn_line_over_share``), so nothing is
+    # resized here -- what is written is simply the line's true remaining room.
+    room = max(0.0, split['line'] - split['drawn_line'])
     charge_ltv_limit = property_cfg.get('charge_ltv_limit', OSFI_B20_CHARGE_LTV_MAX)
     heloc_ltv_limit = property_cfg.get('heloc_ltv_limit', OSFI_B20_REVOLVING_LTV_MAX)
 
@@ -624,7 +630,8 @@ def _write_share_split(property_cfg: Dict, structure: Dict, split: Dict,
         charge_ltv_limit, heloc_ltv_limit)
 
     property_cfg['mortgage_balance'] = new_mortgage
-    _write_structure_facility(property_cfg, structure, room)
+    _write_structure_facility(property_cfg, structure, room,
+                              drawn_line=split['drawn_line'])
     return property_cfg
 
 
@@ -688,15 +695,20 @@ def _refuse_structure_over_charge(structure: Dict, revolving_share: float,
 
 
 def _write_structure_facility(property_cfg: dict, structure: Dict,
-                              new_margin: float) -> None:
+                              new_margin: float, drawn_line: float = 0.0) -> None:
     """Write (or clear) the revolving-facility fields this structure implies.
 
     DP#9/DP#32: shared by ``apply_structure_overlay`` and
     ``apply_sourcing_overlay``. Mutates ``property_cfg`` in place -- both
     callers own a fresh deep copy already.
+
+    ``drawn_line`` keeps a facility with NO room but a DRAWN balance alive
+    (#1039): a line with $0 left to lend is still a line the household owes,
+    and clearing it would leave ``heloc_opening_balance`` describing debt
+    against a facility the config says does not exist (Cite on #909).
     """
     readvanceable = bool(structure.get('readvanceable', False))
-    if new_margin > 0 or readvanceable:
+    if new_margin > 0 or drawn_line > 0 or readvanceable:
         property_cfg['margin_available'] = new_margin
         property_cfg['heloc_readvance'] = readvanceable
         if structure.get('revolving_rate') is not None:
