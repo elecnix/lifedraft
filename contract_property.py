@@ -278,8 +278,17 @@ def _map_owned_properties(doc: Dict, primary_id: str,
         cc_fraction = (carrying_costs.get("fraction_of_value")
                        if carrying_costs is not None else None)
         has_funding_options = funding_options is not None
+        # Issue #899: a DATED PURCHASE carries the shares too. A property the
+        # household does not own yet must not be priced by a consumer that
+        # values the estate for a year (objective._real_property_plan_for_year),
+        # and dropping it needs its GROSS value and its ACB -- a `net_equity`
+        # alone is neither (it is net of the secured mortgage, and a missing
+        # cost base would leave the gain to be offset by a property nobody
+        # owns).
+        purchase_dated = prop.get("purchase") is not None
         if (appreciation_rate is not None or sale is not None or has_financing
-                or cc_fraction is not None or has_funding_options):
+                or cc_fraction is not None or has_funding_options
+                or purchase_dated):
             value_share = prop["value"]["amount"] * couple_share
             entry["value_share"] = value_share
             entry["secured_share"] = secured * couple_share

@@ -279,7 +279,7 @@ class EstateResult:
     sm_investment_gross: float = 0.0     # SM portfolio FMV (separate sleeve)
     sm_investment_tax: float = 0.0       # capital-gains tax on its accrued gain
     cash: float = 0.0                    # reserve and deposit product: no tax left to pay (#774)
-    debts: float = 0.0                   # non-mortgage debt outstanding
+    debts: float = 0.0                   # non-mortgage debt outstanding (#774), and the debt `house_equity` has not netted (#899)
     # Issue #489: the terminal RESP balance. It is not a deemed disposition of
     # the deceased's property; it is paid out as EAP, whose taxable portion is
     # the student's income, so the household's value of it is the balance net
@@ -656,6 +656,16 @@ def compute_estate(*, members: Sequence[TerminalReturn],
     its gain to the tax. ``plan.life_insurance_death_benefit`` is tax-free
     (ITA s.148(1)).
 
+    `house_equity` and `debts` are the caller's NETTING SPLIT of the household's
+    real debt, not a statement about collateral (issue #899): the caller may
+    pass the home's gross value here and the mortgage inside `debts`, or the
+    equity here and the rest of the debt there, and `gross_estate` nets the same
+    total either way because it subtracts `debts` once. What is NOT permitted is
+    to floor both sides: the excess of a mortgage larger than its property is
+    still money the household owes, and it must reach `debts` -- silently
+    dropping it inflates the estate by exactly that amount (see
+    `EstateResult.debts`).
+
     Args:
         members: the per-member terminal returns, in DEATH ORDER. Each carries
             an absolute ``registered`` balance and its SHARE of the household
@@ -665,9 +675,17 @@ def compute_estate(*, members: Sequence[TerminalReturn],
         non_reg_fmv: non-registered FMV (household total; ``members`` carry the
             ownership split as shares).
         non_reg_acb: non-registered adjusted cost base (household total).
-        house_equity: equity in the principal residence (value net of mortgage).
-        debts: outstanding NON-mortgage debt (the mortgage is already netted out
-            of ``house_equity`` by the caller -- see objective.py).
+        house_equity: the principal residence's contribution to the gross estate.
+            Its VALUE when the caller passes the gross value (and the mortgage
+            then rides in ``debts``), or its equity when the caller nets the
+            mortgage here instead -- both net the same total, and the two
+            spellings differ only in which side carries the mortgage (#899).
+        debts: the household's debt that ``house_equity`` has NOT already
+            netted: the non-mortgage debt (HELOC / credit facility / consumer
+            loans / mid-horizon property mortgages) when the caller passes the
+            home's equity, or ALL of it when the caller passes the home's gross
+            value. An UNDERWATER mortgage's excess lands here either way -- a
+            debt is a debt whatever secures it (#899).
         brackets: combined federal+provincial brackets.
         plan: the declared elections/designations. Mandatory.
         inclusion_rate: capital-gains inclusion rate.

@@ -1,0 +1,569 @@
+#!/usr/bin/env python3
+"""Issue #899: the estate bound and the annual balance sheet are assembled from
+different pictures of the same household.
+
+Registering ``estate_value_never_exceeds_pretax_balance_sheet`` on the run path
+(#898) priced the estate against ``total_assets - total_debt + house_value`` for
+the first time and found four disagreements. Two were pure omissions in the
+comparison and were repaired there (the terminal RESP, #602, and the
+second-property mortgages added back twice, #967). The two parked here are
+MODEL gaps, i.e. two places where the estate is not a picture of the year it is
+priced for:
+
+  1. **A debt secured by a property that does not cover it leaves the estate.**
+     ``objective._estate_call_args`` computed
+     ``house_equity = max(0.0, house_value - mortgage)`` and passed only
+     ``other_debt = max(0.0, total_debt - mortgage)``, so a $100,000 mortgage on
+     a $0 declared property was subtracted from neither side and the estate
+     reported $100,000 the household owed. The annual balance sheet always
+     carried the whole debt (``total_debt``), so this is the estate's own
+     arithmetic, not a modelling question: #1065 deliberately made
+     ``EstateResult.net_estate`` UNFLOORED so an insolvent death stays
+     distinguishable from a clean one.
+
+  2. **The ``estate`` block is a TERMINAL snapshot, so pricing any other year
+     values a property the household does not own yet, at a value it does not
+     hold.** ``contract_estate._map_estate`` bakes ``taxable_property_fmv``
+     (and the death benefit's lapse, and the rollover elections) for a death at
+     the horizon, while ``total_assets`` correctly holds no equity until a dated
+     purchase (#696) and compounds a declared appreciation (#956). Measured on
+     the example household plus a dated $400,000 rental bought in 2031: the
+     estate read 1,392,799.68 against a balance sheet of 1,054,504.98 in 2026,
+     for a property the household does not own for five more years.
+
+#898 therefore priced the TERMINAL year only and announced the years it did not
+price. This module pins the fix: the estate's real-property picture is resolved
+per year (ownership gate, year value) from the SAME facts the annual balance
+sheet compounds, and the guard prices every year.
+
+Fabricated round numbers, role-based names only (DP#4/DP#15).
+"""
+
+import copy
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import pytest
+
+import contract_schema
+import input_contract
+import objective
+import trajectory_invariants as ti
+from simulation import FamilySimulation
+from simulation_config import SimulationConfig
+from year_result import YearResult
+
+from test_input_contract import _load_example, _two_generation_subset
+
+CHECK = 'estate_value_never_exceeds_pretax_balance_sheet'
+START_YEAR = 2026
+EAP_TERMS = {'resp_eap_taxable_portion': 1.0, 'resp_lump_sum_eap_tax_rate': 0.15}
+
+
+# ============================================================================
+# Fixtures: the example household, plus one dated rental.
+# ============================================================================
+
+def _add_rental(doc, *, value=400_000, acb=300_000, purchase=None,
+                appreciation_rate=None, financed=None):
+    """The base household with a rental the primary couple owns whole.
+
+    ``purchase`` is a contract ``purchase`` block (a dated acquisition, #696);
+    ``financed`` the mortgage amount originated at that purchase (#967);
+    ``appreciation_rate`` a declared annual growth rate (#956)."""
+    doc = copy.deepcopy(doc)
+    prop = {
+        "id": "couple_rental",
+        "owner": {"joint": [{"person": "p1", "pct": 0.5},
+                            {"person": "p2", "pct": 0.5}]},
+        "kind": "rental",
+        "value": {"amount": value, "as_of": "2026-06-30"},
+        "acb": acb,
+        "designated_principal_residence_years": [],
+        "rental": {"gross_rent_annual": 24_000, "expenses_annual": 8_000,
+                   "as_of": "2026-06-30"},
+    }
+    if purchase is not None:
+        prop["purchase"] = dict(purchase)
+    if financed is not None:
+        prop["purchase"]["financing"] = {
+            "mortgage_amount": financed, "rate": 0.05, "rate_type": "fixed",
+            "amortization_years": 25}
+    if appreciation_rate is not None:
+        prop["appreciation_rate"] = appreciation_rate
+    doc["properties"].append(prop)
+    return doc
+
+
+def _run(doc):
+    """Run the engine, returning ``(config, results)``."""
+    contract_schema.validate_contract(doc)
+    legacy = input_contract.to_internal_config(doc)
+    config = SimulationConfig.from_dict(legacy)
+    return config, FamilySimulation(config).run()
+
+
+def _estate_cfg(config):
+    """The objective's own cfg for a ``SimulationConfig`` (DP#9: the estate the
+    check prices is the estate the objective ranks on)."""
+    return objective.objective_cfg(config)
+
+
+def _at(config, results, index):
+    """The after-tax estate priced AT ``index`` -- the terminal index for the
+    objective, any index for the run-path bound."""
+    return objective.compute_after_tax_estate(results, _estate_cfg(config),
+                                              index=index)
+
+
+# ============================================================================
+# 1. Face one: an underwater mortgage is debt, and the estate carries it.
+# ============================================================================
+
+class TestADebtSecuredByAPropertyThatDoesNotCoverIt:
+    """``house_equity`` floors the home at zero, and ``other_debt`` floored the
+    debt the same way -- so the excess left the estate entirely."""
+
+    @staticmethod
+    def _rows(mortgage=100_000.0):
+        """A terminal year holding $120,000 of TFSA (tax-free, so the estate
+        needs no tax machinery) and a $100,000 mortgage on no declared
+        property. ``total_debt`` carries the mortgage, as the fold always
+        did."""
+        return [YearResult(year=1, total_assets=120_000.0, total_tfsa=120_000.0,
+                           non_reg_acb=0.0, mortgage_balance=mortgage,
+                           total_debt=mortgage)]
+
+    def test_the_excess_mortgage_is_subtracted_from_the_estate(self):
+        """$120,000 of assets against $100,000 of mortgage is a $20,000 estate
+        -- whatever the collateral is worth. Before #899 the estate priced the
+        whole $120,000: the mortgage was netted out of a house worth $0."""
+        estate = objective.compute_after_tax_estate(
+            self._rows(), {'property': {'house_value': 0.0},
+                           'tax': {'province': 'quebec', 'year': START_YEAR},
+                           'assumptions': dict(EAP_TERMS), 'estate': {}})
+        assert estate.net_estate == pytest.approx(20_000.0)
+
+    def test_a_house_that_covers_its_mortgage_is_unchanged(self):
+        """The repair is inert where it always was right: a $700,000 home with
+        a $100,000 mortgage contributes $600,000 of equity and no excess
+        debt."""
+        args = objective._estate_call_args(
+            self._rows(), {'property': {'house_value': 700_000.0},
+                           'tax': {'province': 'quebec', 'year': START_YEAR},
+                           'assumptions': dict(EAP_TERMS), 'estate': {}})
+        assert args['house_equity'] == pytest.approx(600_000.0)
+        assert args['debts'] == pytest.approx(0.0)
+
+    def test_the_bound_prices_the_household_instead_of_skipping_it(self, caplog):
+        """#898 skipped this regime and announced why, because the estate it
+        priced was not the balance sheet's. With the excess carried as debt the
+        regime is bounded, so it is PRICED -- and a deliberately broken bound
+        still reports."""
+        rows = self._rows()
+        ctx = {'house_value': 0.0, 'start_year': START_YEAR,
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
+               'estate': {}}
+        caplog.clear()
+        assert ti.run_invariant(CHECK, rows, ctx) == []
+        assert CHECK not in caplog.text, (
+            'every year of this household is bounded now, so nothing should be '
+            f'announced -- got {caplog.text!r}')
+        breach = ti.run_invariant(CHECK, rows, {**ctx, 'tolerance': -1_000.0})
+        assert [v.year for v in breach] == [START_YEAR], (
+            'the underwater-mortgage household must be priced, so a broken '
+            'bound must be REPORTED rather than skipped')
+
+
+# ============================================================================
+# 2. Face two: the estate's real property is the YEAR's picture.
+# ============================================================================
+
+class TestAPropertyIsNotInTheEstateBeforeItIsBought:
+    """Measured: the 2026 estate of the example household plus a $400,000
+    rental bought in 2031 read 1,392,799.68 against a balance sheet of
+    1,054,504.98 -- the rental, priced five years before the household owns
+    it."""
+
+    PURCHASE = {"date": "2031-06-30", "closing_costs": 10_000}
+
+    @classmethod
+    def setup_class(cls):
+        cls.base = _two_generation_subset(_load_example())
+        cls.base_config, cls.base_rows = _run(cls.base)
+        cls.with_property = _add_rental(cls.base, purchase=cls.PURCHASE)
+        cls.config, cls.rows = _run(cls.with_property)
+
+    def _index_of(self, year):
+        return year - self.config.start_year
+
+    def test_the_2026_estate_is_the_household_that_owns_nothing_yet(self):
+        """Before the purchase year the household is the SAME household as one
+        that never declared the rental: same balance sheet, same estate."""
+        index = self._index_of(2030)
+        assert index >= 0, 'the fixture horizon must reach the purchase year'
+        with_it = _at(self.config, self.rows, index)
+        without = _at(self.base_config, self.base_rows, index)
+        assert with_it.net_estate == pytest.approx(without.net_estate), (
+            'a property bought in 2031 is not owned in 2030, so it cannot '
+            'change the 2030 estate')
+
+    def test_the_rental_IS_in_the_estate_from_its_purchase_year(self):
+        """The gate is a gate, not a deletion: from 2031 the rental's value
+        reaches the estate (and the same household without it does not)."""
+        index = self._index_of(2031)
+        with_it = _at(self.config, self.rows, index)
+        without = _at(self.base_config, self.base_rows, index)
+        assert with_it.taxable_property_gross == pytest.approx(400_000.0)
+        assert with_it.net_estate > without.net_estate
+
+    def test_the_bound_prices_every_year_and_announces_nothing(self, caplog):
+        """The run-path check now prices the years #898 had to skip, on a
+        household that owns the property from 2031 -- i.e. the announced
+        ``pre_purchase`` regime is gone, and the years it covered are covered
+        by the assertion instead."""
+        ctx = ti.run_path_ctx(self.config)
+        caplog.clear()
+        assert ti.run_invariant(CHECK, self.rows, ctx) == []
+        assert CHECK not in caplog.text, (
+            f'no year is unpriced on this household anymore -- got {caplog.text!r}')
+
+
+class TestAnAppreciatingPropertyIsValuedWhereItIs:
+    """The balance sheet compounds a declared ``appreciation_rate`` from the
+    ownership year (#956); the estate priced the contract's STATIC value, so the
+    two pictures disagreed by the appreciation."""
+
+    @classmethod
+    def setup_class(cls):
+        base = _two_generation_subset(_load_example())
+        cls.doc = _add_rental(base, appreciation_rate=0.03)
+        cls.config, cls.rows = _run(cls.doc)
+
+    def test_the_terminal_estate_values_the_rental_at_its_death_value(self):
+        """The terminal estate's non-principal property gross is the
+        appreciated value the balance sheet holds, not the purchase-date
+        value: 3% for ``len(results) - 1`` years on $400,000."""
+        years = len(self.rows) - 1
+        expected = 400_000.0 * (1.03 ** years)
+        estate = _at(self.config, self.rows, len(self.rows) - 1)
+        assert estate.taxable_property_gross == pytest.approx(expected)
+
+    def test_the_balance_sheet_and_the_estate_agree_on_the_homes_value(self):
+        """The bound is only worth asserting over years whose two pictures
+        agree: on every year of this household the estate's property value is
+        the value ``total_assets`` already carries."""
+        from simulation_state import _property_equity_for_year
+
+        for index in range(len(self.rows)):
+            year = self.config.start_year + index
+            gross = sum(_property_equity_for_year(p, year, self.config.start_year)
+                        for p in self.config.properties)
+            estate = _at(self.config, self.rows, index)
+            assert estate.taxable_property_gross == pytest.approx(gross), (
+                f'{year}: the estate values the rental at '
+                f'{estate.taxable_property_gross:,.2f} while the balance sheet '
+                f'carries {gross:,.2f}')
+
+
+# ============================================================================
+# 3. The guard prices every year, which is what agreement buys.
+# ============================================================================
+
+class TestTheBoundPricesEveryYear:
+    """#898 priced the terminal year only and announced the others: "a control
+    that prices one year of a horizon and reports only 'no violation' is
+    indistinguishable from one that priced them all" (§TestTheRegimes in
+    tests/test_issue_896_run_path_invariant_ctx.py). That narrowing is what
+    faces 1 and 2 bought; with them fixed the guard covers the horizon."""
+
+    @staticmethod
+    def _rows(n=4, assets=500_000.0):
+        return [YearResult(year=i + 1, total_assets=assets, total_tfsa=100_000.0,
+                           non_reg_acb=0.0) for i in range(n)]
+
+    @staticmethod
+    def _ctx(**overrides):
+        ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
+               'estate': {}}
+        ctx.update(overrides)
+        return ctx
+
+    def test_a_breach_in_an_earlier_year_is_reported_at_that_year(self):
+        """The year on a violation is the year that was priced -- every one of
+        them now, not only the horizon."""
+        rows = self._rows(3)
+        violations = ti.run_invariant(CHECK, rows,
+                                      self._ctx(tolerance=-5_000_000.0))
+        assert [v.year for v in violations] == [START_YEAR, START_YEAR + 1,
+                                                START_YEAR + 2]
+
+    def test_no_year_is_announced_as_unpriced(self, caplog):
+        caplog.clear()
+        assert ti.run_invariant(CHECK, self._rows(4), self._ctx()) == []
+        assert CHECK not in caplog.text, (
+            f'every year is priced, so nothing should be announced -- got '
+            f'{caplog.text!r}')
+
+    def test_a_purchase_dated_after_the_horizon_is_priced(self, caplog):
+        """#898's second skip: a property bought after the household dies, so
+        every year of the horizon is before its purchase. The estate gates on
+        the year's ownership now, so every year is bounded and nothing is
+        announced -- the bound is the household without the property, year by
+        year."""
+        caplog.clear()
+        ctx = self._ctx(properties=[{
+            'id': 'future_cottage', 'net_equity': 300_000.0,
+            'value_share': 300_000.0, 'secured_share': 0.0,
+            'acb_share': 200_000.0, 'purchase': {'year': START_YEAR + 5}}])
+        assert ti.run_invariant(CHECK, self._rows(2), ctx) == []
+        assert CHECK not in caplog.text, (
+            f'a property this household never owns cannot make its years '
+            f'unpriced -- got {caplog.text!r}')
+        # ... and it is genuinely EXCLUDED: a tolerance the estate would breach
+        # if the cottage were priced still reports nothing extra.
+        assert [v.year for v in ti.run_invariant(
+            CHECK, self._rows(2), {**ctx, 'tolerance': -5_000_000.0})] == [
+                START_YEAR, START_YEAR + 1]
+
+    def test_a_property_owned_from_year_zero_is_unchanged(self):
+        """A property with no dated purchase is on the balance sheet from year
+        0 (#692), so nothing about it is gated and the bound is the same one."""
+        rows = self._rows(2)
+        one = ti.run_invariant(CHECK, rows, self._ctx())
+        two = ti.run_invariant(
+            CHECK, rows,
+            self._ctx(properties=[{'id': 'cottage', 'net_equity': 250_000.0}]))
+        assert one == two == []
+
+
+# ============================================================================
+# 4. The whole run path: a financed purchase is bounded in every year.
+# ============================================================================
+
+class TestAFinancedPurchaseIsBoundedEveryYear:
+    """#967 originates the mortgage at the purchase year and amortizes it,
+    while the annual equity nets the STATIC secured share. The sheet must
+    reconcile the two the way the estate nets the year's actual balance --
+    otherwise the bound drifts by every dollar of principal repaid (an estate
+    that exceeds the sheet while being perfectly correct). The run-path
+    invariant is asserted by ``FamilySimulation.run`` itself, so reaching the
+    end of this test is the proof; the explicit call pins it anyway."""
+
+    def test_every_year_of_a_financed_purchase_is_bounded(self):
+        base = _two_generation_subset(_load_example())
+        doc = _add_rental(base, purchase={"date": "2031-06-30",
+                                          "closing_costs": 10_000},
+                          financed=240_000)
+        config, rows = _run(doc)
+        assert ti.run_invariant(CHECK, rows, ti.run_path_ctx(config)) == []
+        # ... and the last year is priced on a property the household holds.
+        estate = _at(config, rows, len(rows) - 1)
+        assert estate.taxable_property_gross == pytest.approx(400_000.0)
+        assert estate.debts > 0.0, (
+            'the amortized second-property mortgage is a debt of the year, so '
+            'the estate must net it')
+
+
+# ============================================================================
+# 5. The assembly's own edges: what it refuses, and what it announces.
+# ============================================================================
+
+class TestTheAssemblyRefusesWhatItCannotPrice:
+    """``objective``'s per-year assembly must not answer a question it cannot
+    price (DP#32): every branch below would otherwise produce a plausible
+    number from a missing fact."""
+
+    LEGACY_CFG = {'property': {'house_value': 0.0},
+                  'tax': {'province': 'quebec', 'year': START_YEAR},
+                  'assumptions': dict(EAP_TERMS), 'estate': {}}
+
+    def _rows(self, n=2):
+        return [YearResult(year=i + 1, total_assets=100_000.0, total_tfsa=100_000.0,
+                           non_reg_acb=0.0) for i in range(n)]
+
+    def test_a_property_whose_gross_value_moved_needs_its_shares(self):
+        """A property the mapper carries shares for is one whose value or
+        ownership MOVES; without ``value_share`` the assembly cannot say what it
+        is worth, and a ``net_equity`` is not a gross value (it is net of the
+        mortgage)."""
+        with pytest.raises(ValueError, match='value_share'):
+            objective.property_gross_for_year(
+                {'id': 'rental', 'net_equity': 250_000.0}, START_YEAR, START_YEAR)
+
+    def test_a_property_dropped_before_its_purchase_needs_its_cost_base(self):
+        """Dropping a property the household does not own yet must drop its ACB
+        too: leaving it behind would zero out a REMAINING property's gain tax
+        and inflate the estate."""
+        cfg = {**self.LEGACY_CFG,
+               'estate': {'taxable_property_fmv': 400_000.0,
+                          'taxable_property_acb': 300_000.0},
+               'properties': [{'id': 'rental', 'net_equity': 400_000.0,
+                               'value_share': 400_000.0, 'secured_share': 0.0,
+                               'purchase': {'year': START_YEAR + 5}}]}
+        with pytest.raises(ValueError, match='acb_share'):
+            objective.compute_after_tax_estate(self._rows(), cfg, index=0)
+
+    def test_an_aggregate_that_cannot_be_the_sum_of_its_parts_refuses(self):
+        """The declared aggregate is the horizon's snapshot; adjusting it by a
+        property the plan does not hold would go NEGATIVE, which is not a
+        balance sheet -- refine the numbers rather than clamp to zero."""
+        cfg = {**self.LEGACY_CFG,
+               'estate': {'taxable_property_fmv': 0.0,
+                          'taxable_property_acb': 0.0},
+               'properties': [{'id': 'rental', 'net_equity': 400_000.0,
+                               'value_share': 400_000.0, 'secured_share': 0.0,
+                               'acb_share': 300_000.0,
+                               'purchase': {'year': START_YEAR + 5}}]}
+        with pytest.raises(ValueError, match='negative'):
+            objective.compute_after_tax_estate(self._rows(n=10), cfg, index=0)
+
+
+class TestAPropertyThatAppreciatesFromItsPurchaseYear:
+    """The appreciation compounds from the year ownership BEGINS -- the purchase
+    year for a dated purchase, the projection's start otherwise (#956 bite A) --
+    and the estate's value is the one the balance sheet holds, year by year."""
+
+    def test_the_value_compounds_from_the_purchase_year(self):
+        prop = {'id': 'rental', 'net_equity': 400_000.0, 'value_share': 400_000.0,
+                'secured_share': 0.0, 'acb_share': 300_000.0,
+                'appreciation_rate': 0.03, 'purchase': {'year': 2031}}
+        assert objective.property_gross_for_year(prop, 2030, 2026) == 0.0
+        assert objective.property_gross_for_year(prop, 2031, 2026) == pytest.approx(400_000.0)
+        assert objective.property_gross_for_year(prop, 2034, 2026) == pytest.approx(
+            400_000.0 * 1.03 ** 3)
+        # ... and it leaves the estate from its sale year on (#956 bite B).
+        prop = {**prop, 'sale': {'year': 2033, 'selling_costs': 0.0}}
+        assert objective.property_gross_for_year(prop, 2033, 2026) == 0.0
+        assert objective.property_owned_in_year(prop, 2033) is False
+
+
+class TestThePrincipalResidenceSharesOneSpelling:
+    """``principal_value_for_year`` is the ONE spelling of the home's value, used
+    by the estate and by the bound's pre-tax side (issue #899, DP#9)."""
+
+    def test_a_static_home_is_its_declared_value_and_never_reads_the_exponent(self):
+        assert objective.principal_value_for_year(
+            650_000.0, None, None, 2050, START_YEAR) == 650_000.0
+        assert objective.principal_value_for_year(
+            650_000.0, 0.0, None, 2050, START_YEAR) == 650_000.0
+
+    def test_an_appreciating_home_compounds_from_the_projection_start(self):
+        assert objective.principal_value_for_year(
+            650_000.0, 0.07, None, START_YEAR + 3, START_YEAR) == pytest.approx(
+                650_000.0 * 1.07 ** 3)
+        # A negative rate is a real (falling) market, not an absent one.
+        assert objective.principal_value_for_year(
+            650_000.0, -0.05, None, START_YEAR + 2, START_YEAR) == pytest.approx(
+                650_000.0 * 0.95 ** 2)
+
+    def test_a_sold_home_is_worth_nothing_from_the_sale_year_on(self):
+        for year in (2031, 2032, 2050):
+            assert objective.principal_value_for_year(
+                650_000.0, 0.07, 2031, year, START_YEAR) == 0.0
+        assert objective.principal_value_for_year(
+            650_000.0, 0.07, 2031, 2030, START_YEAR) == pytest.approx(
+                650_000.0 * 1.07 ** 4)
+
+
+class TestThePerPropertyExemptionPathResolvesPerYear:
+    """When the family's s.40(2)(b) exemption is allocated per property (#695),
+    ``plan.property_gains`` carries one entry per property, and the per-year
+    assembly must gate and value each entry by its property -- not leave a
+    dated purchase priced from year 0."""
+
+    def _household(self):
+        """The example plus a dated cottage; the COTTAGE is designated for the
+        early years so the per-property PRE allocation engages (two properties,
+        at least one designated)."""
+        doc = _two_generation_subset(_load_example())
+        for prop in doc['properties']:
+            if prop['kind'] == 'principal':
+                # A partial designation leaves part of the home's gain taxable,
+                # which the contract refuses without a cost base: declare one.
+                prop['acb'] = 400_000
+                prop['designated_principal_residence_years'] = [
+                    {'from': '2026-01-01', 'to': '2029-12-31'}]
+        doc = _add_rental(doc, value=300_000, acb=150_000,
+                          purchase={"date": "2031-06-30",
+                                    "closing_costs": 10_000})
+        for prop in doc['properties']:
+            if prop['kind'] == 'rental':
+                prop['designated_principal_residence_years'] = [
+                    {'from': '2030-01-01', 'to': '2075-12-31'}]
+        return doc
+
+    def test_the_plan_carries_one_entry_per_property(self):
+        config, _ = _run(self._household())
+        plan = objective.plan_from_config(objective.objective_cfg(config))
+        assert plan.property_gains is not None, (
+            'the fixture must engage the per-property PRE path, or it tests '
+            'nothing this class is about')
+        assert len(plan.property_gains) == 2
+
+    def test_a_dated_purchase_is_dropped_from_its_entry_before_it_exists(self):
+        config, rows = _run(self._household())
+        cfg = objective.objective_cfg(config)
+        before = objective.compute_after_tax_estate(rows, cfg, index=0)
+        after = objective.compute_after_tax_estate(rows, cfg,
+                                                   index=len(rows) - 1)
+        assert before.taxable_property_gross == 0.0, (
+            'the cottage is bought in 2031, so the 2026 estate cannot hold it')
+        assert after.taxable_property_gross == pytest.approx(300_000.0)
+
+
+class TestTheBoundRefusesAMortgageItCannotIdentify:
+    """A financed mid-horizon mortgage (#967) rides in ``total_debt`` AND is
+    already netted out of the annual equity. Without its ``secured_share`` the
+    bound cannot tell which dollars to add back, and a silent zero would compare
+    the estate against a balance sheet that subtracts the mortgage twice."""
+
+    def test_a_financed_property_without_its_secured_share_refuses(self):
+        rows = [YearResult(year=i + 1, total_assets=200_000.0, total_tfsa=0.0,
+                           non_reg_acb=0.0) for i in range(8)]
+        ctx = {'house_value': 0.0, 'start_year': START_YEAR,
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
+               'estate': {'taxable_property_fmv': 400_000.0,
+                          'taxable_property_acb': 300_000.0},
+               'properties': [{'id': 'rental', 'net_equity': 160_000.0,
+                               'value_share': 400_000.0,
+                               'acb_share': 300_000.0,
+                               'purchase': {'year': START_YEAR + 5,
+                                            'financing': {'mortgage_amount': 240_000}}}]}
+        with pytest.raises(ValueError, match='secured_share'):
+            ti.run_invariant(CHECK, rows, ctx)
+
+
+class TestThePerPropertyPathAnnouncesWhatItCannotPrice:
+    """Under the #695 per-property PRE allocation, a property SOLD by the horizon
+    is absent from the plan's entries, so its share of the family's s.40(2)(b)
+    exemption is not carried. A year in which the household still owned it is
+    priced WITHOUT it -- the conservative direction for a bound -- and the
+    omission is announced rather than silent (a silently smaller estate is a
+    silently looser bound)."""
+
+    def _household(self):
+        doc = _two_generation_subset(_load_example())
+        for prop in doc['properties']:
+            if prop['kind'] == 'principal':
+                prop['acb'] = 400_000
+                prop['designated_principal_residence_years'] = [
+                    {'from': '2026-01-01', 'to': '2029-12-31'}]
+        doc = _add_rental(doc, value=300_000, acb=150_000)
+        for prop in doc['properties']:
+            if prop['kind'] == 'rental':
+                prop['designated_principal_residence_years'] = [
+                    {'from': '2030-01-01', 'to': '2075-12-31'}]
+                prop['sale'] = {'year': START_YEAR + 6, 'selling_costs': 5_000}
+        return doc
+
+    def test_a_year_the_sold_property_was_still_owned_is_announced(self, caplog):
+        config, rows = _run(self._household())
+        assert ti.run_invariant(CHECK, rows, ti.run_path_ctx(config)) == []
+        assert 'absent from the declared plan' in caplog.text, (
+            'the year the household still owned the property must be named; '
+            f'got {caplog.text!r}')
+        assert 'rental' in caplog.text or 'couple_rental' in caplog.text

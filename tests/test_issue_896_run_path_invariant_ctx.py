@@ -502,9 +502,10 @@ class TestRegistration:
         priced: List[tuple] = []
         original = objective.compute_after_tax_estate
 
-        def spy(rows, est_cfg):
-            priced.append((est_cfg['tax']['province'], est_cfg['tax']['year']))
-            return original(rows, est_cfg)
+        def spy(rows, est_cfg, index=None):
+            priced.append((est_cfg['tax']['province'], est_cfg['tax']['year'],
+                           index))
+            return original(rows, est_cfg, index=index)
 
         objective.compute_after_tax_estate = spy
         try:
@@ -515,11 +516,13 @@ class TestRegistration:
         assert priced, ('assert_run_invariants() never priced an estate: the '
                         'check is registered but no-ops, which is #896 with '
                         'the registry entry added and nothing else')
-        # Issue #896: the TERMINAL year only -- the estate block is a terminal
-        # snapshot, so it is the correct plan for exactly that year.
-        assert priced == [('ontario', cfg.start_year + len(results) - 1)], (
-            'the estate check must price the terminal year, at the contract\'s '
-            f'declared province, and nothing else -- priced {priced!r}')
+        # Issue #899: EVERY year, at the contract's declared province, and each
+        # year on its own calendar year -- the bound covers the horizon instead
+        # of the one year the old snapshot described.
+        assert priced == [('ontario', cfg.start_year + i, i)
+                          for i in range(len(results))], (
+            'the estate check must price every year, at the contract\'s '
+            f'declared province, each on its own tax year -- priced {priced!r}')
 
     def test_a_breach_reaches_the_run_path_as_an_error(self):
         """Enforcement, not narration: ``assert_run_invariants`` -- the call the
@@ -538,7 +541,8 @@ class TestRegistration:
         # derived property, so the inflation goes in a component.
         inflated = EstateResult(tfsa=10_000_000.0)
         original = objective.compute_after_tax_estate
-        objective.compute_after_tax_estate = lambda rows, est_cfg: inflated
+        objective.compute_after_tax_estate = (
+            lambda rows, est_cfg, index=None: inflated)
         try:
             with pytest.raises(ti.InvariantBreachedError) as excinfo:
                 ti.assert_run_invariants(rows, cfg)
@@ -614,9 +618,9 @@ class TestTheProvinceHasNoDefault:
         seen: List[str] = []
         original = objective.compute_after_tax_estate
 
-        def spy(rows, est_cfg):
+        def spy(rows, est_cfg, index=None):
             seen.append(est_cfg['tax']['province'])
-            return original(rows, est_cfg)
+            return original(rows, est_cfg, index=index)
 
         objective.compute_after_tax_estate = spy
         try:
@@ -626,7 +630,11 @@ class TestTheProvinceHasNoDefault:
                 'estate': {}})
         finally:
             objective.compute_after_tax_estate = original
-        assert seen == ['ontario']
+        # Issue #899: one pricing per year priced (this ctx holds one year);
+        # `test_the_run_path_context_satisfies_it_on_a_real_household` pins the
+        # every-year count on a real trajectory.
+        assert seen == ['ontario'] * len(_rows()), (
+            'every priced year must use the declared province')
 
     def test_run_path_ctx_takes_the_province_from_the_contract(self):
         """The provider half: the run-path context reads the province the
@@ -640,36 +648,32 @@ class TestTheProvinceHasNoDefault:
 
 
 # ============================================================================
-# 4. The one regime the bound cannot cover, found by registering it.
+# 4. The two regimes #898 had to skip are PRICED now (issue #899).
 # ============================================================================
 
-class TestTheRegimesTheBoundCannotCover:
+class TestTheTwoRegimesArePricedNow:
     """Registering the check on every run made it fire on trajectories it had
     never seen, and what it caught was MODEL asymmetries, not trajectory
-    defects. Two regimes are exempt, and both are ANNOUNCED (logged, not
+    defects. #898 therefore exempted two regimes -- ANNOUNCED (logged, not
     ``warnings.warn``: a legitimate dated-purchase household must not fail the
-    suite -- see the check's own comment) and skipped rather than reported as
-    violations the model created:
+    suite) and skipped rather than reported as violations the model created:
 
-      - ``mortgage_floor``: ``objective._estate_call_args`` floors the home's
-        equity at zero (``max(0.0, house_value - mortgage)``) and passes only
-        ``total_debt - mortgage`` as debt, so a mortgage larger than the
-        declared property leaves the estate entirely and the estate then prices
-        value the pre-tax balance sheet does not hold. No contract can reach it
-        (the charge limit refuses a fresh LTV above 80%), so it is a hand-built
-        ``SimulationConfig``;
+      - ``mortgage_floor``: ``objective._estate_call_args`` floored the home's
+        equity at zero AND floored the debt the same way, so a mortgage larger
+        than the declared property left the estate entirely;
       - ``pre_purchase``: the estate block is a TERMINAL snapshot
         (``contract_estate._map_estate`` bakes ``taxable_property_fmv`` for a
-        death at the horizon), so per-year pricing values a property the
-        household does not own yet. Measured on the example household plus its
-        dated $400,000 rental: estate 1,392,799.68 against a balance sheet of
-        1,054,504.98 in 2026, and no violation from 2031 on.
+        death at the horizon), so per-year pricing valued a property the
+        household did not own yet.
 
-    Pinned here so the announcement cannot silently become a pass, nor spread
-    to the years and households the bound does cover.
-    """
+    Issue #899 fixes both in the model (the excess mortgage is debt, and the
+    real-property picture is resolved per year), so BOTH regimes are priced.
+    This class is the deliberate act the #898 author asked for: the exemptions
+    are gone, and a broken bound in either regime is now REPORTED rather than
+    announced away. The behavioural coverage of each lives in
+    ``tests/test_issue_899_estate_pictures.py``."""
 
-    def test_a_mortgage_larger_than_the_property_is_named_not_reported(self, caplog):
+    def test_an_underwater_mortgage_is_priced_not_announced(self, caplog):
         rows = [YearResult(year=1, total_assets=110_000.0, total_tfsa=110_000.0,
                            non_reg_acb=0.0, mortgage_balance=100_000.0,
                            total_debt=100_000.0)]
@@ -677,18 +681,18 @@ class TestTheRegimesTheBoundCannotCover:
                'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS), 'estate': {}}
         caplog.clear()
         assert ti.run_invariant(CHECK, rows, ctx) == []
-        message = caplog.text
-        assert 'NOTHING priced' in message, (
-            'the terminal year itself is exempt here, so the announcement must '
-            'say that no year was priced -- not that the horizon was')
-        assert 'house_equity' in message, (
-            'the announcement must name the mechanism that makes the bound '
-            'inapplicable, or the reader cannot tell a model gap from a bug')
-        assert '2026' in message, 'the announcement must name the years'
+        assert CHECK not in caplog.text, (
+            'no year of this household is exempt any longer, so nothing may be '
+            f'announced as unpriced -- got {caplog.text!r}')
+        # ... and the priced bound can still fail: $110,000 of TFSA against a
+        # $100,000 mortgage is a $10,000 estate, not $110,000.
+        assert ti.run_invariant(CHECK, rows, {**ctx, 'tolerance': -1_000.0}), (
+            'a bound that never reports in this regime is a bound that was '
+            'skipped with extra steps')
 
     def test_the_bound_still_holds_where_the_property_covers_the_mortgage(self):
-        """The carve-out is narrow: a property that covers the mortgage is
-        bounded, and a genuinely broken bound is still reported."""
+        """The control #898 also carried: a property that covers the mortgage
+        is bounded, and a genuinely broken bound is still reported."""
         rows = [YearResult(year=1, total_assets=500_000.0, total_tfsa=100_000.0,
                            non_reg_acb=0.0, mortgage_balance=400_000.0,
                            total_debt=400_000.0)]
@@ -699,25 +703,7 @@ class TestTheRegimesTheBoundCannotCover:
             assert ti.run_invariant(CHECK, rows, ctx) == []
         assert ti.run_invariant(CHECK, rows, {**ctx, 'tolerance': -5_000_000.0})
 
-    def test_the_years_it_did_not_price_are_NAMED(self, caplog):
-        """#896: a control that prices one year of a horizon and reports only
-        "no violation" is indistinguishable from one that priced them all. The
-        years it did not price, and the mechanism, must be in the output."""
-        rows = [YearResult(year=i, total_assets=500_000.0, total_tfsa=100_000.0,
-                           non_reg_acb=0.0) for i in range(1, 5)]
-        ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
-               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS), 'estate': {}}
-        caplog.clear()
-        assert ti.run_invariant(CHECK, rows, ctx) == []
-        message = caplog.text
-        assert f'TERMINAL year {START_YEAR + 3}' in message, (
-            'the announcement must name the year it DID price')
-        assert f'{START_YEAR}-{START_YEAR + 2}' in message, (
-            'the announcement must name the years it did NOT price')
-        assert 'terminal snapshot' in message, (
-            'the announcement must say WHY those years are not priced')
-
-    def test_a_single_year_horizon_prices_that_year_and_announces_no_skip(self, caplog):
+    def test_a_single_year_horizon_announces_nothing(self, caplog):
         """With one year there is nothing to leave out, so there is no gap to
         announce -- and the bound is still asserted."""
         rows = [YearResult(year=1, total_assets=500_000.0, total_tfsa=100_000.0,
@@ -726,19 +712,14 @@ class TestTheRegimesTheBoundCannotCover:
                'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS), 'estate': {}}
         caplog.clear()
         assert ti.run_invariant(CHECK, rows, ctx) == []
-        # Cite review: `'NOT priced'` is not a substring of `'NOTHING priced'`,
-        # so the first version of this guard passed even if the terminal-year
-        # skip fired. Any announcement -- skip or priced-years note -- carries
-        # the check's own name, so assert on THAT (and on both wordings).
         assert CHECK not in caplog.text, (
-            f'a one-year horizon has nothing to leave out, so nothing should '
-            f'be announced -- got {caplog.text!r}')
-        assert 'NOT priced' not in caplog.text
-        assert 'NOTHING priced' not in caplog.text
+            f'a one-year horizon has nothing to leave out -- got {caplog.text!r}')
         assert ti.run_invariant(CHECK, rows, {**ctx, 'tolerance': -5_000_000.0})
 
-    def test_the_violation_is_reported_at_the_terminal_year(self):
-        """The year on the violation is the one that was priced."""
+    def test_the_violation_carries_the_priced_years_CALENDAR_year(self):
+        """The year on a violation is a calendar year derived from
+        ``start_year``, never ``YearResult.year``'s 1-indexed offset -- and
+        every priced year carries its own."""
         rows = [YearResult(year=1, total_assets=500_000.0, total_tfsa=100_000.0,
                            non_reg_acb=0.0),
                 YearResult(year=2, total_assets=500_000.0, total_tfsa=100_000.0,
@@ -747,7 +728,7 @@ class TestTheRegimesTheBoundCannotCover:
                'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
                'tolerance': -5_000_000.0, 'estate': {}}
         violations = ti.run_invariant(CHECK, rows, ctx)
-        assert [v.year for v in violations] == [START_YEAR + 1]
+        assert [v.year for v in violations] == [START_YEAR, START_YEAR + 1]
 
 
 # ============================================================================
@@ -817,71 +798,22 @@ class TestThePreTaxBalanceSheet:
         assert objective.objective_cfg(config)['estate'] is config.estate_data
 
 
-class TestTheLastPurchaseYear:
-    """``_last_property_purchase_year`` orders the pre-purchase skip window, so
-    its edge cases are pinned directly (a pure function, DP#3/DP#11): a wrong
-    ``None`` would silently disable the carve-out and refuse legitimate
-    households, and a wrong year would skip bounded years."""
+class TestAnEmptyTrajectoryIsNotAVerdict:
+    """A caller with no year has no balance sheet to price: not a verdict, and
+    not a skip with a reason either.
 
-    def _cfg(self, properties):
-        return SimulationConfig(properties=properties)
-
-    def test_no_properties_means_nothing_is_dated(self):
-        assert ti._last_property_purchase_year(self._cfg([])) is None
-
-    def test_a_property_owned_from_year_zero_constrains_nothing(self):
-        assert ti._last_property_purchase_year(
-            self._cfg([{'id': 'home', 'kind': 'principal'}]) ) is None
-
-    def test_the_LATEST_purchase_orders_the_window(self):
-        """The estate snapshot prices every declared property from year 0, so
-        the last purchase is what bounds the unboundable window."""
-        years = {'properties': [
-            {'id': 'rental', 'purchase': {'year': 2031}},
-            {'id': 'cottage', 'purchase': {'year': 2040}},
-            {'id': 'home'},
-        ]}
-        assert ti._last_property_purchase_year(self._cfg(years['properties'])) == 2040
-
-    def test_a_sentinel_is_not_a_date(self):
-        """0, a bool and a string are not calendar years; taking one would set
-        the skip window from a value nobody declared (the #553/#896 shape)."""
-        for bogus in (0, 1, True, '2031', None):
-            cfg = self._cfg([{'id': 'x', 'purchase': {'year': bogus}}])
-            assert ti._last_property_purchase_year(cfg) is None, bogus
-
-
-class TestTheTerminalYearSkips:
-    """The one year priced can itself be unboundable, and both reasons are
-    announced rather than passed off as a verdict (#896)."""
+    #898's companion cases here pinned the two TERMINAL-year exemptions
+    (``mortgage_floor`` and a purchase dated after the horizon) as announced
+    non-verdicts. Issue #899 prices both -- see
+    ``TestTheTwoRegimesArePricedNow`` -- so what is left of this class is the
+    one case that is not about the model at all."""
 
     def test_an_empty_trajectory_prices_nothing_and_says_nothing(self):
-        """A caller with no year has no balance sheet to price: not a verdict,
-        and not a skip with a reason either."""
         assert ti.run_invariant(CHECK, [], {'house_value': 800_000.0,
                                             'start_year': START_YEAR,
                                             'tax_province': 'quebec',
                                             'assumptions': dict(EAP_TERMS),
                                             'estate': {}}) == []
-
-    def test_a_purchase_AFTER_the_terminal_year_is_announced_not_priced(self, caplog):
-        """The estate snapshot values a property bought after the household
-        dies, while the balance sheet correctly holds no equity for it (#696).
-        The terminal year is then unbounded too, and nothing is priced."""
-        rows = [YearResult(year=1, total_assets=500_000.0, total_tfsa=100_000.0,
-                           non_reg_acb=0.0)]
-        ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
-               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
-               'last_property_purchase_year': START_YEAR + 5,
-               'tolerance': -5_000_000.0, 'estate': {}}  # would fire if a year were priced
-        caplog.clear()
-        assert ti.run_invariant(CHECK, rows, ctx) == []
-        message = caplog.text
-        assert 'NOTHING priced' in message
-        assert str(START_YEAR + 5) in message, (
-            'the announcement must name the purchase year that makes the '
-            'terminal snapshot inapplicable')
-        assert 'terminal snapshot' in message
 
 
 class TestTheEstatePlanIsRequired:

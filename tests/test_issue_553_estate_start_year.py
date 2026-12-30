@@ -110,12 +110,12 @@ def test_the_check_still_fires_when_the_estate_exceeds_the_balance_sheet():
     violations = run_invariant(
         CHECK, _rows(), _ctx('quebec', start_year=2026, tolerance=-5_000_000.0))
     assert violations, 'the check ran but could not report a violation'
-    # Issue #896: the check prices the TERMINAL year only (the estate block is
-    # a terminal snapshot), and `_rows()` holds two years -- so the priced year
-    # is the second one, still a CALENDAR year, never the 1-indexed offset.
-    assert violations[0].year == 2027, (
-        'the violation year must be the terminal CALENDAR year: start_year '
-        '2026 + the terminal index 1, never the YearResult offset 2')
+    # Issue #899: EVERY year is priced now (`_rows()` holds two), and each
+    # violation carries its own CALENDAR year -- `start_year` + the index, never
+    # `YearResult.year`'s 1-indexed offset (#896's original point, kept).
+    assert [v.year for v in violations] == [2026, 2027], (
+        'each priced year must be reported on its own calendar year: '
+        'start_year 2026 + the index, never the YearResult offset')
 
 
 # ============================================================================
