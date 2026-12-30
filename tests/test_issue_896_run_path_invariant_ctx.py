@@ -503,8 +503,11 @@ class TestRegistration:
         original = objective.compute_after_tax_estate
 
         def spy(rows, est_cfg, index=None):
-            priced.append((est_cfg['tax']['province'], est_cfg['tax']['year'],
-                           index))
+            # Issue #899: the year being priced is `index` + the cfg's
+            # `tax.start_year` (the estate derives it), not a `tax.year` the
+            # check pins itself.
+            priced.append((est_cfg['tax']['province'],
+                           est_cfg['tax']['start_year'], index))
             return original(rows, est_cfg, index=index)
 
         objective.compute_after_tax_estate = spy
@@ -519,7 +522,7 @@ class TestRegistration:
         # Issue #899: EVERY year, at the contract's declared province, and each
         # year on its own calendar year -- the bound covers the horizon instead
         # of the one year the old snapshot described.
-        assert priced == [('ontario', cfg.start_year + i, i)
+        assert priced == [('ontario', cfg.start_year, i)
                           for i in range(len(results))], (
             'the estate check must price every year, at the contract\'s '
             f'declared province, each on its own tax year -- priced {priced!r}')

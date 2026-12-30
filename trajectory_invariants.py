@@ -1318,7 +1318,12 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     appreciation_rate = estate_block.get(
         'principal_residence_appreciation_rate')
     principal_sale = ctx.get('principal_sale')
-    sale_year = principal_sale['year'] if principal_sale is not None else None
+    # `.get('year')`, like `check_mortgage_conserves_principal` (#94) reads the
+    # same ctx value: a year-less sale block must not turn every engine run into a
+    # KeyError from inside the guard. The ESTATE owns the refusal
+    # (`objective._estate_call_args`), so a hand-built config still fails loudly,
+    # once, with a message naming the key.
+    sale_year = principal_sale.get('year') if principal_sale is not None else None
     properties = ctx.get('properties')
     # DP#32: an explicit absence test, never `or ()` -- an EMPTY list is a
     # declared household with no non-principal property (the golden shape) and
@@ -1344,7 +1349,10 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
         # `start_year` rides beside `province` so this cfg dates the household
         # the way `objective_cfg` does (`objective._projection_start_year`
         # reads it) -- a 2030-start household's property years are its own, not
-        # 2026-relative (issue #899, Cite review).
+        # 2026-relative (issue #899, Cite review). NO `year` key: the year being
+        # priced must come from `index` + this start year, so the guard exercises
+        # the SAME path any caller of `compute_after_tax_estate(..., index=i)`
+        # takes -- including that year's brackets (objective._priced_calendar_year).
         'tax': {'province': province, 'start_year': start_year},
         'assumptions': assumptions,
         'estate': estate_block,
@@ -1364,11 +1372,10 @@ def check_estate_le_pretax_balance_sheet(results, ctx):
     violations = []
     for index, row in enumerate(results):
         cal_year = start_year + index
-        # The tax year follows the year being priced (the estate resolves its
-        # brackets off `tax.start_year` + the index -- DP#20: year-versioned
-        # tables).
-        cfg['tax'] = {'province': province, 'start_year': start_year,
-                      'year': cal_year}
+        # The estate derives the year it prices from `index` + `tax.start_year`
+        # (and reads THAT year's brackets, DP#20: year-versioned tables), so the
+        # guard must not pin `tax.year` itself -- doing so would hide a failure
+        # of that derivation behind the guard's own arithmetic.
         unpriceable_properties.update(
             properties_the_pre_allocation_cannot_price(plan, properties, cal_year))
         est = compute_after_tax_estate(results, cfg, index=index)

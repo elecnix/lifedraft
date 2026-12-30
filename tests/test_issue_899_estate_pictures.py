@@ -319,15 +319,24 @@ class TestTheBoundPricesEveryYear:
             'id': 'future_cottage', 'net_equity': 300_000.0,
             'value_share': 300_000.0, 'secured_share': 0.0,
             'acb_share': 200_000.0, 'purchase': {'year': START_YEAR + 5}}])
-        assert ti.run_invariant(CHECK, self._rows(2), ctx) == []
+        rows = self._rows(2)
+        assert ti.run_invariant(CHECK, rows, ctx) == []
         assert CHECK not in caplog.text, (
             f'a property this household never owns cannot make its years '
             f'unpriced -- got {caplog.text!r}')
-        # ... and it is genuinely EXCLUDED: a tolerance the estate would breach
-        # if the cottage were priced still reports nothing extra.
-        assert [v.year for v in ti.run_invariant(
-            CHECK, self._rows(2), {**ctx, 'tolerance': -5_000_000.0})] == [
-                START_YEAR, START_YEAR + 1]
+        # ... and it is genuinely EXCLUDED, asserted on the estate ITSELF rather
+        # than through a tolerance (Cite review on #908: a tolerance low enough
+        # to breach every year passes whether or not the cottage is valued).
+        for index in range(len(rows)):
+            estate = objective.compute_after_tax_estate(
+                rows, {'property': {'house_value': 800_000.0},
+                       'tax': {'province': 'quebec', 'start_year': START_YEAR},
+                       'assumptions': dict(EAP_TERMS), 'estate': {},
+                       'properties': ctx['properties']}, index=index)
+            assert estate.taxable_property_gross == 0.0, (
+                f'year index {index}: the cottage is bought in '
+                f'{START_YEAR + 5}, so no priced year may hold its value; got '
+                f'{estate.taxable_property_gross:,.2f}')
 
     def test_a_property_owned_from_year_zero_is_unchanged(self):
         """A property with no dated purchase is on the balance sheet from year
@@ -657,3 +666,109 @@ class TestTheYearIsTheConfigsStartYearNot2026:
         # ... and the year the household DID own the rental is priced with it.
         owned = 2072 - config.start_year
         assert _at(config, rows, owned).taxable_property_gross > 0.0
+
+
+class TestThePricedYearDecidesTheBrackets:
+    """``index`` prices a year's death, and a death is taxed on THAT year's
+    table. Threading the index while leaving the bracket year at the horizon
+    (Cite review on #908) taxes an early death on a late table: less tax, a
+    higher estate, and a bound that can refuse a correct trajectory."""
+
+    @staticmethod
+    def _rows(n=3):
+        return [YearResult(year=i + 1, total_assets=500_000.0, total_tfsa=0.0,
+                           non_reg_acb=0.0, primary_rrsp=100_000.0,
+                           total_rrsp=100_000.0, spouse_rrsp=0.0,
+                           spousal_rrsp=0.0) for i in range(n)]
+
+    def _cfg(self, **tax):
+        return {'property': {'house_value': 0.0},
+                'tax': {'province': 'quebec', 'start_year': START_YEAR, **tax},
+                'assumptions': dict(EAP_TERMS), 'estate': {}}
+
+    def test_the_bracket_year_follows_the_index(self, monkeypatch):
+        import objective as obj
+
+        seen = []
+        original = obj._terminal_brackets
+
+        def spy(results, cfg, cal_year=None):
+            seen.append(cal_year)
+            return original(results, cfg, cal_year=cal_year)
+
+        monkeypatch.setattr(obj, '_terminal_brackets', spy)
+        obj.compute_after_tax_estate(self._rows(), self._cfg(), index=0)
+        assert seen == [START_YEAR], (
+            'pricing index 0 of a 3-year trajectory must read the FIRST year\'s '
+            f'table, not the horizon\'s; got {seen!r}')
+
+    def test_an_explicit_tax_year_still_wins(self, monkeypatch):
+        """The documented override (`cfg['tax']['year']`) is the year to price --
+        it decides the brackets AND the real-property year."""
+        import objective as obj
+
+        seen = []
+        original = obj._terminal_brackets
+        monkeypatch.setattr(
+            obj, '_terminal_brackets',
+            lambda r, c, cal_year=None: (seen.append(cal_year),
+                                         original(r, c, cal_year=cal_year))[1])
+        obj.compute_after_tax_estate(self._rows(), self._cfg(year=2040), index=0)
+        assert seen == [2040]
+
+    def test_an_earlier_death_is_never_taxed_on_the_horizon_table(self):
+        """The behaviour the plumbing buys: pricing year 0 and the horizon give
+        different deemed-disposition tax on the same balance sheet whenever the
+        tables differ, and they cannot be the same object."""
+        import objective as obj
+
+        rows = self._rows(2)
+        first = obj.compute_after_tax_estate(rows, self._cfg(), index=0)
+        last = obj.compute_after_tax_estate(rows, self._cfg(), index=1)
+        provider = obj.default_tax_provider()
+        b_first = provider.get_combined_brackets(START_YEAR, 'quebec')
+        b_last = provider.get_combined_brackets(START_YEAR + 1, 'quebec')
+        # The registered balance is identical, so the tax can only differ through
+        # the table it was priced on.
+        assert (first.registered_tax == pytest.approx(
+                    _registered_tax_on(last, b_first), rel=1e-9)
+                if b_first != b_last else True)
+        assert first.registered_tax > 0.0 and last.registered_tax > 0.0
+
+
+def _registered_tax_on(estate, brackets):
+    """The registered deemed-disposition tax re-priced on ``brackets`` -- the
+    same arithmetic, so a table change is visible (DP#9 keeps the real pricing
+    in ``compute_estate``; this only re-reads its own input)."""
+    from countries.canada.estate import tax_on_registered_at_death
+
+    return tax_on_registered_at_death(estate.registered_gross, brackets)
+
+
+class TestADeclaredSaleNeedsItsYear:
+    """A ``principal_sale`` block with no calendar year cannot gate the home: the
+    estate would value a house the household has sold. The refusal is the
+    ESTATE's, one clear message, so the run-path guard never raises a bare
+    KeyError from inside a check (Cite review on #908)."""
+
+    def test_the_estate_refuses_a_year_less_sale_by_name(self):
+        rows = [YearResult(year=1, total_assets=100_000.0, total_tfsa=100_000.0,
+                           non_reg_acb=0.0)]
+        cfg = {'property': {'house_value': 650_000.0,
+                            'principal_sale': {'selling_costs': 10_000.0}},
+               'tax': {'province': 'quebec', 'year': START_YEAR},
+               'assumptions': dict(EAP_TERMS), 'estate': {}}
+        with pytest.raises(ValueError, match='calendar year'):
+            objective.compute_after_tax_estate(rows, cfg)
+
+    def test_the_guard_does_not_raise_its_own_KeyError_first(self):
+        """The invariant reads the same ctx value the mortgage-conservation check
+        reads (`ctx['principal_sale'].get('year')`), so a hand-built year-less
+        block reaches the estate's named refusal rather than crashing in a check."""
+        rows = [YearResult(year=1, total_assets=100_000.0, total_tfsa=100_000.0,
+                           non_reg_acb=0.0)]
+        ctx = {'house_value': 650_000.0, 'start_year': START_YEAR,
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
+               'estate': {}, 'principal_sale': {'selling_costs': 10_000.0}}
+        with pytest.raises(ValueError, match='calendar year'):
+            ti.run_invariant(CHECK, rows, ctx)
