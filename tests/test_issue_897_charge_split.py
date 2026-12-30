@@ -456,3 +456,76 @@ class TestChargeSplit:
         from property_structure import charge_split
         with pytest.raises(ValueError, match="no revolving_share"):
             charge_split(prop, identity)
+
+
+# ============================================================================
+# A declared DRAWN line (#1039): it is part of the line, not of the mortgage
+# ============================================================================
+
+class TestADrawnLineSitsOnTheLineSide:
+    """``margin_available`` is UNDRAWN room and ``heloc_opening_balance`` is the
+    drawn balance, booked separately -- so the line's undrawn room is
+    ``share x charge - drawn``, and the drawn dollars are neither amortizing
+    debt nor room. Both mistakes are reachable and both were caught in review
+    on #909: counting the drawn line as amortizing debt skips a FEASIBLE
+    structure, and adding it to the mortgage books the same dollars twice."""
+
+    # house 800,000, charge 640,000: mortgage 400,000 + drawn line 50,000 +
+    # room 190,000. A 30% share gives the line 192,000, leaving 142,000 of it
+    # to lend, and asks the amortizing side for 448,000 -- which 400,000 fits.
+    PROP = {"house_value": HOUSE_VALUE, "mortgage_balance": 400_000.0,
+            "margin_available": 190_000.0, "heloc_opening_balance": 50_000.0,
+            "heloc_rate": 0.047, "mortgage_rate": 0.037,
+            "refinance_amortization_years": 25}
+
+    def test_the_drawn_line_is_not_amortizing_debt(self):
+        """The review's exact case: 400,000 fits a 448,000 complement, so the
+        candidate must be scored, not skipped for the line's own 50,000."""
+        from optimize import _refuse_if_the_split_cannot_carry_the_debt
+        assert _refuse_if_the_split_cannot_carry_the_debt(
+            dict(self.PROP), SPLIT_30) is None
+
+    def test_the_lines_room_net_of_what_is_already_drawn(self):
+        """The line gets 192,000 of the charge; 50,000 of it is already drawn,
+        so the config carries 142,000 of room -- and the recorded realised
+        share is still the declared 30% of the charge."""
+        from property_structure import apply_structure_overlay
+        prop = apply_structure_overlay(dict(self.PROP), SPLIT_30)
+        assert prop["margin_available"] == pytest.approx(142_000.0)
+        assert prop["mortgage_balance"] == pytest.approx(400_000.0)
+        assert prop["heloc_opening_balance"] == pytest.approx(50_000.0)
+        # 400,000 mortgage + 50,000 drawn + 142,000 room = 592,000 <= 640,000.
+        assert (prop["mortgage_balance"] + prop["heloc_opening_balance"]
+                + prop["margin_available"]) <= CHARGE + 1.0
+
+    def test_sourcing_never_books_the_drawn_line_as_mortgage(self):
+        """The second review finding, measured: 400,000 of mortgage, a 100,000
+        drawn line and 90,000 of room (charge 640,000), sourcing a 50,000
+        surplus on a 30% share. The household must owe 550,000 -- not 550,000
+        plus the drawn line again."""
+        from property_structure import apply_sourcing_overlay
+        from simulation_state import margin_draw_for_lump_sum
+        post = dict(self.PROP, mortgage_balance=450_000.0,
+                    margin_available=90_000.0,
+                    heloc_opening_balance=100_000.0, cash_out=50_000.0)
+        prop = apply_sourcing_overlay(post, SPLIT_30)
+        booked = margin_draw_for_lump_sum(50_000.0,
+                                          prop["margin_available"])
+        total = (prop["mortgage_balance"] + prop["heloc_opening_balance"]
+                 + booked)
+        assert total == pytest.approx(550_000.0), (
+            "the household borrowed 450,000 of mortgage (400,000 + a 50,000 "
+            "advance) and already owed 100,000 on the line")
+
+    def test_a_line_already_drawn_past_its_share_is_skipped_by_name(self):
+        """The other side of the same coin: the structure gives the line less
+        than is already on it, which would mean repaying it. Named, with the
+        shortfall -- never a silent repayment nobody funded."""
+        from property_structure import charge_split, refuse_drawn_line_over_share
+        prop = {"house_value": HOUSE_VALUE, "mortgage_balance": 400_000.0,
+                "margin_available": 0.0, "heloc_opening_balance": 200_000.0}
+        split = charge_split(prop, SPLIT_30)      # line = 0.30 x 600,000
+        with pytest.raises(ChargeLimitExceededError) as exc:
+            refuse_drawn_line_over_share(SPLIT_30, split)
+        assert "ALREADY drawn" in str(exc.value)
+        assert "20,000" in str(exc.value)

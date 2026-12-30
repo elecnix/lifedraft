@@ -1526,14 +1526,20 @@ def _refuse_if_the_split_cannot_carry_the_debt(property_cfg: Dict,
     happen on the repository's reference contract, at the first candidate.
 
     The debt the amortizing side must carry is the overlay's own rule, read
-    from the same helper the overlay will write with (DP#9 -- this is a check
-    in front of the write, never a second, divergent formula):
+    from the same arithmetic the overlay will write with (DP#9 -- this is a
+    check in front of the write, never a second, divergent formula):
 
-      - at a cash-out basis the surplus is sourced LINE-FIRST
-        (``apply_sourcing_overlay``: ``line_draw = min(cash_out, line)``), so
-        the mortgage carries ``drawn - line_draw``;
+      - the line can source the surplus only out of its UNDRAWN room,
+        ``line - drawn_line`` (``margin_available`` is room; a declared drawn
+        balance is booked separately by ``heloc_opening_balance``);
+      - at a cash-out basis the surplus is sourced line-first, so the mortgage
+        carries ``mortgage_balance - min(cash_out, room)``;
       - at cash-out $0 there is no surplus to source, so the mortgage carries
-        the drawn position itself (``apply_structure_overlay``, #851).
+        the amortizing balance itself (``apply_structure_overlay``, #851).
+
+    The drawn line is therefore never counted as amortizing debt -- an earlier
+    draft added it and skipped a feasible structure for the drawn line's own
+    dollars (Cite on #909).
 
     Raises:
         ChargeLimitExceededError: named, with the shortfall in dollars. The
@@ -1542,15 +1548,22 @@ def _refuse_if_the_split_cannot_carry_the_debt(property_cfg: Dict,
             silently resized into a structure the contract did not ask for, and
             never left to abort the run later.
     """
-    from property_structure import charge_split, refuse_required_mortgage
+    from property_structure import (
+        charge_split, refuse_drawn_line_over_share, refuse_required_mortgage)
 
     share = structure.get('revolving_share')
     if share is None:
         return
     split = charge_split(property_cfg, structure)
+    # The line first: a share smaller than what is already drawn makes the
+    # room below NEGATIVE, and the mortgage arithmetic would then be measured
+    # against a line that cannot exist (DP#32 -- the more specific refusal
+    # names the real problem).
+    refuse_drawn_line_over_share(structure, split)
     cash_out = property_cfg.get('cash_out')
     cash_out = 0.0 if cash_out is None else cash_out
-    required_mortgage = split['drawn'] - min(cash_out, split['line'])
+    room = split['line'] - split['drawn_line']
+    required_mortgage = split['drawn_mortgage'] - min(cash_out, room)
     refuse_required_mortgage(structure, split, required_mortgage)
 
 
@@ -1567,11 +1580,12 @@ def _charge_split_record(property_cfg: Dict, structure: Dict,
       - ``mortgage`` / ``line``: the allocation the rule produced --
         ``(1 - share) x charge`` and ``share x charge``, the mortgage the
         COMPLEMENT of the line, never a separately sized number;
-      - ``realised_share``: the line the built config actually carries, over
-        the charge. Equal to ``declared_share`` unless something resized the
-        line -- which is the one fault this record exists to make visible,
-        because a silently shrunk line still satisfies ``mortgage + line <=
-        charge``.
+      - ``realised_share``: the revolving side the built config actually
+        carries -- undrawn room PLUS the drawn balance, both read off the
+        config the engine will run -- over the charge. Equal to
+        ``declared_share`` unless something resized the line, which is the one
+        fault this record exists to make visible, because a silently shrunk
+        line still satisfies ``mortgage + line <= charge``.
 
     ``None`` for a structure that declares no share (the identity case, DP#13).
     Tranche points (#1075) record their own amounts, which already ARE the
@@ -1585,8 +1599,10 @@ def _charge_split_record(property_cfg: Dict, structure: Dict,
     split = charge_split(property_cfg, structure)
     room = built_property.get('margin_available')
     room = 0.0 if room is None else room
+    drawn_line = built_property.get('heloc_opening_balance')
+    drawn_line = 0.0 if drawn_line is None else drawn_line
     charge = split['charge']
-    realised = (room / charge) if charge > 0 else 0.0
+    realised = ((room + drawn_line) / charge) if charge > 0 else 0.0
     return {
         'house_value': split['house_value'],
         'charge': charge,
