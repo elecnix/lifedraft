@@ -616,9 +616,15 @@ def _write_share_split(property_cfg: Dict, structure: Dict, split: Dict,
     sourced = min(cash_out, room) if source_surplus else 0.0
     new_mortgage = split['drawn_mortgage'] - sourced
 
+    # The ceiling is checked against the line's OWN SIZE (``split['line']``, the
+    # whole revolving segment), never against the undrawn room: OSFI B-20 caps
+    # the segment, and a line that is mostly drawn is still a line of that size.
+    # Passing the room here let a segment over the 65% ceiling through, and
+    # printed a room figure beside a share that did not describe it (Cite on
+    # #909).
     _refuse_structure_over_charge(
         structure, split['declared_share'], house_value, split['charge'],
-        new_mortgage, room,
+        new_mortgage, split['line'],
         charge_limit(house_value, charge_ltv_limit),
         heloc_revolving_limit(house_value, heloc_ltv_limit),
         charge_ltv_limit, heloc_ltv_limit)

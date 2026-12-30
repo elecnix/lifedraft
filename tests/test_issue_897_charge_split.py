@@ -421,15 +421,29 @@ class TestChargeSplit:
 
     def test_a_drawn_line_consumes_the_same_charge(self):
         """#1039: a declared drawn HELOC balance is borrowed against the same
-        charge as the mortgage. Omitting it understates the budget by exactly
-        the drawn line -- and then the two facilities are sized against
-        different charges, which is the #897 fault in another costume."""
+        charge as the mortgage -- it CONSUMES room, it does not add to the
+        charge. Omitting it understates the budget by exactly the drawn line,
+        and then the two facilities are sized against different charges, which
+        is the #897 fault in another costume.
+
+        Both households below are valid contracts at the SAME 640,000 charge:
+        the drawn one has 40,000 less room and 40,000 more drawn. A split that
+        ignored the room and returned `0.80 x house_value + drawn` would pass
+        the old (over-limit, 680,000) version of this fixture equally -- this
+        one it cannot (Cite on #909).
+        """
         undrawn = {"house_value": HOUSE_VALUE, "mortgage_balance": 400_000.0,
                    "margin_available": 240_000.0}
-        drawn = dict(undrawn, heloc_opening_balance=40_000.0)
+        drawn = dict(undrawn, margin_available=200_000.0,
+                     heloc_opening_balance=40_000.0)
         assert self._split(undrawn, 0.3)["charge"] == pytest.approx(CHARGE)
-        assert self._split(drawn, 0.3)["charge"] == pytest.approx(
-            CHARGE + 40_000.0)
+        assert self._split(drawn, 0.3)["charge"] == pytest.approx(CHARGE)
+        # Same charge, same split: the line is 192,000 either way, and only how
+        # much of it is already drawn differs.
+        split = self._split(drawn, 0.3)
+        assert split["line"] == pytest.approx(0.3 * CHARGE)
+        assert split["drawn_line"] == pytest.approx(40_000.0)
+        assert split["mortgage"] == pytest.approx(0.7 * CHARGE)
 
     def test_zero_is_a_share_not_an_absence(self):
         """DP#32: a declared 0.0 means 'no revolving component', not 'unset' --

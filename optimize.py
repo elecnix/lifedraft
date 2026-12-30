@@ -1514,11 +1514,13 @@ def _compose_structure_cell(cfg: Dict, basis: Dict, structure: Dict) -> List[Dic
             # their own, more precise refusals (a share over the 65% revolving
             # cap is refused for THAT reason, not for the charge arithmetic this
             # check polices) -- and so the check runs on exactly the property the
-            # overlay read.
-            _refuse_if_the_split_cannot_carry_the_debt(
-                cfg_basis['property'], structure)
+            # overlay read. ``.get`` for the same reason as the branch below
+            # (Cite on #909): a property-less contract must refuse by name, not
+            # raise KeyError out of the whole cross.
+            basis_prop = cfg_basis.get('property', {})
+            _refuse_if_the_split_cannot_carry_the_debt(basis_prop, structure)
             cell['charge_split'] = _charge_split_record(
-                cfg_basis['property'], structure, cell['cfg']['property'])
+                basis_prop, structure, cell['cfg'].get('property', {}))
         else:
             cell['cfg'] = _apply_structure_scenario(cfg, structure)
             # ``.get``, like every other reader of the property block here: a
