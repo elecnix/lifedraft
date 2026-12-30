@@ -388,17 +388,30 @@ class TestAFinancedPurchaseIsBoundedEveryYear:
             None, config.start_year + index, config.start_year)
 
     def _assert_estate_nets_the_years_own_debt(self, config, rows, index):
-        """The estate's contribution for the home and the household's debt is the
-        BALANCE SHEET's figure for that year (``house_equity - debts == home -
-        total_debt``), not a declared static mortgage. One identity, asserted on
-        the two sides of the amortization."""
+        """Two assertions that look alike and catch DIFFERENT failures, so
+        neither may be deleted as the other's duplicate (Cite review on #908):
+
+        * ``estate.debts == total_debt - min(mortgage_balance, home)`` is the
+          INTERFACE CONTRACT, and it is the one that catches a declared STATIC
+          secured share (or any other amount) being netted instead of the year's
+          mortgage balance.
+        * ``house_equity - debts == home - total_debt`` is the weaker identity
+          the bound relies on: ``min(m, home)`` cancels between the two terms, so
+          it catches a mortgage netted twice or not at all, and deliberately does
+          not care which amount both terms use.
+        """
         estate = _at(config, rows, index)
+        home = self._home_at(config, index)
+        netted = min(rows[index].mortgage_balance, home)
+        assert estate.debts == pytest.approx(rows[index].total_debt - netted), (
+            f'year index {index}: the estate nets {estate.debts:,.2f} of debt '
+            f'while the year owes {rows[index].total_debt:,.2f} against a home '
+            f'of {home:,.2f} -- it must net the year\'s own mortgage balance')
         assert (estate.house_equity - estate.debts) == pytest.approx(
-            self._home_at(config, index) - rows[index].total_debt), (
+            home - rows[index].total_debt), (
             f'year index {index}: the estate nets '
             f'{estate.house_equity - estate.debts:,.2f} of home-less-debt while '
-            f'the balance sheet holds '
-            f'{self._home_at(config, index) - rows[index].total_debt:,.2f}')
+            f'the balance sheet holds {home - rows[index].total_debt:,.2f}')
 
     def test_every_year_of_a_financed_purchase_is_bounded(self):
         base = _two_generation_subset(_load_example())
@@ -903,3 +916,41 @@ class TestARentalIsRecapturedOnlyInAYearItIsOwned:
         owned = objective.compute_after_tax_estate(rows, cfg, index=2)
         assert owned.cca_recapture_tax > 0.0, (
             'the purchase year itself is owned, so recapture applies')
+
+
+class TestTheIndexMustNameAYearThatExists:
+    """``index`` is a year that exists, never Python's negative habit. Before
+    this refusal, ``index=-1`` priced the LAST balance sheet on
+    ``start_year - 1``'s brackets and dropped properties the household already
+    owned -- a wrong number that raised nothing (Cite review on #908, the fault
+    class this repository spent a week removing)."""
+
+    @staticmethod
+    def _rows(n=3):
+        return [YearResult(year=i + 1, total_assets=100_000.0, total_tfsa=100_000.0,
+                           non_reg_acb=0.0) for i in range(n)]
+
+    def _estate(self, index):
+        cfg = {'property': {'house_value': 0.0},
+               'tax': {'province': 'quebec', 'start_year': START_YEAR},
+               'assumptions': dict(EAP_TERMS), 'estate': {}}
+        return objective.compute_after_tax_estate(self._rows(), cfg, index=index)
+
+    def test_a_negative_index_refuses_and_names_the_bound(self):
+        with pytest.raises(ValueError) as excinfo:
+            self._estate(-1)
+        message = str(excinfo.value)
+        assert '0..2' in message, (
+            f'the refusal must name the bound, not just fail: {message!r}')
+        assert 'terminal year is 2' in message
+
+    def test_an_index_past_the_end_refuses(self):
+        with pytest.raises(ValueError, match=r'results\[3\]'):
+            self._estate(3)
+
+    def test_an_interior_index_is_not_refused(self):
+        """The refusal must not swallow the happy path: an interior year prices
+        normally (Cite review: a refusal with no boundary test is one nobody has
+        seen fire)."""
+        estate = self._estate(1)
+        assert estate.tfsa == pytest.approx(100_000.0)

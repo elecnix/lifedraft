@@ -1105,6 +1105,19 @@ def _estate_call_args(results: List[YearResult], cfg: Dict,
     last_index = len(results) - 1
     if index is None:
         index = last_index
+    elif (not isinstance(index, int) or isinstance(index, bool)
+            or not 0 <= index <= last_index):
+        # Cite review on #908: an unchecked `index` priced `results[-1]`'s
+        # balances on `start_year - 1` and said nothing. `index` is a year that
+        # must exist -- the terminal one is `last_index`, never Python's -1 --
+        # so a computed index is refused rather than silently mis-dated (DP#32).
+        raise ValueError(
+            f"objective._estate_call_args cannot price results[{index!r}]: the "
+            f"index must name a year that exists, 0..{last_index} (the terminal "
+            f"year is {last_index}). A negative index prices the LAST balance "
+            "sheet on a year before the projection started, and one past the "
+            "end prices no year at all -- both are the silent wrong year this "
+            "API exists to remove.")
     final = results[index]
     prop = cfg.get('property', {}) or {}
     # DP#32: explicit absence-test, not `or {}` -- the estate block has a
