@@ -521,6 +521,17 @@ class TestTheBoundRefusesAMortgageItCannotIdentify:
     bound cannot tell which dollars to add back, and a silent zero would compare
     the estate against a balance sheet that subtracts the mortgage twice."""
 
+    def test_a_malformed_property_entry_is_skipped_not_coerced(self):
+        """`ctx['properties']` is `SimulationConfig.properties` in production;
+        only a hand-built ctx can carry a non-dict, and it must fall out of the
+        reconciliation rather than crash the guard."""
+        rows = [YearResult(year=1, total_assets=500_000.0, total_tfsa=100_000.0,
+                           non_reg_acb=0.0)]
+        ctx = {'house_value': 800_000.0, 'start_year': START_YEAR,
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
+               'estate': {}, 'properties': ['not-a-property']}
+        assert ti.run_invariant(CHECK, rows, ctx) == []
+
     def test_a_financed_property_without_its_secured_share_refuses(self):
         rows = [YearResult(year=i + 1, total_assets=200_000.0, total_tfsa=0.0,
                            non_reg_acb=0.0) for i in range(8)]

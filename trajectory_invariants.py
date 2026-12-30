@@ -228,10 +228,10 @@ RUN_PATH_INVARIANTS: tuple = (
     # year only (the estate was a horizon snapshot), and this check now prices
     # EVERY year, because the estate's real-property picture is resolved per
     # year (ownership, value) and the pre-tax side uses the SAME spelling of
-    # the home's value. Cost, measured on the golden household (46 years):
-    # ~7.5 ms per trajectory, ~13% of a 57 ms run -- the price of a guard that
-    # covers the horizon instead of one year of it (the terminal-only version
-    # cost 0.178 ms).
+    # the home's value. Cost, measured on the golden household (46 years) on
+    # the maintainer's workstation: 5.5 ms per trajectory, 0.070 s -> 0.076 s
+    # (7.9%) -- the price of a guard that covers the horizon instead of one
+    # year of it (the terminal-only version cost 0.178 ms).
     'estate_value_never_exceeds_pretax_balance_sheet',
 )
 
@@ -1406,7 +1406,10 @@ def _secured_share_of_owned_properties(properties, cal_year: int) -> float:
     from objective import property_owned_in_year
 
     total = 0.0
-    for prop in properties or ():
+    for prop in properties:
+        # DP#32: a malformed entry is SKIPPED by name, not coerced -- the
+        # properties list is `SimulationConfig.properties` in production and a
+        # hand-built ctx is the only way a non-dict reaches here.
         if not isinstance(prop, dict):
             continue
         purchase = prop.get('purchase')
