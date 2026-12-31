@@ -41,11 +41,23 @@ name: Main hold
 # There is deliberately NO path filter: a required check that a pull request
 # never triggers is a pull request that can never merge.
 #
+# WHY A COMMIT STATUS AND NOT A CHECK RUN. The verdict is posted as a commit
+# status with `context: main-hold` on every head, never as a check run through the
+# Checks API. `the configuration that manages this repository's rules`'s drift check rejects a step-posted check
+# run as not-a-job, and `mise run prune-checks` strips such a name from the
+# required list -- so a check run would look like enforcement and quietly stop
+# being any. A commit status is bound to the commit and survives both. The job id
+# below is `hold` rather than `main-hold` on purpose: the job's own check run must
+# not share the name that is required, or `main-hold` would name two different
+# things depending on who looked.
+#
 # FALLBACK, for the day this workflow is disabled or broken, and it is a fallback
-# rather than a step: re-dispatch the workflow by hand. The check-runs API
-# accepts a GitHub App token -- which is what a workflow's GITHUB_TOKEN is -- and
-# REFUSES a user token, so nobody can post these check runs from a shell.
+# rather than a step: re-dispatch it by hand, which runs on the default branch and
+# therefore re-evaluates the open heads rather than the branch you are on.
 #   gh workflow run main-hold.yml
+# A commit status can also be posted from a shell, unlike a check run:
+#   gh api -X POST repos/<repo>/statuses/<sha> -f state=failure -f context=main-hold \
+#     -f description='main holds until <lane>: <what> (<issues>)'
 # That dispatch runs on the DEFAULT branch, so it re-evaluates the hold and posts
 # to the open heads; it does not post to the branch you happen to be on.
 
@@ -72,7 +84,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  main-hold:
+  hold:
+    name: Main hold
     runs-on: ubuntu-latest
     steps:
       - name: Read the hold, and who it lets through
@@ -169,13 +182,14 @@ jobs:
                 echo "  why a check: a hold kept in a message is invisible to a lane that reads only checks."
               } > "$RUNNER_TEMP/summary.txt"
             fi
-            echo "main-hold=$conclusion on #$number ($sha)"
-            jq -n --arg sha "$sha" --arg conclusion "$conclusion" \
-                  --rawfile summary "$RUNNER_TEMP/summary.txt" \
-              '{name: "main-hold", head_sha: $sha, status: "completed",
-                conclusion: $conclusion,
-                output: {title: "Main hold", summary: $summary}}' |
-            gh api -X POST "repos/$REPO/check-runs" --input - >/dev/null
+            state=success
+            [ "$conclusion" = failure ] && state=failure
+            description=$(head -n 1 "$RUNNER_TEMP/summary.txt" | cut -c1-140)
+            echo "main-hold=$state on #$number ($sha)"
+            gh api -X POST "repos/$REPO/statuses/$sha" \
+              -f state="$state" -f context=main-hold \
+              -f description="$description" -f target_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID" \
+              >/dev/null
           done < "$RUNNER_TEMP/heads.txt"
 
       # The verdict on this run, for the head this check is attached to. The
@@ -183,17 +197,31 @@ jobs:
       - name: Verdict
         if: always()
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COUNT: ${{ steps.hold.outputs.count }}
           PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           . "$RUNNER_TEMP/judge.sh"
+          # A commit status, not a check run: the drift check rejects a
+          # step-posted check run as not-a-job, and prune-checks strips such a
+          # name from the required list. A status is bound to the commit.
+          post () {
+            [ -n "${SHA:-}" ] || return 0
+            gh api -X POST "repos/${{ github.repository }}/statuses/$SHA" \
+              -f state="$1" -f context=main-hold -f description="$2" \
+              -f target_url="$GITHUB_SERVER_URL/${{ github.repository }}/actions/runs/$GITHUB_RUN_ID" \
+              >/dev/null
+          }
           if [ "$COUNT" -eq 0 ]; then
+            post success "no main hold stands"
             echo "No main hold stands."
             exit 0
           fi
           if [ -n "${PR:-}" ] && [ "$(judge "$PR")" = success ]; then
-            echo "Main hold is up, and #$PR is let through by it, by number or by naming an exempted issue."
+            post success "let through by the main hold, by its number"
+            echo "Main hold is up, and #$PR is named in its title, so it may merge in the order the issue states."
             cat "$RUNNER_TEMP/hold.txt"
             exit 0
           fi
@@ -207,6 +235,7 @@ jobs:
             echo "  why a check: a hold kept in a message is invisible to a lane that reads only checks."
             printf '```\n'
           } >> "$GITHUB_STEP_SUMMARY"
+          post failure "main holds until the labelled main-hold issue closes"
           echo "MAIN HOLD IS UP"
           cat "$RUNNER_TEMP/hold.txt"
           exit 1
