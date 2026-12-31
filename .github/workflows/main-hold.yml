@@ -259,11 +259,25 @@ jobs:
             echo "No main hold stands."
             exit 0
           fi
-          if [ -n "${PR:-}" ] && [ "$(judge "$PR")" = success ]; then
-            post success "let through by the main hold, by its number"
-            echo "Main hold is up, and #$PR is named in its title, so it may merge in the order the issue states."
-            cat "$RUNNER_TEMP/hold.txt"
-            exit 0
+          # On `merge_group` there is no pull request object, so the exempted pull
+          # requests are read from the queue's head ref (`gh-readonly-queue/main/
+          # pr-738-<sha>`), and a queue entry is let through when ANY pull request
+          # it carries is exempt. Without this the group the hold exists to protect
+          # would be blocked by the hold itself, at the last step before merging.
+          CANDIDATES="${PR:-}"
+          if [ -z "$CANDIDATES" ] && [ -n "${{ github.event.merge_group.head_ref }}" ]; then
+            CANDIDATES=$(printf '%s' "${{ github.event.merge_group.head_ref }}" | grep -oE 'pr-[0-9]+' | sed 's/pr-//' | tr '\n' ' ')
+          fi
+          for candidate in $CANDIDATES; do
+            if [ "$(judge "$candidate")" = success ]; then
+              post success "let through by the main hold, by number $candidate"
+              echo "Main hold is up, and #$candidate is named in its title, so it may merge in the order the issue states."
+              cat "$RUNNER_TEMP/hold.txt"
+              exit 0
+            fi
+          done
+          if [ -z "$CANDIDATES" ]; then
+            echo "::warning::no pull request identified on this event (${{ github.event_name }}), so no exemption could be checked."
           fi
           {
             echo "### Main hold is up"
