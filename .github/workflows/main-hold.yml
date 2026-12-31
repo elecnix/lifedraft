@@ -34,12 +34,22 @@ name: Main hold
 # itself the block. That is what makes a five-minute sweep sufficient rather than
 # approximate.
 #
-# THE ONE FAILURE THIS DESIGN CANNOT SEE ITSELF. A public repository disables a
-# scheduled workflow after 60 days without activity, and a disabled schedule stops
-# posting -- while the statuses already on open heads keep whatever they said. A
-# hold opened afterwards would then red nothing, which is the #907/#909 failure in
-# a new costume. Nothing here can detect its own silence; the watchdog has to live
-# outside, and `gh workflow run main-hold.yml` is the manual re-assertion.
+# THE ONE FAILURE THIS DESIGN CANNOT SEE ITSELF, and it is DOCUMENTED rather than
+# fixed here. A public repository disables a scheduled workflow after 60 days
+# without activity, and a disabled schedule stops posting -- while the statuses
+# already on open heads keep saying what they said. A hold opened afterwards would
+# red nothing, which is the #907/#909 failure in a new costume: the guard stops
+# working and the dashboard stays green.
+#
+# Of the two cures, a keepalive cannot be written here, because the thing that
+# would keep the schedule alive is the schedule. The other -- a job that reads the
+# timestamp of the last SUCCESSFUL run of this workflow and fails when it is older
+# than a stated age -- has to be triggered by something other than a schedule,
+# which means a second workflow, which means a second thing to review. That is a
+# change of its own rather than a paragraph in this one, and the alternative,
+# smuggling it in here, would grow the surface a reviewer has to hold in their head
+# while judging the sweep. So: named, not fixed. `gh workflow run main-hold.yml` is
+# the manual re-assertion until the watchdog exists.
 #
 # NOT COVERED: a merge queue. A queued entry is judged on a synthetic head commit
 # that no sweep here writes, so enabling a merge queue would need its own path.
