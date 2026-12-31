@@ -14,8 +14,8 @@ name: Main hold
 # like any other change and a merge cannot pass it while the issue stands.
 #
 # THE EXEMPTION, without which a hold would block the very group it protects: a
-# pull request passes if ITS OWN NUMBER appears between the parentheses of the
-# hold's title, and every other one fails.
+# pull request passes if ITS OWN NUMBER appears between the FIRST parentheses of
+# the hold's title, and every other one fails.
 #
 # BY NUMBER ONLY, deliberately, and the reason is measured rather than assumed.
 # A link route -- let through any pull request whose body names an exempted issue
@@ -27,8 +27,8 @@ name: Main hold
 # widening a hold is a deliberate act with a record of who widened it and when.
 #
 # THE PARSE FAILS CLOSED: a title that does not match the bounded shape exempts
-# NOTHING, because a malformed title that silently exempted everything would be
-# the same failure as no check at all.
+# NOTHING, and says so, because a malformed title that silently exempted
+# everything would be the same failure as no check at all.
 #
 # RETROACTIVITY is the part a `pull_request`-only workflow cannot do: a status
 # check only decides what GitHub does with the LATEST run on a head commit, so a
@@ -37,9 +37,6 @@ name: Main hold
 # pull requests and re-posts the verdict on each head, so opening the issue turns
 # every open pull request red within a minute and closing it turns them green,
 # with no second action for anyone to remember.
-#
-# There is deliberately NO path filter: a required check that a pull request
-# never triggers is a pull request that can never merge.
 #
 # WHY A COMMIT STATUS AND NOT A CHECK RUN. The verdict is posted as a commit
 # status with `context: main-hold` on every head, never as a check run through the
@@ -51,15 +48,28 @@ name: Main hold
 # not share the name that is required, or `main-hold` would name two different
 # things depending on who looked.
 #
-# FALLBACK, for the day this workflow is disabled or broken, and it is a fallback
-# rather than a step: re-dispatch it by hand, which runs on the default branch and
-# therefore re-evaluates the open heads rather than the branch you are on.
+# THE ASSERTION. A step that reports success without doing the work is the fault
+# six earlier drafts of this file shared, and AGENTS.md now carries the rule. So
+# the sweep counts what it read, accounts for every head it tried, and fails when
+# the two disagree -- including when a post was REFUSED, because a refused post
+# aborts the loop and used to hide the very assertion written for it.
+#
+# FORK HEADS. A `pull_request` run from a fork gets a read-only token unless this
+# repository enables "Send write tokens to workflows from pull requests", so a
+# status cannot be posted and the required check would sit at "Expected" forever,
+# looking like a hung runner. Where that happens the run now fails with the
+# setting named, rather than leaving a silence that reads as a queue problem.
+#
+# There is deliberately NO path filter: a required check that a pull request
+# never triggers is a pull request that can never merge.
+#
+# FALLBACK, for the day this workflow is disabled or broken: re-dispatch it by
+# hand. It runs on the default branch, so it re-evaluates the open heads rather
+# than the branch you are on.
 #   gh workflow run main-hold.yml
 # A commit status can also be posted from a shell, unlike a check run:
 #   gh api -X POST repos/<repo>/statuses/<sha> -f state=failure -f context=main-hold \
 #     -f description='main holds until <lane>: <what> (<issues>)'
-# That dispatch runs on the DEFAULT branch, so it re-evaluates the hold and posts
-# to the open heads; it does not post to the branch you happen to be on.
 
 on:
   pull_request:
@@ -68,14 +78,13 @@ on:
     # `edited` matters: widening a hold is an edit to its title, and that edit has
     # to reach every open pull request without anyone re-running anything.
     # `reopened` belongs here for the same reason `closed` does: closing lifts the
-    # hold and reopening puts it back, and a reopening that started no run would
+    # hold and reopening puts it back, so a reopening that started no run would
     # leave every already-green pull request green and mergeable through it.
     types: [opened, reopened, edited, labeled, unlabeled, closed]
   merge_group:
   workflow_dispatch:
 
 permissions:
-  contents: read
   issues: read
   pull-requests: read
   # `statuses: write` is what posting a commit status needs. `checks: write` is
@@ -104,6 +113,7 @@ jobs:
           set -euo pipefail
           # A label filter and `--json`, so the answer is a fact rather than a
           # grep over prose. Read at run time, never a cached value.
+          #
           # The SAME default as `gh pr list`, and the same trap: thirty. A hold
           # truncated out of this read loses its parenthesised list, so the group
           # it exists to let through is swept red by the hold protecting it.
@@ -117,18 +127,17 @@ jobs:
           echo "count=$count" >> "$GITHUB_OUTPUT"
           : > "$RUNNER_TEMP/exempt.txt"
 
-          # The exemption is the parenthesised list of the title and nothing
-          # else: the title also carries the issue's own words, so a bare scan
-          # for '#' would exempt whichever number happened to be written first.
+          # The exemption is the FIRST parenthesised group of the title and
+          # nothing else. `[^(]*` rather than `.*` so that a holder who appends an
+          # aside in parentheses keeps the list they meant: with a greedy match the
+          # capture becomes the aside and the exemption silently vanishes.
           # FAIL CLOSED: a title that does not match the bounded shape exempts
-          # NOTHING, because a malformed title that exempted everything would be
-          # the same failure as no check at all.
+          # NOTHING, and says so in an annotation a reader will see.
           while IFS= read -r title; do
-            if [[ "$title" =~ ^main\ holds\ until\ .*\(([^\)]*)\)$ ]]; then
+            if [[ "$title" =~ ^main\ holds\ until\ [^\(]*\(([^\)]*)\) ]]; then
               printf '%s\n' "${BASH_REMATCH[1]}" | grep -oE '#[0-9]+' | tr -d '#' || true
             else
-              # Fail closed, and say so where a reader of the run will see it.
-              echo "::warning title::Hold title does not match 'main holds until <lane>: <what> (<issues>)', so it exempts nothing: $title" >&2
+              echo "::warning::Hold title does not match 'main holds until <lane>: <what> (<issues>)', so it exempts nothing: $title" >&2
             fi
           done < <(jq -r '.[].title' "$RUNNER_TEMP/raw.json") \
             | sort -un > "$RUNNER_TEMP/exempt.txt"
@@ -145,7 +154,7 @@ jobs:
 
       # One decision per pull request, used by both paths below, so the verdict on
       # a pull request and the retroactive sweep cannot disagree.
-      - name: Judge each open pull request
+      - name: Judge each pull request
         if: always()
         id: judge
         env:
@@ -183,51 +192,49 @@ jobs:
             exit 1
           fi
           posted=0
+          refused=0
           while IFS=$'\t' read -r number sha; do
-            [ -n "${sha:-}" ] || continue
-            conclusion=$(judge "$number")
-            if [ "$COUNT" -eq 0 ]; then
-              {
-                echo "No main hold stands."
-                echo "Re-posted after the hold lifted, so a pull request that went"
-                echo "green during the hold is green again."
-              } > "$RUNNER_TEMP/summary.txt"
-            elif [ "$conclusion" = success ]; then
-              {
-                echo "Main hold is up, and #$number is let through by it:"
-                cat "$RUNNER_TEMP/hold.txt"
-                echo "  by its number or by naming an exempted issue, and merging in the order the issue states."
-              } > "$RUNNER_TEMP/summary.txt"
-            else
-              {
-                echo "MAIN HOLD IS UP - this pull request cannot merge until it clears."
-                cat "$RUNNER_TEMP/hold.txt"
-                echo "  to clear: the holding lane closes that issue, not the merging one."
-                echo "  why a check: a hold kept in a message is invisible to a lane that reads only checks."
-              } > "$RUNNER_TEMP/summary.txt"
+            if [ -z "${sha:-}" ]; then
+              refused=$((refused + 1))
+              echo "::warning::#$number has no head sha, so no verdict could be posted on it."
+              continue
             fi
+            conclusion=$(judge "$number")
             state=success
             [ "$conclusion" = failure ] && state=failure
-            description=$(head -n 1 "$RUNNER_TEMP/summary.txt" | cut -c1-140)
+            description="#$number: "
+            if [ "$COUNT" -eq 0 ]; then
+              description="${description}no main hold stands"
+            elif [ "$conclusion" = success ]; then
+              description="${description}let through by the main hold, by its number"
+            else
+              description="${description}main holds until the labelled main-hold issue closes"
+            fi
             echo "main-hold=$state on #$number ($sha)"
-            gh api -X POST "repos/$REPO/statuses/$sha" \
-              -f state="$state" -f context=main-hold \
-              -f description="$description" -f target_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID" \
-              >/dev/null
-            posted=$((posted + 1))
+            # A REFUSED post must not abort the loop before the count is checked:
+            # a partial sweep is then red in this log and green on the tail
+            # pull request's dashboard, which is the failure this assertion exists
+            # to prevent. It is counted instead.
+            if gh api -X POST "repos/$REPO/statuses/$sha" \
+                 -f state="$state" -f context=main-hold \
+                 -f description="$description" \
+                 -f target_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID" \
+                 >/dev/null 2>"$RUNNER_TEMP/last-error.txt"; then
+              posted=$((posted + 1))
+            else
+              refused=$((refused + 1))
+              echo "::warning::could not post to $sha: $(cat "$RUNNER_TEMP/last-error.txt")"
+            fi
           done < "$RUNNER_TEMP/heads.txt"
-          # The count is the assertion. A truncated list -- a default limit, a
-          # pagination change, a transient error -- leaves the tail on whatever
-          # status it already had, which is how a pull request keeps a stale
-          # success through a hold and merges during it.
+          # The count is the assertion, and it is reachable now that a refusal is
+          # counted rather than fatal.
           if [ "$posted" -ne "$expected" ]; then
-            echo "::error::the sweep read $expected open pull requests and posted to $posted. The tail keeps its old verdict, so this run covers less than it claims."
+            echo "::error::the sweep read $expected open pull requests and posted to $posted ($refused refused). The tail keeps its old verdict, so this run covers less than it claims."
             exit 1
           fi
           echo "swept $posted of $expected open pull requests"
 
-      # The verdict on this run, for the head this check is attached to. The
-      # message is the instruction, not the obstacle.
+      # The verdict on this run, for the head this check is attached to.
       - name: Verdict
         if: always()
         env:
@@ -241,44 +248,45 @@ jobs:
         run: |
           set -euo pipefail
           . "$RUNNER_TEMP/judge.sh"
-          # A commit status, not a check run: the drift check rejects a
-          # step-posted check run as not-a-job, and prune-checks strips such a
-          # name from the required list. A status is bound to the commit.
-          post () {
-            if [ -z "${SHA:-}" ]; then
-              echo "::error::no commit to report on: neither pull_request.head.sha nor github.sha is set. A hold that reports nowhere is a hold that does not exist."
-              exit 1
-            fi
-            gh api -X POST "repos/${{ github.repository }}/statuses/$SHA" \
-              -f state="$1" -f context=main-hold -f description="$2" \
-              -f target_url="$GITHUB_SERVER_URL/${{ github.repository }}/actions/runs/$GITHUB_RUN_ID" \
-              >/dev/null
-          }
+          # Only a review of THIS head posts a status. On `issues` and
+          # `workflow_dispatch` the sweep above is what reports, and `github.sha`
+          # there is the default branch's tip -- a status no merge decision reads.
+          case "${{ github.event_name }}" in
+            pull_request|merge_group) ;;
+            *) echo "No per-head verdict on ${{ github.event_name }}: the sweep reported."; exit 0 ;;
+          esac
           if [ "$COUNT" -eq 0 ]; then
-            post success "no main hold stands"
+            gh api -X POST "repos/${{ github.repository }}/statuses/$SHA" \
+              -f state=success -f context=main-hold -f description="no main hold stands" \
+              -f target_url="$GITHUB_SERVER_URL/${{ github.repository }}/actions/runs/$GITHUB_RUN_ID" >/dev/null \
+              || { echo "::error::could not post the status to $SHA. If this is a fork pull request, enable 'Send write tokens to workflows from pull requests' in this repository's Actions settings, or the required check will sit at 'Expected' forever."; exit 1; }
             echo "No main hold stands."
             exit 0
           fi
-          # On `merge_group` there is no pull request object, so the exempted pull
-          # requests are read from the queue's head ref (`gh-readonly-queue/main/
-          # pr-738-<sha>`), and a queue entry is let through when ANY pull request
-          # it carries is exempt. Without this the group the hold exists to protect
-          # would be blocked by the hold itself, at the last step before merging.
-          CANDIDATES="${PR:-}"
-          if [ -z "$CANDIDATES" ] && [ -n "${{ github.event.merge_group.head_ref }}" ]; then
-            CANDIDATES=$(printf '%s' "${{ github.event.merge_group.head_ref }}" | grep -oE 'pr-[0-9]+' | sed 's/pr-//' | tr '\n' ' ')
-          fi
+          # The queued pull requests on `merge_group` are named in the payload, and
+          # on `pull_request` the candidate is this pull request. A queue entry is
+          # let through when ANY pull request it carries is exempt, or the hold
+          # would block its own group at the last step before merging.
+          CANDIDATES=$(printf '%s\n%s\n' "${PR:-}" \
+            "${{ join(github.event.merge_group.pull_requests.*.number, ' ') }}" \
+            | tr ' ' '\n' | grep -E '^[0-9]+$' || true)
           for candidate in $CANDIDATES; do
             if [ "$(judge "$candidate")" = success ]; then
-              post success "let through by the main hold, by number $candidate"
+              gh api -X POST "repos/${{ github.repository }}/statuses/$SHA" \
+                -f state=success -f context=main-hold \
+                -f description="let through by the main hold, by number $candidate" \
+                -f target_url="$GITHUB_SERVER_URL/${{ github.repository }}/actions/runs/$GITHUB_RUN_ID" >/dev/null \
+                || { echo "::error::could not post the status to $SHA. If this is a fork pull request, enable 'Send write tokens to workflows from pull requests' in this repository's Actions settings."; exit 1; }
               echo "Main hold is up, and #$candidate is named in its title, so it may merge in the order the issue states."
               cat "$RUNNER_TEMP/hold.txt"
               exit 0
             fi
           done
           if [ -z "$CANDIDATES" ]; then
-            echo "::warning::no pull request identified on this event (${{ github.event_name }}), so no exemption could be checked."
+            echo "::warning::no pull request identified on ${{ github.event_name }}, so no exemption could be checked."
           fi
+          description="main holds until the labelled main-hold issue closes"
+          [ -n "$CANDIDATES" ] && description="$description (this head: $(echo $CANDIDATES | tr ' ' ','))"
           {
             echo "### Main hold is up"
             echo
@@ -289,7 +297,10 @@ jobs:
             echo "  why a check: a hold kept in a message is invisible to a lane that reads only checks."
             printf '```\n'
           } >> "$GITHUB_STEP_SUMMARY"
-          post failure "main holds until the labelled main-hold issue closes"
+          gh api -X POST "repos/${{ github.repository }}/statuses/$SHA" \
+            -f state=failure -f context=main-hold -f description="$description" \
+            -f target_url="$GITHUB_SERVER_URL/${{ github.repository }}/actions/runs/$GITHUB_RUN_ID" >/dev/null \
+            || { echo "::error::could not post the status to $SHA. If this is a fork pull request, enable 'Send write tokens to workflows from pull requests' in this repository's Actions settings, or the required check will sit at 'Expected' forever instead of reporting."; exit 1; }
           echo "MAIN HOLD IS UP"
           cat "$RUNNER_TEMP/hold.txt"
           exit 1
