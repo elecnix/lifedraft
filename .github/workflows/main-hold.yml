@@ -13,11 +13,17 @@ name: Main hold
 # status check on `main`, managed in Terraform, so the requirement is reviewed
 # like any other change and a merge cannot pass it while the issue stands.
 #
-# THE EXEMPTION, without which a hold would block the very group it protects:
-# the pull requests named between the parentheses of the hold's title are the
-# ones allowed through, in the order the issue states. A pull request whose
-# number appears there passes; every other one fails. That is why the title
-# shape is bounded rather than prose -- this file parses it.
+# THE EXEMPTION, without which a hold would block the very group it protects.
+# Two ways in, because the group's later work often has no pull request yet when
+# the hold is written and nobody will remember to edit the title:
+#   - by NUMBER: the pull request whose number appears between the parentheses of
+#     the hold's title, in the order the issue states;
+#   - by LINK: a pull request whose body or branch names one of those issues, as
+#     `Closes #X`, `Fixes #X` or a bare `#X`, so a fix opened after the hold was
+#     written still passes.
+# THE PARSE FAILS CLOSED: a title that does not match the bounded shape exempts
+# NOTHING, because a malformed title that silently exempted everything would be
+# the same failure as no check at all.
 #
 # RETROACTIVITY is the part a `pull_request`-only workflow cannot do: a status
 # check only decides what GitHub does with the LATEST run on a head commit, so a
@@ -35,6 +41,8 @@ name: Main hold
 # accepts a GitHub App token -- which is what a workflow's GITHUB_TOKEN is -- and
 # REFUSES a user token, so nobody can post these check runs from a shell.
 #   gh workflow run main-hold.yml
+# That dispatch runs on the DEFAULT branch, so it re-evaluates the hold and posts
+# to the open heads; it does not post to the branch you happen to be on.
 
 on:
   pull_request:
@@ -73,15 +81,24 @@ jobs:
             --json number,title > "$RUNNER_TEMP/raw.json"
           count=$(jq 'length' "$RUNNER_TEMP/raw.json")
           echo "count=$count" >> "$GITHUB_OUTPUT"
+          : > "$RUNNER_TEMP/exempt.txt"
 
-          # The exemption is the parenthesised list in the title, and nothing
+          # The exemption is the parenthesised list of the title and nothing
           # else: the title also carries the issue's own words, so a bare scan
           # for '#' would exempt whichever number happened to be written first.
-          jq -r '.[].title' "$RUNNER_TEMP/raw.json" |
-          sed -n 's/.*(\([^)]*\)).*/\1/p' |
-          grep -oE '#[0-9]+' | tr -d '#' | sort -un > "$RUNNER_TEMP/exempt.txt" || true
-          echo "exempt: $(tr '\n' ' ' < "$RUNNER_TEMP/exempt.txt")"
-          echo "exempt=$(tr '\n' ',' < "$RUNNER_TEMP/exempt.txt")" >> "$GITHUB_OUTPUT"
+          # FAIL CLOSED: a title that does not match the bounded shape exempts
+          # NOTHING, because a malformed title that exempted everything would be
+          # the same failure as no check at all.
+          while IFS= read -r title; do
+            if [[ "$title" =~ ^main\ holds\ until\ .*\(([^\)]*)\)$ ]]; then
+              printf '%s\n' "${BASH_REMATCH[1]}" | grep -oE '#[0-9]+' | tr -d '#' || true
+            else
+              # Fail closed, and say so where a reader of the run will see it.
+              echo "::warning title::Hold title does not match 'main holds until <lane>: <what> (<issues>)', so it exempts nothing: $title" >&2
+            fi
+          done < <(jq -r '.[].title' "$RUNNER_TEMP/raw.json") \
+            | sort -un > "$RUNNER_TEMP/exempt.txt"
+          echo "exempt by number: $(tr '\n' ' ' < "$RUNNER_TEMP/exempt.txt")"
 
           if [ "$count" -eq 0 ]; then
             echo "No open main-hold issue: no hold stands."
@@ -91,6 +108,32 @@ jobs:
           jq -r '.[] | "  - #\(.number): \(.title)"' "$RUNNER_TEMP/raw.json" \
             > "$RUNNER_TEMP/hold.txt"
           cat "$RUNNER_TEMP/hold.txt"
+
+      # One decision per pull request, used by both paths below. A pull request is
+      # let through either by its own number or by naming an exempted issue in its
+      # body or branch, so the protected group's later work needs no title edit.
+      - name: Judge each open pull request
+        if: always()
+        id: judge
+        env:
+          COUNT: ${{ steps.hold.outputs.count }}
+        run: |
+          set -euo pipefail
+          judge () {
+            local number="$1" text="$2" n
+            if [ "$COUNT" -eq 0 ]; then echo success; return; fi
+            if grep -qx "$number" "$RUNNER_TEMP/exempt.txt"; then echo success; return; fi
+            while IFS= read -r n; do
+              [ -n "$n" ] || continue
+              # `#738` as a whole token: not `#7381`.
+              if printf '%s' "$text" | grep -qE "#${n}([^0-9]|$)"; then
+                echo success; return
+              fi
+            done < "$RUNNER_TEMP/exempt.txt"
+            echo failure
+          }
+          declare -f judge > "$RUNNER_TEMP/judge.sh"
+          echo "written"
 
       # The hold path: the hold changed, so every OPEN pull request must carry
       # the new verdict on its own head, or the ones already green stay green.
@@ -102,26 +145,27 @@ jobs:
           COUNT: ${{ steps.hold.outputs.count }}
         run: |
           set -euo pipefail
-          gh pr list -R "$REPO" --state open --json number,headRefOid \
-            --jq '.[] | "\(.number) \(.headRefOid)"' > "$RUNNER_TEMP/heads.txt"
-          while read -r number sha; do
+          . "$RUNNER_TEMP/judge.sh"
+          gh pr list -R "$REPO" --state open \
+            --json number,headRefOid,body,headRefName \
+            --jq '.[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\((.body // "") | gsub("[\n\t]"; " "))"' \
+            > "$RUNNER_TEMP/heads.txt"
+          while IFS=$'\t' read -r number sha branch body; do
             [ -n "${sha:-}" ] || continue
+            conclusion=$(judge "$number" "$branch $body")
             if [ "$COUNT" -eq 0 ]; then
-              conclusion=success
               {
                 echo "No main hold stands."
                 echo "Re-posted after the hold lifted, so a pull request that went"
                 echo "green during the hold is green again."
               } > "$RUNNER_TEMP/summary.txt"
-            elif grep -qx "$number" "$RUNNER_TEMP/exempt.txt"; then
-              conclusion=success
+            elif [ "$conclusion" = success ]; then
               {
-                echo "Main hold is up, and #$number is one of the pull requests it lets through:"
+                echo "Main hold is up, and #$number is let through by it:"
                 cat "$RUNNER_TEMP/hold.txt"
-                echo "  merging in the order the issue states."
+                echo "  by its number or by naming an exempted issue, and merging in the order the issue states."
               } > "$RUNNER_TEMP/summary.txt"
             else
-              conclusion=failure
               {
                 echo "MAIN HOLD IS UP - this pull request cannot merge until it clears."
                 cat "$RUNNER_TEMP/hold.txt"
@@ -145,14 +189,17 @@ jobs:
         env:
           COUNT: ${{ steps.hold.outputs.count }}
           PR: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          BODY: ${{ github.event.pull_request.body }}
         run: |
           set -euo pipefail
+          . "$RUNNER_TEMP/judge.sh"
           if [ "$COUNT" -eq 0 ]; then
             echo "No main hold stands."
             exit 0
           fi
-          if [ -n "${PR:-}" ] && grep -qx "$PR" "$RUNNER_TEMP/exempt.txt"; then
-            echo "Main hold is up, and #$PR is one of the pull requests it lets through."
+          if [ -n "${PR:-}" ] && [ "$(judge "$PR" "$BRANCH $BODY")" = success ]; then
+            echo "Main hold is up, and #$PR is let through by it, by number or by naming an exempted issue."
             cat "$RUNNER_TEMP/hold.txt"
             exit 0
           fi
