@@ -6,32 +6,34 @@ name: Main hold
 # and nothing in those lanes read anything but checks. Readable is not read.
 #
 # ONE place to set a hold: an open issue on this repository carrying the
-# `main-hold` label, titled with who holds and until what. Opening it turns
-# every open pull request red within a minute; closing it turns them green.
-# `main-hold` is then a REQUIRED status check on `main`, managed in Terraform so
-# the requirement is reviewed like any other change, and a merge cannot pass it
-# while the issue stands.
+# `main-hold` label, titled in the bounded shape
+#   main holds until <lane>: <what> (<issues>)
+# The holder's entire contract is to open it to hold and close it to lift; every
+# other action belongs to this workflow. `main-hold` then becomes a REQUIRED
+# status check on `main`, managed in Terraform, so the requirement is reviewed
+# like any other change and a merge cannot pass it while the issue stands.
 #
-# RETROACTIVITY, and this is the part a workflow on `pull_request` alone cannot
-# do: a status check only decides what GitHub does with the LATEST run on a head
-# commit, so a hold opened after a pull request went green would leave it green
-# and mergeable. The `issues` trigger below enumerates the open pull requests
-# and re-posts the check run on each head, so a hold reaches backwards as well
-# as forwards and nobody has to remember a second step.
+# THE EXEMPTION, without which a hold would block the very group it protects:
+# the pull requests named between the parentheses of the hold's title are the
+# ones allowed through, in the order the issue states. A pull request whose
+# number appears there passes; every other one fails. That is why the title
+# shape is bounded rather than prose -- this file parses it.
+#
+# RETROACTIVITY is the part a `pull_request`-only workflow cannot do: a status
+# check only decides what GitHub does with the LATEST run on a head commit, so a
+# hold opened after a pull request went green would leave it green and mergeable,
+# which is exactly the case that bit. The `issues` trigger re-enumerates the open
+# pull requests and re-posts the verdict on each head, so opening the issue turns
+# every open pull request red within a minute and closing it turns them green,
+# with no second action for anyone to remember.
 #
 # There is deliberately NO path filter: a required check that a pull request
 # never triggers is a pull request that can never merge.
 #
-# THE HOLDER'S CONTRACT IS ONE ACTION: open the issue to hold, close it to lift.
-# Everything else is the workflow's job. Title the issue in the bounded shape
-#   main holds until <lane>: <what> (<issues>)
-# because that title is what the red check prints back, so whoever reads the
-# check learns who holds, what for, and whom to ask.
-#
 # FALLBACK, for the day this workflow is disabled or broken, and it is a fallback
 # rather than a step: re-dispatch the workflow by hand. The check-runs API
-# accepts a GitHub App token -- which is what a workflow's GITHUB_TOKEN is --
-# and REFUSES a user token, so nobody can post these check runs from a shell.
+# accepts a GitHub App token -- which is what a workflow's GITHUB_TOKEN is -- and
+# REFUSES a user token, so nobody can post these check runs from a shell.
 #   gh workflow run main-hold.yml
 
 on:
@@ -58,7 +60,7 @@ jobs:
   main-hold:
     runs-on: ubuntu-latest
     steps:
-      - name: Read the hold
+      - name: Read the hold, and who it lets through
         id: hold
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -66,65 +68,104 @@ jobs:
         run: |
           set -euo pipefail
           # A label filter and `--json`, so the answer is a fact rather than a
-          # grep over prose.
-          count=$(gh issue list -R "$REPO" --label main-hold --state open \
-                    --json number --jq 'length')
+          # grep over prose. Read at run time, never a cached value.
+          gh issue list -R "$REPO" --label main-hold --state open \
+            --json number,title > "$RUNNER_TEMP/raw.json"
+          count=$(jq 'length' "$RUNNER_TEMP/raw.json")
           echo "count=$count" >> "$GITHUB_OUTPUT"
+
+          # The exemption is the parenthesised list in the title, and nothing
+          # else: the title also carries the issue's own words, so a bare scan
+          # for '#' would exempt whichever number happened to be written first.
+          jq -r '.[].title' "$RUNNER_TEMP/raw.json" |
+          sed -n 's/.*(\([^)]*\)).*/\1/p' |
+          grep -oE '#[0-9]+' | tr -d '#' | sort -un > "$RUNNER_TEMP/exempt.txt" || true
+          echo "exempt: $(tr '\n' ' ' < "$RUNNER_TEMP/exempt.txt")"
+          echo "exempt=$(tr '\n' ',' < "$RUNNER_TEMP/exempt.txt")" >> "$GITHUB_OUTPUT"
+
           if [ "$count" -eq 0 ]; then
             echo "No open main-hold issue: no hold stands."
+            : > "$RUNNER_TEMP/hold.txt"
             exit 0
           fi
-          gh issue list -R "$REPO" --label main-hold --state open \
-            --json number,title \
-            --jq -r '"MAIN HOLD IS UP — this pull request cannot merge until it clears.\n" + (.[] | "  - #\(.number): \(.title)") + "\n  to clear: the holding lane closes that issue, not the merging one.\n  why a check: a hold kept in a message is invisible to a lane that reads only checks."' \
+          jq -r '.[] | "  - #\(.number): \(.title)"' "$RUNNER_TEMP/raw.json" \
             > "$RUNNER_TEMP/hold.txt"
           cat "$RUNNER_TEMP/hold.txt"
 
       # The hold path: the hold changed, so every OPEN pull request must carry
       # the new verdict on its own head, or the ones already green stay green.
-      - name: Carry the hold to every open pull request
+      - name: Carry the verdict to every open pull request
         if: always() && (github.event_name == 'issues' || github.event_name == 'workflow_dispatch')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
+          COUNT: ${{ steps.hold.outputs.count }}
         run: |
           set -euo pipefail
-          if [ "${{ steps.hold.outputs.count }}" -eq 0 ]; then
-            conclusion=success
-            {
-              echo "No main hold stands."
-              echo "This check was re-posted after the hold lifted, so a pull"
-              echo "request that went green during the hold is green again."
-            } > "$RUNNER_TEMP/repost.txt"
-          else
-            conclusion=failure
-            cp "$RUNNER_TEMP/hold.txt" "$RUNNER_TEMP/repost.txt"
-          fi
           gh pr list -R "$REPO" --state open --json number,headRefOid \
             --jq '.[] | "\(.number) \(.headRefOid)"' > "$RUNNER_TEMP/heads.txt"
           while read -r number sha; do
             [ -n "${sha:-}" ] || continue
+            if [ "$COUNT" -eq 0 ]; then
+              conclusion=success
+              {
+                echo "No main hold stands."
+                echo "Re-posted after the hold lifted, so a pull request that went"
+                echo "green during the hold is green again."
+              } > "$RUNNER_TEMP/summary.txt"
+            elif grep -qx "$number" "$RUNNER_TEMP/exempt.txt"; then
+              conclusion=success
+              {
+                echo "Main hold is up, and #$number is one of the pull requests it lets through:"
+                cat "$RUNNER_TEMP/hold.txt"
+                echo "  merging in the order the issue states."
+              } > "$RUNNER_TEMP/summary.txt"
+            else
+              conclusion=failure
+              {
+                echo "MAIN HOLD IS UP - this pull request cannot merge until it clears."
+                cat "$RUNNER_TEMP/hold.txt"
+                echo "  to clear: the holding lane closes that issue, not the merging one."
+                echo "  why a check: a hold kept in a message is invisible to a lane that reads only checks."
+              } > "$RUNNER_TEMP/summary.txt"
+            fi
             echo "main-hold=$conclusion on #$number ($sha)"
             jq -n --arg sha "$sha" --arg conclusion "$conclusion" \
-                  --rawfile summary "$RUNNER_TEMP/repost.txt" \
+                  --rawfile summary "$RUNNER_TEMP/summary.txt" \
               '{name: "main-hold", head_sha: $sha, status: "completed",
                 conclusion: $conclusion,
                 output: {title: "Main hold", summary: $summary}}' |
             gh api -X POST "repos/$REPO/check-runs" --input - >/dev/null
           done < "$RUNNER_TEMP/heads.txt"
 
-      # The verdict on this run: what the required check reports for the head it
-      # is attached to. The message is the instruction, not the obstacle.
+      # The verdict on this run, for the head this check is attached to. The
+      # message is the instruction, not the obstacle.
       - name: Verdict
-        if: steps.hold.outputs.count != '0'
+        if: always()
+        env:
+          COUNT: ${{ steps.hold.outputs.count }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          cat "$RUNNER_TEMP/hold.txt"
+          if [ "$COUNT" -eq 0 ]; then
+            echo "No main hold stands."
+            exit 0
+          fi
+          if [ -n "${PR:-}" ] && grep -qx "$PR" "$RUNNER_TEMP/exempt.txt"; then
+            echo "Main hold is up, and #$PR is one of the pull requests it lets through."
+            cat "$RUNNER_TEMP/hold.txt"
+            exit 0
+          fi
           {
             echo "### Main hold is up"
             echo
             printf '```\n'
+            echo "MAIN HOLD IS UP - this pull request cannot merge until it clears."
             cat "$RUNNER_TEMP/hold.txt"
+            echo "  to clear: the holding lane closes that issue, not the merging one."
+            echo "  why a check: a hold kept in a message is invisible to a lane that reads only checks."
             printf '```\n'
           } >> "$GITHUB_STEP_SUMMARY"
+          echo "MAIN HOLD IS UP"
+          cat "$RUNNER_TEMP/hold.txt"
           exit 1
