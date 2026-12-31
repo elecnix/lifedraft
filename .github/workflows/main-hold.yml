@@ -161,7 +161,11 @@ jobs:
         run: |
           set -euo pipefail
           . "$RUNNER_TEMP/judge.sh"
-          gh pr list -R "$REPO" --state open --json number,headRefOid \
+          # `gh pr list` returns at most 30 by default; a truncated sweep leaves
+          # the tail on whatever status it had, which is how a pull request keeps
+          # a stale success through a hold.
+          gh pr list -R "$REPO" --state open --limit 500 \
+            --json number,headRefOid \
             --jq '.[] | "\(.number)\t\(.headRefOid)"' > "$RUNNER_TEMP/heads.txt"
           while IFS=$'\t' read -r number sha; do
             [ -n "${sha:-}" ] || continue
@@ -204,7 +208,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           COUNT: ${{ steps.hold.outputs.count }}
           PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha }}
+          # On `merge_group` there is no pull_request object, and the commit that
+          # matters is the queue's own head: without this fallback the run posted
+          # nothing and the queue waited on a status no step wrote.
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           . "$RUNNER_TEMP/judge.sh"
