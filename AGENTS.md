@@ -250,6 +250,12 @@ Every one of these shipped, passed CI, and printed a confident wrong number.
   household with two mortgage sub-accounts lost 40% of its debt this way.
 - **A date window that skips.** `if income["from"] > as_of: continue` turned a $250k salary into `$0`,
   and the optimizer cheerfully ranked strategies against it.
+- **A step that reports success without doing the work.** A workflow, a job or a script that posts a
+  verdict and exits 0 is not evidence that the verdict reached anyone: the API call can be refused for a
+  missing permission, the list it iterated can stop at a default page size, the branch it ran on can have
+  no commit to attach to. Six of these were found by review in one file, every one of them green.
+  **A step that posts a verdict must assert it posted the number it read, and fail when the two
+  disagree** — and any read it truncates must fail rather than return a shorter, confident answer.
 - **Parsed, mapped, then never passed.** `decisions.income[]` reached the config and stopped there,
   because the caller never handed it to the optimizer. `test_schema_coverage` passed — because the
   *adapter* read the leaf. **A leaf being read by the adapter is not the same as the block reaching
