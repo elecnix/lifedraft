@@ -34,6 +34,13 @@ name: Main hold
 # itself the block. That is what makes a five-minute sweep sufficient rather than
 # approximate.
 #
+# THE ONE FAILURE THIS DESIGN CANNOT SEE ITSELF. A public repository disables a
+# scheduled workflow after 60 days without activity, and a disabled schedule stops
+# posting -- while the statuses already on open heads keep whatever they said. A
+# hold opened afterwards would then red nothing, which is the #907/#909 failure in
+# a new costume. Nothing here can detect its own silence; the watchdog has to live
+# outside, and `gh workflow run main-hold.yml` is the manual re-assertion.
+#
 # NOT COVERED: a merge queue. A queued entry is judged on a synthetic head commit
 # that no sweep here writes, so enabling a merge queue would need its own path.
 # This repository does not use one; the line is here so the next reader knows.
@@ -128,7 +135,13 @@ jobs:
             exit 1
           fi
           echo "count=$count" >> "$GITHUB_OUTPUT"
-          : > "$RUNNER_TEMP/exempt.txt"
+          # ONE ROW PER HOLD, not one union: a pull request is let through only if
+          # EVERY open hold exempts it. Unioned, two holds cancel each other -- a
+          # hold naming only #2 would let #1 through because the other hold named it.
+          : > "$RUNNER_TEMP/holds.tsv"
+          if [ "$count" -gt 1 ]; then
+            echo "::warning::$count holds are open at once. A pull request now has to be exempted by every one of them to pass, so each hold tightens the others. That is usually a mistake to notice rather than a state to leave standing."
+          fi
 
           # The exemption is the FIRST parenthesised group of the title and
           # nothing else. `[^(]*` rather than `.*` so that a holder who appends an
@@ -136,23 +149,24 @@ jobs:
           # capture becomes the aside and the exemption silently vanishes.
           # FAIL CLOSED: a title that does not match the bounded shape exempts
           # NOTHING, and says so in an annotation a reader will see.
-          while IFS= read -r title; do
+          while IFS=$'\t' read -r issue title; do
             if [[ "$title" =~ ^main\ holds\ until\ [^\(]*\(([^\)]*)\) ]]; then
               # `#?` because `(738, 752, 773)` is the same declaration as
               # `(#738, #752, #773)` to the person who wrote it, and a hold that
               # quietly exempted nobody would sweep red the group it protects.
-              ids=$(printf '%s\n' "${BASH_REMATCH[1]}" | grep -oE '#?[0-9]+' | tr -d '#' || true)
-              if [ -z "$ids" ]; then
+              ids=$(printf '%s\n' "${BASH_REMATCH[1]}" | grep -oE '#?[0-9]+' | tr -d '#' | sort -un | tr '\n' ' ' || true)
+              if [ -z "$(printf '%s' "$ids" | tr -d ' ')" ]; then
                 echo "::warning::This hold title matches the shape but its parentheses name no pull request numbers, so it exempts nothing: $title" >&2
-              else
-                printf '%s\n' "$ids"
+                ids=""
               fi
+              printf '%s\t%s\n' "$issue" "$ids"
             else
               echo "::warning::Hold title does not match 'main holds until <lane>: <what> (<issues>)', so it exempts nothing: $title" >&2
+              printf '%s\t\n' "$issue"
             fi
-          done < <(jq -r '.[].title' "$RUNNER_TEMP/raw.json") \
-            | sort -un > "$RUNNER_TEMP/exempt.txt"
-          echo "exempt by number: $(tr '\n' ' ' < "$RUNNER_TEMP/exempt.txt")"
+          done < <(jq -r '.[] | "\(.number)\t\(.title)"' "$RUNNER_TEMP/raw.json") \
+            > "$RUNNER_TEMP/holds.tsv"
+          cat "$RUNNER_TEMP/holds.tsv"
 
           if [ "$count" -eq 0 ]; then
             echo "No open main-hold issue: no hold stands."
@@ -170,16 +184,27 @@ jobs:
           COUNT: ${{ steps.hold.outputs.count }}
         run: |
           set -euo pipefail
+          # A pull request passes only when EVERY open hold exempts it: the union
+          # of two holds would let each one's protected group through under the
+          # other's exemption, which is the opposite of holding `main`.
           judge () {
-            local number="$1"
+            local number="$1" hold ids
             if [ "$COUNT" -eq 0 ]; then echo success; return; fi
-            if grep -qx "$number" "$RUNNER_TEMP/exempt.txt"; then echo success; return; fi
-            echo failure
+            while IFS=$'\t' read -r hold ids; do
+              case " ${ids:-} " in
+                *" $number "*) ;;
+                *) echo failure; return ;;
+              esac
+            done < "$RUNNER_TEMP/holds.tsv"
+            echo success
           }
           # `gh pr list` returns at most 30 by default; a truncated sweep leaves
           # the tail on whatever status it had, which is how a pull request keeps
           # a stale success through a hold.
-          gh pr list -R "$REPO" --state open --limit 500 \
+          # `--base main`: a pull request against a release branch must not carry a
+          # red `main-hold` that means nothing on its own branch. A badge that
+          # asserts something untrue is worse than no badge.
+          gh pr list -R "$REPO" --state open --base main --limit 500 \
             --json number,headRefOid \
             --jq '.[] | "\(.number)\t\(.headRefOid)"' > "$RUNNER_TEMP/heads.txt"
           expected=$(wc -l < "$RUNNER_TEMP/heads.txt")
@@ -187,25 +212,40 @@ jobs:
             echo "::error::$expected open pull requests and the read stopped at 500, so the sweep may be truncated. Raise the limit rather than enforcing a hold over part of the repository."
             exit 1
           fi
-          posted=0
-          refused=0
+
+          # THE VERDICT IS PER COMMIT, NOT PER PULL REQUEST. A status is keyed by
+          # sha with a fixed context, so two pull requests on one head would
+          # overwrite each other and the later write would win -- an exempt one
+          # could leave a held one green. Any failure on a sha makes that sha fail.
+          declare -A verdict=()
+          declare -A carriers=()
           while IFS=$'\t' read -r number sha; do
             if [ -z "${sha:-}" ]; then
-              refused=$((refused + 1))
               echo "::warning::#$number has no head sha, so no verdict could be posted on it."
               continue
             fi
-            conclusion=$(judge "$number")
-            state=success
-            [ "$conclusion" = failure ] && state=failure
-            if [ "$COUNT" -eq 0 ]; then
-              description="#$number: no main hold stands"
-            elif [ "$conclusion" = success ]; then
-              description="#$number: let through by the main hold, by its number"
+            carriers["$sha"]="${carriers[$sha]:-}#$number "
+            if [ "$(judge "$number")" = failure ]; then
+              verdict["$sha"]=failure
             else
-              description="#$number: main holds until the labelled main-hold issue closes"
+              : "${verdict[$sha]:=success}"
             fi
-            echo "main-hold=$state on #$number ($sha)"
+          done < "$RUNNER_TEMP/heads.txt"
+
+          posted=0
+          refused=0
+          gone=0
+          for sha in "${!verdict[@]}"; do
+            state="${verdict[$sha]}"
+            numbers=$(printf '%s' "${carriers[$sha]}" | sed 's/ $//')
+            if [ "$COUNT" -eq 0 ]; then
+              description="${numbers}: no main hold stands"
+            elif [ "$state" = success ]; then
+              description="${numbers}: let through by the main hold, by number"
+            else
+              description="${numbers}: main holds until the labelled main-hold issue closes"
+            fi
+            echo "main-hold=$state on ${numbers} (${sha:0:7})"
             # A REFUSED post must not abort the loop before the count is checked: a
             # partial sweep is then red in this log and green on the tail pull
             # request's dashboard, which is the failure this assertion exists to
@@ -216,18 +256,26 @@ jobs:
                  -f target_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID" \
                  >/dev/null 2>"$RUNNER_TEMP/last-error.txt"; then
               posted=$((posted + 1))
+            elif grep -q 'No commit found for SHA' "$RUNNER_TEMP/last-error.txt"; then
+              # A head that no longer exists -- a deleted fork, a rewritten branch --
+              # has nothing to carry a verdict, and failing the whole sweep on it
+              # would leave the job red forever and teach readers to ignore it.
+              gone=$((gone + 1))
+              echo "::warning::$numbers head ${sha:0:7} no longer exists in this network, so there is nothing to post on it."
             else
               refused=$((refused + 1))
               echo "::warning::could not post to $sha: $(cat "$RUNNER_TEMP/last-error.txt")"
             fi
-          done < "$RUNNER_TEMP/heads.txt"
-          # The count is the assertion, and it is reachable now that a refusal is
-          # counted rather than fatal.
-          if [ "$posted" -ne "$expected" ]; then
-            echo "::error::the sweep read $expected open pull requests and posted to $posted ($refused refused). The tail keeps its old verdict, so this run covers less than it claims."
+          done
+
+          # The count is the assertion, over the heads we tried rather than the
+          # pull requests we read: several pull requests can share one head.
+          heads=${#verdict[@]}
+          if [ $((posted + gone)) -ne "$heads" ]; then
+            echo "::error::the sweep posted to $posted of $heads head commits ($refused refused, $gone gone), from $expected open pull requests. Some pulls keep an old verdict, so this run covers less than it claims."
             exit 1
           fi
-          echo "swept $posted of $expected open pull requests"
+          echo "swept $posted of $heads head commits across $expected open pull requests ($gone gone)"
 
       - name: Say what the sweep enforced
         if: steps.hold.outputs.count != '0'
