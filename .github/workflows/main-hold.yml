@@ -67,7 +67,10 @@ on:
   issues:
     # `edited` matters: widening a hold is an edit to its title, and that edit has
     # to reach every open pull request without anyone re-running anything.
-    types: [opened, edited, labeled, unlabeled, closed]
+    # `reopened` belongs here for the same reason `closed` does: closing lifts the
+    # hold and reopening puts it back, and a reopening that started no run would
+    # leave every already-green pull request green and mergeable through it.
+    types: [opened, reopened, edited, labeled, unlabeled, closed]
   merge_group:
   workflow_dispatch:
 
@@ -101,9 +104,16 @@ jobs:
           set -euo pipefail
           # A label filter and `--json`, so the answer is a fact rather than a
           # grep over prose. Read at run time, never a cached value.
-          gh issue list -R "$REPO" --label main-hold --state open \
+          # The SAME default as `gh pr list`, and the same trap: thirty. A hold
+          # truncated out of this read loses its parenthesised list, so the group
+          # it exists to let through is swept red by the hold protecting it.
+          gh issue list -R "$REPO" --label main-hold --state open --limit 500 \
             --json number,title > "$RUNNER_TEMP/raw.json"
           count=$(jq 'length' "$RUNNER_TEMP/raw.json")
+          if [ "$count" -ge 500 ]; then
+            echo "::error::the hold list has $count entries and the read stopped at 500, so it may be truncated. Raise the limit rather than enforcing a hold nobody can read."
+            exit 1
+          fi
           echo "count=$count" >> "$GITHUB_OUTPUT"
           : > "$RUNNER_TEMP/exempt.txt"
 
@@ -168,6 +178,10 @@ jobs:
             --json number,headRefOid \
             --jq '.[] | "\(.number)\t\(.headRefOid)"' > "$RUNNER_TEMP/heads.txt"
           expected=$(wc -l < "$RUNNER_TEMP/heads.txt")
+          if [ "$expected" -ge 500 ]; then
+            echo "::error::$expected open pull requests and the read stopped at 500, so the sweep may be truncated. Raise the limit rather than enforcing a hold over part of the repository."
+            exit 1
+          fi
           posted=0
           while IFS=$'\t' read -r number sha; do
             [ -n "${sha:-}" ] || continue
