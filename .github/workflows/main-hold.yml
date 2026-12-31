@@ -75,7 +75,11 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
-  checks: write
+  # `statuses: write` is what posting a commit status needs. `checks: write` is
+  # NOT a substitute: with it and without `statuses`, the call fails 403
+  # "Resource not accessible by integration" -- which is how this file was
+  # caught promising a status it could not post.
+  statuses: write
 
 concurrency:
   # Keyed per pull request for the pull_request path, per issue for the hold
