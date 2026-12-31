@@ -54,11 +54,11 @@ name: Main hold
 # the two disagree -- including when a post was REFUSED, because a refused post
 # aborts the loop and used to hide the very assertion written for it.
 #
-# FORK HEADS. A `pull_request` run from a fork gets a read-only token unless this
-# repository enables "Send write tokens to workflows from pull requests", so a
-# status cannot be posted and the required check would sit at "Expected" forever,
-# looking like a hung runner. Where that happens the run now fails with the
-# setting named, rather than leaving a silence that reads as a queue problem.
+# FORK HEADS are why this listens on `pull_request_target`: a fork run under
+# `pull_request` is read-only in this repository (its default workflow token is
+# `read`), so no status could be posted and the required check would sit at
+# "Expected" forever. Where a post is still refused the run fails naming it,
+# rather than leaving a silence that reads as a queue problem.
 #
 # There is deliberately NO path filter: a required check that a pull request
 # never triggers is a pull request that can never merge.
@@ -72,7 +72,15 @@ name: Main hold
 #     -f description='main holds until <lane>: <what> (<issues>)'
 
 on:
-  pull_request:
+  # `pull_request_target`, not `pull_request`, and both reasons matter. A fork
+  # pull request gets a READ-ONLY token on `pull_request` whatever this file's
+  # permissions say (this repository's default workflow token is `read`), so the
+  # required status would sit at "Expected" forever and read as a hung runner.
+  # `pull_request_target` runs in the base repository with a write token -- and
+  # it runs THIS branch's copy of the workflow, so a pull request cannot rewrite
+  # the gate that judges it. Safe here only because nothing in this file checks
+  # out or executes anything from the pull request: every step reads the API.
+  pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review]
   issues:
     # `edited` matters: widening a hold is an edit to its title, and that edit has
@@ -252,7 +260,7 @@ jobs:
           # `workflow_dispatch` the sweep above is what reports, and `github.sha`
           # there is the default branch's tip -- a status no merge decision reads.
           case "${{ github.event_name }}" in
-            pull_request|merge_group) ;;
+            pull_request_target|pull_request|merge_group) ;;
             *) echo "No per-head verdict on ${{ github.event_name }}: the sweep reported."; exit 0 ;;
           esac
           if [ "$COUNT" -eq 0 ]; then
