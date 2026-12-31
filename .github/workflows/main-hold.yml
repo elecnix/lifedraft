@@ -13,14 +13,19 @@ name: Main hold
 # status check on `main`, managed in Terraform, so the requirement is reviewed
 # like any other change and a merge cannot pass it while the issue stands.
 #
-# THE EXEMPTION, without which a hold would block the very group it protects.
-# Two ways in, because the group's later work often has no pull request yet when
-# the hold is written and nobody will remember to edit the title:
-#   - by NUMBER: the pull request whose number appears between the parentheses of
-#     the hold's title, in the order the issue states;
-#   - by LINK: a pull request whose body or branch names one of those issues, as
-#     `Closes #X`, `Fixes #X` or a bare `#X`, so a fix opened after the hold was
-#     written still passes.
+# THE EXEMPTION, without which a hold would block the very group it protects: a
+# pull request passes if ITS OWN NUMBER appears between the parentheses of the
+# hold's title, and every other one fails.
+#
+# BY NUMBER ONLY, deliberately, and the reason is measured rather than assumed.
+# A link route -- let through any pull request whose body names an exempted issue
+# -- was written first and then removed: #908's own body cites fourteen issue and
+# pull request numbers, so in this repository a mention is something a writer
+# grants by accident, and an exemption anyone can grant by citing is not a hold.
+# When the holding lane needs another pull request let through, it EDITS the hold
+# issue's title to add the number; the `edited` trigger below re-evaluates, so
+# widening a hold is a deliberate act with a record of who widened it and when.
+#
 # THE PARSE FAILS CLOSED: a title that does not match the bounded shape exempts
 # NOTHING, because a malformed title that silently exempted everything would be
 # the same failure as no check at all.
@@ -48,7 +53,9 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   issues:
-    types: [opened, labeled, unlabeled, closed]
+    # `edited` matters: widening a hold is an edit to its title, and that edit has
+    # to reach every open pull request without anyone re-running anything.
+    types: [opened, edited, labeled, unlabeled, closed]
   merge_group:
   workflow_dispatch:
 
@@ -109,9 +116,8 @@ jobs:
             > "$RUNNER_TEMP/hold.txt"
           cat "$RUNNER_TEMP/hold.txt"
 
-      # One decision per pull request, used by both paths below. A pull request is
-      # let through either by its own number or by naming an exempted issue in its
-      # body or branch, so the protected group's later work needs no title edit.
+      # One decision per pull request, used by both paths below, so the verdict on
+      # a pull request and the retroactive sweep cannot disagree.
       - name: Judge each open pull request
         if: always()
         id: judge
@@ -120,20 +126,12 @@ jobs:
         run: |
           set -euo pipefail
           judge () {
-            local number="$1" text="$2" n
+            local number="$1"
             if [ "$COUNT" -eq 0 ]; then echo success; return; fi
             if grep -qx "$number" "$RUNNER_TEMP/exempt.txt"; then echo success; return; fi
-            while IFS= read -r n; do
-              [ -n "$n" ] || continue
-              # `#738` as a whole token: not `#7381`.
-              if printf '%s' "$text" | grep -qE "#${n}([^0-9]|$)"; then
-                echo success; return
-              fi
-            done < "$RUNNER_TEMP/exempt.txt"
             echo failure
           }
           declare -f judge > "$RUNNER_TEMP/judge.sh"
-          echo "written"
 
       # The hold path: the hold changed, so every OPEN pull request must carry
       # the new verdict on its own head, or the ones already green stay green.
@@ -146,13 +144,11 @@ jobs:
         run: |
           set -euo pipefail
           . "$RUNNER_TEMP/judge.sh"
-          gh pr list -R "$REPO" --state open \
-            --json number,headRefOid,body,headRefName \
-            --jq '.[] | "\(.number)\t\(.headRefOid)\t\(.headRefName)\t\((.body // "") | gsub("[\n\t]"; " "))"' \
-            > "$RUNNER_TEMP/heads.txt"
-          while IFS=$'\t' read -r number sha branch body; do
+          gh pr list -R "$REPO" --state open --json number,headRefOid \
+            --jq '.[] | "\(.number)\t\(.headRefOid)"' > "$RUNNER_TEMP/heads.txt"
+          while IFS=$'\t' read -r number sha; do
             [ -n "${sha:-}" ] || continue
-            conclusion=$(judge "$number" "$branch $body")
+            conclusion=$(judge "$number")
             if [ "$COUNT" -eq 0 ]; then
               {
                 echo "No main hold stands."
@@ -189,8 +185,6 @@ jobs:
         env:
           COUNT: ${{ steps.hold.outputs.count }}
           PR: ${{ github.event.pull_request.number }}
-          BRANCH: ${{ github.event.pull_request.head.ref }}
-          BODY: ${{ github.event.pull_request.body }}
         run: |
           set -euo pipefail
           . "$RUNNER_TEMP/judge.sh"
@@ -198,7 +192,7 @@ jobs:
             echo "No main hold stands."
             exit 0
           fi
-          if [ -n "${PR:-}" ] && [ "$(judge "$PR" "$BRANCH $BODY")" = success ]; then
+          if [ -n "${PR:-}" ] && [ "$(judge "$PR")" = success ]; then
             echo "Main hold is up, and #$PR is let through by it, by number or by naming an exempted issue."
             cat "$RUNNER_TEMP/hold.txt"
             exit 0
