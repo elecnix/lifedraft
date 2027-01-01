@@ -577,6 +577,38 @@ register(Approximation(
 
 
 register(Approximation(
+    id='past_car_rebate_not_counted',
+    summary=("An electric car was bought before the date of the document, so its rebates "
+             "are not counted: they are taken to be in the declared balances already"),
+    biased_figure='the net benefit, if a rebate had not been paid yet on that date',
+    direction=Direction.UNDERSTATES,
+    detail=("If a rebate is still to come, declare it in `cash_flows`, with the date and "
+            "the amount expected."),
+    issue='#802',
+    applies=lambda ctx: any(car['bought_before_start']
+                            for car in ctx.cfg.get('zev_purchases', [])),
+))
+
+
+def _counts_a_car_rebate(ctx: FidelityContext) -> bool:
+    from net_benefit_legs import zev_incentive_total
+    return zev_incentive_total(ctx.cfg) > 0
+
+
+register(Approximation(
+    id='car_price_not_counted',
+    summary=("The rebates of an electric car are counted, but not the price of the car. "
+             "Declare the price in `cash_flows`, as a negative amount on its date"),
+    biased_figure='the net benefit, and what the household owns after the purchase',
+    direction=Direction.OVERSTATES,
+    detail=("`zev_purchases` only calculates the rebates. If the price is already declared "
+            "in `cash_flows`, nothing is missing."),
+    issue='#802',
+    applies=_counts_a_car_rebate,
+))
+
+
+register(Approximation(
     id='net_benefit_registered_tax_at_horizon',
     summary=("net_benefit prices the RRSP / RRIF / spousal RRSP / LIF / LIRA / FHSA balances as "
              "a deemed disposition AT THE PROJECTION HORIZON, via the same estate path as "

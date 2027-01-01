@@ -201,6 +201,9 @@ def _map_zev_purchases(doc: Dict) -> List[Dict[str, Any]]:
     otherwise reach the fold with a lease term of None and be priced as if it
     were a purchase (DP#32: the absence must fail, not default).
 
+    ``bought_before_start`` marks a car older than the document: its rebates are
+    already in the declared balances (#802).
+
     Returns a list of entry dicts (empty when none are declared -- the golden
     household)."""
     out: List[Dict[str, Any]] = []
@@ -236,6 +239,7 @@ def _map_zev_purchases(doc: Dict) -> List[Dict[str, Any]]:
         out.append({
             "id": pid,
             "acquisition_date": entry["acquisition_date"],
+            "bought_before_start": entry["acquisition_date"] < doc["as_of"],
             "base_msrp": float(entry["base_msrp"]),
             "trim_msrp": float(entry["trim_msrp"]),
             "vehicle_class": entry["vehicle_class"],

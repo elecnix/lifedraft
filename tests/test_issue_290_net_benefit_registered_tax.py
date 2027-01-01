@@ -236,7 +236,7 @@ def test_objective_cfg_is_the_ranking_cfg():
     config = SimulationConfig.from_dict(golden_household_config())
     ocfg = objective.objective_cfg(config)
     assert set(ocfg) == {'assumptions', 'family', 'property', 'properties', 'tax',
-                         'estate'}
+                         'estate', 'zev_purchases'}
     assert ocfg['assumptions'] == {
         'capital_gains_inclusion': config.capital_gains_inclusion,
         'resp_eap_taxable_portion': config.resp_eap_taxable_portion,
@@ -247,6 +247,7 @@ def test_objective_cfg_is_the_ranking_cfg():
     assert ocfg['property'] == {'house_value': config.house_value,
                                 'appreciation_rate': None, 'principal_sale': None}
     assert ocfg['properties'] == []
+    assert ocfg['zev_purchases'] == []
     assert ocfg['tax'] == {'province': config.province, 'start_year': config.start_year}
     assert ocfg['estate'] is config.estate_data
 
