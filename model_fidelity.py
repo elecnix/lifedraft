@@ -592,21 +592,17 @@ register(Approximation(
 ))
 
 
-def _counts_a_car_rebate(ctx: FidelityContext) -> bool:
-    from net_benefit_legs import zev_incentive_total
-    return zev_incentive_total(ctx.cfg) > 0
-
-
 register(Approximation(
     id='car_price_not_counted',
-    summary=("The rebates of an electric car are counted, but not the price of the car. "
+    summary=("The price of an electric car is not counted, only its rebates, if it has any. "
              "Declare the price in `cash_flows`, as a negative amount on its date"),
     biased_figure='the net benefit, and what the household owns after the purchase',
     direction=Direction.OVERSTATES,
     detail=("`zev_purchases` only calculates the rebates. If the price is already declared "
             "in `cash_flows`, nothing is missing."),
     issue='#802',
-    applies=_counts_a_car_rebate,
+    applies=lambda ctx: any(not car['bought_before_start']
+                            for car in ctx.cfg.get('zev_purchases', [])),
 ))
 
 
