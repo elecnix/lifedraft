@@ -22,6 +22,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from contract_people import _owner_shares
+from contract_principal import _holding_period_facts
 
 
 def _find_property(doc: Dict, kind: str) -> Optional[Dict]:
@@ -497,6 +498,11 @@ def _map_owned_properties(doc: Dict, primary_id: str,
                 "designated_principal_residence_years":
                     prop.get("designated_principal_residence_years", []),
             }
+            # Carried only when there is a holding period to measure: without an
+            # acquisition the entry is the same one a sale mapped before (DP#32).
+            holding = _holding_period_facts(prop, sale)
+            if "acquired_on" in holding:
+                entry["sale"].update(holding)
             # Issue #969: carry the family-level PRE window onto the sale so
             # the disposition rule prices the gain against the FAMILY
             # denominator (ITA s.40(2)(b)), not this property's own span in

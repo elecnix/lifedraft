@@ -19,10 +19,100 @@ Two things live here:
 """
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Dict, Optional
 
 from contract_errors import ContractAdaptationError
 from contract_people import _owner_shares
+
+
+# Issue #378 (ITA s.12(12)): the residential-property flipping rule applies to
+# a disposition from this date, of a home held fewer than this many days.
+_FLIPPING_RULE_START = date(2023, 1, 1)
+_FLIPPING_HOLDING_DAYS = 365
+
+
+def _declared_date(value: Optional[str], prop_id: str, field: str) -> Optional[date]:
+    """A declared ``YYYY-MM-DD`` as a date; refused when it names no real day."""
+    if value is None:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise ContractAdaptationError(
+            f"Property {prop_id!r}: {field} {value!r} is not a real date."
+        ) from None
+
+
+def _year_bounds(year: int, prop_id: str, field: str):
+    """The first and last day of a declared year; refused when it is not one."""
+    try:
+        return date(year, 1, 1), date(year, 12, 31)
+    except ValueError:
+        raise ContractAdaptationError(
+            f"Property {prop_id!r}: {field} {year!r} is not a calendar year."
+        ) from None
+
+
+def _holding_period_facts(prop: Dict, sale: Dict) -> Dict[str, str]:
+    """What the flipping rule needs on a mapped sale entry (#378).
+
+    The acquisition is ``acquired_on``, or else the date of a declared
+    ``purchase``. A property that declares neither carries no acquisition date,
+    and the rule has nothing to measure. A holding period that is declared but
+    cannot answer "fewer than 365 days?" is refused, never read as "no" (DP#32):
+    a year-only date that leaves both answers open, or an acquisition after the
+    sale.
+    """
+    pid = prop["id"]
+    purchase = prop.get("purchase")
+    purchase = {} if purchase is None else purchase
+    sold = _declared_date(sale.get("date"), pid, "sale.date")
+    acquired = _declared_date(prop.get("acquired_on"), pid, "acquired_on")
+    bought = _declared_date(purchase.get("date"), pid, "purchase.date")
+    bought_year = purchase.get("year")
+    if acquired is not None and (
+            (bought is not None and acquired != bought)
+            or (bought_year is not None and acquired.year != bought_year)):
+        declared = f"date {bought}" if bought_year is None else f"year {bought_year}"
+        raise ContractAdaptationError(
+            f"Property {pid!r}: acquired_on {acquired} and purchase.{declared} "
+            f"disagree. Declare one acquisition date."
+        )
+    acquired = bought if acquired is None else acquired
+    event = sale.get("flipping_exemption_event")
+
+    facts: Dict[str, str] = {}
+    if sold is not None:
+        facts["date"] = sale["date"]
+    if acquired is not None:
+        facts["acquired_on"] = acquired.isoformat()
+    if event is not None:
+        facts["flipping_exemption_event"] = event
+
+    if acquired is None and bought_year is None:
+        return facts
+    sale_year = sale["year"] if sold is None else sold.year
+    first_bought, last_bought = (
+        _year_bounds(bought_year, pid, "purchase.year") if acquired is None
+        else (acquired, acquired))
+    first_sold, last_sold = (
+        _year_bounds(sale_year, pid, "sale.year") if sold is None
+        else (sold, sold))
+    if first_bought > last_sold:
+        raise ContractAdaptationError(
+            f"Property {pid!r}: it is acquired after the sale. Correct the "
+            f"acquisition or the sale date."
+        )
+    year_only = sold is None or acquired is None
+    if (year_only and event is None and last_sold >= _FLIPPING_RULE_START
+            and (first_sold - last_bought).days < _FLIPPING_HOLDING_DAYS):
+        raise ContractAdaptationError(
+            f"Property {pid!r}: the property flipping rule (ITA s.12(12)) "
+            f"turns on whether it was held 365 days, and a year alone cannot "
+            f"say. Declare sale.date and, for a purchase, purchase.date."
+        )
+    return facts
 
 
 def _map_principal_sale(principal: Optional[Dict], mortgage: Optional[Dict],
@@ -121,6 +211,7 @@ def _map_principal_sale(principal: Optional[Dict], mortgage: Optional[Dict],
         "value_share": value_share,
         "acb_share": acb_share,
     }
+    sale_entry.update(_holding_period_facts(principal, sale))
     # Issue #969: carry the family-level PRE window onto the sale so the
     # disposition rule prices the gain against the FAMILY denominator (ITA
     # s.40(2)(b)), not this property's own span in isolation. Carried ONLY
