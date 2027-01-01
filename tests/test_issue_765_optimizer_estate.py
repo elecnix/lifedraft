@@ -240,7 +240,13 @@ def everything():
 
 @pytest.mark.parametrize('score, reads', [
     (compute_after_tax_estate,
-     {'/property/principal_sale/year', '/properties', '/assumptions/start_year',
+     # Issue #899: the projection's start year is read from `tax.start_year`
+     # (the `objective_cfg` key), and only falls back to
+     # `assumptions.start_year` for a config that does not carry it
+     # (`objective._projection_start_year`). Both spellings reach the same
+     # household, so this guard declares the one the whole config and the
+     # optimizer cfg both have.
+     {'/property/principal_sale/year', '/properties', '/tax/start_year',
       '/assumptions/resp_lump_sum_eap_tax_rate'}),
     (compute_net_benefit,
      {'/zev_purchases', '/family/members', '/assumptions/capital_gains_inclusion'}),

@@ -29,6 +29,7 @@ Usage:
     score = obj.evaluate(results, cfg)
 """
 
+import logging
 import math
 
 from tax_data import default_tax_provider
@@ -67,6 +68,7 @@ from net_benefit_legs import (
 # binding below; optimize.py additionally calls compute_estate directly so the
 # detector sees an entry-module edge to countries.canada.estate).
 from jurisdiction_providers import get_provider
+
 _ESTATE_PROVIDER = get_provider('estate')
 _compute_estate = _ESTATE_PROVIDER['compute_estate']
 _resp_eap_tax = _ESTATE_PROVIDER['resp_eap_tax']
@@ -83,6 +85,12 @@ _after_tax_networth_of_own_accounts = _ESTATE_PROVIDER['after_tax_networth_of_ow
 # #694: CCA recapture on a rental's deemed disposition at death, resolved through
 # the same seam (the ITA s.13(1) arithmetic lives in the jurisdiction module).
 _recapture_on_disposition = _ESTATE_PROVIDER['recapture_on_disposition']
+
+# Issue #899: the estate's per-year real-property resolution announces the one
+# case it cannot price (a property sold by the horizon AND owned in the year
+# being priced, under the per-property PRE allocation) instead of silently
+# dropping its value -- a silently smaller estate is a silently looser bound.
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -180,6 +188,16 @@ def objective_cfg(config: SimulationConfig) -> Dict:
       - ``estate``: the DECLARED estate elections (epic #603 / #600). An empty
         block falls back to ``_UNDECLARED_ESTATE_DEFAULTS`` and the
         ``estate_elections_not_declared`` caveat fires.
+      - ``properties``: the couple's NON-principal properties as
+        ``SimulationConfig.properties`` carries them (issue #899), ALWAYS
+        present -- an empty list is a household that declares none, which is a
+        fact rather than an absence (the same contract as ``zev_purchases``).
+        They are what lets the estate price the real property of the year being
+        valued rather than the contract's horizon snapshot: which properties are
+        owned then (#696 purchase, #956 sale), what they are worth then (#956
+        appreciation), and which rentals have CCA to recapture (#694). Empty for
+        a household with no such property, so its estate is byte-identical (the
+        golden fixture included).
     """
     return {
         'assumptions': {
@@ -189,10 +207,25 @@ def objective_cfg(config: SimulationConfig) -> Dict:
             'start_year': config.start_year,
         },
         'family': {'members': config.family_members},
+        # Issue #899: `principal_sale` stays here even when it is None. The
+        # estate's deemed disposition must not value a home the household SOLD
+        # (#956 bite E, #964), and `_estate_call_args` reads the sale off this
+        # block -- which `input_contract` already writes
+        # (`cfg['property']['principal_sale']`), so a run whose cfg came from the
+        # mapped config and one whose cfg IS the mapped config had priced two
+        # different homes after the sale. `appreciation_rate` (#765) rides with
+        # it: the estate values the home from the same picture the annual sheet
+        # compounds.
         'property': {'house_value': config.house_value,
                      'appreciation_rate': config.appreciation_rate,
                      'principal_sale': config.principal_sale},
+        # Issue #899: ALWAYS present, exactly as #766's `zev_purchases` below --
+        # an empty list is "this household declares no non-principal property",
+        # which is a fact, not an absence. The estate reads it every year
+        # (`_real_property_plan_for_year`), and a caller that had to tell "no
+        # key" from "no properties" would be reading two different contracts.
         'properties': config.properties,
+        # #766: the electric cars, for their rebates; the optimizers score them.
         'zev_purchases': config.zev_purchases,
         'tax': {'province': config.province, 'start_year': config.start_year},
         'estate': config.estate_data,
@@ -549,9 +582,19 @@ def estate_is_declared(cfg: Dict) -> bool:
     return declared is not None and len(declared) > 0
 
 
-def compute_after_tax_estate(results: List[YearResult], cfg: Dict):
-    """After-tax estate at the terminal year (Canada): ITA s.70(5)/s.146(8.8)
-    deemed disposition applied to the terminal balance sheet.
+def compute_after_tax_estate(results: List[YearResult], cfg: Dict,
+                             index: Optional[int] = None):
+    """After-tax estate at the year ``index`` (Canada): ITA s.70(5)/s.146(8.8)
+    deemed disposition applied to that year's balance sheet.
+
+    ``index`` is a 0-based index into ``results`` and defaults to the TERMINAL
+    year -- the estate the ``max_after_tax_estate`` / ``net_benefit`` objectives
+    rank on. Issue #899 gives it a parameter so the run-path bound
+    (``trajectory_invariants.check_estate_le_pretax_balance_sheet``) can price
+    EVERY year of the same trajectory with the SAME assembly, instead of
+    pricing the horizon and announcing the years it left out (#898). The full
+    ``results`` list is required even for an earlier year (see
+    ``_estate_call_args``).
 
     Issue #580: ``_terminal_wealth``/``compute_net_benefit`` sum RRSP, TFSA, and
     non-reg dollars at face value, as if they were interchangeable. They are
@@ -574,10 +617,13 @@ def compute_after_tax_estate(results: List[YearResult], cfg: Dict):
     context:
 
       - **Tax year / brackets**: ``cfg['tax']['year']`` (explicit calendar
-        year) if given; else ``cfg['tax']['start_year'] + len(results) - 1``
-        (``YearResult.year`` is a 1-indexed *relative* offset, not a calendar
-        year, so the terminal calendar year has to be derived from the
-        projection's start year); else 2026. **Province**:
+        year) if given; else the projection's start year plus ``index`` (issue
+        #899: ``objective._priced_calendar_year``, so pricing an EARLIER year
+        prices that year's table -- ``index`` defaults to the terminal year);
+        the start year itself comes from ``cfg['tax']['start_year']``, then
+        ``cfg['assumptions']['start_year']`` (``_projection_start_year``);
+        else 2026 (``YearResult.year`` is a 1-indexed *relative* offset, not a
+        calendar year, so a calendar year always has to be derived). **Province**:
         ``cfg['tax']['province']``, default ``'quebec'``.
       - **House FMV**: ``cfg['property']['house_value']``. Still read from the
         property block (the simulation needs it for LTV anyway), but it is no
@@ -587,11 +633,15 @@ def compute_after_tax_estate(results: List[YearResult], cfg: Dict):
         assumption.
 
     Args:
-        results: year-by-year simulation results; only the terminal year is
-            used (the estate is a point-in-time balance-sheet valuation).
+        results: year-by-year simulation results. The terminal year is priced
+            by default; ``index`` selects another (issue #899).
         cfg: context dict. Reads ``cfg['estate']`` (the elections),
-            ``cfg['property']['house_value']`` and
-            ``cfg['tax']['province']``/``['year']``/``['start_year']``.
+            ``cfg['property']['house_value']``, ``cfg['properties']`` (the
+            non-principal properties whose ownership and value move inside the
+            projection, #899) and ``cfg['tax']['province']``/
+            ``['year']``/``['start_year']``.
+        index: 0-based index of the year to price; ``None`` (the default) is
+            the terminal year.
 
     Returns:
         ``countries.canada.estate.EstateResult`` -- the full gross/tax/net
@@ -605,7 +655,7 @@ def compute_after_tax_estate(results: List[YearResult], cfg: Dict):
     # directly (optimize.py, which may import the jurisdiction package) can
     # build the SAME call without restating the prep -- one source for the
     # mapping of a terminal YearResult onto compute_estate's parameters.
-    args = _estate_call_args(results, cfg)
+    args = _estate_call_args(results, cfg, index=index)
     if args is None:
         return _EstateResult()
     return _compute_estate(**args)
@@ -622,12 +672,359 @@ def _terminal_calendar_year(results: List[YearResult], cfg: Dict) -> int:
     """
     tax_cfg = cfg.get('tax', {}) or {}
     explicit_year = tax_cfg.get('year')
-    start_year = tax_cfg.get('start_year')
     if explicit_year is not None:
         return explicit_year
-    if start_year is not None:
-        return start_year + len(results) - 1
-    return 2026
+    # Issue #899 (Cite review on #908): the start year comes from
+    # `_projection_start_year`, the SAME fallback chain the estate uses
+    # (`tax.start_year`, then `assumptions.start_year`). Reading only
+    # `tax.start_year` priced a mapped config's members -- the children's after-
+    # tax net worth, the extra adults', `family_balance_sheet` -- on 2026's table
+    # while the estate priced the same household on its own projection year, so
+    # one family report mixed two tax years.
+    return _projection_start_year(cfg) + len(results) - 1
+
+
+# ── The real-property picture of ONE year (issue #899) ─────────────────────
+#
+# The estate prices a deemed disposition: every pot at the value it holds on
+# the death-date, every debt at the balance still owing, and the real property
+# at the value it has THEN. Before #899 it priced the CONTRACT-SNAPSHOT picture
+# baked for a death at the horizon (contract_estate._map_estate), which is the
+# right picture for exactly one year -- so a property bought in 2031 was valued
+# in 2026 and a declared appreciation was never applied to a non-principal
+# property at all. The functions below are the ONE spelling of "which real
+# property does this household own in calendar year Y, and what is it worth
+# then", shared by the estate assembly here and by the run-path bound
+# (trajectory_invariants.check_estate_le_pretax_balance_sheet) so the two
+# pictures of the same household cannot drift (DP#9).
+
+
+def principal_value_for_year(house_value: float, appreciation_rate: Optional[float],
+                             sale_year: Optional[int], cal_year: int,
+                             start_year: int) -> float:
+    """The principal residence's GROSS value in calendar ``cal_year``.
+
+    ``house_value`` is the STATIC ownership-year value the contract declares;
+    the home compounds at ``appreciation_rate`` from ``start_year`` (the
+    principal is held from the projection's first year -- a dated mid-horizon
+    acquisition is a NON-principal property's feature, #696). The exponent is
+    ``cal_year - start_year``, exactly the compounding
+    ``rules_leverage._principal_value_for_year`` applies to the annual LTV /
+    charge math and to Bite E's sale gross (DP#9).
+
+    Absence-safe (DP#32): a ``None`` or 0.0 rate returns the static value and
+    never reads the exponent, so a household that declares no appreciation
+    (the golden fixture included) is byte-identical to today. A negative rate
+    is honored -- a falling market is a real scenario (the schema permits it).
+
+    ``sale_year`` (the calendar year ``contract_principal._map_principal_sale``
+    resolved, or ``None``) zeroes the value from the sale year onward: the
+    ``principal_disposition`` rule already converted the home to portfolio cash
+    in that year (#956 bite E, #964), so valuing it again would double count
+    the household's largest asset.
+    """
+    if sale_year is not None and sale_year <= cal_year:
+        return 0.0
+    if appreciation_rate is None or appreciation_rate == 0.0:
+        return house_value
+    return house_value * ((1.0 + appreciation_rate) ** max(0, cal_year - start_year))
+
+
+def property_owned_in_year(prop: Dict, cal_year: int) -> bool:
+    """Whether a non-principal property is on the household's balance sheet in
+    calendar ``cal_year``.
+
+    The SAME two gates ``simulation_state._property_equity_for_year`` applies to
+    the annual balance sheet (#696 dated purchase, #956 bite B sale): a property
+    bought in 2031 contributes nothing before 2031, and a property sold in its
+    sale year leaves the sheet in that year (its net proceeds replace it in the
+    portfolio). Two spellings would let the estate price a property the balance
+    sheet does not hold, which is what the bound exists to catch (#899).
+    """
+    purchase = _property_date_block(prop, 'purchase')
+    if purchase is not None and cal_year < purchase['year']:
+        return False
+    sale = _property_date_block(prop, 'sale')
+    if sale is not None and cal_year >= sale['year']:
+        return False
+    return True
+
+
+def _property_date_block(prop: Dict, key: str) -> Optional[Dict]:
+    """``prop[key]`` as a dict carrying a calendar ``year``, or ``None``.
+
+    A property's ``purchase``/``sale`` block is mapped by
+    ``contract_property._map_owned_properties``, which resolves ``date``->``year``
+    at map time, so a block that is not a dict or carries no ``year`` can only be
+    a hand-built ``SimulationConfig``. It is REFUSED here, by name, rather than
+    indexed: `purchase['year']` on a bare year raised `TypeError` and `.get` on an
+    int raised `AttributeError`, and either one inside the run-path guard turns
+    every run into a traceback instead of a verdict (Cite round 7 on #908, the same
+    shape as the year-less `principal_sale`).
+    """
+    block = prop.get(key)
+    if block is None:
+        return None
+    if not isinstance(block, dict) or block.get('year') is None:
+        raise ValueError(
+            f"objective cannot price property {prop.get('id')!r}: its {key!r} "
+            f"block must be a dict carrying the resolved calendar 'year', got "
+            f"{block!r}. contract_property._map_owned_properties resolves "
+            "'date'->'year' at map time, so this is a hand-built "
+            "SimulationConfig (DP#32).")
+    return block
+
+
+def _property_id(prop: Dict) -> str:
+    """A property entry's declared ``id``, or a refusal naming the entry.
+
+    The per-property PRE allocation (``plan.property_gains``, #695) and the
+    omission announcement key on it, so an entry that carries ``value_share`` but
+    no ``id`` indexed ``prop['id']`` and raised ``KeyError`` from inside the bound
+    (Cite round 8 on #908). ``contract_property._map_owned_properties`` always
+    writes it; a missing one is a hand-built ``SimulationConfig``, refused here by
+    name rather than crashing in a check.
+    """
+    pid = prop.get('id')
+    if pid is None:
+        raise ValueError(
+            "objective cannot price a property entry without an 'id': got "
+            f"{ {k: prop[k] for k in sorted(prop)} !r}. The per-property PRE "
+            "allocation and the estate's omission announcement key on it, and "
+            "contract_property._map_owned_properties always writes it -- a "
+            "missing one is a hand-built SimulationConfig (DP#32).")
+    return pid
+
+
+def property_gross_for_year(prop: Dict, cal_year: int, start_year: int) -> float:
+    """A non-principal property's GROSS (couple-share) value in ``cal_year``:
+    the appreciated value the annual balance sheet computes, BEFORE the secured
+    mortgage is netted out of it.
+
+    The value compounds from the year ownership BEGINS -- the purchase year for
+    a dated purchase (#696), else ``start_year`` -- exactly as
+    ``simulation_state._property_equity_for_year`` compounds it (#956 bite A),
+    so the estate's gross and the sheet's equity differ by precisely the
+    mortgage. An absent or 0.0 rate returns ``value_share`` unchanged.
+
+    Requires ``value_share``: ``contract_property._map_owned_properties``
+    carries it for a property that declares an ``appreciation_rate``, a
+    ``sale``, a ``purchase``, ``purchase.financing``, a carrying cost as a
+    fraction of value, or ``funding_options`` -- exactly the set whose value or
+    ownership moves inside the projection, and the set
+    ``_real_property_plan_for_year`` has to resolve year by year. A property
+    with none of those is static and always owned, so its gross value is the one
+    the declared plan already carries for every year; callers pass that through
+    instead of asking this function, which REFUSES rather than inventing a gross
+    value from a net one (DP#32: a ``net_equity`` is not a gross value, and
+    using it as one would silently drop the property's mortgage from the
+    estate).
+    """
+    if not property_owned_in_year(prop, cal_year):
+        return 0.0
+    if 'value_share' not in prop:
+        raise ValueError(
+            f"objective.property_gross_for_year needs {prop.get('id')!r}'s "
+            "'value_share': its gross value moves inside the projection (a "
+            "declared appreciation, sale, financing or funding sweep), so a "
+            "net_equity cannot stand in for it. A property with none of those "
+            "is static and is read from the declared plan instead.")
+    value = prop['value_share']
+    rate = prop.get('appreciation_rate')
+    if rate is None or rate == 0.0:
+        return value
+    purchase = prop.get('purchase')
+    owned_from = purchase['year'] if purchase is not None else start_year
+    return value * ((1.0 + rate) ** max(0, cal_year - owned_from))
+
+
+def _projection_start_year(cfg: Dict) -> int:
+    """The projection's first CALENDAR year (DP#9 -- one spelling, #899).
+
+    Two producers write it in two places, and the estate used to read only the
+    second:
+
+      - ``objective.objective_cfg`` (what every production run hands the
+        objective) writes ``cfg['tax']['start_year']``;
+      - the mapped internal config (``input_contract.to_internal_config``, which
+        tests and ``simulate.py`` pass straight through) writes
+        ``cfg['assumptions']['start_year']``.
+
+    Reading only ``assumptions`` made every production run 2026-relative: a
+    2030-start household's property years were all four years early, so a rental
+    sold in 2073 was still owned at the (mis-computed) 2071 horizon and its
+    appreciated value re-entered the terminal estate, while the run-path bound
+    priced the same year from the contract's real start and excluded it.
+
+    2026 is retained as the last resort it always was (documented in
+    ``compute_after_tax_estate``), for a hand-built cfg that declares neither:
+    that is the pre-existing contract of this assembly, not a new default.
+    """
+    tax_cfg = cfg.get('tax')
+    tax_cfg = {} if tax_cfg is None else tax_cfg
+    start_year = tax_cfg.get('start_year')
+    if start_year is None:
+        start_year = cfg.get('assumptions', {}).get('start_year')
+    return 2026 if start_year is None else start_year
+
+
+def _priced_calendar_year(cfg: Dict, sim_start: int, index: int) -> int:
+    """The calendar year whose death this assembly prices.
+
+    An explicit ``cfg['tax']['year']`` WINS -- that is the documented override
+    (``compute_after_tax_estate``: "``cfg['tax']['year']`` (explicit calendar
+    year) if given"), and a caller that names the year to price means it. With
+    no override, the year is the projection start plus ``index``, so asking for
+    an earlier year's balance sheet also prices that year's real property, that
+    year's CCA recapture and that year's brackets. Threading ``index`` through
+    while leaving the bracket year at the horizon (Cite review, issue #899)
+    priced a 2026 death on 2075's table: less tax, a higher estate, and so a
+    bound that could refuse a correct trajectory.
+    """
+    tax_cfg = cfg.get('tax')
+    tax_cfg = {} if tax_cfg is None else tax_cfg
+    explicit = tax_cfg.get('year')
+    return sim_start + index if explicit is None else explicit
+
+
+def _real_property_plan_for_year(plan, *, properties, cal_year: int,
+                                 horizon_terminal_year: int,
+                                 start_year: int, house_value: float):
+    """``plan`` with its real-property values and OWNERSHIP resolved to
+    ``cal_year`` (issue #899 face 2).
+
+    ``plan`` is the declared estate block, whose real-property fields are a
+    snapshot for a death at ``horizon_terminal_year``
+    (``contract_estate._map_estate``): ``taxable_property_fmv``/
+    ``taxable_property_acb`` are the aggregate of the couple's non-principal
+    property at its DECLARED value, and ``property_gains`` (the #695 per-property
+    PRE allocation) carries one entry per property. Pricing any other year with
+    that snapshot asserts three things that are not true of it:
+
+      - a property bought in 2031 is not owned in 2026 (#696);
+      - a property sold in 2031 is not owned in 2032 (#956 bite B);
+      - a property declaring an ``appreciation_rate`` is worth more than its
+        purchase-date value (#956 bite A).
+
+    So each carried property (one whose ``value_share`` moved into the config --
+    see ``property_gross_for_year``) has its declared contribution swapped for
+    this year's value, and a property the household does not own in this year is
+    dropped from both the value and the gain base. A property with no
+    ``value_share`` is static and always owned -- the mapper's carry gate covers
+    every property whose ownership or value can move (a dated purchase, a sale,
+    a financing, an appreciation rate, a value-fractioned carrying cost, a
+    funding sweep) -- so its declared contribution is already the right answer
+    for every year and is left untouched (DP#32: this is not a fallback, it is
+    the fact).
+
+    The principal residence's gain base follows ``house_value`` -- the caller's
+    ONE spelling of the home's value for this year -- as before (#963/#695).
+
+    A carried property that is OWNED in ``cal_year`` but absent from
+    ``plan.property_gains`` (it was sold by ``horizon_terminal_year``, so the
+    mapper dropped it) cannot be priced on that path: its share of the family's
+    s.40(2)(b) exemption depends on the designation years, which the plan does
+    not carry. Such a year is priced WITHOUT the property -- the conservative
+    direction for a bound (an estate too small can never refuse a correct
+    trajectory) -- and the omission is ANNOUNCED rather than silent, because a
+    silently smaller estate is a silently looser bound (DP#32).
+    """
+    from dataclasses import replace
+
+    # The principal's gain base follows the year's value (issue #963/#695).
+    if not plan.principal_residence_designated:
+        plan = replace(plan, principal_residence_fmv=house_value)
+
+    carried = [p for p in (properties or ())
+               if isinstance(p, dict) and 'value_share' in p]
+
+    if plan.property_gains is None:
+        # Legacy aggregate path: swap each carried property's declared
+        # contribution for the year's value (and its ACB for the year's
+        # ownership), leaving the static properties' share of the aggregate
+        # exactly as declared.
+        if not carried:
+            return plan
+        fmv = plan.taxable_property_fmv
+        acb = plan.taxable_property_acb
+        for prop in carried:
+            acb_share = prop.get('acb_share')
+            if acb_share is None:
+                raise ValueError(
+                    f"objective cannot price {prop.get('id')!r} per year: its "
+                    "'acb_share' is missing, so dropping it before its purchase "
+                    "(or after its sale) would leave its cost base in the "
+                    "estate's gain base -- an accrued gain on a property the "
+                    "household does not own (DP#32).")
+            declared = (prop['value_share']
+                        if property_owned_in_year(prop, horizon_terminal_year)
+                        else 0.0)
+            declared_acb = (acb_share
+                            if property_owned_in_year(prop, horizon_terminal_year)
+                            else 0.0)
+            owned = property_owned_in_year(prop, cal_year)
+            fmv += property_gross_for_year(prop, cal_year, start_year) - declared
+            acb += (acb_share if owned else 0.0) - declared_acb
+        if fmv < -0.01 or acb < -0.01:
+            raise ValueError(
+                "objective._real_property_plan_for_year produced a negative "
+                f"non-principal property aggregate (fmv={fmv!r}, acb={acb!r}) "
+                f"for {cal_year}: the declared plan's aggregate is not the sum "
+                "of the carried properties it is being adjusted against. "
+                "Refusing rather than clamping a value to zero (DP#32).")
+        return replace(plan, taxable_property_fmv=max(0.0, fmv),
+                       taxable_property_acb=max(0.0, acb))
+
+    # Per-property PRE path (#695): resolve each entry's FMV to the year, and
+    # drop the entries the household does not own yet (or any longer).
+    by_id = {_property_id(p): p for p in carried}
+    entries = []
+    for gain in plan.property_gains:
+        if gain['is_principal']:
+            entries.append({**gain, 'fmv': house_value})
+            continue
+        prop = by_id.get(gain.get('id'))
+        if prop is None:
+            entries.append(gain)  # static, always owned: the declared value
+            continue
+        if not property_owned_in_year(prop, cal_year):
+            continue
+        entries.append({**gain,
+                        'fmv': property_gross_for_year(prop, cal_year,
+                                                       start_year)})
+    # A property the household owns this year but whose entry the plan does not
+    # carry (sold by the horizon) is priced WITHOUT its value and its gain -- the
+    # conservative direction. `properties_the_pre_allocation_cannot_price` is
+    # the ONE spelling of that set, and the run-path bound announces it once per
+    # trajectory rather than this function announcing it once per year (#899).
+    return replace(plan, property_gains=tuple(entries))
+
+
+def properties_the_pre_allocation_cannot_price(plan, properties, cal_year: int):
+    """The ids of properties the household OWNS in ``cal_year`` that the
+    declared per-property PRE allocation (#695) cannot price.
+
+    Under that path ``plan.property_gains`` carries one entry per property, and
+    ``contract_estate._map_pre_property_gains`` DROPS a property sold by the
+    horizon -- with its share of the family's s.40(2)(b) exemption, which the
+    plan does not otherwise carry. So a year in which the household still owned
+    that property is priced WITHOUT its value and its gain: the conservative
+    direction for a bound (an estate too small can never refuse a correct
+    trajectory), never a false refusal.
+
+    Empty on the legacy aggregate path, and empty whenever every owned property
+    has its entry. Public so the RUN-PATH BOUND, the one caller that prices
+    non-terminal years, can name the omission ONCE for the whole horizon instead
+    of once per year (issue #899).
+    """
+    if plan.property_gains is None:
+        return ()
+    declared = {gain.get('id') for gain in plan.property_gains}
+    return tuple(
+        _property_id(prop) for prop in (properties if properties is not None else ())
+        if isinstance(prop, dict) and 'value_share' in prop
+        and prop.get('id') not in declared
+        and property_owned_in_year(prop, cal_year))
 
 
 def _qc_provincial_brackets(terminal_cal_year: int, cfg: Dict) -> Optional[list]:
@@ -649,7 +1046,8 @@ def _qc_provincial_brackets(terminal_cal_year: int, cfg: Dict) -> Optional[list]
         return None
 
 
-def _terminal_brackets(results: List[YearResult], cfg: Dict) -> list:
+def _terminal_brackets(results: List[YearResult], cfg: Dict,
+                       cal_year: Optional[int] = None) -> list:
     """The combined federal+provincial brackets for the projection's terminal
     year, derived identically for the estate and the per-member family net
     worth so the two value the SAME household on the SAME tax year (DP#9 -- one
@@ -659,11 +1057,17 @@ def _terminal_brackets(results: List[YearResult], cfg: Dict) -> list:
     simulation_state.py ``YearResult(year=year + 1, ...)``), not a calendar
     year -- the terminal calendar year is derived from ``start_year``, never
     read off ``final.year`` directly.
+
+    ``cal_year`` overrides which year's table is read: a caller pricing a year
+    OTHER than the horizon (``_estate_call_args(index=...)``, issue #899) must
+    price that year's deemed disposition on that year's brackets -- passing the
+    index without the year taxed an early death on the horizon's table, which
+    understates the tax and overstates the estate.
     """
     tax_cfg = cfg.get('tax', {}) or {}
     province = tax_cfg.get('province', 'quebec')
-    return default_tax_provider().get_combined_brackets(
-        _terminal_calendar_year(results, cfg), province)
+    year = _terminal_calendar_year(results, cfg) if cal_year is None else cal_year
+    return default_tax_provider().get_combined_brackets(year, province)
 
 
 def _cca_recapture_for(final: YearResult, cfg: Dict,
@@ -698,15 +1102,16 @@ def _cca_recapture_for(final: YearResult, cfg: Dict,
     for prop in props:
         if not isinstance(prop, dict):
             continue
-        # Issue #964: a property sold on/before the terminal year is not owned
-        # at death -- skip it (its recapture was realized at the sale).
-        sale = prop.get('sale')
-        if sale is not None and terminal_cal_year is not None:
-            # The internal `sale` block always carries the resolved calendar
-            # `year` (carried by `input_contract._map_property_sale`, which
-            # resolves `date`->`year` at map time) -- read it directly.
-            if sale['year'] <= terminal_cal_year:
-                continue
+        # Issue #964/#696/#899: recapture belongs to a death the household OWNS
+        # the rental for. A property sold on/before the priced year realized its
+        # recapture at the sale (skip it), and one bought afterwards has no CCA
+        # to recapture yet -- charging it there (Cite review on #908) added a
+        # future rental's recapture income to an early death, reporting a SMALLER
+        # estate and so a silently looser bound. One gate, the same
+        # `property_owned_in_year` the year's real-property picture uses (DP#9).
+        if terminal_cal_year is not None and not property_owned_in_year(
+                prop, terminal_cal_year):
+            continue
         rental = prop.get('rental')
         cca = rental.get('cca') if rental else None
         if not cca:
@@ -717,9 +1122,25 @@ def _cca_recapture_for(final: YearResult, cfg: Dict,
     return total
 
 
-def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
+def _estate_call_args(results: List[YearResult], cfg: Dict,
+                      index: Optional[int] = None) -> Optional[Dict]:
     """Build the keyword arguments ``compute_estate`` expects from the
-    terminal ``YearResult`` and config (issue #732, DP#25).
+    ``YearResult`` at ``index`` and config (issue #732, DP#25; the per-year
+    picture is issue #899).
+
+    ``index`` selects the year to price (0-based into ``results``); it defaults
+    to the TERMINAL index, which is the only thing the objective ever asks for.
+    The run-path bound (``trajectory_invariants``) passes each year in turn, so
+    the same assembly prices the same household on 2026 and on 2075 -- before
+    #899 it could only price the horizon, because the estate block is a
+    terminal snapshot.
+
+    **The full ``results`` list is required even when pricing an earlier year**:
+    the declared plan's real-property aggregate is a snapshot for the HORIZON's
+    death, and knowing which of its contributions to swap for this year's value
+    requires the horizon year (see ``_real_property_plan_for_year``). A slice
+    ending at the priced year would silently keep pricing a property the
+    household does not own yet.
 
     Pure data assembly -- no jurisdiction import. Shared by
     ``compute_after_tax_estate`` (which resolves ``compute_estate`` through
@@ -731,7 +1152,23 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     if not results:
         return None
 
-    final = results[-1]
+    last_index = len(results) - 1
+    if index is None:
+        index = last_index
+    elif (not isinstance(index, int) or isinstance(index, bool)
+            or not 0 <= index <= last_index):
+        # Cite review on #908: an unchecked `index` priced `results[-1]`'s
+        # balances on `start_year - 1` and said nothing. `index` is a year that
+        # must exist -- the terminal one is `last_index`, never Python's -1 --
+        # so a computed index is refused rather than silently mis-dated (DP#32).
+        raise ValueError(
+            f"objective._estate_call_args cannot price results[{index!r}]: the "
+            f"index must name a year that exists, 0..{last_index} (the terminal "
+            f"year is {last_index}). A negative index prices the LAST balance "
+            "sheet on a year before the projection started, and one past the "
+            "end prices no year at all -- both are the silent wrong year this "
+            "API exists to remove.")
+    final = results[index]
     prop = cfg.get('property', {}) or {}
     # DP#32: explicit absence-test, not `or {}` -- the estate block has a
     # strict loader (`config_access._estate_block` raises on an explicit
@@ -743,49 +1180,72 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     # `_estate_block`'s own contract.
     estate_cfg = cfg.get('estate')
     estate_cfg = {} if estate_cfg is None else estate_cfg
-    house_value = prop.get('house_value', 0.0)
-    # The terminal calendar year -- the fold's actual last year (DP#1: store
-    # the date, derive the year). Read from `assumptions.start_year` (where
+    # The calendar year being priced -- the fold's actual year (DP#1: store the
+    # date, derive the year). Read from `assumptions.start_year` (where
     # `to_internal_config` puts it), NOT `_terminal_calendar_year` (which
     # resolves the TAX year off `cfg['tax']` -- a different key that holds
     # province/country, not the projection span). Shared by the appreciation
-    # compounding below and the #964 sold-property exclusion so both value the
-    # estate on the SAME terminal year.
-    sim_start = cfg.get('assumptions', {}).get('start_year', 2026)
-    terminal_cal_year = sim_start + len(results) - 1
-    # Issue #964: a principal residence SOLD on/before the terminal (death)
-    # year is NOT owned at death -- the `principal_disposition` rule already
-    # converted it to portfolio cash (reinvested proceeds), so the estate must
-    # not value it AGAIN at its death-year deemed disposition (the double-count
-    # this issue is about). `contract_estate._map_estate` already zeros the
-    # estate block's `principal_residence_fmv`/`house_equity` for a sold
-    # principal; this layer INDEPENDENTLY re-derives the home's value from
-    # `cfg['property']['house_value']` (and compounds it), so it must apply the
-    # SAME exclusion or the two spellings disagree and the estate values a home
-    # the household no longer owns. `principal_sale.year` is the sale calendar
-    # year (carried by `_map_principal_sale`); a sale beyond the terminal year
-    # never fires inside the projection -> the home IS still owned at death ->
-    # keep it. The mortgage is discharged at the sale (the disposition rule
-    # retires it), so a sold principal contributes neither value nor debt to
-    # the terminal estate.
+    # compounding below, the #964 sold-property exclusion and the #899
+    # per-year real-property resolution, so all three value the estate on the
+    # SAME year.
+    # Issue #899: the projection's first calendar year, read from where its
+    # producers write it (`_projection_start_year`: `tax.start_year` for
+    # `objective_cfg`, `assumptions.start_year` for a mapped config). Reading
+    # only `assumptions` made every production run 2026-relative, so a dated
+    # property was gated and compounded against the wrong years.
+    sim_start = _projection_start_year(cfg)
+    # The year being priced (one spelling: `_priced_calendar_year`), and the
+    # projection's OWN last year. They differ only when the run-path bound prices
+    # an earlier year; the second is what the declared plan's real-property
+    # snapshot describes, so `_real_property_plan_for_year` needs both.
+    terminal_cal_year = _priced_calendar_year(cfg, sim_start, index)
+    horizon_terminal_year = sim_start + last_index
+    # Issue #964: a principal residence SOLD on/before the priced (death) year is
+    # NOT owned then -- the `principal_disposition` rule already converted it to
+    # portfolio cash (reinvested proceeds), so the estate must not value it AGAIN
+    # at its deemed disposition (the double-count this issue is about).
+    # `contract_estate._map_estate` zeros the estate block's
+    # `principal_residence_fmv` for a sold principal; this layer INDEPENDENTLY
+    # re-derives the home's value from `cfg['property']['house_value']`, so it
+    # must apply the SAME exclusion. `principal_sale.year` is the sale calendar
+    # year (carried by `_map_principal_sale`); a sale beyond the priced year
+    # never fires inside it -> the home IS still owned then -> keep it. The
+    # mortgage is discharged at the sale (the disposition rule retires it), so a
+    # sold principal contributes neither value nor debt to the estate. Issue
+    # #899: the exclusion and the compounding are now ONE spelling
+    # (`principal_value_for_year`), shared with the run-path bound's pre-tax
+    # balance sheet, so the two pictures cannot disagree about the home.
     principal_sale = prop.get('principal_sale')
-    principal_sold = False
+    # A declared sale the mapper resolved always carries its calendar `year`
+    # (`input_contract._map_principal_sale` resolves `date`->`year` at map time,
+    # and the schema requires exactly one of them). A YEAR-LESS sale block is a
+    # hand-built config: refusing it here, by name, is what keeps the failure one
+    # clear message rather than a bare KeyError inside the run-path guard -- and
+    # it is a refusal rather than a silent "no sale", which would value a home
+    # the household no longer owns (the wrong direction for the bound).
+    # Cite review on #908 asked whether such a config can reach this: not through
+    # a contract, only through `SimulationConfig(principal_sale=...)`.
+    sale_year = None
     if principal_sale is not None:
-        # The internal `principal_sale` block always carries the resolved
-        # calendar `year` (carried by `contract_principal._map_principal_sale`,
-        # which resolves `date`->`year` at map time) -- read it directly.
-        principal_sold = principal_sale['year'] <= terminal_cal_year
-    if principal_sold:
-        house_value = 0.0
+        # A non-dict or year-less block is a hand-built SimulationConfig, and both
+        # are refused HERE by name (Cite review on #908: `.get` on an int raised
+        # AttributeError, which is the same unhelpful crash as the bare KeyError
+        # one spelling over).
+        sale_year = (principal_sale.get('year')
+                     if isinstance(principal_sale, dict) else None)
+        if sale_year is None:
+            raise ValueError(
+                "objective._estate_call_args cannot price a declared principal-"
+                "residence sale without its calendar year: got "
+                f"{principal_sale!r} (a sale block is a dict carrying 'year'). "
+                "input_contract._map_principal_sale resolves `date`->`year` at "
+                "map time, so a year-less or non-dict block is a hand-built "
+                "SimulationConfig; the estate would otherwise value a home the "
+                "household has sold (DP#32).")
     # Issue #963 (epic #956 bite F): the principal residence's value at the
-    # terminal deemed disposition is its APPRECIATED value, not the static
+    # deemed disposition is its APPRECIATED value, not the static
     # `house_value` -- the home compounds year over year exactly as it does in
-    # the annual LTV/charge math and Bite E's sale (DP#9 -- one spelling of
-    # the appreciated value, the same `(1 + rate) ** (cal_year - start_year)`
-    # compounding `simulation_rules._principal_value_for_year` uses). The
-    # terminal calendar year is the fold's actual last year
-    # (`assumptions.start_year + len(results) - 1`), so the exponent is
-    # `len(results) - 1` years of growth.
+    # the annual LTV/charge math and Bite E's sale (DP#9).
     #
     # The rate is read from the ESTATE block
     # (`estate.principal_residence_appreciation_rate`, carried there from the
@@ -805,46 +1265,48 @@ def _estate_call_args(results: List[YearResult], cfg: Dict) -> Optional[Dict]:
     appreciation_rate = estate_cfg.get('principal_residence_appreciation_rate')
     if appreciation_rate is None:
         appreciation_rate = prop.get('appreciation_rate')
-    if appreciation_rate is not None and appreciation_rate != 0.0:
-        # The exponent is `len(results) - 1` years of growth, matching
-        # `simulation_rules._principal_value_for_year`'s
-        # `(1 + rate) ** (cal_year - start_year)` exactly (DP#9 -- one spelling).
-        # `terminal_cal_year` / `sim_start` are computed above (shared with the
-        # #964 sold-principal exclusion).
-        house_value = house_value * (
-            (1.0 + appreciation_rate) ** max(0, terminal_cal_year - sim_start))
-    brackets = _terminal_brackets(results, cfg)
+    house_value = principal_value_for_year(
+        prop.get('house_value', 0.0), appreciation_rate, sale_year,
+        terminal_cal_year, sim_start)
+    # The deemed disposition is taxed on the PRICED year's table, not the
+    # horizon's (Cite review, #899): `index` selects a year, and a year's death
+    # is taxed by that year's brackets.
+    brackets = _terminal_brackets(results, cfg, cal_year=terminal_cal_year)
 
     mortgage = final.mortgage_balance
-    house_equity = max(0.0, house_value - mortgage)
-    # `total_debt` (SimState.total_debt()) already includes the mortgage; it
-    # is netted once via house_equity above, so only the *remaining* debt
-    # (HELOC / readvanced HELOC) is passed as compute_estate's `debts` --
-    # passing total_debt there too would subtract the mortgage a second time.
-    other_debt = max(0.0, final.total_debt - mortgage)
+    # Issue #899 face 1: `house_equity` may not carry MORE debt netting than the
+    # home has value. Before this, `house_equity` floored at zero (a $0 home
+    # with a $100,000 mortgage contributed $0) and `other_debt` floored the
+    # SAME way (`max(0.0, total_debt - mortgage)`), so the excess mortgage was
+    # subtracted from NEITHER side and the estate reported money the household
+    # owed as money it had. A debt is a debt whatever secures it: the estate
+    # nets the part the home's value absorbs and carries the rest here. `netted`
+    # is exactly `min(mortgage, house_value)`, so a home that covers its
+    # mortgage -- every contract-reachable household, since the charge limit
+    # refuses a fresh LTV above 80% (#664/#681) -- is byte-identical.
+    netted = max(0.0, min(mortgage, house_value))
+    house_equity = house_value - netted
+    # `total_debt` (SimState.total_debt()) already includes the mortgage; the
+    # part above is netted once via house_equity, so only the *remaining* debt
+    # (HELOC / readvanced HELOC / consumer loans / the mid-horizon property
+    # mortgages of #967) is passed as compute_estate's `debts` -- passing
+    # total_debt there too would subtract the mortgage a second time.
+    other_debt = final.total_debt - netted
 
     plan = plan_from_config(cfg)
-    # The principal residence's FMV is the gain base when it is NOT designated
-    # (ITA s.40(2)(b) applies only to designated years). It comes from the same
-    # property block the simulation uses for LTV, so the two cannot disagree --
-    # `_map_estate` records the contract's value, and this keeps it in sync with
-    # whatever the running config actually holds (an overlay can move it).
-    if not plan.principal_residence_designated:
-        from dataclasses import replace as _replace
-        plan = _replace(plan, principal_residence_fmv=house_value)
-
-    # Issue #695: when the per-year PRE allocation is active, the principal
-    # residence's gain base is one entry in plan.property_gains. Keep its FMV in
-    # sync with the SAME house_value the simulation uses for LTV (an overlay can
-    # move it), exactly as principal_residence_fmv is synced above -- the two
-    # spellings of the home's value must not disagree (DP#9). The contract's ACB
-    # and the exemption fraction are unaffected.
-    if plan.property_gains is not None:
-        from dataclasses import replace as _replace
-        synced = tuple(
-            {**g, 'fmv': house_value} if g['is_principal'] else g
-            for g in plan.property_gains)
-        plan = _replace(plan, property_gains=synced)
+    # Issue #899 face 2: resolve the plan's REAL-PROPERTY picture to the year
+    # being priced -- which properties the household owns in it, and what each
+    # is worth then (#696 purchase, #956 sale and appreciation). The principal's
+    # gain base follows `house_value` above; each carried non-principal
+    # property's declared contribution is swapped for this year's value, and a
+    # property the household does not own in this year is dropped from both the
+    # value and the gain base. Byte-identical for a household with no declared
+    # property (the golden fixture) and for one whose properties are static and
+    # always owned (DP#32).
+    plan = _real_property_plan_for_year(
+        plan, properties=cfg.get('properties'), cal_year=terminal_cal_year,
+        horizon_terminal_year=horizon_terminal_year, start_year=sim_start,
+        house_value=house_value)
 
     # #694 (epic #690 bite 3): a rental that elected CCA has its previously-
     # claimed depreciation RECAPTURED as ordinary income at the deemed disposition
