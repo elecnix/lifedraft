@@ -741,13 +741,38 @@ def property_owned_in_year(prop: Dict, cal_year: int) -> bool:
     portfolio). Two spellings would let the estate price a property the balance
     sheet does not hold, which is what the bound exists to catch (#899).
     """
-    purchase = prop.get('purchase')
+    purchase = _property_date_block(prop, 'purchase')
     if purchase is not None and cal_year < purchase['year']:
         return False
-    sale = prop.get('sale')
+    sale = _property_date_block(prop, 'sale')
     if sale is not None and cal_year >= sale['year']:
         return False
     return True
+
+
+def _property_date_block(prop: Dict, key: str) -> Optional[Dict]:
+    """``prop[key]`` as a dict carrying a calendar ``year``, or ``None``.
+
+    A property's ``purchase``/``sale`` block is mapped by
+    ``contract_property._map_owned_properties``, which resolves ``date``->``year``
+    at map time, so a block that is not a dict or carries no ``year`` can only be
+    a hand-built ``SimulationConfig``. It is REFUSED here, by name, rather than
+    indexed: `purchase['year']` on a bare year raised `TypeError` and `.get` on an
+    int raised `AttributeError`, and either one inside the run-path guard turns
+    every run into a traceback instead of a verdict (Cite round 7 on #908, the same
+    shape as the year-less `principal_sale`).
+    """
+    block = prop.get(key)
+    if block is None:
+        return None
+    if not isinstance(block, dict) or block.get('year') is None:
+        raise ValueError(
+            f"objective cannot price property {prop.get('id')!r}: its {key!r} "
+            f"block must be a dict carrying the resolved calendar 'year', got "
+            f"{block!r}. contract_property._map_owned_properties resolves "
+            "'date'->'year' at map time, so this is a hand-built "
+            "SimulationConfig (DP#32).")
+    return block
 
 
 def property_gross_for_year(prop: Dict, cal_year: int, start_year: int) -> float:

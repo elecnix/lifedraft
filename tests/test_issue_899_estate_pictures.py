@@ -954,3 +954,50 @@ class TestTheIndexMustNameAYearThatExists:
         seen fire)."""
         estate = self._estate(1)
         assert estate.tfsa == pytest.approx(100_000.0)
+
+
+class TestAMalformedPurchaseOrSaleBlockRefusesByName:
+    """A property's ``purchase``/``sale`` block is mapped with its calendar year
+    resolved; one that is a bare year (or a dict with no ``year``) is a hand-built
+    ``SimulationConfig``. Indexing it raised `TypeError`, and `.get` on an int
+    raised `AttributeError` from inside the guard -- every run a traceback instead
+    of a verdict (Cite round 7 on #908)."""
+
+    @staticmethod
+    def _rows():
+        return [YearResult(year=1, total_assets=100_000.0, total_tfsa=100_000.0,
+                           non_reg_acb=0.0)]
+
+    def test_a_bare_year_purchase_refuses_by_name(self):
+        prop = {'id': 'rental', 'net_equity': 400_000.0,
+                'value_share': 400_000.0, 'acb_share': 300_000.0,
+                'purchase': START_YEAR + 2}
+        with pytest.raises(ValueError, match="'purchase'"):
+            objective.property_owned_in_year(prop, START_YEAR)
+
+    def test_a_purchase_without_a_year_refuses_by_name(self):
+        prop = {'id': 'rental', 'purchase': {'closing_costs': 10_000.0}}
+        with pytest.raises(ValueError, match='calendar'):
+            objective.property_gross_for_year(prop, START_YEAR + 2, START_YEAR)
+
+    def test_the_guard_does_not_raise_its_own_error_first(self):
+        """The sheet's financed-mortgage reconciliation skips a malformed purchase
+        instead of raising, so the ESTATE's named refusal is what the caller sees."""
+        ctx = {'house_value': 0.0, 'start_year': START_YEAR,
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
+               'estate': {}, 'properties': [{'id': 'rental', 'purchase': 2031}]}
+        with pytest.raises(ValueError, match="'purchase'"):
+            ti.run_invariant(CHECK, self._rows(), ctx)
+
+    def test_a_malformed_purchase_never_raises_AttributeError(self):
+        """The bare shape the claim named: `properties=[{'purchase': 2031, ...}]`."""
+        ctx = {'house_value': 0.0, 'start_year': START_YEAR,
+               'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
+               'estate': {}, 'properties': [{'id': 'r', 'purchase': 2031,
+                                             'value_share': 1.0}]}
+        try:
+            ti.run_invariant(CHECK, self._rows(), ctx)
+        except AttributeError:
+            pytest.fail('the guard raised AttributeError instead of the named refusal')
+        except (ValueError, TypeError):
+            pass

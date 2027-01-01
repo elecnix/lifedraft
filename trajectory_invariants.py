@@ -1449,7 +1449,12 @@ def _secured_share_of_owned_properties(properties, cal_year: int) -> float:
         if not isinstance(prop, dict):
             continue
         purchase = prop.get('purchase')
-        if purchase is None or purchase.get('financing') is None:
+        # A purchase block that is not a dict cannot carry `financing`, and a
+        # guard must not raise its own AttributeError on it: the ESTATE refuses
+        # that shape by name (objective._property_date_block), once, so a
+        # hand-built config still fails loudly rather than silently (Cite round 7
+        # on #908).
+        if not isinstance(purchase, dict) or purchase.get('financing') is None:
             continue
         if not property_owned_in_year(prop, cal_year):
             continue
