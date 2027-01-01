@@ -59,10 +59,10 @@ def test_each_car_has_its_own_date():
     assert notes(cfg) == [PAST, PRICE]
 
 
-def test_a_later_car_without_a_rebate_needs_no_note():
-    """Both programs are over in 2027."""
+def test_a_later_car_without_a_rebate_has_the_note_on_its_price():
+    """Both programs are over in 2027, and its price isn't counted either."""
     late = {**CAR, 'acquisition_date': '2027-06-01'}
-    assert notes(dated('2026-06-30', late)) == []
+    assert notes(dated('2026-06-30', late)) == [PRICE]
     assert notes(dated('2026-06-30')) == []
 
 
