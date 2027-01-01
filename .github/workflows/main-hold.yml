@@ -227,15 +227,21 @@ jobs:
           # `gh pr list` returns at most 30 by default; a truncated sweep leaves
           # the tail on whatever status it had, which is how a pull request keeps
           # a stale success through a hold.
-          # EVERY open pull request, not just those targeting `main`. A stacked
-          # layer targets the branch below it, so a `--base main` sweep would never
-          # post on the upper layers -- and when the bottom merges and the next
-          # layer retargets onto `main`, the required status would be missing on a
-          # head that a moment earlier needed nothing. `gh stack merge` is
-          # all-or-nothing, so one missing status would stop the whole chain.
-          # The cost is a `main-hold` status on a pull request aimed at a release
-          # branch, where it means nothing and blocks nothing, because a required
-          # check is evaluated against the branch being merged INTO.
+          # EVERY open pull request, not just those targeting `main`, and the
+          # reason is worth stating correctly because the obvious one is wrong.
+          # Measured on a six-layer stack: `gh stack merge` merged all six in four
+          # seconds, each into the branch BELOW it, and none was retargeted onto
+          # `main`. A required check is evaluated against the branch being merged
+          # into, so only the bottom layer is ever subject to `main`'s protection.
+          # Upper layers never need a `main-hold` verdict.
+          #
+          # So a status on every head is HARMLESS rather than NECESSARY. It is kept
+          # because the reverse cannot be verified from here -- a lane that
+          # retargets a layer by hand, or a merge queue, would put an upper layer in
+          # front of `main` -- and because a status that exists everywhere cannot be
+          # missing in the one place it is required. What it costs is a `main-hold`
+          # line on pull requests aimed at a release branch, where it means nothing
+          # and blocks nothing.
           gh pr list -R "$REPO" --state open --limit 500 \
             --json number,headRefOid \
             --jq '.[] | "\(.number)\t\(.headRefOid)"' > "$RUNNER_TEMP/heads.txt"
