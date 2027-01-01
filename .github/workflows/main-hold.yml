@@ -220,10 +220,16 @@ jobs:
           # `gh pr list` returns at most 30 by default; a truncated sweep leaves
           # the tail on whatever status it had, which is how a pull request keeps
           # a stale success through a hold.
-          # `--base main`: a pull request against a release branch must not carry a
-          # red `main-hold` that means nothing on its own branch. A badge that
-          # asserts something untrue is worse than no badge.
-          gh pr list -R "$REPO" --state open --base main --limit 500 \
+          # EVERY open pull request, not just those targeting `main`. A stacked
+          # layer targets the branch below it, so a `--base main` sweep would never
+          # post on the upper layers -- and when the bottom merges and the next
+          # layer retargets onto `main`, the required status would be missing on a
+          # head that a moment earlier needed nothing. `gh stack merge` is
+          # all-or-nothing, so one missing status would stop the whole chain.
+          # The cost is a `main-hold` status on a pull request aimed at a release
+          # branch, where it means nothing and blocks nothing, because a required
+          # check is evaluated against the branch being merged INTO.
+          gh pr list -R "$REPO" --state open --limit 500 \
             --json number,headRefOid \
             --jq '.[] | "\(.number)\t\(.headRefOid)"' > "$RUNNER_TEMP/heads.txt"
           expected=$(wc -l < "$RUNNER_TEMP/heads.txt")
