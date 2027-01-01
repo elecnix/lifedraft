@@ -632,6 +632,8 @@ def apply_solvency(ws: YearWorkingState, ctx: RuleContext) -> bool:
                             + ws.management_fee)
         available = (ctx.after_tax_income + ws.drawdown_net_delivered
                      + ws.cpp_income + ws.oas_income + ws.pension_income
+                     # Issue #697: the drawdown is sized net of the GIS too.
+                     + ws.gis_income
                      + dated_cash_received  # Issue #625
                      + ctx.borrowed_investment + ctx.free_cash_invested
                      # Issue #576: the EAP/PSE proceeds of a study-year RESP
