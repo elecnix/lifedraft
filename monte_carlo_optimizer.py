@@ -96,6 +96,7 @@ class MonteCarloOptimizer(Optimizer):
                 When provided, sm_options and deduct_later_options are extracted
                 from this dict instead of using hardcoded defaults.
         """
+        self._check_runnable(self.base_config)
         objective = objective or MAX_NET_BENEFIT
         strategies = strategies or _get_strategies()
         # DP#31: Prefer search_space dimensions over hardcoded defaults

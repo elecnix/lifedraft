@@ -223,6 +223,7 @@ class DPOptimizer(Optimizer):
         Returns:
             List of DPOptimizeResult, one per strategy
         """
+        self._check_runnable(self.base_config)
         objective = objective or MAX_NET_BENEFIT
         strategies = strategies or [_get_strategies_default()]
         decision_class = decision_class or Decision(

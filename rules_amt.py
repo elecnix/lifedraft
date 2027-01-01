@@ -46,15 +46,14 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
     the year's booked s.20(1)(c) deductions -- ``ws.sm_interest_deduction`` --
     ARE now surfaced as the s.127.52(1)(j)(ii) half-add-back, so a no-gain year
     with a large carrying-charge deduction can also trigger the assessment; the
-    gate below includes it. The golden household books 0 every year.) So in a
-    year the fold realizes NO capital gain AND books no carrying-charge
-    deduction, AMTI equals regular taxable income and the minimum amount can
-    never exceed regular tax -- the surcharge is identically 0. The early return
-    on ``realized_gain <= 0 and sm_interest_deduction <= 0`` is that arithmetic,
+    gate below includes it. The golden household books 0 every year. Prior-year
+    losses and moving expenses, #376, are half added back the same way.) So in a
+    year with NO realized capital gain and none of those deductions, AMTI equals
+    regular taxable income and the minimum amount can never exceed regular tax --
+    the surcharge is identically 0. The early return below is that arithmetic,
     not a silent "assume no AMT" default (DP#32): it is the exact set of years
     in which AMT provably cannot bite, and it makes the assessment a strict
-    no-op for every household the fold surfaces no realized gain or carrying
-    charge for (e.g. the #581 golden household, which realizes 0 gains in all 46
+    no-op for every household with no realized gain and no such deduction (e.g. the #581 golden household, which realizes 0 gains in all 46
     years -> the golden invariant is unmoved by construction).
 
     MODELLED as of #747 (the three #710 deferrals, all cross-year/parallel):
@@ -94,13 +93,15 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
                     + ws.solvency_realized_gain
                     + ws.heloc_servicing_realized_gain
                     + ws.loan_prepayment_realized_gain)
-    # Fast no-op: with no realized gain AND no minimum-tax credit carried in,
-    # neither a new minimum-tax assessment nor a recovery is possible (a year
-    # with no gain has AMTI == regular taxable income, so the minimum cannot
-    # exceed regular tax; with no opening credit there is nothing to recover).
+    # Fast no-op: with no realized gain, no deduction that is partly added back
+    # (carrying charges, prior losses, moving expenses) AND no minimum-tax
+    # credit carried in, neither a new assessment nor a recovery is possible:
+    # AMTI equals regular taxable income, so the minimum cannot exceed regular
+    # tax, and there is no credit to recover.
     # The golden household hits this every one of its 46 years (DP#32).
     if realized_gain <= 0 and ws.sm_interest_deduction <= 0 \
             and ws.federal_non_capital_loss_deducted <= 0 \
+            and ctx.moving_expenses_deducted <= 0 \
             and not ctx.amt_credit_opening and not ctx.qc_imr_credit_opening:
         return False
 
@@ -155,6 +156,10 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         + ws.oas_income
         + ws.pension_income
     )
+    # Issue #376: moving expenses are deducted from regular taxable income;
+    # half is added back to the minimum-tax base below (s.127.52(1)(j)).
+    moving = min(max(0.0, ctx.moving_expenses_deducted), taxable_income)
+    taxable_income -= moving
     # The regular-inclusion slice of the realized gain -- already in
     # taxable_income -- that total_tax_with_amt grosses up to the AMT's 100%
     # inclusion (s.127.52(1)(d)). Issue #1082: the inclusion rate is the
@@ -206,6 +211,7 @@ def apply_amt(ws: YearWorkingState, ctx: RuleContext) -> bool:
         # computed as if the deduction never happened. 0.0 for a household
         # with no traced borrowing (the golden path) -> unchanged (DP#32).
         carrying_charges=ws.sm_interest_deduction,
+        employment_deductions=moving,
         # Issue #570: s.111(1)(a) non-capital-loss carryovers deducted this
         # year are only HALF added back to the AMT base (s.127.52(1)(i)).
         # Omitting them would compute a minimum tax as if the prior-year loss
