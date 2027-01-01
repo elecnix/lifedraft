@@ -342,12 +342,17 @@ class TestTheBoundPricesEveryYear:
         """A property with no dated purchase is on the balance sheet from year 0
         (#692), so the year's picture holds it in EVERY year.
 
-        Cite review on #908: the first version gave the cottage only a
-        `net_equity`, which cannot be valued at all (no `value_share`), so the
-        cottage contributed nothing and `one == two == []` held whether or not the
-        gate was right. It now carries its shares and its ACB, the plan carries
-        its aggregate, and the value is asserted year by year."""
-        rows = self._rows(2)
+        Two assertions, and they prove DIFFERENT directions (Cite review on #908,
+        twice over). The gross value asserts the direction a bound structurally
+        cannot: an OMITTED property makes the estate smaller, so `== []` would pass
+        on a gate that dropped it. `== []` asserts the other direction -- the bound
+        holds with the property priced, i.e. the estate does not OVERSTATE it.
+
+        The rows therefore carry the cottage's equity in `total_assets`
+        (`assets=350_000` = 100,000 TFSA + 250,000 cottage): with the looser 500,000
+        of the class fixture the balance sheet held 400,000 of nothing, and `== []`
+        passed on slack rather than on the bound."""
+        rows = self._rows(2, assets=350_000.0)
         props = [{'id': 'cottage', 'net_equity': 250_000.0,
                   'value_share': 250_000.0, 'secured_share': 0.0,
                   'acb_share': 200_000.0}]
@@ -355,7 +360,6 @@ class TestTheBoundPricesEveryYear:
             properties=props,
             estate={'taxable_property_fmv': 250_000.0,
                     'taxable_property_acb': 200_000.0})
-        assert ti.run_invariant(CHECK, rows, ctx) == []
         for index in range(len(rows)):
             estate = objective.compute_after_tax_estate(
                 rows, {**ctx, 'property': {'house_value': 800_000.0}},
@@ -363,6 +367,9 @@ class TestTheBoundPricesEveryYear:
             assert estate.taxable_property_gross == pytest.approx(250_000.0), (
                 f'year index {index}: a cottage held from year 0 is priced in '
                 f'every year; got {estate.taxable_property_gross:,.2f}')
+        assert ti.run_invariant(CHECK, rows, ctx) == [], (
+            'the bound must hold on a balance sheet that already carries the '
+            'cottage, so a double-counted property would show up here')
 
 
 # ============================================================================
