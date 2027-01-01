@@ -189,14 +189,15 @@ def objective_cfg(config: SimulationConfig) -> Dict:
         block falls back to ``_UNDECLARED_ESTATE_DEFAULTS`` and the
         ``estate_elections_not_declared`` caveat fires.
       - ``properties``: the couple's NON-principal properties as
-        ``SimulationConfig.properties`` carries them (issue #899), emitted only
-        when the household declares one -- an empty list round-trips to absent
-        (DP#32). They are what lets the estate price the real property of the
-        year being valued rather than the contract's horizon snapshot: which
-        properties are owned then (#696 purchase, #956 sale), what they are
-        worth then (#956 appreciation), and which rentals have CCA to recapture
-        (#694). Absent for a household with no such property, so its estate is
-        byte-identical (the golden fixture included).
+        ``SimulationConfig.properties`` carries them (issue #899), ALWAYS
+        present -- an empty list is a household that declares none, which is a
+        fact rather than an absence (the same contract as ``zev_purchases``).
+        They are what lets the estate price the real property of the year being
+        valued rather than the contract's horizon snapshot: which properties are
+        owned then (#696 purchase, #956 sale), what they are worth then (#956
+        appreciation), and which rentals have CCA to recapture (#694). Empty for
+        a household with no such property, so its estate is byte-identical (the
+        golden fixture included).
     """
     return {
         'assumptions': {
@@ -206,23 +207,26 @@ def objective_cfg(config: SimulationConfig) -> Dict:
             'start_year': config.start_year,
         },
         'family': {'members': config.family_members},
-        # Issue #899: `principal_sale` rides here too. The estate's deemed
-        # disposition must not value a home the household SOLD (#956 bite E,
-        # #964), and `_estate_call_args` reads the sale off this block -- which
-        # `input_contract` already writes (`cfg['property']['principal_sale']`),
-        # so a run whose cfg came from the mapped config and one whose cfg IS
-        # the mapped config priced two different homes after the sale. Absence
-        # of the key (no sale declared) is the unchanged case.
-        #
-        # `appreciation_rate` (#765) rides with it for the same reason: the
-        # estate values a later-sold home from the same picture the annual
-        # sheet compounds.
+        # Issue #899: `principal_sale` stays here even when it is None. The
+        # estate's deemed disposition must not value a home the household SOLD
+        # (#956 bite E, #964), and `_estate_call_args` reads the sale off this
+        # block -- which `input_contract` already writes
+        # (`cfg['property']['principal_sale']`), so a run whose cfg came from the
+        # mapped config and one whose cfg IS the mapped config had priced two
+        # different homes after the sale. `appreciation_rate` (#765) rides with
+        # it: the estate values the home from the same picture the annual sheet
+        # compounds.
         'property': {'house_value': config.house_value,
                      'appreciation_rate': config.appreciation_rate,
-                     **({'principal_sale': config.principal_sale}
-                        if config.principal_sale is not None else {})},
-        # Issue #899: only when declared; an empty list is "no such property".
-        **({'properties': config.properties} if config.properties else {}),
+                     'principal_sale': config.principal_sale},
+        # Issue #899: ALWAYS present, exactly as #766's `zev_purchases` below --
+        # an empty list is "this household declares no non-principal property",
+        # which is a fact, not an absence. The estate reads it every year
+        # (`_real_property_plan_for_year`), and a caller that had to tell "no
+        # key" from "no properties" would be reading two different contracts.
+        'properties': config.properties,
+        # #766: the electric cars, for their rebates; the optimizers score them.
+        'zev_purchases': config.zev_purchases,
         'tax': {'province': config.province, 'start_year': config.start_year},
         'estate': config.estate_data,
     }
