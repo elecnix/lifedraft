@@ -207,9 +207,7 @@ def test_the_plan_is_frozen_while_the_winner_moves_with_the_ranking(monkeypatch)
 
 def test_the_anchor_is_the_pass_one_row_not_the_overall_declared_winner(monkeypatch):
     """The declared contract's own argmax is a #618 pass-2 variant. Anchoring on
-    it would make the plan an artifact of the drawdown search -- and would make
-    the plan VANISH at every value where a different accumulation strategy wins
-    pass 1, since pass 2 never runs for the losers. The anchor is therefore the
+    it would make the plan an artifact of the drawdown search. The anchor is the
     top-ranked PASS-1 row (``configured`` = the household's declared order)."""
     rows = _rows(monkeypatch, [100000, 140000])
 
