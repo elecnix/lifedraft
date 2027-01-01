@@ -224,7 +224,7 @@ def config_fields_from_dict(cfg: Dict) -> Dict:
         emergency_reserve_rate=_reserve_cfg(cfg).get('rate'),
         emergency_reserve_held_in=_reserve_cfg(cfg).get('held_in'),
         emergency_reserve_instrument=_reserve_cfg(cfg).get('instrument'),
-        emergency_reserve_primary_share=_reserve_cfg(cfg).get('primary_share', 1.0),
+        emergency_reserve_primary_share=_reserve_cfg(cfg).get('primary_share'),
         # issue #763: closed-end consumer loans (car_loan/student_loan/
         # personal_loan). Absence-safe -- .get with no default returns []
         # (a household with no consumer debt), never a fabricated entry,

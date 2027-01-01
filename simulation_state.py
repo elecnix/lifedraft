@@ -688,18 +688,15 @@ def step_extra_adult_accounts(prior_adult_rrsp: dict, prior_adult_tfsa: dict,
 
 # Issue #700/#643/#704: a reserve held in a registered account is carved from
 # the relevant per-adult store, not a flat key. Maps the held_in kind to (store
-# key, adult slot, balance field): 'rrsp' is the primary adult's OWN RRSP;
-# 'tfsa' / 'tfsa_spouse' are the primary / spouse TFSA; 'fhsa' is the first
-# FHSA owner's account (slot 0, #602) -- exactly the accounts the old flat rrsp_balance /
-# tfsa_primary_balance / tfsa_spouse_balance / fhsa_balance named.
+# key, owner's role, balance field). The owner is looked up by id, never by
+# position: the FHSA store holds only the adults who have one (#602).
 _RESERVE_HOST_ADULT_STORE = {
-    'rrsp': ('adult_rrsp', 0, 'own'),
-    'rrsp_spouse': ('adult_rrsp', 1, 'own'),
-    'tfsa': ('adult_tfsa', 0, 'balance'),
-    'tfsa_spouse': ('adult_tfsa', 1, 'balance'),
-    'fhsa': ('adult_fhsa', 0, 'balance'),
-    # Only owners are in this store, the spouse after the primary.
-    'fhsa_spouse': ('adult_fhsa', -1, 'balance'),
+    'rrsp': ('adult_rrsp', 'primary', 'own'),
+    'rrsp_spouse': ('adult_rrsp', 'spouse', 'own'),
+    'tfsa': ('adult_tfsa', 'primary', 'balance'),
+    'tfsa_spouse': ('adult_tfsa', 'spouse', 'balance'),
+    'fhsa': ('adult_fhsa', 'primary', 'balance'),
+    'fhsa_spouse': ('adult_fhsa', 'spouse', 'balance'),
 }
 
 # Every held_in kind this engine can carve a reserve from (for the loud error).
@@ -782,10 +779,9 @@ def _annual_installment_service(config: SimulationConfig) -> float:
         for plan in config.installments)
 
 
-def _host_account_balance(held_in: str, canada_state: dict, non_reg_balance: float) -> float:
-    """The opening balance of the account the reserve is declared to live in."""
-    if held_in == 'non_reg':
-        return non_reg_balance
+def _reserve_host(held_in: str, canada_state: dict, couple_ids: dict) -> Tuple[dict, str]:
+    """The account the reserve is declared to live in, and its balance's key.
+    ``couple_ids`` gives the id of each adult of the couple, by role."""
     store_ref = _RESERVE_HOST_ADULT_STORE.get(held_in)
     if store_ref is None:
         raise ValueError(
@@ -796,9 +792,23 @@ def _host_account_balance(held_in: str, canada_state: dict, non_reg_balance: flo
             f"{sorted(_RESERVE_HOST_KINDS)}, or null "
             f"(held outside every declared account)."
         )
-    store_key, index, bal_field = store_ref
-    entries = list(canada_state.get(store_key, {}).values())
-    return sum(entry[bal_field] for entry in entries[index:][:1])
+    store_key, role, bal_field = store_ref
+    entry = canada_state[store_key].get(couple_ids.get(role))
+    if entry is None:
+        raise ValueError(
+            f"assumptions.emergency_reserve.held_in is {held_in!r}, but the {role} has "
+            f"no such account. The reserve can't come out of someone else's money: "
+            f"name an account that exists, or null when the money is in none of them.")
+    return entry, bal_field
+
+
+def _host_account_balance(held_in: str, canada_state: dict, non_reg_balance: float,
+                          couple_ids: dict) -> float:
+    """The opening balance of the account the reserve is declared to live in."""
+    if held_in == 'non_reg':
+        return non_reg_balance
+    entry, bal_field = _reserve_host(held_in, canada_state, couple_ids)
+    return entry[bal_field]
 
 
 def _non_reg_cash_share(cash: dict, reserve_opening: float,
@@ -834,15 +844,14 @@ def _non_reg_cash_share(cash: dict, reserve_opening: float,
     return 1.0 if cash['all_cash'] else 0.0
 
 
-def _carve_from_canada(held_in: str, canada_state: dict, amount: float) -> None:
+def _carve_from_canada(held_in: str, canada_state: dict, amount: float,
+                       couple_ids: dict) -> None:
     """Subtract the reserve sleeve from its Canada-side host account, in
     place on the freshly-built ``canada_state`` dict (never on a shared
     one -- ``SimState.initial`` constructs it immediately above the call).
     Every host is a per-adult store (#700/#643/#704)."""
-    store_key, index, bal_field = _RESERVE_HOST_ADULT_STORE[held_in]
-    entries = list(canada_state.get(store_key, {}).values())
-    for entry in entries[index:][:1]:
-        entry[bal_field] -= amount
+    entry, bal_field = _reserve_host(held_in, canada_state, couple_ids)
+    entry[bal_field] -= amount
 
 
 def _fhsa_by_role(state: 'SimState', config: SimulationConfig) -> Dict[str, float]:
@@ -1444,9 +1453,12 @@ class SimState:
         non_reg_acb_after_carve = non_reg_opening_acb
         if reserve_opening > 0 and held_in is not None:
             # A held_in the engine cannot resolve to a real account AT ALL
-            # (a typo, an unsupported kind) still fails loudly, inside
-            # _host_account_balance -- that is an unanswerable question.
-            available = _host_account_balance(held_in, canada_state, non_reg_opening_balance)
+            # (a typo, an unsupported kind, an adult without that account) fails
+            # loudly, inside _reserve_host -- that is an unanswerable question.
+            couple_ids = {role: adult.get('id', role) for role, adult in
+                          (('primary', primary), ('spouse', spouse)) if adult}
+            available = _host_account_balance(
+                held_in, canada_state, non_reg_opening_balance, couple_ids)
             # Issue #498: a reserve held in a cash account is carved from that
             # account alone. The engine pools it with the household's invested
             # non_reg accounts, but the reserve cannot borrow from them.
@@ -1478,7 +1490,7 @@ class SimState:
                     non_reg_acb_after_carve = non_reg_opening_acb * (
                         non_reg_after_carve / non_reg_opening_balance)
             else:
-                _carve_from_canada(held_in, canada_state, reserve_opening)
+                _carve_from_canada(held_in, canada_state, reserve_opening, couple_ids)
 
         non_reg_cash_share = _non_reg_cash_share(
             config.account_non_reg_cash, reserve_opening, non_reg_after_carve)

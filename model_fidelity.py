@@ -559,8 +559,10 @@ register(Approximation(
 
 def _reserve_names_no_owner(ctx: FidelityContext) -> bool:
     reserve = ctx.cfg.get('assumptions', {}).get('emergency_reserve')
-    return (reserve is not None and reserve.get('held_in') is None
-            and reserve.get('primary_share', 1.0) < 1.0)
+    if reserve is None or reserve.get('held_in') is not None:
+        return False
+    share = reserve.get('primary_share')
+    return share is not None and share < 1.0
 
 
 register(Approximation(
