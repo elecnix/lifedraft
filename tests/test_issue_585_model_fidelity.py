@@ -452,6 +452,8 @@ _CODE_ANCHORS = {
     # projection, which is what this function implements.
     'resp_grant_room_accrues_only_inside_the_projection': (
         'countries/canada/resp_rules.py', 'def grant_room_accrued('),
+    'ontario_bracket_limit_stops': (
+        'tax_data.py', 'base.provincial_fixed_limits'),
     'terminal_wealth_is_pretax': (
         'objective.py', 'def _terminal_wealth('),
     # Issue #170: the refused-contribution caveat is anchored to the clamp

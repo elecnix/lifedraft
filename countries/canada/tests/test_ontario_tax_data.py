@@ -65,8 +65,8 @@ class TestOntarioBrackets(unittest.TestCase):
 
     def test_first_bracket_threshold_changes_by_year(self):
         # 2026 indexed up from 2025 (DP#20 year-versioning)
-        self.assertEqual(self.d2026.provincial_brackets[0].max_income, 51446)
-        self.assertEqual(self.d2025.provincial_brackets[0].max_income, 51346)
+        self.assertEqual(self.d2026.provincial_brackets[0].max_income, 53891)
+        self.assertEqual(self.d2025.provincial_brackets[0].max_income, 52886)
         self.assertGreater(
             self.d2026.provincial_brackets[0].max_income,
             self.d2025.provincial_brackets[0].max_income,
@@ -97,11 +97,11 @@ class TestOntarioDTC(unittest.TestCase):
 
     def test_eligible_dtc_rate(self):
         self.assertAlmostEqual(
-            OntarioTaxData.year_2026().provincial_eligible_dtc_rate, 0.1008)
+            OntarioTaxData.year_2026().provincial_eligible_dtc_rate, 0.10)
 
     def test_non_eligible_dtc_rate(self):
         self.assertAlmostEqual(
-            OntarioTaxData.year_2026().provincial_non_eligible_dtc_rate, 0.0455)
+            OntarioTaxData.year_2026().provincial_non_eligible_dtc_rate, 0.029863)
 
 
 class TestOntarioRegistration(unittest.TestCase):

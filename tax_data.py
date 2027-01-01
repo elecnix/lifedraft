@@ -140,6 +140,9 @@ class TaxYearData:
     federal_brackets: List[TaxBracket] = field(default_factory=list)
     provincial_brackets: List[TaxBracket] = field(default_factory=list)
     provincial_abatement: float = 0.0  # e.g., Quebec 16.5%
+    # Bracket limits that the province doesn't index, such as Ontario's 150,000
+    # and 220,000 (issue #788). A projected year keeps them unchanged.
+    provincial_fixed_limits: tuple = ()
     rrsp_limit: float = 0.0
     tfsa_limit: float = 0.0
     cpp_max_pensionable: float = 0.0
@@ -820,6 +823,22 @@ class TaxDataProvider:
 
         raise ValueError(f"No tax data for {country}/{province}/{year}")
     
+    def first_year_a_limit_is_stopped(self, province: str, start_year: int,
+                                      last_year: int) -> Optional[int]:
+        """First year in which a fixed bracket limit stops an indexed one, or None.
+
+        The bracket between the two limits is then empty, so the year has fewer
+        brackets than the last published one.
+        """
+        published = self.get_year_data(start_year, 'canada', province)
+        if not published.provincial_fixed_limits:
+            return None
+        for year in range(start_year, last_year + 1):
+            brackets = self.get_year_data(year, 'canada', province).provincial_brackets
+            if len(brackets) < len(published.provincial_brackets):
+                return year
+        return None
+
     def _project_from_base(self, base: TaxYearData, target_year: int,
                              indexation_rate: float = None) -> TaxYearData:
         """Project future tax data from a base year using indexation.
@@ -849,24 +868,43 @@ class TaxDataProvider:
         cpp_base = replace(base, **base.cpp_published_ahead.get(cpp_year, {}))
         cpp_factor = (1 + indexation_rate) ** (target_year - cpp_year)
 
-        def escalate_brackets(brackets: List[TaxBracket]) -> List[TaxBracket]:
-            return [
+        def indexed(amount: float) -> float:
+            return round(amount * factor, 2)
+
+        def escalate_brackets(brackets: List[TaxBracket],
+                              fixed: tuple = ()) -> List[TaxBracket]:
+            def limit(amount: float) -> float:
+                if amount in fixed:
+                    return amount
+                # An indexed limit stops at the first fixed limit above it. That is an
+                # assumption: no published rule says what happens then. Ontario's
+                # 150,000 and 220,000 didn't move in the CRA's payroll formulas
+                # (T4127) for 2025, 2026 and 2027, while its lower limits rose.
+                return min([indexed(amount)] + [f for f in fixed if f > amount > 0])
+
+            projected = [
                 TaxBracket(
-                    min_income=round(b.min_income * factor, 2) if b.min_income > 0 else 0,
-                    max_income=round(b.max_income * factor, 2) if b.max_income > 0 else 0,
+                    min_income=limit(b.min_income),
+                    max_income=limit(b.max_income),
                     rate=b.rate,
                     label=f"{b.label} (projected {target_year})",
                 )
                 for b in brackets
             ]
-        
+            # A bracket whose two limits meet holds no income. An upper limit
+            # of 0 means that the bracket has none.
+            return [b for b in projected
+                    if b.max_income == 0 or b.max_income > b.min_income]
+
         return TaxYearData(
             year=target_year,
             country=base.country,
             province=base.province,
             federal_brackets=escalate_brackets(base.federal_brackets),
-            provincial_brackets=escalate_brackets(base.provincial_brackets),
+            provincial_brackets=escalate_brackets(
+                base.provincial_brackets, base.provincial_fixed_limits),
             provincial_abatement=base.provincial_abatement,
+            provincial_fixed_limits=base.provincial_fixed_limits,
             rrsp_limit=round(base.rrsp_limit * factor, 2) if base.rrsp_limit else 0,
             tfsa_limit=round(base.tfsa_limit * factor, 2) if base.tfsa_limit else 0,
             cpp_max_pensionable=round(cpp_base.cpp_max_pensionable * cpp_factor, 2) if cpp_base.cpp_max_pensionable else 0,
@@ -892,6 +930,23 @@ class TaxDataProvider:
             capital_gains_threshold=round(base.capital_gains_threshold * factor, 2) if base.capital_gains_threshold else 0,
             provincial_eligible_dtc_rate=base.provincial_eligible_dtc_rate,
             provincial_non_eligible_dtc_rate=base.provincial_non_eligible_dtc_rate,
+            # ── Ontario (issue #788) ──
+            # The surtax thresholds and the sales tax credit are indexed. The
+            # health premium and the LIFT credit are fixed amounts.
+            on_surtax_threshold_1=indexed(base.on_surtax_threshold_1),
+            on_surtax_rate_1=base.on_surtax_rate_1,
+            on_surtax_threshold_2=indexed(base.on_surtax_threshold_2),
+            on_surtax_rate_2=base.on_surtax_rate_2,
+            on_health_premium_tiers=base.on_health_premium_tiers,
+            on_ostc_amount_per_person=indexed(base.on_ostc_amount_per_person),
+            on_ostc_single_threshold=indexed(base.on_ostc_single_threshold),
+            on_ostc_family_threshold=indexed(base.on_ostc_family_threshold),
+            on_ostc_reduction_rate=base.on_ostc_reduction_rate,
+            on_lift_max=base.on_lift_max,
+            on_lift_rate=base.on_lift_rate,
+            on_lift_individual_threshold=base.on_lift_individual_threshold,
+            on_lift_family_threshold=base.on_lift_family_threshold,
+            on_lift_reduction_rate=base.on_lift_reduction_rate,
             # ── Quebec solidarity credit (escalated) ──
             qc_solidarity_single_max=round(base.qc_solidarity_single_max * factor, 2) if base.qc_solidarity_single_max else 0,
             qc_solidarity_couple_max=round(base.qc_solidarity_couple_max * factor, 2) if base.qc_solidarity_couple_max else 0,
