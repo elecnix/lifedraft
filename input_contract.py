@@ -260,7 +260,7 @@ def to_internal_config(doc: Dict) -> Dict:
 
     estate_cfg = _map_estate(doc, primary_id, spouse_id)
     household_budget_out = map_household_budget(doc)
-    reserve_out = map_emergency_reserve(doc, spouse_id)
+    reserve_out = map_emergency_reserve(doc, primary_id, spouse_id)
     legacy_cash_flows = map_cash_flows(doc, mortgage, start_year)
 
     # Issue #139: the general one-time transaction-cost/credit mechanism.

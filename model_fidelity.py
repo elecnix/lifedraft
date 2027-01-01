@@ -557,6 +557,25 @@ register(Approximation(
 ))
 
 
+def _reserve_names_no_owner(ctx: FidelityContext) -> bool:
+    reserve = ctx.cfg.get('assumptions', {}).get('emergency_reserve')
+    return (reserve is not None and reserve.get('held_in') is None
+            and reserve.get('primary_share', 1.0) < 1.0)
+
+
+register(Approximation(
+    id='reserve_outside_every_account_is_shared_equally',
+    summary=("The emergency reserve is in no declared account, so half of its interest is "
+             "taxed to each adult. To name its owner, set `held_in` to one of the accounts"),
+    biased_figure='the tax on the interest of the emergency reserve',
+    direction=Direction.UNKNOWN,
+    detail=("`assumptions.emergency_reserve.held_in` is empty. The interest of a reserve in "
+            "a non-registered account is taxed to that account's owners, in their shares."),
+    issue='#777',
+    applies=_reserve_names_no_owner,
+))
+
+
 register(Approximation(
     id='net_benefit_registered_tax_at_horizon',
     summary=("net_benefit prices the RRSP / RRIF / spousal RRSP / LIF / LIRA / FHSA balances as "
