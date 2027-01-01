@@ -11,10 +11,10 @@
   gains to stay under a bracket/OAS threshold (resetting ACB tax-free), and in a down
   market sells losers to bank losses against past/future gains without triggering the
   superficial-loss trap by swapping to a similar-but-not-identical ETF.
-- **Why it is interesting (moderately complex):** The 2024 inclusion-rate change (50% up
-  to $250k, 66.7% above) and the superficial-loss rule make timing and affiliated-person
-  tracking genuinely tricky.
-- **Engine coverage — PARTIAL.** Gain realization and the $250k inclusion boundary are
+- **Why it is interesting (moderately complex):** The superficial-loss rule makes timing
+  and affiliated-person tracking genuinely tricky. (The two-thirds inclusion tier above
+  $250k proposed in 2024 was cancelled before enactment.)
+- **Engine coverage — PARTIAL.** Gain realization at one-half inclusion is
   modeled (`countries/canada/portfolio.py`, `tests/test_non_reg_capital_gains_realization.py`)
   and a `rrsp_bracket_fill` drawdown exists, but there is **no deliberate tax-loss
   harvesting engine and no superficial-loss (30-day) rule**. Candidate enhancement.

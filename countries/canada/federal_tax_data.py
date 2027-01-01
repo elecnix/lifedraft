@@ -71,8 +71,9 @@ def federal_all_years():
             federal_eligible_gross_up=0.38,
             federal_non_eligible_gross_up=0.15,
             capital_gains_inclusion_rate=0.50,
-            capital_gains_upper_inclusion_rate=2/3,  # 66.67% for gains above $250K
-            capital_gains_threshold=250000,
+            # Issue #344: never enacted -- see the note on the 2024 row.
+            capital_gains_upper_inclusion_rate=0.0,
+            capital_gains_threshold=0.0,
             # DP#20: CPP2 second earnings ceiling (YMPE2)
             # https://www.canada.ca/en/revenue-agency/services/tax/businesses/topics/payroll/calculating-deductions/making-deductions/second-additional-cpp-contribution-rates-maximums.html
             cpp2_max_pensionable=85000,    # CRA 2026: YMPE2 = $85,000
@@ -109,8 +110,8 @@ def federal_all_years():
             federal_eligible_gross_up=0.38,
             federal_non_eligible_gross_up=0.15,
             capital_gains_inclusion_rate=0.50,
-            capital_gains_upper_inclusion_rate=2/3,
-            capital_gains_threshold=250000,
+            capital_gains_upper_inclusion_rate=0.0,
+            capital_gains_threshold=0.0,
             # DP#20: CPP2 second earnings ceiling (YMPE2)
             cpp2_max_pensionable=81200,    # CRA 2025: YMPE2 = $81,200
             cpp2_rate=0.04,                  # CPP2 contribution rate 4% (2024+)
@@ -151,8 +152,12 @@ def federal_all_years():
             federal_eligible_gross_up=0.38,
             federal_non_eligible_gross_up=0.15,
             capital_gains_inclusion_rate=0.50,
-            capital_gains_upper_inclusion_rate=2/3,  # 66.67% enacted June 25, 2024
-            capital_gains_threshold=250000,
+            # Issue #344: one-half for every year. Budget 2024's two-thirds tier
+            # above $250K was never enacted: deferred 31 January 2025, then
+            # cancelled 21 March 2025, so no row declares a tier.
+            # https://www.pm.gc.ca/en/news/news-releases/2025/03/21/prime-minister-mark-carney-cancels-proposed-capital-gains-tax-increase
+            capital_gains_upper_inclusion_rate=0.0,
+            capital_gains_threshold=0.0,
             # DP#20: CPP2 second earnings ceiling (YMPE2)
             cpp2_max_pensionable=73200,    # CRA 2024: YMPE2 = $73,200 (first year of second ceiling)
             cpp2_rate=0.04,                  # CPP2 contribution rate 4%
