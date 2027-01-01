@@ -775,6 +775,27 @@ def _property_date_block(prop: Dict, key: str) -> Optional[Dict]:
     return block
 
 
+def _property_id(prop: Dict) -> str:
+    """A property entry's declared ``id``, or a refusal naming the entry.
+
+    The per-property PRE allocation (``plan.property_gains``, #695) and the
+    omission announcement key on it, so an entry that carries ``value_share`` but
+    no ``id`` indexed ``prop['id']`` and raised ``KeyError`` from inside the bound
+    (Cite round 8 on #908). ``contract_property._map_owned_properties`` always
+    writes it; a missing one is a hand-built ``SimulationConfig``, refused here by
+    name rather than crashing in a check.
+    """
+    pid = prop.get('id')
+    if pid is None:
+        raise ValueError(
+            "objective cannot price a property entry without an 'id': got "
+            f"{ {k: prop[k] for k in sorted(prop)} !r}. The per-property PRE "
+            "allocation and the estate's omission announcement key on it, and "
+            "contract_property._map_owned_properties always writes it -- a "
+            "missing one is a hand-built SimulationConfig (DP#32).")
+    return pid
+
+
 def property_gross_for_year(prop: Dict, cal_year: int, start_year: int) -> float:
     """A non-principal property's GROSS (couple-share) value in ``cal_year``:
     the appreciated value the annual balance sheet computes, BEFORE the secured
@@ -956,7 +977,7 @@ def _real_property_plan_for_year(plan, *, properties, cal_year: int,
 
     # Per-property PRE path (#695): resolve each entry's FMV to the year, and
     # drop the entries the household does not own yet (or any longer).
-    by_id = {p['id']: p for p in carried}
+    by_id = {_property_id(p): p for p in carried}
     entries = []
     for gain in plan.property_gains:
         if gain['is_principal']:
@@ -1000,7 +1021,7 @@ def properties_the_pre_allocation_cannot_price(plan, properties, cal_year: int):
         return ()
     declared = {gain.get('id') for gain in plan.property_gains}
     return tuple(
-        prop['id'] for prop in (properties if properties is not None else ())
+        _property_id(prop) for prop in (properties if properties is not None else ())
         if isinstance(prop, dict) and 'value_share' in prop
         and prop.get('id') not in declared
         and property_owned_in_year(prop, cal_year))

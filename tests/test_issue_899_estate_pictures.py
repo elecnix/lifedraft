@@ -989,15 +989,58 @@ class TestAMalformedPurchaseOrSaleBlockRefusesByName:
         with pytest.raises(ValueError, match="'purchase'"):
             ti.run_invariant(CHECK, self._rows(), ctx)
 
-    def test_a_malformed_purchase_never_raises_AttributeError(self):
-        """The bare shape the claim named: `properties=[{'purchase': 2031, ...}]`."""
+    def test_a_bare_year_purchase_reaches_the_named_refusal_through_the_guard(self):
+        """The bare shape the claim named, end to end: `properties=[{'purchase':
+        2031, ...}]` must reach the estate's refusal naming `'purchase'` -- not a
+        `TypeError` from indexing the year, not an `AttributeError` from `.get`, and
+        not a silent `[]` (Cite round 8 on #908: the first version swallowed
+        `ValueError` and `TypeError` together, so the bug it named passed)."""
         ctx = {'house_value': 0.0, 'start_year': START_YEAR,
                'tax_province': 'quebec', 'assumptions': dict(EAP_TERMS),
-               'estate': {}, 'properties': [{'id': 'r', 'purchase': 2031,
-                                             'value_share': 1.0}]}
-        try:
+               'estate': {'taxable_property_fmv': 1.0,
+                          'taxable_property_acb': 1.0},
+               'properties': [{'id': 'r', 'purchase': 2031,
+                               'value_share': 1.0, 'acb_share': 1.0}]}
+        with pytest.raises(ValueError) as excinfo:
             ti.run_invariant(CHECK, self._rows(), ctx)
-        except AttributeError:
-            pytest.fail('the guard raised AttributeError instead of the named refusal')
-        except (ValueError, TypeError):
-            pass
+        message = str(excinfo.value)
+        assert "'purchase'" in message, (
+            f'the refusal must name the block it cannot read; got {message!r}')
+        assert 'hand-built' in message, (
+            f'the refusal must say where the shape can come from; got {message!r}')
+
+
+class TestAPropertyEntryNeedsItsId:
+    """The per-property PRE list and the omission announcement key on a property's
+    ``id``; an entry carrying ``value_share`` without one indexed ``prop['id']`` and
+    raised ``KeyError`` from inside the bound (Cite round 8 on #908). The estate
+    refuses that shape by name, like every other malformed block."""
+
+    @staticmethod
+    def _rows():
+        return [YearResult(year=1, total_assets=100_000.0, total_tfsa=100_000.0,
+                           non_reg_acb=0.0)]
+
+    @staticmethod
+    def _plan_with_gains():
+        """The per-property PRE plan (#695): one entry per property, which is the
+        path that keys on a property's id."""
+        return objective.plan_from_config({'estate': {'property_gains': [
+            {'id': 'cottage', 'fmv': 400_000.0, 'acb': 300_000.0,
+             'taxable_fraction': 1.0, 'is_principal': False}]}})
+
+    def test_the_omission_announcement_refuses_an_entry_without_an_id(self):
+        with pytest.raises(ValueError) as excinfo:
+            objective.properties_the_pre_allocation_cannot_price(
+                self._plan_with_gains(), [{'value_share': 1.0}], START_YEAR)
+        assert "'id'" in str(excinfo.value), (
+            f'the refusal must name the key it needs; got {excinfo.value}')
+
+    def test_the_per_year_assembly_refuses_an_entry_without_an_id(self):
+        with pytest.raises(ValueError) as excinfo:
+            objective._real_property_plan_for_year(
+                self._plan_with_gains(),
+                properties=[{'value_share': 1.0, 'acb_share': 1.0}],
+                cal_year=START_YEAR, horizon_terminal_year=START_YEAR + 5,
+                start_year=START_YEAR, house_value=0.0)
+        assert "'id'" in str(excinfo.value)
