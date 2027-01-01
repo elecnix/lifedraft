@@ -49,7 +49,9 @@ class CanadaSimState:
             each adult's own RRSP, own room, and any spousal RRSP they annuit.
         adult_tfsa: Per-adult TFSA store (issue #700/#643), keyed by adult id in
             canonical order: {adult_id: {'balance', 'room'}}. Replaces the two
-            hardcoded pots (tfsa_primary/tfsa_spouse).
+            hardcoded pots (tfsa_primary/tfsa_spouse). Like adult_rrsp, it holds
+            the primary and the spouse only; every other adult is in the state's
+            'extra_adult_accounts' (#664).
         resp_balances: Per-child RESP balances
         readvance_heloc_balance: Smith Manoeuvre HELOC balance
         sm_investment_balance: Smith Manoeuvre non-reg investment balance

@@ -12,6 +12,8 @@ pure representation change (the golden invariant guards the behaviour half; thes
 tests guard the representation half): the store's total equals the old
 three-pot sum, and slot 0 / slot 1 reproduce the old primary / spouse scalars.
 """
+import pytest
+
 from countries.canada.adapter import CanadaAdapter
 from simulation import FamilySimulation
 from simulation_config import SimulationConfig
@@ -104,27 +106,15 @@ def test_emergency_reserve_carve_reduces_the_primary_rrsp_in_place():
     assert adult_rrsp_total(canada) == 480_000
 
 
-def test_rebuild_carries_a_third_adult_forward_as_a_fresh_copy():
-    """The two-slot WorkingState compute only drives adults 0 and 1; any further
-    adult in the store (admitted only at Step 8/#698) must be carried forward
-    unchanged by ``rebuild_adult_rrsp`` -- and as a FRESH dict, never the prior
-    entry mutated in place (the writeback contract). Exercises the else branch
-    that no two-adult household reaches."""
-    third = {'own': 42_000.0, 'own_room': 7_000.0, 'spousal_as_annuitant': 0.0}
-    prior = {
-        'primary': {'own': 500_000.0, 'own_room': 40_000.0, 'spousal_as_annuitant': 0.0},
-        'spouse': {'own': 100_000.0, 'own_room': 25_000.0, 'spousal_as_annuitant': 50_000.0},
-        'child_a': third,
-    }
-    new_store = rebuild_adult_rrsp(
-        prior, primary_own=550_000.0, primary_room=41_000.0,
-        spouse_own=110_000.0, spouse_room=26_000.0, spousal_as_annuitant=55_000.0)
-    # slots 0/1 take the fresh WorkingState scalars; the third adult is carried
-    # forward with the same money but as a new object (not aliased to `third`).
-    assert new_store['primary'] == {'own': 550_000.0, 'own_room': 41_000.0,
-                                    'spousal_as_annuitant': 0.0}
-    assert new_store['child_a'] == third
-    assert new_store['child_a'] is not third
+def test_rebuild_refuses_a_third_adult():
+    """The second entry is read as the spouse's, so any other adult has a store of
+    their own (#664). One found here would lose the year's result."""
+    entry = {'own': 1.0, 'own_room': 1.0, 'spousal_as_annuitant': 0.0}
+    with pytest.raises(ValueError, match="'third'"):
+        rebuild_adult_rrsp(
+            {'primary': entry, 'spouse': entry, 'third': entry},
+            primary_own=2.0, primary_room=2.0,
+            spouse_own=3.0, spouse_room=3.0, spousal_as_annuitant=0.0)
 
 
 def test_fold_preserves_the_store_shape_and_compounds_each_entry():

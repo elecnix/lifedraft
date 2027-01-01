@@ -190,11 +190,11 @@ class StepExtraAdultAccountsTest(unittest.TestCase):
     """Unit invariants on the pure accumulation step."""
 
     def test_savings_fill_rrsp_then_tfsa_and_grow(self):
-        rrsp = {"ac": {"own": 1000.0, "own_room": 500.0}}
-        tfsa = {"ac": {"balance": 200.0, "room": 400.0}}
+        prior = {"ac": {"rrsp_balance": 1000.0, "rrsp_room": 500.0,
+                        "tfsa_balance": 200.0, "tfsa_room": 400.0}}
         # $700 after-tax savings: $500 fills RRSP room, remaining $200 into TFSA.
         out = step_extra_adult_accounts(
-            rrsp, tfsa,
+            prior,
             [{"id": "ac", "earned_income": 60000.0, "savings": 700.0}],
             investment_return=0.10, rrsp_annual_limit=30000.0,
             tfsa_annual_limit=7000.0)
@@ -210,7 +210,7 @@ class StepExtraAdultAccountsTest(unittest.TestCase):
         """TestAbsenceIsNoOp: an empty spec list yields an empty result -- the
         two-adult household writes nothing back (byte-identical)."""
         self.assertEqual(
-            step_extra_adult_accounts({}, {}, [], 0.07, 30000.0, 7000.0), [])
+            step_extra_adult_accounts({}, [], 0.07, 30000.0, 7000.0), [])
 
 
 class IsPureAccumulatorBranchTest(unittest.TestCase):

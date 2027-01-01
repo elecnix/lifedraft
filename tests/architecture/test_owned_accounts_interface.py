@@ -37,7 +37,8 @@ from rule_registry import YearWorkingState  # noqa: E402
 
 INTERFACE = {'owned_accounts.py', 'canada_state_accessors.py'}
 
-STORES = {'adult_rrsp', 'adult_tfsa', 'adult_fhsa', 'adult_lira', 'adult_lif'}
+STORES = {'adult_rrsp', 'adult_tfsa', 'adult_fhsa', 'adult_lira', 'adult_lif',
+          'extra_adult_accounts'}
 
 # The fields of YearWorkingState that hold one adult's balance, limits, terms or
 # flows, or (``further_fhsa``) those of the adults after the first.
@@ -73,6 +74,9 @@ NAMES_SHARED_WITH_RESULTS = {'fhsa_lifetime_remaining', 'lif_withdrawal'}
 # {file: {function: the uses it still has}}. A use is a store key, a call written
 # with "()", or an attribute written with a leading dot.
 KNOWN_SITES: Dict[str, Dict[str, str]] = {
+    'objective.py': {  # reads the YearResult field that has the store's name
+        '_extra_adults_after_tax_networth': 'extra_adult_accounts',
+    },
     'rule_registry.py': {
         'from_state':
             '.opening_fhsa_balance .opening_fhsa_lifetime_limit .opening_fhsa_lifetime_used '
@@ -177,12 +181,12 @@ KNOWN_SITES: Dict[str, Dict[str, str]] = {
             '.new_tfsa_sp_bal .primary_marginal_rate',
     },
     'simulation.py': {
-        '_run_monthly': 'adult_rrsp adult_rrsp_slot() adult_tfsa adult_tfsa_slot()',
-        'simulate_year': 'adult_rrsp adult_rrsp_slot() adult_tfsa adult_tfsa_slot()',
+        '_run_monthly': 'adult_rrsp_slot() adult_tfsa_slot() extra_adult_accounts',
+        'simulate_year': 'adult_rrsp_slot() adult_tfsa_slot() extra_adult_accounts',
     },
     'simulation_state.py': {
         '<module>': 'adult_fhsa adult_rrsp adult_tfsa',
-        'initial': 'adult_fhsa adult_lif adult_lira adult_rrsp adult_tfsa',
+        'initial': 'adult_fhsa adult_lif adult_lira adult_rrsp adult_tfsa extra_adult_accounts',
         'simulate_year_pure':
             '.new_fhsa_bal .new_fhsa_lifetime_used .new_fhsa_room .new_further_fhsa '
             '.new_lif_balance .new_lif_birth_year .new_lif_jurisdiction .new_lif_reference_rate '
@@ -191,7 +195,8 @@ KNOWN_SITES: Dict[str, Dict[str, str]] = {
             '.new_tfsa_sp_bal .new_tfsa_sp_room .opening_fhsa_lifetime_limit '
             '.opening_lira_birth_year .opening_lira_conversion_year .opening_lira_jurisdiction '
             '.opening_lira_reference_rate .rrsp_refused_own .rrsp_refused_spousal .sp_rrsp_actual '
-            '.spouse_rrsp_refused adult_fhsa adult_lif adult_lira adult_rrsp adult_tfsa',
+            '.spouse_rrsp_refused adult_fhsa adult_lif adult_lira adult_rrsp adult_tfsa '
+            'extra_adult_accounts',
     },
 }
 
@@ -291,7 +296,7 @@ def test_the_collection_offers_no_list_without_a_group():
     public = {name for name in vars(OwnedAccounts) if not name.startswith('_')}
     public |= {name for name in OwnedAccounts.__dataclass_fields__ if not name.startswith('_')}
     assert public == {'person_limits', 'person_groups', 'from_state', 'each', 'total',
-                      'total_without_children', 'limits', 'capacity', 'with_balance',
+                      'couple_total', 'limits', 'capacity', 'with_balance',
                       'with_limits', 'contribute', 'fill'}
     # Nor may it be read as a list itself: accounts[0], next(iter(accounts)).
     assert not {'__getitem__', '__iter__'} & set(dir(OwnedAccounts))
