@@ -1,0 +1,319 @@
+name: Main hold
+
+# A hold on `main` must be visible where a MERGING agent looks, which is a
+# status check, not an issue, a label or a message. #907 and #909 merged during
+# a hold on 29 and 30 December 2026 because the hold lived in a session message
+# and nothing in those lanes read anything but checks. Readable is not read.
+#
+# ONE place to set a hold: an open issue on this repository carrying the
+# `main-hold` label, titled in the bounded shape
+#   main holds until <lane>: <what> (<issues>)
+# The holder's entire contract is to open it to hold and close it to lift; every
+# other action belongs to this workflow. `main-hold` then becomes a REQUIRED
+# status check on `main`, managed in Terraform, so the requirement is reviewed
+# like any other change and a merge cannot pass it while the issue stands.
+#
+# NO PULL-REQUEST EVENT IS LISTENED TO, and that is the security design rather
+# than an omission. Every trigger here -- `schedule`, `issues`, `workflow_dispatch`
+# -- runs the DEFAULT BRANCH's copy of this file in the base repository with a
+# write token, and none of them carries content a stranger controls. So:
+# no fork token to lose, no `pull_request_target`, no event field of a pull
+# request reachable from any step, and therefore no way for a pull request to
+# rewrite or influence the gate that judges it.
+#
+# Two sentences for whoever edits this file next, because each is a way a gate
+# becomes an execution. **Never add a `checkout` of a pull request** -- nothing
+# here needs the tree, every step reads the API. And **never interpolate a pull
+# request's title, branch, body or comment into a `run:` block**: those are
+# attacker-controlled text, and `${{ }}` inside a shell script is command
+# injection with a write token. Pass values through `env:` and quote them.
+#
+# THE COST OF THE SCHEDULE IS LATENCY, AND THE REQUIRED CHECK ABSORBS IT. A new
+# pull request shows `main-hold` as expected for up to five minutes, and cannot
+# merge in the meantime, because the required status is absent -- the absence is
+# itself the block. That is what makes a five-minute sweep sufficient rather than
+# approximate.
+#
+# THE ONE FAILURE THIS DESIGN CANNOT SEE ITSELF, and it is DOCUMENTED rather than
+# fixed here. A public repository disables a scheduled workflow after 60 days
+# without activity, and a disabled schedule stops posting -- while the statuses
+# already on open heads keep saying what they said. A hold opened afterwards would
+# red nothing, which is the #907/#909 failure in a new costume: the guard stops
+# working and the dashboard stays green.
+#
+# Of the two cures, a keepalive cannot be written here, because the thing that
+# would keep the schedule alive is the schedule. The other -- a job that reads the
+# timestamp of the last SUCCESSFUL run of this workflow and fails when it is older
+# than a stated age -- has to be triggered by something other than a schedule,
+# which means a second workflow, which means a second thing to review. That is a
+# change of its own rather than a paragraph in this one, and the alternative,
+# smuggling it in here, would grow the surface a reviewer has to hold in their head
+# while judging the sweep. So: named, not fixed. `gh workflow run main-hold.yml` is
+# the manual re-assertion until the watchdog exists.
+#
+# NOT COVERED: a merge queue. A queued entry is judged on a synthetic head commit
+# that no sweep here writes, so enabling a merge queue would need its own path.
+# This repository does not use one; the line is here so the next reader knows.
+#
+# THE EXEMPTION, without which a hold would block the very group it protects: a
+# pull request passes if ITS OWN NUMBER appears between the FIRST parentheses of
+# the hold's title, and every other one fails.
+#
+# BY NUMBER ONLY, deliberately, and the reason is measured rather than assumed.
+# A link route -- let through any pull request whose body names an exempted issue
+# -- was written first and then removed: #908's own body cites fourteen issue and
+# pull request numbers, so in this repository a mention is something a writer
+# grants by accident, and an exemption anyone can grant by citing is not a hold.
+# When the holding lane needs another pull request let through, it EDITS the hold
+# issue's title to add the number; the `edited` trigger re-evaluates, so widening a
+# hold is a deliberate act with a record of who widened it and when.
+#
+# THE PARSE FAILS CLOSED: a title that does not match the bounded shape exempts
+# NOTHING and says so, because a malformed title that silently exempted
+# everything would be the same failure as no check at all.
+#
+# WHY A COMMIT STATUS AND NOT A CHECK RUN. The verdict is posted as a commit
+# status with `context: main-hold`, never as a check run through the Checks API:
+# The configuration that manages this repository's rules rejects a step-posted
+# check run as not-a-job, and its pruning strips such a name from the required
+# list, so a check run would look like enforcement and quietly stop being any. A
+# commit status is bound to the commit and survives both. The job id is `hold`
+# rather than `main-hold` on purpose: the job's own check run must not share the
+# name that becomes required.
+#
+# THE ASSERTION. A step that reports success without doing the work is the fault
+# six earlier drafts of this file shared, and AGENTS.md carries the rule. The
+# sweep counts what it read, accounts for every head it tried, and fails when the
+# two disagree -- including when a post was REFUSED, because a refused post used
+# to abort the loop and hide the very assertion written for it.
+#
+# FALLBACK, for the day this workflow is disabled or broken:
+#   gh workflow run main-hold.yml
+# A commit status can also be posted from a shell, unlike a check run:
+#   gh api -X POST repos/<repo>/statuses/<sha> -f state=failure -f context=main-hold \
+#     -f description='main holds until <lane>: <what> (<issues>)'
+
+on:
+  schedule:
+    # Every five minutes. The required status absorbs the latency: absent means
+    # blocked, so a sweep that has not run yet cannot let a merge through.
+    - cron: '*/5 * * * *'
+  issues:
+    # A hold's own transitions are the fastest path to a verdict, and they carry
+    # no pull request content. `edited` matters because widening a hold is an edit
+    # to its title; `reopened` because closing lifts and reopening re-asserts.
+    types: [opened, reopened, edited, labeled, unlabeled, closed]
+  workflow_dispatch:
+
+permissions:
+  issues: read
+  pull-requests: read
+  # `statuses: write` is what posting a commit status needs. `checks: write` is
+  # NOT a substitute: with it and without `statuses`, the call fails 403
+  # "Resource not accessible by integration" -- which is how this file was caught
+  # promising a status it could not post.
+  statuses: write
+
+concurrency:
+  group: main-hold
+  # A newer sweep reads newer state, and a cancelled sweep's partial posts are
+  # overwritten by the next one that completes.
+  cancel-in-progress: true
+
+jobs:
+  hold:
+    name: Main hold
+    runs-on: ubuntu-latest
+    # Anyone can open an issue on a public repository, and every opened issue would
+    # otherwise queue a run. Only a labelled one can change a verdict, so the run is
+    # skipped unless the event could have: an issue carrying the label, or an
+    # unlabelling that might have removed it.
+    if: >-
+      github.event_name != 'issues'
+      || github.event.action == 'unlabeled'
+      || contains(github.event.issue.labels.*.name, 'main-hold')
+    steps:
+      - name: Read the hold, and who it lets through
+        id: hold
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # A label filter and `--json`, so the answer is a fact rather than a
+          # grep over prose. Read at run time, never a cached value.
+          #
+          # The SAME default as `gh pr list`, and the same trap: thirty. A hold
+          # truncated out of this read loses its parenthesised list, so the group
+          # it exists to let through is swept red by the hold protecting it.
+          gh issue list -R "$REPO" --label main-hold --state open --limit 500 \
+            --json number,title > "$RUNNER_TEMP/raw.json"
+          count=$(jq 'length' "$RUNNER_TEMP/raw.json")
+          if [ "$count" -ge 500 ]; then
+            echo "::error::the hold list has $count entries and the read stopped at 500, so it may be truncated. Raise the limit rather than enforcing a hold nobody can read."
+            exit 1
+          fi
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          # ONE ROW PER HOLD, not one union: a pull request is let through only if
+          # EVERY open hold exempts it. Unioned, two holds cancel each other -- a
+          # hold naming only #2 would let #1 through because the other hold named it.
+          : > "$RUNNER_TEMP/holds.tsv"
+          if [ "$count" -gt 1 ]; then
+            echo "::warning::$count holds are open at once. A pull request now has to be exempted by every one of them to pass, so each hold tightens the others. That is usually a mistake to notice rather than a state to leave standing."
+          fi
+
+          # The exemption is the FIRST parenthesised group of the title and
+          # nothing else. `[^(]*` rather than `.*` so that a holder who appends an
+          # aside in parentheses keeps the list they meant: with a greedy match the
+          # capture becomes the aside and the exemption silently vanishes.
+          # FAIL CLOSED: a title that does not match the bounded shape exempts
+          # NOTHING, and says so in an annotation a reader will see.
+          while IFS=$'\t' read -r issue title; do
+            if [[ "$title" =~ ^main\ holds\ until\ [^\(]*\(([^\)]*)\) ]]; then
+              # `#?` because `(738, 752, 773)` is the same declaration as
+              # `(#738, #752, #773)` to the person who wrote it, and a hold that
+              # quietly exempted nobody would sweep red the group it protects.
+              ids=$(printf '%s\n' "${BASH_REMATCH[1]}" | grep -oE '#?[0-9]+' | tr -d '#' | sort -un | tr '\n' ' ' || true)
+              if [ -z "$(printf '%s' "$ids" | tr -d ' ')" ]; then
+                echo "::warning::This hold title matches the shape but its parentheses name no pull request numbers, so it exempts nothing: $title" >&2
+                ids=""
+              fi
+              printf '%s\t%s\n' "$issue" "$ids"
+            else
+              echo "::warning::Hold title does not match 'main holds until <lane>: <what> (<issues>)', so it exempts nothing: $title" >&2
+              printf '%s\t\n' "$issue"
+            fi
+          done < <(jq -r '.[] | "\(.number)\t\(.title)"' "$RUNNER_TEMP/raw.json") \
+            > "$RUNNER_TEMP/holds.tsv"
+          cat "$RUNNER_TEMP/holds.tsv"
+
+          if [ "$count" -eq 0 ]; then
+            echo "No open main-hold issue: no hold stands."
+            : > "$RUNNER_TEMP/hold.txt"
+            exit 0
+          fi
+          jq -r '.[] | "  - #\(.number): \(.title)"' "$RUNNER_TEMP/raw.json" \
+            > "$RUNNER_TEMP/hold.txt"
+          cat "$RUNNER_TEMP/hold.txt"
+
+      - name: Sweep every open pull request
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          COUNT: ${{ steps.hold.outputs.count }}
+        run: |
+          set -euo pipefail
+          # A pull request passes only when EVERY open hold exempts it: the union
+          # of two holds would let each one's protected group through under the
+          # other's exemption, which is the opposite of holding `main`.
+          judge () {
+            local number="$1" hold ids
+            if [ "$COUNT" -eq 0 ]; then echo success; return; fi
+            while IFS=$'\t' read -r hold ids; do
+              case " ${ids:-} " in
+                *" $number "*) ;;
+                *) echo failure; return ;;
+              esac
+            done < "$RUNNER_TEMP/holds.tsv"
+            echo success
+          }
+          # `gh pr list` returns at most 30 by default; a truncated sweep leaves
+          # the tail on whatever status it had, which is how a pull request keeps
+          # a stale success through a hold.
+          # EVERY open pull request, not just those targeting `main`. A stacked
+          # layer targets the branch below it, so a `--base main` sweep would never
+          # post on the upper layers -- and when the bottom merges and the next
+          # layer retargets onto `main`, the required status would be missing on a
+          # head that a moment earlier needed nothing. `gh stack merge` is
+          # all-or-nothing, so one missing status would stop the whole chain.
+          # The cost is a `main-hold` status on a pull request aimed at a release
+          # branch, where it means nothing and blocks nothing, because a required
+          # check is evaluated against the branch being merged INTO.
+          gh pr list -R "$REPO" --state open --limit 500 \
+            --json number,headRefOid \
+            --jq '.[] | "\(.number)\t\(.headRefOid)"' > "$RUNNER_TEMP/heads.txt"
+          expected=$(wc -l < "$RUNNER_TEMP/heads.txt")
+          if [ "$expected" -ge 500 ]; then
+            echo "::error::$expected open pull requests and the read stopped at 500, so the sweep may be truncated. Raise the limit rather than enforcing a hold over part of the repository."
+            exit 1
+          fi
+
+          # THE VERDICT IS PER COMMIT, NOT PER PULL REQUEST. A status is keyed by
+          # sha with a fixed context, so two pull requests on one head would
+          # overwrite each other and the later write would win -- an exempt one
+          # could leave a held one green. Any failure on a sha makes that sha fail.
+          declare -A verdict=()
+          declare -A carriers=()
+          while IFS=$'\t' read -r number sha; do
+            if [ -z "${sha:-}" ]; then
+              echo "::warning::#$number has no head sha, so no verdict could be posted on it."
+              continue
+            fi
+            carriers["$sha"]="${carriers[$sha]:-}#$number "
+            if [ "$(judge "$number")" = failure ]; then
+              verdict["$sha"]=failure
+            else
+              : "${verdict[$sha]:=success}"
+            fi
+          done < "$RUNNER_TEMP/heads.txt"
+
+          posted=0
+          refused=0
+          gone=0
+          for sha in "${!verdict[@]}"; do
+            state="${verdict[$sha]}"
+            numbers=$(printf '%s' "${carriers[$sha]}" | sed 's/ $//')
+            if [ "$COUNT" -eq 0 ]; then
+              description="${numbers}: no main hold stands"
+            elif [ "$state" = success ]; then
+              description="${numbers}: let through by the main hold, by number"
+            else
+              description="${numbers}: main holds until the labelled main-hold issue closes"
+            fi
+            echo "main-hold=$state on ${numbers} (${sha:0:7})"
+            # A REFUSED post must not abort the loop before the count is checked: a
+            # partial sweep is then red in this log and green on the tail pull
+            # request's dashboard, which is the failure this assertion exists to
+            # prevent. It is counted instead.
+            if gh api -X POST "repos/$REPO/statuses/$sha" \
+                 -f state="$state" -f context=main-hold \
+                 -f description="$description" \
+                 -f target_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID" \
+                 >/dev/null 2>"$RUNNER_TEMP/last-error.txt"; then
+              posted=$((posted + 1))
+            elif grep -q 'No commit found for SHA' "$RUNNER_TEMP/last-error.txt"; then
+              # A head that no longer exists -- a deleted fork, a rewritten branch --
+              # has nothing to carry a verdict, and failing the whole sweep on it
+              # would leave the job red forever and teach readers to ignore it.
+              gone=$((gone + 1))
+              echo "::warning::$numbers head ${sha:0:7} no longer exists in this network, so there is nothing to post on it."
+            else
+              refused=$((refused + 1))
+              echo "::warning::could not post to $sha: $(cat "$RUNNER_TEMP/last-error.txt")"
+            fi
+          done
+
+          # The count is the assertion, over the heads we tried rather than the
+          # pull requests we read: several pull requests can share one head.
+          heads=${#verdict[@]}
+          if [ $((posted + gone)) -ne "$heads" ]; then
+            echo "::error::the sweep posted to $posted of $heads head commits ($refused refused, $gone gone), from $expected open pull requests. Some pulls keep an old verdict, so this run covers less than it claims."
+            exit 1
+          fi
+          echo "swept $posted of $heads head commits across $expected open pull requests ($gone gone)"
+
+      - name: Say what the sweep enforced
+        if: steps.hold.outputs.count != '0'
+        run: |
+          set -euo pipefail
+          {
+            echo "### Main hold is up"
+            echo
+            printf '```\n'
+            echo "MAIN HOLD IS UP - no pull request merges until it clears, unless its number is in the title."
+            cat "$RUNNER_TEMP/hold.txt"
+            echo "  to clear: the holding lane closes that issue, not the merging one."
+            echo "  why a check: a hold kept in a message is invisible to a lane that reads only checks."
+            printf '```\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/hold.txt"
