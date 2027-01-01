@@ -329,6 +329,10 @@ class FamilyState:
     primary_marginal_rate: float = 0.0
     spouse_marginal_rate: float = 0.0
     
+    # Someone holds the spouse's role. Without one there is no spousal RRSP. The
+    # rates can't tell: a missing spouse is taxed like one with no income.
+    has_spouse: bool = True
+
     # Available contribution room
     primary_rrsp_room: float = 0.0
     spouse_rrsp_room: float = 0.0
@@ -422,7 +426,7 @@ class StrategyEngine:
         # Step 2: Spousal RRSP (only if bracket gap > threshold)
         # Spousal RRSP contributions use the primary earner's deduction room
         spousal_amount = 0.0
-        if s.spousal_splitting and state.bracket_gap > s.min_bracket_gap:
+        if state.has_spouse and s.spousal_splitting and state.bracket_gap > s.min_bracket_gap:
             spousal_amount = min(
                 s.spousal_rrsp_pct * savings,
                 state.primary_rrsp_room,
@@ -438,8 +442,11 @@ class StrategyEngine:
         # When deduct_later: contribute FULL amount (same as deduct-now),
         # but tax savings are computed from the DEDUCTION claimed, not the contribution.
         # The carry-forward is tracked in the simulation (rrsp_undeducted pool).
+        rrsp_target = s.rrsp_pct * savings
+        if not state.has_spouse:  # the spousal share stays in the person's own RRSP
+            rrsp_target += s.spousal_rrsp_pct * savings
         rrsp_amount = min(
-            s.rrsp_pct * savings,
+            rrsp_target,
             primary_room_for_own,
             remaining,
         )
@@ -694,7 +701,8 @@ class StrategyEngine:
         # Step 1 + 2: Primary + Spousal RRSP (share the primary earner's room)
         # Split primary's room between personal and spousal using strategy ratios
         total_primary_rrsp_ratio = s.rrsp_pct + s.spousal_rrsp_pct
-        if s.spousal_splitting and state.bracket_gap > s.min_bracket_gap and total_primary_rrsp_ratio > 0:
+        if (state.has_spouse and s.spousal_splitting and state.bracket_gap > s.min_bracket_gap
+                and total_primary_rrsp_ratio > 0):
             primary_share = s.rrsp_pct / total_primary_rrsp_ratio
             spousal_share = s.spousal_rrsp_pct / total_primary_rrsp_ratio
             primary_drain = min(state.primary_rrsp_room * primary_share, remaining)
@@ -789,6 +797,7 @@ class StrategyEngine:
             resp_contribution_match_max=state.resp_contribution_match_max,
             annual_savings=state.annual_savings,
             bracket_gap=state.bracket_gap,
+            has_spouse=state.has_spouse,
         )
         
         for year in range(years):

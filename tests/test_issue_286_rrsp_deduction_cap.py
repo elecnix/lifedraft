@@ -430,7 +430,7 @@ def test_float_drift_leaves_no_phantom_carry_forward():
     the disclosure stays all-clear -- the ledger never splits off a sub-cent
     stub for the caveat to report."""
     assert (_DRIFT_A + _DRIFT_B) - _DRIFT_A < _DRIFT_B  # the premise
-    cfg = _config()
+    cfg = _config(spouse_income=0)  # someone must hold the spousal RRSP (#710)
     state = SimState.initial(cfg)
     results = []
     for y in range(6):
