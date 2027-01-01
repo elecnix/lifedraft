@@ -92,9 +92,10 @@ name: Main hold
 # The configuration that manages this repository's rules rejects a step-posted
 # check run as not-a-job, and its pruning strips such a name from the required
 # list, so a check run would look like enforcement and quietly stop being any. A
-# commit status is bound to the commit and survives both. The job id is `hold`
-# rather than `main-hold` on purpose: the job's own check run must not share the
-# name that becomes required.
+# commit status is bound to the commit and survives both -- and it is what this
+# file posts, whether or not a rule ever demands it. The job id is `hold` rather
+# than `main-hold` on purpose: the job's own check run must not share the name the
+# status carries, or `main-hold` would name two different objects.
 #
 # A STATUS STAYS VALID UNTIL THE NEXT SWEEP REPLACES IT, and that is the last gap
 # in this mechanism. Nothing invalidates a `main-hold` success when `main` moves,
@@ -118,8 +119,10 @@ name: Main hold
 
 on:
   schedule:
-    # Every five minutes. The required status absorbs the latency: absent means
-    # blocked, so a sweep that has not run yet cannot let a merge through.
+    # Every five minutes. The status is NOT required, so nothing is blocked while a
+    # sweep has not run yet: the gap is information arriving late, not a merge being
+    # refused. It is swept often because five minutes is the longest a lane should
+    # read a stale hold, not because absence protects anything.
     - cron: '*/5 * * * *'
   issues:
     # A hold's own transitions are the fastest path to a verdict, and they carry
