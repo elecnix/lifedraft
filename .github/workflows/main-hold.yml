@@ -28,6 +28,13 @@ name: Main hold
 # attacker-controlled text, and `${{ }}` inside a shell script is command
 # injection with a write token. Pass values through `env:` and quote them.
 #
+# THE FIRST SWEEP AFTER THIS FILE LANDS MAY LAG. A cron has to register, and the
+# first scheduled run in this repository arrived about eight minutes after the
+# merge, not five. Anyone watching a fresh merge and expecting a verdict inside
+# five minutes will see none yet and may conclude the schedule is broken; while it
+# registers, the `issues` path already covers the gap, because opening or editing a
+# hold issue sweeps immediately.
+#
 # THE COST OF THE SCHEDULE IS LATENCY, AND THE REQUIRED CHECK ABSORBS IT. A new
 # pull request shows `main-hold` as expected for up to five minutes, and cannot
 # merge in the meantime, because the required status is absent -- the absence is
