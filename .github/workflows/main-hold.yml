@@ -41,11 +41,13 @@ name: Main hold
 # registers, the `issues` path already covers the gap, because opening or editing a
 # hold issue sweeps immediately.
 #
-# THE COST OF THE SCHEDULE IS LATENCY, AND THE REQUIRED CHECK ABSORBS IT. A new
-# pull request shows `main-hold` as expected for up to five minutes, and cannot
-# merge in the meantime, because the required status is absent -- the absence is
-# itself the block. That is what makes a five-minute sweep sufficient rather than
-# approximate.
+# THE COST OF THE SCHEDULE IS LATENCY, AND NOTHING ABSORBS IT. `main-hold` is not
+# required, so the five minutes before the first sweep are five minutes in which
+# an open hold is simply not visible on a new pull request -- the status is absent
+# and the absence blocks nothing. What the sweep buys is information, and it buys
+# it up to five minutes late. (Were the status ever required, the absence would
+# itself be the block, and the same five minutes would be harmless; that is not the
+# state this repository is in.)
 #
 # THE ONE FAILURE THIS DESIGN CANNOT SEE ITSELF, and it is DOCUMENTED rather than
 # fixed here. A public repository disables a scheduled workflow after 60 days
@@ -251,11 +253,11 @@ jobs:
           # each the parent of the next, one second apart --
           #   4aef96d (#743) -> 0092e1c (#769) -> 4195924 (#780)
           #   -> 42a26e3 (#790) -> aaa2ea2 (#800) -> f02f33e (#804), 02:11:45-49Z.
-          # So every layer IS judged against `main`'s protection, and only one
-          # second separates them. No sweep can post in that gap: a required
-          # `main-hold` must already be on EVERY head before the merge starts.
-          # A `--base main` filter would leave the upper layers without a verdict
-          # and stop the chain at its second layer.
+          # So every layer lands on `main`, and only one second separates them --
+          # no sweep can post in that gap. That is why every head is swept: WERE
+          # this status ever required, it would have to be on every head before a
+          # stack merge starts, and a `--base main` filter would leave the upper
+          # layers without a verdict and stop the chain at its second layer.
           #
           # The cost is a `main-hold` line on a pull request aimed at a release
           # branch, where it means nothing and blocks nothing.
