@@ -74,8 +74,8 @@ name: Main hold
 #
 # WHY A COMMIT STATUS AND NOT A CHECK RUN. The verdict is posted as a commit
 # status with `context: main-hold`, never as a check run through the Checks API:
-# `the configuration that manages this repository's rules`'s drift check rejects a step-posted check run as
-# not-a-job, and `mise run prune-checks` strips such a name from the required
+# The configuration that manages this repository's rules rejects a step-posted
+# check run as not-a-job, and its pruning strips such a name from the required
 # list, so a check run would look like enforcement and quietly stop being any. A
 # commit status is bound to the commit and survives both. The job id is `hold`
 # rather than `main-hold` on purpose: the job's own check run must not share the
@@ -115,14 +115,23 @@ permissions:
   statuses: write
 
 concurrency:
-  # One sweep at a time: a second would write the same verdicts over the first.
   group: main-hold
-  cancel-in-progress: false
+  # A newer sweep reads newer state, and a cancelled sweep's partial posts are
+  # overwritten by the next one that completes.
+  cancel-in-progress: true
 
 jobs:
   hold:
     name: Main hold
     runs-on: ubuntu-latest
+    # Anyone can open an issue on a public repository, and every opened issue would
+    # otherwise queue a run. Only a labelled one can change a verdict, so the run is
+    # skipped unless the event could have: an issue carrying the label, or an
+    # unlabelling that might have removed it.
+    if: >-
+      github.event_name != 'issues'
+      || github.event.action == 'unlabeled'
+      || contains(github.event.issue.labels.*.name, 'main-hold')
     steps:
       - name: Read the hold, and who it lets through
         id: hold
