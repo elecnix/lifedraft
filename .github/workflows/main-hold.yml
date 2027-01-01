@@ -9,9 +9,15 @@ name: Main hold
 # `main-hold` label, titled in the bounded shape
 #   main holds until <lane>: <what> (<issues>)
 # The holder's entire contract is to open it to hold and close it to lift; every
-# other action belongs to this workflow. `main-hold` then becomes a REQUIRED
-# status check on `main`, managed in Terraform, so the requirement is reviewed
-# like any other change and a merge cannot pass it while the issue stands.
+# other action belongs to this workflow.
+#
+# IT IS NOT A REQUIRED CHECK, AND THAT IS DECIDED. `main-hold` is posted on every
+# open head and nothing requires it, so a merge is not refused for it: a status
+# that is posted and not required is INFORMATION, not a guard. Holds here are an
+# honour system, and the status makes them visible to a lane that reads only
+# checks rather than enforcing them. The decision is the operator's and it has
+# been taken; this file does not argue with it, and a future merge that crosses a
+# hold is a fact to report under it rather than a reason to reopen the question.
 #
 # NO PULL-REQUEST EVENT IS LISTENED TO, and that is the security design rather
 # than an omission. Every trigger here -- `schedule`, `issues`, `workflow_dispatch`
