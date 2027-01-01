@@ -130,11 +130,13 @@ def test_every_contribution_is_booked(states, spouse_fhsa, time_step):
 @pytest.mark.parametrize('spouse_fhsa', [None, TWO_OWNERS], ids=['one_owner', 'two_owners'])
 def test_net_benefit_counts_every_owner(spouse_fhsa):
     """The ranking score. After one year with no return, debt or RRSP, it is the
-    couple's savings. An FHSA carries no terminal tax, for either owner."""
+    couple's savings, less the tax each FHSA owes when it goes to an heir (#774):
+    25.69% of 8,000, the lowest combined rate in Quebec in 2026, for each owner."""
     config = _config(spouse_fhsa=spouse_fhsa, years=1)
     results = _run(config)
     assert results[0].contributions['fhsa'] == (8_000.0 if spouse_fhsa is None else 16_000.0)
-    assert compute_net_benefit(results, objective_cfg(config)) == pytest.approx(21_600.0)
+    tax = 0.2569 * results[0].contributions['fhsa']
+    assert compute_net_benefit(results, objective_cfg(config)) == pytest.approx(21_600.0 - tax)
 
 
 def test_the_management_fee_is_charged_on_every_owners_fhsa():
