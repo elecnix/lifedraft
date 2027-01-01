@@ -566,6 +566,7 @@ def test_every_rule_fires_somewhere_in_representative_households():
         # it out of -- the case that isolates these two rules from every
         # account-balance interaction in the fold.
         emergency_reserve_held_in=None,
+        emergency_reserve_primary_share=1.0,
         living_costs=80_000,
     )
     solvency_state = SimState(

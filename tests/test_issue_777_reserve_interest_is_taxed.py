@@ -63,6 +63,32 @@ def test_the_owners_survive_a_save_and_a_reload():
     assert again.emergency_reserve_primary_share == 0.0
 
 
+def without_a_share(held_in):
+    """A config written by hand can leave out who owns the reserve. A document can't."""
+    cfg = input_contract.to_internal_config(document(held_in))
+    del cfg['assumptions']['emergency_reserve']['primary_share']
+    cfg = SimulationConfig.from_dict(cfg)
+    cfg.projection_years = 1
+    return cfg
+
+
+@pytest.mark.parametrize('held_in', ['joint_nonreg', None])
+def test_a_couple_has_to_say_who_owns_it(held_in):
+    """All of its interest was taxed to the first adult."""
+    with pytest.raises(ValueError, match='emergency_reserve.primary_share'):
+        FamilySimulation(without_a_share(held_in)).run()
+
+
+def test_a_registered_reserve_needs_no_share():
+    year = FamilySimulation(without_a_share('p1_tfsa')).run()[0]
+    assert year.emergency_reserve_balance == pytest.approx(RESERVE * (1 + RATE), abs=0.01)
+
+
+def test_the_report_can_be_written_without_a_share():
+    notes = model_fidelity.active_approximations(without_a_share(None).to_dict())
+    assert 'reserve_outside_every_account_is_shared_equally' not in [a.id for a in notes]
+
+
 def test_the_report_says_when_the_owner_is_assumed():
     def told(held_in):
         cfg = input_contract.to_internal_config(document(held_in))

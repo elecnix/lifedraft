@@ -73,7 +73,7 @@ def _household():
             "start_year": 2026, "projection_years": 12, "inflation": 0.02,
             "emergency_reserve": {
                 "target_months": 0, "held_in": "non_reg",
-                "instrument": "hisa", "rate": 0.02,
+                "instrument": "hisa", "rate": 0.02, "primary_share": 1.0,
             },
         },
         "return_model": {"type": "fixed", "rate": DECLARED_RETURN},

@@ -69,11 +69,13 @@ def test_an_account_opened_later_follows_the_choice(rollover):
 
 
 @pytest.mark.parametrize('rollover', [True, False])
-def test_an_exception_on_an_empty_account_counts(rollover):
-    doc = with_accounts(account('rrsp', 'p1', 0), rollover=rollover)
+@pytest.mark.parametrize('kind,field', [('rrsp', 'registered_rolled_fraction'),
+                                        ('fhsa', 'fhsa_rolled_fraction')])
+def test_an_exception_on_an_empty_account_counts(kind, field, rollover):
+    doc = with_accounts(account(kind, 'p1', 0), rollover=rollover)
     doc['estate']['rollover_overrides'] = [
-        {'account': 'p1_rrsp', 'spousal_rollover': not rollover}]
-    assert fractions(doc)['registered_rolled_fraction'] == float(not rollover)
+        {'account': f'p1_{kind}', 'spousal_rollover': not rollover}]
+    assert fractions(doc)[field] == float(not rollover)
 
 
 def test_a_cottage_passes_to_the_spouse_whatever_the_joint_account_holds():
