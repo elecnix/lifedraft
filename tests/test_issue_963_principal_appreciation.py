@@ -465,10 +465,10 @@ class ChargeRoomAppreciates(unittest.TestCase):
         hv_appr = _principal_value_for_year(cfg_appr, cal_year)
         room_static = charge_room_for_readvance(
             house_value=hv_static, mortgage_balance=200_000,
-            drawn_revolving=0.0, charge_ltv_limit=0.80, heloc_ltv_limit=0.65)
+            drawn_revolving=0.0, secured_credit=0, charge_ltv_limit=0.80, heloc_ltv_limit=0.65)
         room_appr = charge_room_for_readvance(
             house_value=hv_appr, mortgage_balance=200_000,
-            drawn_revolving=0.0, charge_ltv_limit=0.80, heloc_ltv_limit=0.65)
+            drawn_revolving=0.0, secured_credit=0, charge_ltv_limit=0.80, heloc_ltv_limit=0.65)
         self.assertGreater(room_appr, room_static,
                            "an appreciating home must grow the charge room")
         self.assertAlmostEqual(room_appr, hv_appr * 0.80 - 200_000, places=6)
