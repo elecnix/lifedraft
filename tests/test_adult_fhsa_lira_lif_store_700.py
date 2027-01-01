@@ -34,6 +34,9 @@ from canada_state_accessors import (
     adult_fhsa_slot, adult_fhsa_active, adult_lira_slot, adult_lif_slot, rebuild_adult_lira, rebuild_adult_lif, _default_canada_state,
 )
 
+COUPLE = {'primary': 'primary', 'spouse': 'spouse'}  # without ids, the roles are the keys
+
+
 def _base(members, *, investment_return=0.0, projection_years=1, lira=None):
     cfg = {
         'family': {'members': members},
@@ -154,8 +157,8 @@ def test_emergency_reserve_held_in_fhsa_reads_and_carves_the_store():
         'primary': {'balance': 20_000, 'room': 0.0,
                     'lifetime_used': 0.0, 'lifetime_limit': 40_000},
     }
-    assert _host_account_balance('fhsa', canada, non_reg_balance=0) == 20_000
-    _carve_from_canada('fhsa', canada, 5_000)
+    assert _host_account_balance('fhsa', canada, non_reg_balance=0, couple_ids=COUPLE) == 20_000
+    _carve_from_canada('fhsa', canada, 5_000, COUPLE)
     assert canada['adult_fhsa']['primary']['balance'] == 15_000
 
 

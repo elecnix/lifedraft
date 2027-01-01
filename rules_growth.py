@@ -344,7 +344,16 @@ def apply_emergency_reserve_growth(ws: YearWorkingState, ctx: RuleContext) -> bo
 
     # Outside a registered account, interest is its owners' ordinary income (#777).
     if ctx.config.emergency_reserve_held_in in (None, 'non_reg'):
-        rate *= 1 - ctx.marginal_rate_by_share(ctx.config.emergency_reserve_primary_share)
+        share = ctx.config.emergency_reserve_primary_share
+        if share is None:
+            if ctx.config.member_by_role('spouse') is not None:
+                raise ValueError(
+                    "assumptions.emergency_reserve.primary_share is missing. The reserve "
+                    "is outside every registered account, so its interest is taxed each "
+                    "year, and two adults can own it. Give the first adult's share, from "
+                    "0 to 1.")
+            share = 1.0  # one adult alone owns all of it
+        rate *= 1 - ctx.marginal_rate_by_share(share)
     ws.new_emergency_reserve = opening * (1 + rate)
     return rate != 0
 

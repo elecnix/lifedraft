@@ -14,6 +14,7 @@ from liquidation_waterfall import summarize_solvency
 from next_action import emergency_reserve_shortfall_actions
 from objective import compute_after_tax_estate, compute_net_benefit
 from simulation_config import SimulationConfig
+from simulation_state import SimState
 from output_plugins import _print_solvency_report
 from test_issue_774_every_account_in_the_estate import account, ran, with_accounts
 from test_issue_899_nadult_accumulators import _add_accumulator_adult
@@ -25,7 +26,10 @@ KINDS = ['rrsp', 'fhsa', 'tfsa']
 def household(kind, first, second, reserve_in=None):
     accounts = [account(kind, owner, amount)
                 for owner, amount in (('p1', first), ('p2', second)) if amount is not None]
-    return with_accounts(*accounts, reserve_in=reserve_in)
+    doc = with_accounts(*accounts, reserve_in=reserve_in)
+    if first is None:  # the example's own account would stay
+        doc['accounts'] = [a for a in doc['accounts'] if a['id'] != f'p1_{kind}']
+    return doc
 
 
 def balances(kind, year):
@@ -45,7 +49,7 @@ def test_the_reserve_leaves_its_owners_account(kind, owner, left):
 def test_the_second_adult_can_hold_it_alone(kind, first):
     year = ran(household(kind, first, 100_000, reserve_in=f'p2_{kind}'))[0][-1]
     assert year.emergency_reserve_balance == pytest.approx(RESERVE)
-    assert balances(kind, year)[1] == pytest.approx(95_000)
+    assert balances(kind, year) == pytest.approx((0, 95_000))
 
 
 @pytest.mark.parametrize('score', [
@@ -82,6 +86,34 @@ def test_an_account_that_holds_less_than_the_target(kind, capsys):
     assert re.search(r'as declared +4\.0 mo', capsys.readouterr().out)
     action, = emergency_reserve_shortfall_actions(doc)
     assert f"'p2_{kind}': you are 2.0 months short of the 6 months" in action.what
+
+
+def written_by_hand(held_in, *without):
+    """A config no document gives: each adult has 100,000 of each kind, and the
+    named members or FHSAs are taken out."""
+    doc = with_accounts(*(account(kind, owner, 100_000)
+                          for kind in KINDS for owner in ('p1', 'p2')), reserve_in='p1_tfsa')
+    cfg = input_contract.to_internal_config(doc)
+    members = cfg['family']['members']
+    for member in members:
+        if f"{member['role']}_fhsa" in without:
+            del member['fhsa_balance']
+            member.pop('fhsa_room_accumulated', None)
+    cfg['family']['members'] = [m for m in members if m['role'] not in without]
+    cfg['assumptions']['emergency_reserve']['held_in'] = held_in
+    return SimulationConfig.from_dict(cfg)
+
+
+@pytest.mark.parametrize('held_in,without,owner', [
+    ('fhsa_spouse', 'spouse_fhsa', 'spouse'),
+    ('fhsa', 'primary_fhsa', 'primary'),
+    ('fhsa_spouse', 'spouse', 'spouse'),
+    ('rrsp_spouse', 'spouse', 'spouse'),
+    ('tfsa_spouse', 'spouse', 'spouse')])
+def test_an_account_that_its_owner_does_not_have_is_refused(held_in, without, owner):
+    """It came out of the other adult's FHSA, or nothing was set aside."""
+    with pytest.raises(ValueError, match=f"'{held_in}', but the {owner} has no such account"):
+        SimState.initial(written_by_hand(held_in, without))
 
 
 def reserve_of_someone_else(owner, kind):

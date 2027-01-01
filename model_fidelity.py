@@ -559,8 +559,10 @@ register(Approximation(
 
 def _reserve_names_no_owner(ctx: FidelityContext) -> bool:
     reserve = ctx.cfg.get('assumptions', {}).get('emergency_reserve')
-    return (reserve is not None and reserve.get('held_in') is None
-            and reserve.get('primary_share', 1.0) < 1.0)
+    if reserve is None or reserve.get('held_in') is not None:
+        return False
+    share = reserve.get('primary_share')
+    return share is not None and share < 1.0
 
 
 register(Approximation(
@@ -590,21 +592,17 @@ register(Approximation(
 ))
 
 
-def _counts_a_car_rebate(ctx: FidelityContext) -> bool:
-    from net_benefit_legs import zev_incentive_total
-    return zev_incentive_total(ctx.cfg) > 0
-
-
 register(Approximation(
     id='car_price_not_counted',
-    summary=("The rebates of an electric car are counted, but not the price of the car. "
+    summary=("The price of an electric car is not counted, only its rebates, if it has any. "
              "Declare the price in `cash_flows`, as a negative amount on its date"),
     biased_figure='the net benefit, and what the household owns after the purchase',
     direction=Direction.OVERSTATES,
     detail=("`zev_purchases` only calculates the rebates. If the price is already declared "
             "in `cash_flows`, nothing is missing."),
     issue='#802',
-    applies=_counts_a_car_rebate,
+    applies=lambda ctx: any(not car['bought_before_start']
+                            for car in ctx.cfg.get('zev_purchases', [])),
 ))
 
 

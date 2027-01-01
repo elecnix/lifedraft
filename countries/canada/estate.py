@@ -494,14 +494,10 @@ def after_tax_networth_of_own_accounts(*, rrsp: float, tfsa: float, fhsa: float,
     the death-tax arithmetic (DP#9), so a child member is taxed on exactly the
     rules the adults' estate is.
 
-    **FHSA is treated tax-free here and NO new tax is invented for it.** An
-    FHSA withdrawn for a qualifying first home is tax-free on both ends (the
-    one doubly-advantaged registered account), which is the life-cycle outcome
-    for the young savers this bite adds; and ``compute_estate`` itself models
-    no FHSA death-tax at all. Counting FHSA at face value is therefore the
-    treatment CONSISTENT with the existing estate handling, not a new rule --
-    the alternative (taxing an unused FHSA as income at death) would be the
-    invention this bite is forbidden from making.
+    **An FHSA is counted at face value, which assumes that it buys a first
+    home.** That withdrawal is tax-free, and only the children's FHSAs reach this
+    function. That is too favourable for a child who never buys: what is left in an
+    FHSA at death is income. ``compute_estate`` taxes the couple's that way (#774).
 
     Args:
         rrsp: the member's registered (RRSP/RRIF/FHSA-excluded) balance, taxed

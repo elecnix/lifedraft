@@ -22,6 +22,9 @@ from canada_state_accessors import (
     adult_rrsp_slot, adult_rrsp_total, rebuild_adult_rrsp, _default_canada_state,
 )
 
+COUPLE = {'primary': 'primary', 'spouse': 'spouse'}  # without ids, the roles are the keys
+
+
 def _base(members, *, investment_return=0.0, projection_years=1):
     return {
         'family': {'members': members},
@@ -90,7 +93,7 @@ def test_emergency_reserve_held_in_rrsp_reads_the_per_adult_store():
     canada = _default_canada_state()
     canada['adult_rrsp'] = {
         'primary': {'own': 500_000, 'own_room': 0.0, 'spousal_as_annuitant': 0.0}}
-    assert _host_account_balance('rrsp', canada, non_reg_balance=0) == 500_000
+    assert _host_account_balance('rrsp', canada, non_reg_balance=0, couple_ids=COUPLE) == 500_000
 
 
 def test_emergency_reserve_carve_reduces_the_primary_rrsp_in_place():
@@ -98,7 +101,7 @@ def test_emergency_reserve_carve_reduces_the_primary_rrsp_in_place():
     canada = _default_canada_state()
     canada['adult_rrsp'] = {
         'primary': {'own': 500_000, 'own_room': 0.0, 'spousal_as_annuitant': 0.0}}
-    _carve_from_canada('rrsp', canada, 20_000)
+    _carve_from_canada('rrsp', canada, 20_000, COUPLE)
     assert canada['adult_rrsp']['primary']['own'] == 480_000
     # and total_assets sees the carved-down balance, not a phantom flat key
     assert adult_rrsp_total(canada) == 480_000

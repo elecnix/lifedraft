@@ -18,6 +18,9 @@ from canada_state_accessors import (
     adult_tfsa_slot, adult_tfsa_total, rebuild_adult_tfsa, _default_canada_state,
 )
 
+COUPLE = {'primary': 'primary', 'spouse': 'spouse'}  # without ids, the roles are the keys
+
+
 def _base(members, *, investment_return=0.0, projection_years=1):
     return {
         'family': {'members': members},
@@ -91,11 +94,11 @@ def test_emergency_reserve_held_in_tfsa_reads_and_carves_the_store():
         'primary': {'balance': 40_000, 'room': 0.0},
         'spouse': {'balance': 60_000, 'room': 0.0},
     }
-    assert _host_account_balance('tfsa', canada, non_reg_balance=0) == 40_000
-    assert _host_account_balance('tfsa_spouse', canada, non_reg_balance=0) == 60_000
-    _carve_from_canada('tfsa', canada, 15_000)
+    assert _host_account_balance('tfsa', canada, non_reg_balance=0, couple_ids=COUPLE) == 40_000
+    assert _host_account_balance('tfsa_spouse', canada, non_reg_balance=0, couple_ids=COUPLE) == 60_000
+    _carve_from_canada('tfsa', canada, 15_000, COUPLE)
     assert canada['adult_tfsa']['primary']['balance'] == 25_000
-    _carve_from_canada('tfsa_spouse', canada, 10_000)
+    _carve_from_canada('tfsa_spouse', canada, 10_000, COUPLE)
     assert canada['adult_tfsa']['spouse']['balance'] == 50_000
 
 
