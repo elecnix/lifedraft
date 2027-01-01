@@ -314,7 +314,7 @@ class TestInvariantRunsInProductionPath:
                               {'start_year': 2026,
                                'opening_mortgage_balance': 300_000.0})
         assert len(naive) == 1
-        # With the discharge declaration, the sale year and after are exempt.
+        # With the discharge declaration, the sale repays the balance.
         aware = run_invariant('mortgage_conserves_principal', sale_years,
                                ctx_sale)
         assert aware == []

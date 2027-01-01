@@ -30,6 +30,12 @@ def apply_mortgage(ws: YearWorkingState, ctx: RuleContext) -> bool:
     feeds ``sm_readvance`` (the principal paid is what gets readvanced).
     """
     mort = ctx.mortgage_data or {}
+    # The schedule was built for the whole term, so it keeps its payments after
+    # the home is sold. The sale repaid the mortgage at the end of its year: from
+    # the next year there is nothing to pay, and no principal to readvance (#708).
+    sale = getattr(ctx.config, 'principal_sale', None)
+    if sale is not None and ctx.calendar_year > sale['year']:
+        mort = {'end_balance': 0.0}
     principal_paid = mort.get('total_principal', 0)
     new_mortgage_balance = mort.get('end_balance', ws.opening_mortgage_balance)
     ws.mort = mort
